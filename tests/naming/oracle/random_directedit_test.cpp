@@ -1901,10 +1901,12 @@ void replayCases(bool keyOnly)
         //  - two stretches of a chamfer's edge on a resized cut, split at a vertex on their two faces only, the mapped
         //    pick over both: matched sibling to sibling, the lower continues the lower (oracle); the other stretch, or
         //    both, are wrong;
+        // expectation changed Exact -> Repaired, approved by the user 2026-11-28: a profile resize moves the walls by
+        // amounts no placement records (two stretches between the same faces, so no derived identity).
         {17,
          24,
          "directedit nist-pmi/nist_ftc_11_asme1_rb_geometry.stp #24|edge 5",
-         Answer::Exact,
+         Answer::Repaired,
          Verdict::Correct,
          "sliding stretches",
          false,
@@ -1986,10 +1988,12 @@ void replayCases(bool keyOnly)
          {{Answer::Exact, {25}}},
          "windows",
          27.03},
+        // expectation changed Exact -> Repaired, approved by the user 2026-11-28: R3 moved along its own wall, so
+        // holding the pick in place is a guess (refusal 3: the answer lies on the pick's surfaces).
         {8,
          23,
          k + "l_bracket_1.stp #23|face 1",
-         Answer::Exact,
+         Answer::Repaired,
          Verdict::Correct,
          "rigid copy of the pick",
          false,
@@ -2365,12 +2369,14 @@ TEST_CASE("Pinned sequences as scripts (round 4): the Windows-authored pins, on 
          Answer::Broken,
          Verdict::BrokenGone,
          {{Answer::Exact, {}, -1, {hex("0x1.3941a20000000p+5", "0x1.ea9f34aaaaaa8p+0", "0x1.7b91b3aaaaaabp+3")}}}},
+        // expectation changed Exact -> Repaired, approved by the user 2026-11-28: the cut moved along its own wall, so
+        // holding the pick in place is a guess (the same pick as l_bracket_1 #23 face 1).
         {"holdout1 8:23",
          8,
          "a cut's wall through the part moved along itself, a rigid copy (face 1)",
          {24.8149, 23.7970, 4.0},
          434.3759,
-         Answer::Exact,
+         Answer::Repaired,
          Verdict::Correct,
          {}},
         {"sorted 5:15",
@@ -3745,7 +3751,9 @@ TEST_CASE("A regression to a wrong element on a reviewed reference is not review
     REQUIRE(l.probeSignatures.size() == 2);
     INFO("resolver " << l.signature << "; probes " << l.probeSignatures[0] << " / " << l.probeSignatures[1]);
     REQUIRE(reviewedUnjudged().count(listed) >= 1); // the reference is listed: by key alone, any answer would pass
-    CHECK(l.answer == Answer::Exact);
+    // expectation changed Exact -> Repaired, approved by the user 2026-11-28: the same profile resize as nist_ftc_11
+    // #24 edge 5 moves the walls by amounts no placement records (refusal 3: the carrier is a torus).
+    CHECK(l.answer == Answer::Repaired);
     CHECK(l.judgement.verdict == Verdict::Unjudged);
     CHECK(reviewedAnswer(reviewedUnjudged(), listed, l.signature) != nullptr); // the reviewed answer
     // The wrong stretch: not judged by the oracle, and not reviewed.

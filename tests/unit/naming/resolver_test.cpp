@@ -184,7 +184,10 @@ TEST_CASE("An ambiguous name is trusted only while its fingerprint matches", "[n
         // The middle edge moves by 0.5 um (inside the 1e-3 mm tolerance): same ordinal, same name, Exact.
         const auto small = makeResolver({ResolverBody{kBody, siblingEdges(50'005), kernel::Shape{}}});
         Resolved r = small->resolve(ref);
-        CHECK(r.state == ResolveState::Exact);
+        // expectation changed Exact -> Repaired, approved by the user 2026-11-28: a map-only resolver with an empty
+        // shape records no sample or territory point, so the reference has no evidence and is Exact only by identity
+        // (ruling 4); an ambiguous sibling-edge name is not identity.
+        CHECK(r.state == ResolveState::Repaired);
         CHECK(r.elements == std::vector<kernel::SubId>{kernel::SubId{kernel::SubKind::Edge, 1}});
 
         // It moves by 5 um: the name still exists (same ordinal), but it is no longer trusted.

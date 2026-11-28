@@ -1259,7 +1259,10 @@ TEST_CASE("Oracle (holdout3 17:1): a chamfer made larger lengthens the edges whe
     REQUIRE(looked.size() == 2);
     for (const Looked& l : looked) {
         INFO(l.id << ": " << verdictName(l.judgement.verdict));
-        CHECK(l.answer == Answer::Exact);
+        // expectation changed Exact -> Repaired, approved by the user 2026-11-28: a chamfer's size has no placement,
+        // so chamfer R4's plane move is unknown (edge 63: refusal 3; edge 64: its split parent's name was gone at pick
+        // time).
+        CHECK(l.answer == Answer::Repaired);
         CHECK(l.judgement.verdict == Verdict::Correct);
         CHECK(isWrong(l.other.verdict));
     }
