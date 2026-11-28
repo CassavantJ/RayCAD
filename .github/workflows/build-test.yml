@@ -43,12 +43,13 @@ jobs:
     # Debug and Release are separate jobs that run side by side. In one job, one after the other, they did not fit
     # the time limit on the 4-processor Windows runner (run 45129357124: about 15 minutes of Debug build, over 100
     # of Debug tests, then the Release build and every test still to come at 4 hours).
-    # Per push the part is main (the quick tier). The nightly Release is four jobs (part): the slow tier but the
-    # naming blocks (slow), the T-081a naming blocks (naming) and the T-081b direct-edit blocks in two (directedit,
-    # directedit2), labels naming-blocks, directedit-blocks and directedit-blocks-2 in tests/tiers.cmake. The blocks run
-    # one at a time on the 4-processor runner; after everything else in one job they took Windows past the 4-hour limit
-    # (run 45646624932: stopped at 114 of 121 tests), and the six direct-edit blocks in one job took Linux past it
-    # (nightly 45910746033).
+    # Per push the part is main (the quick tier). The nightly Release is six jobs (part): the slow tier but the
+    # naming blocks (slow), the T-081a naming blocks (naming) and the T-081b direct-edit blocks in four (directedit,
+    # directedit2 to directedit4), labels naming-blocks, directedit-blocks and directedit-blocks-2 to -4 in
+    # tests/tiers.cmake. The blocks run one at a time on the 4-processor runner; after everything else in one job they
+    # took Windows past the 4-hour limit (run 45646624932: stopped at 114 of 121 tests), the six direct-edit blocks in
+    # one job took Linux past it (nightly 45910746033), and a direct-edit block takes about 48 minutes on Windows, so a
+    # job holds at most three (tests/tiers.cmake).
     # Windows is the only platform that gates until the app is finished (PLAN.md section 12, docs/PORTING_DEBT.md): the
     # Linux and macOS jobs still build and test on every push and nightly, as a record, but a failure there does not
     # fail the run (continue-on-error), and their names say so.
@@ -61,7 +62,7 @@ jobs:
       matrix:
         preset: [windows-msvc, linux-gcc, macos-arm64]
         config: ${{ fromJSON(inputs.scope == 'nightly' && '["release"]' || '["debug", "release"]') }}
-        part: ${{ fromJSON(inputs.scope == 'nightly' && '["slow", "naming", "directedit", "directedit2"]' || '["main"]') }}
+        part: ${{ fromJSON(inputs.scope == 'nightly' && '["slow", "naming", "directedit", "directedit2", "directedit3", "directedit4"]' || '["main"]') }}
         include:
           - preset: windows-msvc
             os: windows-latest
@@ -99,7 +100,7 @@ jobs:
             release-main)
               tests=release-quick-ci; win='-C Release -L "^quick$" -LE "^(bench|desktop)$"' ;;
             release-slow)
-              tests=release-slow-ci; win='-C Release -L "^slow$" -LE "^(bench|desktop|naming-blocks|directedit-blocks|directedit-blocks-2)$"' ;;
+              tests=release-slow-ci; win='-C Release -L "^slow$" -LE "^(bench|desktop|naming-blocks|directedit-blocks|directedit-blocks-2|directedit-blocks-3|directedit-blocks-4)$"' ;;
             release-naming)
               tests=release-naming-ci; win='-C Release -L "^naming-blocks$" -LE "^(bench|desktop)$"'
               args="--target ray_naming_oracle_tests" ;;
@@ -108,6 +109,12 @@ jobs:
               args="--target ray_naming_oracle_tests" ;;
             release-directedit2)
               tests=release-directedit2-ci; win='-C Release -L "^directedit-blocks-2$" -LE "^(bench|desktop)$"'
+              args="--target ray_naming_oracle_tests" ;;
+            release-directedit3)
+              tests=release-directedit3-ci; win='-C Release -L "^directedit-blocks-3$" -LE "^(bench|desktop)$"'
+              args="--target ray_naming_oracle_tests" ;;
+            release-directedit4)
+              tests=release-directedit4-ci; win='-C Release -L "^directedit-blocks-4$" -LE "^(bench|desktop)$"'
               args="--target ray_naming_oracle_tests" ;;
             *) echo "no tests for ${{ matrix.config }}-${{ matrix.part }}"; exit 1 ;;
           esac

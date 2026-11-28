@@ -35,6 +35,11 @@ BLOCKS = {
     "directedit-holdout1": {"RAYCAD_LOOK_SORTED": "1", "RAYCAD_LOOK_SEED": "A81B7000"},
     "directedit-holdout2": {"RAYCAD_LOOK_SORTED": "1", "RAYCAD_LOOK_SEED": "B2081B00"},
     "directedit-review1": {"RAYCAD_LOOK_SORTED": "1", "RAYCAD_LOOK_SEED": "6B1D3F5A2C800000"},
+    "directedit-review2": {"RAYCAD_LOOK_SORTED": "1", "RAYCAD_LOOK_SEED": "93E5A0C4F1170000"},
+    "directedit-review3": {"RAYCAD_LOOK_SORTED": "1", "RAYCAD_LOOK_SEED": "4C27E9B3D6A10000"},
+    "directedit-review4": {"RAYCAD_LOOK_SORTED": "1", "RAYCAD_LOOK_SEED": "5A93D1E7C46B0000"},
+    "directedit-review5": {"RAYCAD_LOOK_SORTED": "1", "RAYCAD_LOOK_SEED": "7E2B49C1D58A0000"},
+    "directedit-review6": {"RAYCAD_LOOK_SORTED": "1", "RAYCAD_LOOK_SEED": "3B6E91D47A2C0000"},
 }
 
 MAX_FINDINGS = 12  # each replays one sequence: seconds to a minute

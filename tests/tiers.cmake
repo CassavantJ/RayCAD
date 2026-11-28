@@ -164,8 +164,10 @@ set(RAY_SANITIZER_HEAVY_TESTS
 # The slow naming blocks, each in a nightly CI job of its own family (build-test.yml, sanitizers.yml): run one at a
 # time after everything else they took the Release and ASan jobs past the 4-hour limit (run 45646624932: Windows
 # Release stopped at 114 of 121 tests, the direct-edit block alone 36 minutes). Label naming-blocks: the T-081a blocks;
-# labels directedit-blocks and directedit-blocks-2: the T-081b ones, in two jobs since there are ten blocks of 1,000
-# sequences (about 35 minutes each on the Linux runner; in one job they ran past the limit, nightly 45910746033).
+# labels directedit-blocks and directedit-blocks-2 to -4: the T-081b ones, in four jobs since there are ten blocks of
+# 1,000 sequences, about 48 minutes each on the Windows runner and 35 on Linux (in one job they ran past the limit,
+# nightly 45910746033; nightly 46161138030 on Windows: directedit 156 minutes for the replays and 3 blocks, directedit2
+# 201 for 4 blocks, so 6 there would not fit). At most 3 blocks a job keeps a Windows job near 160 of its 240 minutes.
 # Local runs are unchanged.
 set(RAY_NAMING_BLOCK_TESTS
     ray_naming_random
@@ -181,13 +183,15 @@ set(RAY_DIRECTEDIT_BLOCK_TESTS
     ray_naming_random_directedit
     ray_naming_directedit_replays
     ray_naming_random_directedit_sorted
-    ray_naming_random_directedit_holdout1
-    ray_naming_random_directedit_review4)
+    ray_naming_random_directedit_holdout1)
 set(RAY_DIRECTEDIT_BLOCK_TESTS_2
     ray_naming_random_directedit_holdout2
     ray_naming_random_directedit_review1
-    ray_naming_random_directedit_review2
+    ray_naming_random_directedit_review2)
+set(RAY_DIRECTEDIT_BLOCK_TESTS_3
     ray_naming_random_directedit_review3
+    ray_naming_random_directedit_review4)
+set(RAY_DIRECTEDIT_BLOCK_TESTS_4
     ray_naming_random_directedit_review5
     ray_naming_random_directedit_review6)
 
@@ -413,13 +417,14 @@ endforeach()
 foreach(_test IN LISTS RAY_BENCH_TESTS)
     ray_tier_set(${_test} APPEND LABELS bench)
 endforeach()
-foreach(_family naming-blocks directedit-blocks directedit-blocks-2)
+foreach(_family naming-blocks directedit-blocks directedit-blocks-2 directedit-blocks-3 directedit-blocks-4)
     if(_family STREQUAL "naming-blocks")
         set(_list ${RAY_NAMING_BLOCK_TESTS})
     elseif(_family STREQUAL "directedit-blocks")
         set(_list ${RAY_DIRECTEDIT_BLOCK_TESTS})
     else()
-        set(_list ${RAY_DIRECTEDIT_BLOCK_TESTS_2})
+        string(REPLACE "directedit-blocks-" "" _n "${_family}")
+        set(_list ${RAY_DIRECTEDIT_BLOCK_TESTS_${_n}})
     endif()
     foreach(_test IN LISTS _list)
         if(NOT _test IN_LIST RAY_SLOW_TESTS)
