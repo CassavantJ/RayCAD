@@ -181,7 +181,7 @@ TEST_CASE("An ambiguous name is trusted only while its fingerprint matches", "[n
         REQUIRE(ref.names.size() == 1);
         REQUIRE(ref.ambiguous[0]);
 
-        // The middle edge moves by 0.5 um (inside the 1e-3 mm tolerance): same ordinal, same name, Exact.
+        // The middle edge moves by 0.5 um (inside the 1e-3 mm tolerance): same ordinal, same name; Repaired here because the shape is empty (see below).
         const auto small = makeResolver({ResolverBody{kBody, siblingEdges(50'005), kernel::Shape{}}});
         Resolved r = small->resolve(ref);
         // expectation changed Exact -> Repaired, approved by the user 2026-11-28: a map-only resolver with an empty
