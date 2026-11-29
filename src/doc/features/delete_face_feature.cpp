@@ -93,7 +93,11 @@ Result<ResolvedFaces> resolveFaces(const RebuildContext& ctx, std::span<const na
     const std::size_t n = refs.size();
     for (std::size_t i = 0; i < n; ++i) {
         const std::string which = faceWord(i, n);
-        const naming::Resolved r = ctx.resolver.resolve(refs[i]);
+        Result<naming::Resolved> resolved = ctx.resolver.resolve(refs[i], ctx.job.cancel);
+        if (!resolved) {
+            return tl::unexpected(std::move(resolved.error())); // cancelled with the rebuild
+        }
+        const naming::Resolved& r = *resolved;
         out.perRef.emplace_back();
         if (!r.usable()) {
             if (r.state == naming::ResolveState::Repaired) {

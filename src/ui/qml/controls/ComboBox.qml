@@ -67,7 +67,10 @@ T.ComboBox {
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
 
-    Accessible.name: displayText
+    // T-103: what the box chooses, for screen readers ("Theme"): the name is then "Theme: Dark". Without it only the
+    // value is read; set it (or Accessible.name) wherever a label beside the box says what it is.
+    property string accessibleLabel: ""
+    Accessible.name: accessibleLabel !== "" ? qsTr("%1: %2").arg(accessibleLabel).arg(displayText) : displayText
     Accessible.description: currentDescription
 
     FontMetrics {

@@ -1,0 +1,24 @@
+# The accessibility audit (task T-103): Catch2 driving the real application window through its main states (the start
+# screen, Design with a part and its panels and tools, CAM, Simulate, the dialogs). In each, every control shown must
+# be reachable by Tab and labelled for screen readers (../a11y_audit.h).
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Qml Quick Test)
+
+add_executable(ray_ui_a11y_tests a11y_test.cpp ../a11y_audit.cpp)
+target_link_libraries(ray_ui_a11y_tests PRIVATE ray_ui ray_render ray_api Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick
+                                                Qt6::Test Catch2::Catch2)
+# The replace dialog's state writes a new revision of a part as STEP (kernel::exportStep).
+target_link_libraries(ray_ui_a11y_tests PRIVATE ray_kernel)
+# The private headers of src/ui (AppHost, ...); the CAM engine tests' test-only operation type and library JSON.
+target_include_directories(ray_ui_a11y_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/ui" "${CMAKE_SOURCE_DIR}/tests/unit/cam")
+target_compile_definitions(ray_ui_a11y_tests PRIVATE RAY_CORPUS_ROOT_DIR="${CMAKE_SOURCE_DIR}/tests/corpus")
+set_property(TARGET ray_ui_a11y_tests PROPERTY FOLDER "tests")
+
+add_test(NAME ray_ui_a11y_tests COMMAND ray_ui_a11y_tests "~[contrast]~[scale]")
+set_tests_properties(ray_ui_a11y_tests PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 4)
+ray_test_runtime_path(ray_ui_a11y_tests QT)
+get_test_property(ray_ui_a11y_tests ENVIRONMENT_MODIFICATION _mods)
+if(NOT _mods)
+    set(_mods)
+endif()
+list(APPEND _mods "QSG_NO_VSYNC=set:1")
+set_tests_properties(ray_ui_a11y_tests PROPERTIES ENVIRONMENT_MODIFICATION "${_mods}")

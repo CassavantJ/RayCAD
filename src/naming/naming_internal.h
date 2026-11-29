@@ -162,5 +162,31 @@ Hash256 fingerprintKey(const Fingerprint& fingerprint);
 // Order used for ordinals (PLAN.md 3.3 rule 4): centroid, then area, then axis, then the remaining fields.
 std::strong_ordering ordinalOrder(const Fingerprint& a, const Fingerprint& b) noexcept;
 
+// ---------- Cancellation (IResolver::resolve with a token, M6) ----------
+// The token of the resolve running on this thread, set by a CancelScope for the length of that resolve; there is none
+// outside one (makeRef, propagate, rematch, the resolve without a token), and then pollCancel() never throws.
+// pollCancel() throws ResolveCancelled once the token is cancelled; resolve() turns that into Error{Cancelled}.
+// It is called where a resolve asks the kernel for something: before each element's part is made in a TerritoryCache
+// (surface, curve, box, probe, face sample, territory, adjacency) and before each kernel distance a point test needs.
+// THE RULE that keeps a cancelled resolve from leaving anything half made: every catch (...) a resolve can reach
+// (territory.cpp, evidence.cpp, postcondition.cpp, propagate_resolve.cpp; resolver.cpp's own are where it ends) calls
+// rethrowIfCancelled() first, so the throw never turns into a fallback value (an empty territory, an unreadable box,
+// a Broken answer) that a cache would keep or an answer would be built on; and TerritoryCache stores an entry only once
+// it is made, so each entry is finished or absent. (A resolve never runs propagate, rematch or nameImported.)
+struct ResolveCancelled {};
+class CancelScope {
+public:
+    explicit CancelScope(const CancelToken* token) noexcept; // null: this thread's work cannot be cancelled
+    ~CancelScope();
+    CancelScope(const CancelScope&) = delete;
+    CancelScope& operator=(const CancelScope&) = delete;
+
+private:
+    const CancelToken* previous_;
+};
+void pollCancel();
+// Rethrows the exception being handled when it is ResolveCancelled; else returns. Call only inside a catch handler.
+void rethrowIfCancelled();
+
 } // namespace detail
 } // namespace ray::naming

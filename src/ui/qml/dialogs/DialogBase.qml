@@ -54,6 +54,28 @@ FocusScope {
     Component.onCompleted: Qt.callLater(focusInitial)
     onVisibleChanged: if (visible) Qt.callLater(focusInitial)
 
+    // T-103: a focused button moves on Tab itself (it is activeFocusOnTab), so the Keys handlers below never see that
+    // Tab. Watch where the focus goes instead: when it leaves the dialog, put it back, round the dialog's own items in
+    // the direction it went (Tab from the last item comes to the first, Shift+Tab from the first to the last).
+    property Item lastInside: null
+    Connections {
+        target: dialog.Window.window
+        enabled: dialog.visible
+        function onActiveFocusItemChanged() {
+            const f = dialog.Window.activeFocusItem
+            if (!f)
+                return
+            if (dialog.holds(f)) {
+                dialog.lastInside = f
+                return
+            }
+            const from = dialog.lastInside
+            if (!from)
+                return
+            dialog.moveFocus(from.nextItemInFocusChain(true) === f)
+        }
+    }
+
     // Esc wherever the focus is (the window may not have given it to the dialog yet).
     Shortcut {
         sequence: "Esc"

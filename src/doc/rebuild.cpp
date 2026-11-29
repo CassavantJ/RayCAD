@@ -252,15 +252,25 @@ public:
     naming::Resolved resolve(const naming::TopoRef& ref) const override
     {
         try {
-            const BodyState* body = recorder_.read(ref.body);
-            if (body == nullptr) {
-                return naming::Resolved{naming::ResolveState::Broken, {}, unavailable(recorder_, ref.body)};
-            }
-            const naming::IResolver* inner = resolverFor(ref.body, *body);
-            if (inner == nullptr) {
-                return naming::Resolved{naming::ResolveState::Broken, {}, "Out of memory while resolving."};
+            const naming::IResolver* inner = nullptr;
+            if (std::optional<naming::Resolved> none = innerFor(ref, inner)) {
+                return std::move(*none);
             }
             return inner->resolve(ref);
+        } catch (...) {
+            return naming::Resolved{naming::ResolveState::Broken, {}, "The reference could not be resolved."};
+        }
+    }
+
+    // As above, cancelled with the rebuild: Error{Cancelled}, which the feature returns as its own result.
+    Result<naming::Resolved> resolve(const naming::TopoRef& ref, const CancelToken& cancel) const override
+    {
+        try {
+            const naming::IResolver* inner = nullptr;
+            if (std::optional<naming::Resolved> none = innerFor(ref, inner)) {
+                return std::move(*none);
+            }
+            return inner->resolve(ref, cancel);
         } catch (...) {
             return naming::Resolved{naming::ResolveState::Broken, {}, "The reference could not be resolved."};
         }
@@ -281,6 +291,20 @@ public:
     }
 
 private:
+    // The resolver of the reference's body in `inner`, or the Broken answer when there is none.
+    std::optional<naming::Resolved> innerFor(const naming::TopoRef& ref, const naming::IResolver*& inner) const
+    {
+        const BodyState* body = recorder_.read(ref.body);
+        if (body == nullptr) {
+            return naming::Resolved{naming::ResolveState::Broken, {}, unavailable(recorder_, ref.body)};
+        }
+        inner = resolverFor(ref.body, *body);
+        if (inner == nullptr) {
+            return naming::Resolved{naming::ResolveState::Broken, {}, "Out of memory while resolving."};
+        }
+        return std::nullopt;
+    }
+
     const naming::IResolver* resolverFor(const BodyId& id, const BodyState& body) const
     {
         std::lock_guard<std::mutex> lock(mutex_);

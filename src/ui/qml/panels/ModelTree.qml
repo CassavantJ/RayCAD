@@ -62,6 +62,7 @@ Item {
                 objectName: "featuresHeader"
                 visible: FeatureTree.count > 0
                 width: content.width
+                focusPolicy: Qt.StrongFocus // T-103: a section header outside a list: a Tab stop (Space folds it)
                 text: qsTr("Features")
                 expandable: true
                 expanded: root.featuresExpanded
@@ -266,6 +267,44 @@ Item {
                 model: Scene.tree
                 Accessible.role: Accessible.Tree
                 Accessible.name: qsTr("Bodies")
+                // T-103: a Tab stop. Up and Down move over the rows shown (the other sections' rows are in the model,
+                // hidden), Enter selects the body or folds the section, Space shows or hides the body (its eye),
+                // Right and Left unfold and fold.
+                activeFocusOnTab: true
+                keyNavigationEnabled: false
+                function step(delta) {
+                    for (let i = currentIndex + delta; i >= 0 && i < count; i += delta) {
+                        const row = itemAtIndex(i)
+                        if (row && row.shownHere) {
+                            currentIndex = i
+                            return
+                        }
+                    }
+                }
+                onActiveFocusChanged: {
+                    if (activeFocus && (!currentItem || !currentItem.shownHere)) {
+                        currentIndex = -1
+                        step(1)
+                    }
+                }
+                Keys.onUpPressed: step(-1)
+                Keys.onDownPressed: step(1)
+                Keys.onPressed: event => {
+                    const row = currentItem
+                    if (!row)
+                        return
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                        row.clicked()
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_Space && row.isBody) {
+                        Scene.setBodyVisible(row.rowBody, !row.rowShown)
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_Right && row.rowExpandable && !row.rowExpanded
+                               || event.key === Qt.Key_Left && row.rowExpandable && row.rowExpanded) {
+                        row.expandToggled()
+                        event.accepted = true
+                    }
+                }
 
                 delegate: TreeRow {
                     id: row
@@ -295,6 +334,7 @@ Item {
                     iconName: isBody ? "cube" : ""
                     secondaryText: rowDetail
                     highlighted: rowSelected
+                    keyboardCurrent: ListView.isCurrentItem && ListView.view.activeFocus
                     font: rowKind === "header" ? Theme.strongFont : Theme.uiFont
                     opacity: isBody && !rowShown ? 0.6 : 1
                     rightPadding: rightInset + Theme.spacingS + (isBody ? eye.width + Theme.spacingXs : 0)

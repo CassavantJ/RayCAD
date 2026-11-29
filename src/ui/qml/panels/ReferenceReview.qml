@@ -109,6 +109,21 @@ PanelBase {
                         Accessible.role: group ? Accessible.StaticText : Accessible.ListItem
                         Accessible.name: group ? modelData.title : modelData.place + ": " + modelData.words
                         Accessible.selected: current
+                        // T-103: each row a Tab stop; Enter or Space shows it in the view (as a click), and its
+                        // actions follow it in the Tab order. The list scrolls to the row that takes the focus.
+                        activeFocusOnTab: !group
+                        Keys.onReturnPressed: References.current = row.current ? -1 : row.index
+                        Keys.onEnterPressed: References.current = row.current ? -1 : row.index
+                        Keys.onSpacePressed: References.current = row.current ? -1 : row.index
+                        onActiveFocusChanged: {
+                            if (!activeFocus)
+                                return
+                            if (y < flick.contentY)
+                                flick.contentY = y
+                            else if (y + height > flick.contentY + flick.height)
+                                flick.contentY = Math.min(y + height - flick.height,
+                                                          Math.max(0, flick.contentHeight - flick.height))
+                        }
 
                         Label {
                             id: groupTitle
@@ -124,6 +139,8 @@ PanelBase {
                             anchors.fill: parent
                             radius: Theme.radiusSmall
                             color: row.current ? Theme.selectionFill : rowHover.hovered ? Theme.controlBgHover : "transparent"
+                            border.width: row.activeFocus ? Theme.focusRingWidth : 0
+                            border.color: Theme.focusRing
                         }
                         HoverHandler {
                             id: rowHover

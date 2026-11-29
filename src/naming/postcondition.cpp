@@ -1777,6 +1777,7 @@ private:
     std::optional<Vec3> footInside(SubId e, const Vec3& p) const
     {
         const Vec3 h{1e-6, 1e-6, 1e-6};
+        pollCancel(); // (naming_internal.h)
         auto box = kernel::makeBox(sub(p, h), add(p, h));
         if (!box)
             return std::nullopt;
@@ -2303,6 +2304,7 @@ PickSamples pickSamplesOf(const ElementMap& map, const TerritoryCache& territori
                 o = rank[static_cast<std::size_t>(o)];
         out.version = kPickSamplesVersion;
     } catch (...) {
+        rethrowIfCancelled();
         return PickSamples{};
     }
     return out;
@@ -2596,6 +2598,7 @@ Resolved postcondition(const ElementMap& map, const TerritoryCache& territories,
             std::fprintf(stderr, "POST exception: %s\n", e.what());
         return brokenBecause("The reference could not be checked because of an internal failure.");
     } catch (...) {
+        rethrowIfCancelled();
         if (traceLevel() > 0)
             std::fprintf(stderr, "POST exception (not std)\n");
         return brokenBecause("The reference could not be checked because of an internal failure.");

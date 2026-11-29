@@ -461,6 +461,7 @@ std::optional<Resolved> completeAgainstEvidence(const ElementMap& map, const ker
             "same surfaces that lies where the picked element was; which part is the picked one cannot "
             "be told.");
     } catch (...) {
+        rethrowIfCancelled();
         return brokenBecause("The reference could not be checked because of an internal failure.");
     }
 }
@@ -483,10 +484,11 @@ std::optional<Resolved> exactAgainstEvidence(const ElementMap& map, const kernel
         // (An element whose fingerprint still matches the hint and that holds some of its territory is not run along:
         // its run into a face beside it on its plane is new territory there, not the pick come apart: block_blind_holes
         // 0:19 face 6. The post-condition still checks it, as every answer.)
-        // (The probe `territories` made once, when it was made for this shape: the same.)
+        // (The probe `territories` made once, when it was made for this shape: the same. It holds a copy of the shape,
+        // the same kernel::Shape::impl.)
         std::optional<Probe> local;
         const Probe& probe =
-            &shape == &territories.shape() ? territories.probe(element) : local.emplace(shape, element);
+            shape.impl == territories.shape().impl ? territories.probe(element) : local.emplace(shape, element);
         const std::size_t own = probe.count(ref.territory);
         // An edge that has grown along a face that now carries the names of another face as well as a pick-time face
         // of the edge (two faces unified into one): the edge along the other face's side was unified into it too, and
@@ -587,6 +589,7 @@ std::optional<Resolved> exactAgainstEvidence(const ElementMap& map, const kernel
         }
         return std::nullopt;
     } catch (...) {
+        rethrowIfCancelled();
         return brokenBecause("The reference could not be checked because of an internal failure.");
     }
 }
@@ -631,6 +634,7 @@ bool piecesFitEvidence(const ElementMap& map, const kernel::Shape& shape, const 
         }
         return true;
     } catch (...) {
+        rethrowIfCancelled();
         why = "The reference could not be checked because of an internal failure.";
         return false;
     }

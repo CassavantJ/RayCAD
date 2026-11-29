@@ -547,6 +547,7 @@ Item {
                                 readonly property bool optional: !field.modelData.required
                                 readonly property string value: optional && currentIndex === 0 ? "" : currentText
                                 objectName: "formField." + field.modelData.name
+                                accessibleLabel: field.modelData.label
                                 model: optional ? [field.modelData.hasDefault
                                                    ? qsTr("Default (%1)").arg(field.modelData.defaultText)
                                                    : qsTr("Not set")].concat(field.modelData.choices)

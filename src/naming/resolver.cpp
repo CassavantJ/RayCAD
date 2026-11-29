@@ -3,16 +3,83 @@
 #include "resolver.h"
 
 #include "naming_internal.h"
+#include "naming_testing.h"
 #include "postcondition.h"
 #include "propagate.h"
 #include "territory.h"
 
 #include <algorithm>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
 
 namespace ray::naming {
+
+// ---------------------------------------------------------------- cancellation (naming_internal.h)
+namespace {
+thread_local const CancelToken* tCancel = nullptr;
+thread_local std::function<void()> tPollHook;
+} // namespace
+
+namespace testing {
+void setCancelPollHook(std::function<void()> hook)
+{
+    tPollHook = std::move(hook);
+}
+} // namespace testing
+
+namespace detail {
+CancelScope::CancelScope(const CancelToken* token) noexcept : previous_(tCancel)
+{
+    tCancel = token;
+}
+
+CancelScope::~CancelScope()
+{
+    tCancel = previous_;
+}
+
+void pollCancel()
+{
+    const CancelToken* token = tCancel;
+    if (token == nullptr)
+        return;
+    if (tPollHook)
+        tPollHook();
+    if (token->cancelled())
+        throw ResolveCancelled{};
+}
+
+void rethrowIfCancelled()
+{
+    try {
+        throw;
+    } catch (const ResolveCancelled&) {
+        throw;
+    } catch (...) {
+    }
+}
+} // namespace detail
+
+namespace {
+Error cancelledError(const CancelToken& cancel)
+{
+    if (Status open = cancel.check(); !open)
+        return open.error();
+    return Error{ErrorCode::Cancelled, "The reference resolution was cancelled.", {"naming::IResolver::resolve"}};
+}
+} // namespace
+
+Result<Resolved> IResolver::resolve(const TopoRef& ref, const CancelToken& cancel) const
+{
+    if (cancel.cancelled())
+        return tl::unexpected(cancelledError(cancel));
+    Resolved out = resolve(ref);
+    if (cancel.cancelled())
+        return tl::unexpected(cancelledError(cancel));
+    return out;
+}
 
 bool Resolved::usable() const
 {
@@ -55,12 +122,14 @@ public:
         bodies_.erase(std::unique(bodies_.begin(), bodies_.end(),
                                   [](const ResolverBody& a, const ResolverBody& b) { return a.id == b.id; }),
                       bodies_.end());
+        // (Shared with the other resolvers of the same shape: territory.h sharedTerritories.)
         for (const ResolverBody& body : bodies_)
-            territories_.push_back(std::make_unique<detail::TerritoryCache>(body.shape));
+            territories_.push_back(detail::sharedTerritories(body.shape));
     }
 
     Resolved resolve(const TopoRef& ref) const override
     {
+        const detail::CancelScope never(nullptr);
         Resolved out;
         try {
             out = resolveStages(ref);
@@ -71,8 +140,31 @@ public:
         return out;
     }
 
+    // As above, with `cancel` polled while it works (naming_internal.h pollCancel): a cancel ends it with nothing of
+    // its unfinished work kept (the caches keep only what they finished making).
+    Result<Resolved> resolve(const TopoRef& ref, const CancelToken& cancel) const override
+    {
+        if (cancel.cancelled())
+            return tl::unexpected(cancelledError(cancel));
+        Resolved out;
+        try {
+            const detail::CancelScope scope(&cancel);
+            out = resolveStages(ref);
+        } catch (const detail::ResolveCancelled&) {
+            return tl::unexpected(cancelledError(cancel));
+        } catch (...) {
+            out = broken("The reference could not be resolved because of an internal failure.");
+        }
+        // (A cancel after the last poll: the caller is cancelled, so it gets no answer either.)
+        if (cancel.cancelled())
+            return tl::unexpected(cancelledError(cancel));
+        out.repairConfirmed = ref.repairConfirmed;
+        return out;
+    }
+
     TopoRef makeRef(BodyId body, kernel::SubId sub) const override
     {
+        const detail::CancelScope never(nullptr);
         TopoRef ref;
         ref.body = body;
         ref.kind = sub.kind;
@@ -332,8 +424,8 @@ private:
         ref.samples = detail::pickSamplesOf(map, territories, sub, ref.pickNeighbours);
     }
 
-    std::vector<ResolverBody> bodies_;                                 // sorted by id, unique
-    std::vector<std::unique_ptr<detail::TerritoryCache>> territories_; // parallel to bodies_
+    std::vector<ResolverBody> bodies_;                                       // sorted by id, unique
+    std::vector<std::shared_ptr<const detail::TerritoryCache>> territories_; // parallel to bodies_
 };
 
 } // namespace

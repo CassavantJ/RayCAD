@@ -206,6 +206,7 @@ Item {
                 anchors.margins: Theme.spacingS
                 width: Theme.controlHeight * 7
                 focus: true
+                activeFocusOnTab: true // T-103: Tab comes back to it; Up and Down pick the section
                 clip: true
                 interactive: false
                 spacing: Theme.spacingXs / 2
@@ -308,6 +309,7 @@ Item {
                             key: "units.newDocument"
                             ComboBox {
                                 objectName: "setting.units.newDocument"
+                                accessibleLabel: AppSettings.title("units.newDocument")
                                 width: Theme.controlHeight * 7
                                 model: [qsTr("Inch"), qsTr("Millimetre")]
                                 currentIndex: root.values["units.newDocument"] === "metric" ? 1 : 0
@@ -418,6 +420,7 @@ Item {
                             key: "appearance.theme"
                             ComboBox {
                                 objectName: "setting.appearance.theme"
+                                accessibleLabel: AppSettings.title("appearance.theme")
                                 width: Theme.controlHeight * 7
                                 model: [qsTr("Follow the system"), qsTr("Dark"), qsTr("Light")]
                                 currentIndex: Theme.mode === "system" ? 0 : Theme.dark ? 1 : 2
@@ -430,6 +433,7 @@ Item {
                             defaultText: root.onOff(root.defaults["appearance.glass"])
                             Switch {
                                 objectName: "setting.appearance.glass"
+                                Accessible.name: qsTr("%1: %2").arg(AppSettings.title("appearance.glass")).arg(text)
                                 checked: AppContext.glass
                                 text: checked ? qsTr("Glass") : qsTr("Flat")
                                 onToggled: AppSettings.set("appearance.glass", checked)
@@ -543,6 +547,7 @@ Item {
                             key: "graphics.tier"
                             ComboBox {
                                 objectName: "setting.graphics.tier"
+                                accessibleLabel: AppSettings.title("graphics.tier")
                                 width: Theme.controlHeight * 8
                                 model: [AppSettings.detectedTier !== ""
                                             ? qsTr("Automatic (%1)").arg(root.tierTitle(AppSettings.detectedTier))
@@ -569,6 +574,7 @@ Item {
                             defaultText: root.msaaText(root.defaults["graphics.msaaSamples"])
                             ComboBox {
                                 objectName: "setting.graphics.msaaSamples"
+                                accessibleLabel: AppSettings.title("graphics.msaaSamples")
                                 width: Theme.controlHeight * 5
                                 model: [qsTr("Off"), qsTr("2x"), qsTr("4x"), qsTr("8x")]
                                 currentIndex: [0, 2, 4, 8].indexOf(root.effective["graphics.msaaSamples"])
@@ -585,6 +591,7 @@ Item {
                                 defaultText: root.onOff(root.defaults[modelData])
                                 Switch {
                                     objectName: "setting." + boolRow.modelData
+                                    Accessible.name: AppSettings.title(boolRow.modelData) // T-103: the row's title is its label
                                     checked: root.effective[boolRow.modelData] === true
                                     onToggled: AppSettings.set(boolRow.modelData, checked)
                                 }
@@ -673,6 +680,14 @@ Item {
                                 Accessible.role: Accessible.RadioButton
                                 Accessible.name: AppSettings.navigationPresetNames[index]
                                 Accessible.checked: current
+                                // T-103: a Tab stop; Space or Enter picks this style.
+                                activeFocusOnTab: true
+                                Keys.onSpacePressed: AppSettings.set("navigation.preset", presetRow.modelData)
+                                Keys.onReturnPressed: AppSettings.set("navigation.preset", presetRow.modelData)
+                                Keys.onEnterPressed: AppSettings.set("navigation.preset", presetRow.modelData)
+                                FocusRing {
+                                    visible: presetRow.activeFocus
+                                }
 
                                 Column {
                                     id: presetText
