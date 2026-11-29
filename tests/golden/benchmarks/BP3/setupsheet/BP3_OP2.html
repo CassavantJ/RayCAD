@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="RayCAD">
+<title>Setup sheets: BP3</title>
+<style>
+/* RayCAD setup sheet print style (task T-076). Compiled into src/post (src/post/CMakeLists.txt) and written into the
+   style element of every sheet, so a sheet is one self-contained file. Black on white whatever the app's theme: a
+   sheet is printed and read at the machine. Only what Qt's QTextDocument renders as a browser does: type and class
+   selectors; font, colour, margin and padding properties; table borders (with the table attributes border,
+   cellspacing and cellpadding in the HTML as well, for Qt); a page break before each later setup's title, given in
+   the HTML. No external fonts or links. */
+body { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; color: black; background-color: white; }
+h1 { font-size: 16pt; font-weight: bold; margin-top: 0pt; margin-bottom: 2pt; }
+h2 { font-size: 12pt; font-weight: bold; margin-top: 10pt; margin-bottom: 3pt; }
+p { margin-top: 2pt; margin-bottom: 2pt; }
+table { border-collapse: collapse; }
+th { font-weight: bold; text-align: left; vertical-align: bottom; background-color: gainsboro; padding: 2pt; }
+td { vertical-align: top; padding: 2pt; }
+table.grid { border-width: 1px; border-style: solid; border-color: black; }
+table.grid th { border-width: 1px; border-style: solid; border-color: black; }
+table.grid td { border-width: 1px; border-style: solid; border-color: black; }
+table.facts td { padding-left: 0pt; padding-right: 8pt; }
+td.label { color: dimgray; }
+td.value { font-weight: bold; }
+td.warning { font-style: italic; }
+table.notice { border-width: 2px; border-style: solid; border-color: black; }
+table.notice td { padding: 5pt; }
+table.picture { border-width: 1px; border-style: solid; border-color: dimgray; }
+table.picture td { padding: 0pt; }
+td.picture { padding-left: 0pt; padding-right: 6pt; }
+p.sub { font-size: 11pt; margin-bottom: 6pt; }
+p.small { font-size: 8pt; color: dimgray; }
+p.total { font-size: 12pt; font-weight: bold; }
+td.sign { height: 28pt; }
+@page { margin: 12mm; }
+</style>
+</head>
+<body>
+<h1>Setup sheet: OP2</h1>
+<p class="sub">Program <b>3002</b> &#8212; BP3 OP2 FLIPPED - X0 Y0 Z0 ON MACHINED CORNER, work offset <b>G55</b>, inches (G20)</p>
+<table class="facts" width="100%" cellspacing="0" cellpadding="2" border="0">
+<tr><td class="label">Program number</td><td class="value">3002</td><td class="label">Machine</td><td class="value">Generic Fanuc-controlled VMC (ROBODRILL class)</td></tr>
+<tr><td class="label">Program name</td><td class="value">BP3 OP2 FLIPPED - X0 Y0 Z0 ON MACHINED CORNER</td><td class="label">Post</td><td class="value">FANUC machining centre (0i-MF / 30i-MB class) (fanuc)</td></tr>
+<tr><td class="label">Part</td><td class="value">BP3</td><td class="label">Units</td><td class="value">Inches (G20)</td></tr>
+<tr><td class="label">File</td><td class="value">BP3</td><td class="label">Date</td><td class="value">&#8212;</td></tr>
+<tr><td class="label">Setup</td><td class="value">OP2</td><td class="label"></td><td class="value"></td></tr>
+</table>
+<p></p>
+<table class="notice" width="100%" border="2" cellspacing="0" cellpadding="5"><tr><td>
+<p><b>This post has not been proven on a real machine, and the machine definition (Generic Fanuc-controlled VMC (ROBODRILL class)) has not been checked against one.</b></p>
+<p>Dry-run the program before cutting: single block, feed hold in reach, above the part (an air cut) or without a tool. Check the work offsets, tool lengths and tool changes.</p>
+</td></tr></table>
+<h2>Work offset and stock</h2>
+<table width="100%" cellspacing="0" cellpadding="0" border="0"><tr>
+<td class="picture" width="440"><table class="picture" border="1" cellspacing="0" cellpadding="0"><tr><td><p>No picture.</p></td></tr></table></td>
+<td>
+<table class="facts" width="100%" cellspacing="0" cellpadding="2" border="0">
+<tr><td class="label">Work offset</td></tr><tr><td class="value">G55</td></tr>
+<tr><td class="label">Origin (X0 Y0 Z0)</td></tr><tr><td class="value">A point picked on the part (see the stock's extent below)</td></tr>
+<tr><td class="label">Stock, in work coordinates</td></tr><tr><td class="value">X -0.125 to 4.125<br>Y -0.125 to 2.125<br>Z -0.875 to 0.095 in</td></tr>
+<tr><td class="label">Stock</td></tr><tr><td class="value">What the earlier setup left, inside 4.25 &#215; 2.25 &#215; 0.97 in (X &#215; Y &#215; Z)</td></tr>
+<tr><td class="label">Material</td></tr><tr><td class="value">4140PH (pre-hardened, 28-32 HRC) (Steel), 286 HB</td></tr>
+</table></td></tr></table>
+<h2>Tools</h2>
+<table class="grid" width="100%" border="1" cellspacing="0" cellpadding="2">
+<thead><tr><th>Tool</th><th>Description</th><th>Diameter</th><th>Flutes</th><th>Stick-out</th><th>Holder</th><th>Offsets</th><th>Used by</th></tr></thead>
+<tbody>
+<tr><td><b>T1</b></td><td><b>1/2 in 4FL carbide flat end mill</b><br>Flat end mill</td><td>0.5 in</td><td>4</td><td>1 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H1 D1</td><td>1. Face to 0.875</td></tr>
+<tr><td><b>T3</b></td><td><b>1/4 in 3FL carbide flat end mill</b><br>Flat end mill</td><td>0.25 in</td><td>3</td><td>0.75 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H3 D3</td><td>2. Slot from the back<br>3. Back pocket</td></tr>
+<tr><td><b>T7</b></td><td><b>1/4 in 90 deg carbide chamfer mill</b><br>Chamfer mill, 90&#176; included</td><td>0.25 in</td><td>4</td><td>0.75 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H7 D7</td><td>4. Deburr back edges</td></tr>
+</tbody></table>
+<h2>Operations</h2>
+<table class="grid" width="100%" border="1" cellspacing="0" cellpadding="2">
+<thead><tr><th>#</th><th>Operation</th><th>Tool</th><th>Deepest Z</th><th>Spindle</th><th>Feed</th><th>Stock to leave</th><th>Est. time</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><b>Face to 0.875</b><br>Facing</td><td><b>T1</b><br>&#216;0.5</td><td>Z 0<br>stepdown 0.1</td><td>1754 rpm CW<br>Flood coolant</td><td>cut 14 in/min<br>plunge 7 in/min<br>0.002 in per tooth</td><td>&#8212;</td><td>0:02:39</td></tr>
+<tr><td>2</td><td><b>Slot from the back</b><br>Contour</td><td><b>T3</b><br>&#216;0.25</td><td>Z -0.415</td><td>2807 rpm CW<br>Flood coolant</td><td>cut 6.7 in/min<br>plunge 3.4 in/min<br>0.0008 in per tooth</td><td>walls 0<br>floor 0</td><td>0:14:58</td></tr>
+<tr><td>3</td><td><b>Back pocket</b><br>Pocket</td><td><b>T3</b><br>&#216;0.25</td><td>Z -0.25<br>stepdown 0.05</td><td>3508 rpm CW<br>Flood coolant</td><td>cut 10.7 in/min<br>plunge 5.4 in/min<br>0.001 in per tooth</td><td>walls 0<br>floor 0</td><td>0:08:31</td></tr>
+<tr><td>4</td><td><b>Deburr back edges</b><br>Chamfer</td><td><b>T7</b><br>&#216;0.25</td><td>Z -0.0229</td><td>14035 rpm CW<br>Flood coolant</td><td>cut 43.3 in/min<br>plunge 21.7 in/min<br>0.0008 in per tooth</td><td>&#8212;</td><td>0:00:31</td></tr>
+</tbody></table>
+<h2>Cycle time</h2>
+<p class="total">Estimated cycle time 0:26:39</p>
+<p>Cutting 0:26:24, rapids 0:00:12, 3 tool changes 0:00:03.</p>
+<p>An estimate from the toolpaths and the machine definition: the real time depends on the control's acceleration and look-ahead and on the feed and rapid overrides. Time the first part.</p>
+<p class="small">The machine&#39;s axis accelerations are not known: 1000 mm/s^2 was assumed.</p>
+<h2>Sign-off</h2>
+<table class="grid" width="100%" border="1" cellspacing="0" cellpadding="2">
+<tr><th width="34%">Set up by</th><th width="33%">Date</th><th width="33%">First part checked by</th></tr>
+<tr><td class="sign">&#160;</td><td class="sign">&#160;</td><td class="sign">&#160;</td></tr>
+</table>
+<p class="small">Made with RayCAD. Check this sheet against the program before running it.</p>
+</body>
+</html>

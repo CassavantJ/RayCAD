@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="RayCAD">
+<title>Setup sheets: BP2</title>
+<style>
+/* RayCAD setup sheet print style (task T-076). Compiled into src/post (src/post/CMakeLists.txt) and written into the
+   style element of every sheet, so a sheet is one self-contained file. Black on white whatever the app's theme: a
+   sheet is printed and read at the machine. Only what Qt's QTextDocument renders as a browser does: type and class
+   selectors; font, colour, margin and padding properties; table borders (with the table attributes border,
+   cellspacing and cellpadding in the HTML as well, for Qt); a page break before each later setup's title, given in
+   the HTML. No external fonts or links. */
+body { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; color: black; background-color: white; }
+h1 { font-size: 16pt; font-weight: bold; margin-top: 0pt; margin-bottom: 2pt; }
+h2 { font-size: 12pt; font-weight: bold; margin-top: 10pt; margin-bottom: 3pt; }
+p { margin-top: 2pt; margin-bottom: 2pt; }
+table { border-collapse: collapse; }
+th { font-weight: bold; text-align: left; vertical-align: bottom; background-color: gainsboro; padding: 2pt; }
+td { vertical-align: top; padding: 2pt; }
+table.grid { border-width: 1px; border-style: solid; border-color: black; }
+table.grid th { border-width: 1px; border-style: solid; border-color: black; }
+table.grid td { border-width: 1px; border-style: solid; border-color: black; }
+table.facts td { padding-left: 0pt; padding-right: 8pt; }
+td.label { color: dimgray; }
+td.value { font-weight: bold; }
+td.warning { font-style: italic; }
+table.notice { border-width: 2px; border-style: solid; border-color: black; }
+table.notice td { padding: 5pt; }
+table.picture { border-width: 1px; border-style: solid; border-color: dimgray; }
+table.picture td { padding: 0pt; }
+td.picture { padding-left: 0pt; padding-right: 6pt; }
+p.sub { font-size: 11pt; margin-bottom: 6pt; }
+p.small { font-size: 8pt; color: dimgray; }
+p.total { font-size: 12pt; font-weight: bold; }
+td.sign { height: 28pt; }
+@page { margin: 12mm; }
+</style>
+</head>
+<body>
+<h1>Setup sheet: OP1</h1>
+<p class="sub">Program <b>2001</b> &#8212; BP2 OP1 TOP, work offset <b>G54</b>, inches (G20)</p>
+<table class="facts" width="100%" cellspacing="0" cellpadding="2" border="0">
+<tr><td class="label">Program number</td><td class="value">2001</td><td class="label">Machine</td><td class="value">Generic Mazak VMC, MAZATROL Smooth, EIA/ISO programs (VC-Ez 20 class)</td></tr>
+<tr><td class="label">Program name</td><td class="value">BP2 OP1 TOP</td><td class="label">Post</td><td class="value">Mazak VMC, MAZATROL Smooth, EIA/ISO programs (mazak-smooth)</td></tr>
+<tr><td class="label">Part</td><td class="value">BP2</td><td class="label">Units</td><td class="value">Inches (G20)</td></tr>
+<tr><td class="label">File</td><td class="value">BP2</td><td class="label">Date</td><td class="value">&#8212;</td></tr>
+<tr><td class="label">Setup</td><td class="value">OP1</td><td class="label"></td><td class="value"></td></tr>
+</table>
+<p></p>
+<table class="notice" width="100%" border="2" cellspacing="0" cellpadding="5"><tr><td>
+<p><b>This post has not been proven on a real machine, and the machine definition (Generic Mazak VMC, MAZATROL Smooth, EIA/ISO programs (VC-Ez 20 class)) has not been checked against one.</b></p>
+<p>Dry-run the program before cutting: single block, feed hold in reach, above the part (an air cut) or without a tool. Check the work offsets, tool lengths and tool changes.</p>
+</td></tr></table>
+<h2>Work offset and stock</h2>
+<table width="100%" cellspacing="0" cellpadding="0" border="0"><tr>
+<td class="picture" width="440"><table class="picture" border="1" cellspacing="0" cellpadding="0"><tr><td><p>No picture.</p></td></tr></table></td>
+<td>
+<table class="facts" width="100%" cellspacing="0" cellpadding="2" border="0">
+<tr><td class="label">Work offset</td></tr><tr><td class="value">G54</td></tr>
+<tr><td class="label">Origin (X0 Y0 Z0)</td></tr><tr><td class="value">Top front left corner of the stock</td></tr>
+<tr><td class="label">Stock, in work coordinates</td></tr><tr><td class="value">X 0 to 3.25<br>Y 0 to 3.25<br>Z -2.1 to 0 in</td></tr>
+<tr><td class="label">Stock</td></tr><tr><td class="value">Block 3.25 &#215; 3.25 &#215; 2.1 in (X &#215; Y &#215; Z)<br>Beyond the part: top 0.05, bottom 0.05, left 0.125, right 0.125, front 0.125, back 0.125 in</td></tr>
+<tr><td class="label">Material</td></tr><tr><td class="value">6061-T6 (Aluminium), 95 HB</td></tr>
+</table></td></tr></table>
+<h2>Tools</h2>
+<table class="grid" width="100%" border="1" cellspacing="0" cellpadding="2">
+<thead><tr><th>Tool</th><th>Description</th><th>Diameter</th><th>Flutes</th><th>Stick-out</th><th>Holder</th><th>Offsets</th><th>Used by</th></tr></thead>
+<tbody>
+<tr><td><b>T1</b></td><td><b>2 in 45 deg 4-insert face mill</b><br>Face mill</td><td>2 in</td><td>4</td><td>0.2362 in</td><td>CAT40 shell mill arbour 3/4 in pilot, 50.8 mm gauge</td><td>H1 D1</td><td>1. Face top</td></tr>
+<tr><td><b>T2</b></td><td><b>3/4 in 3FL carbide flat end mill</b><br>Flat end mill</td><td>0.75 in</td><td>3</td><td>1.5 in</td><td>CAT40 end mill holder 3/4 in, 63.5 mm gauge</td><td>H2 D2</td><td>2. Outside rough and finish, 1.25 deep</td></tr>
+<tr><td><b>T3</b></td><td><b>1/2 in 3FL carbide flat end mill</b><br>Flat end mill</td><td>0.5 in</td><td>3</td><td>1 in</td><td>CAT40 end mill holder 1/2 in, 63.5 mm gauge</td><td>H3 D3</td><td>3. Open step<br>4. Rough circular pocket<br>5. Finish circular pocket wall</td></tr>
+<tr><td><b>T4</b></td><td><b>1/2 in 90 deg carbide spot drill</b><br>Spot drill, 90&#176; point</td><td>0.5 in</td><td>2</td><td>0.625 in</td><td>CAT40 ER32 collet chuck, 70 mm gauge</td><td>H4 D4</td><td>6. Spot drill</td></tr>
+<tr><td><b>T5</b></td><td><b>5 mm HSS-Co jobber drill</b><br>Drill, 135&#176; point</td><td>0.1969 in</td><td>2</td><td>2.0472 in</td><td>CAT40 keyless drill chuck 0-1/2 in, 100 mm gauge</td><td>H5 D5</td><td>7. Drill 5.0 mm for M6</td></tr>
+<tr><td><b>T6</b></td><td><b>M6x1 HSS-E spiral point tap</b><br>Tap M6x1</td><td>0.2362 in</td><td>3</td><td>0.6693 in</td><td>CAT40 ER32 collet chuck, 70 mm gauge</td><td>H6 D6</td><td>8. Tap M6x1</td></tr>
+<tr><td><b>T7</b></td><td><b>31/64 in HSS-Co jobber drill</b><br>Drill, 135&#176; point</td><td>0.4844 in</td><td>2</td><td>4.5 in</td><td>CAT40 keyless drill chuck 0-1/2 in, 100 mm gauge</td><td>H7 D7</td><td>9. Drill 31/64 for ream</td></tr>
+<tr><td><b>T8</b></td><td><b>1/2 in carbide reamer</b><br>Reamer</td><td>0.5 in</td><td>6</td><td>1.5 in</td><td>CAT40 ER32 collet chuck, 70 mm gauge</td><td>H8 D8</td><td>10. Ream 0.500</td></tr>
+<tr><td><b>T9</b></td><td><b>1/4 in 90 deg carbide spot drill</b><br>Spot drill, 90&#176; point</td><td>0.25 in</td><td>2</td><td>0.3125 in</td><td>CAT40 ER16 collet chuck, 70 mm gauge</td><td>H9 D9</td><td>11. Engrave part number</td></tr>
+</tbody></table>
+<h2>Operations</h2>
+<table class="grid" width="100%" border="1" cellspacing="0" cellpadding="2">
+<thead><tr><th>#</th><th>Operation</th><th>Tool</th><th>Deepest Z</th><th>Spindle</th><th>Feed</th><th>Stock to leave</th><th>Est. time</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><b>Face top</b><br>Facing</td><td><b>T1</b><br>&#216;2</td><td>Z -0.05<br>stepdown 0.1</td><td>2506 rpm CW<br>Flood coolant</td><td>cut 39.5 in/min<br>plunge 19.7 in/min<br>0.0039 in per tooth</td><td>&#8212;</td><td>0:00:30</td></tr>
+<tr><td>2</td><td><b>Outside rough and finish, 1.25 deep</b><br>Contour</td><td><b>T2</b><br>&#216;0.75</td><td>Z -1.3</td><td>4177 rpm CW<br>Flood coolant</td><td>cut 104.3 in/min<br>plunge 52.2 in/min<br>0.0083 in per tooth</td><td>walls 0<br>floor 0</td><td>0:01:10</td></tr>
+<tr><td>3</td><td><b>Open step</b><br>Adaptive roughing</td><td><b>T3</b><br>&#216;0.5</td><td>Z -0.55<br>stepdown 0.3</td><td>6265 rpm CW<br>Flood coolant</td><td>cut 105.3 in/min<br>plunge 52.6 in/min<br>0.0056 in per tooth</td><td>walls 0<br>floor 0</td><td>0:01:26</td></tr>
+<tr><td>4</td><td><b>Rough circular pocket</b><br>Adaptive roughing</td><td><b>T3</b><br>&#216;0.5</td><td>Z -0.8<br>stepdown 0.3</td><td>6265 rpm CW<br>Flood coolant</td><td>cut 105.3 in/min<br>plunge 52.6 in/min<br>0.0056 in per tooth</td><td>walls 0.01<br>floor 0</td><td>0:00:57</td></tr>
+<tr><td>5</td><td><b>Finish circular pocket wall</b><br>Contour</td><td><b>T3</b><br>&#216;0.5</td><td>Z -0.8</td><td>7519 rpm CW<br>Flood coolant</td><td>cut 120.3 in/min<br>plunge 60.2 in/min<br>0.0053 in per tooth</td><td>walls 0<br>floor 0</td><td>0:00:14</td></tr>
+<tr><td>6</td><td><b>Spot drill</b><br>Spot drilling, 5 holes</td><td><b>T4</b><br>&#216;0.5</td><td>Z -0.185<br>peck 0.0787</td><td>2506 rpm CW<br>Flood coolant</td><td>cut 12.5 in/min<br>plunge 6.3 in/min</td><td>&#8212;</td><td>0:00:18</td></tr>
+<tr><td>7</td><td><b>Drill 5.0 mm for M6</b><br>Peck drilling (full retract), 4 holes</td><td><b>T5</b><br>&#216;0.1969</td><td>Z -0.7408<br>peck 0.1969</td><td>3819 rpm CW<br>Flood coolant</td><td>cut 15 in/min<br>plunge 7.5 in/min</td><td>&#8212;</td><td>0:00:34</td></tr>
+<tr><td>8</td><td><b>Tap M6x1</b><br>Tapping, 4 holes</td><td><b>T6</b><br>&#216;0.2362</td><td>Z -0.6287<br>peck 0.0787</td><td>795 rpm CW<br>Flood coolant</td><td>cut 31.3 in/min<br>plunge 15.6 in/min</td><td>&#8212;</td><td>0:00:22</td></tr>
+<tr><td></td><td class="warning" colspan="7">Warning: The machine is not set up for rigid tapping: use a floating (tension and compression) tap holder; the post decides how the tapping cycle is written</td></tr>
+<tr><td>9</td><td><b>Drill 31/64 for ream</b><br>Peck drilling (full retract), 1 hole</td><td><b>T7</b><br>&#216;0.4844</td><td>Z -1.3036<br>peck 0.5</td><td>1552 rpm CW<br>Flood coolant</td><td>cut 15.5 in/min<br>plunge 7.8 in/min</td><td>&#8212;</td><td>0:00:17</td></tr>
+<tr><td>10</td><td><b>Ream 0.500</b><br>Reaming, 1 hole</td><td><b>T8</b><br>&#216;0.5</td><td>Z -1.05<br>peck 0.0787</td><td>1503 rpm CW<br>Flood coolant</td><td>cut 17.8 in/min<br>plunge 8.9 in/min</td><td>&#8212;</td><td>0:00:18</td></tr>
+<tr><td>11</td><td><b>Engrave part number</b><br>Engraving</td><td><b>T9</b><br>&#216;0.25</td><td>Z -0.06</td><td>5012 rpm CW<br>Flood coolant</td><td>cut 12.5 in/min<br>plunge 6.3 in/min</td><td>&#8212;</td><td>0:00:22</td></tr>
+</tbody></table>
+<h2>Cycle time</h2>
+<p class="total">Estimated cycle time 0:06:30</p>
+<p>Cutting 0:04:27, rapids 0:00:33, 9 tool changes 0:01:30.</p>
+<p>An estimate from the toolpaths and the machine definition: the real time depends on the control's acceleration and look-ahead and on the feed and rapid overrides. Time the first part.</p>
+<p class="small">The machine&#39;s axis accelerations are not known: 1000 mm/s^2 was assumed.</p>
+<p class="small">The machine&#39;s rapid rates are not known: 10000 mm/min was assumed.</p>
+<p class="small">The machine&#39;s maximum feeds are not known: feeds were held to the rapid rate.</p>
+<p class="small">The machine&#39;s tool change time is not known: 10 s was assumed.</p>
+<h2>Sign-off</h2>
+<table class="grid" width="100%" border="1" cellspacing="0" cellpadding="2">
+<tr><th width="34%">Set up by</th><th width="33%">Date</th><th width="33%">First part checked by</th></tr>
+<tr><td class="sign">&#160;</td><td class="sign">&#160;</td><td class="sign">&#160;</td></tr>
+</table>
+<p class="small">Made with RayCAD. Check this sheet against the program before running it.</p>
+</body>
+</html>

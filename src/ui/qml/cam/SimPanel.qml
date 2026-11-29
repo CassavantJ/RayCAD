@@ -327,6 +327,13 @@ Item {
                         color: current ? Theme.selectionFill : rowArea.containsMouse ? Theme.controlBgHover : "transparent"
                         Accessible.role: Accessible.Button
                         Accessible.name: modelData.title + ", " + modelData.where
+                        // T-103: a Tab stop; Enter or Space goes to the problem (as a click).
+                        activeFocusOnTab: true
+                        Keys.onReturnPressed: CamSim.selectEvent(eventRow.index)
+                        Keys.onEnterPressed: CamSim.selectEvent(eventRow.index)
+                        Keys.onSpacePressed: CamSim.selectEvent(eventRow.index)
+                        border.width: activeFocus ? Theme.focusRingWidth : 0
+                        border.color: Theme.focusRing
                         Rectangle {
                             id: dot
                             x: Theme.spacingXs

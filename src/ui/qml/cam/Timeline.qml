@@ -161,6 +161,12 @@ PanelBase {
             Accessible.role: Accessible.Slider
             Accessible.name: qsTr("Simulation timeline")
             Accessible.description: CamSim.timeText
+            // T-103: a Tab stop, so a screen reader reads the time here; the Simulate keys move it (Left and Right a
+            // move, Home and End, Ctrl+Left and Ctrl+Right the previous and next problem).
+            activeFocusOnTab: true
+            FocusRing {
+                visible: track.activeFocus
+            }
 
             readonly property real markerBand: Theme.controlHeightSmall * 0.6
             readonly property real barTop: markerBand + 2

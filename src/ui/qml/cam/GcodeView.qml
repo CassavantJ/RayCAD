@@ -11,8 +11,11 @@ Item {
     id: root
     objectName: "gcodeViewHost"
 
-    // Below the view cube and its buttons in the top right corner.
+    // Below the view cube and its buttons in the top right corner (the shell gives where they end).
     property real topInset: Theme.controlHeight * 3 + Theme.controlHeight * 1.5 + 2 * Theme.panelGap
+    // T-103: width kept free on the left (the workspace's panels there): a narrow view narrows the viewer instead of
+    // laying it over them.
+    property real leftReserve: 0
     readonly property real rowHeight: Math.ceil(fm.height + 2)
     readonly property real advance: fm.advanceWidth("0")
     readonly property real gutterWidth: (CamGcode.digits + 1) * advance
@@ -37,7 +40,8 @@ Item {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.topMargin: root.topInset
-        width: Math.min(parent.width * 0.45, Math.max(Theme.controlHeight * 15, root.gutterWidth + 56 * root.advance))
+        width: Math.max(0, Math.min(parent.width * 0.45, parent.width - root.leftReserve,
+                                    Math.max(Theme.controlHeight * 15, root.gutterWidth + 56 * root.advance)))
         Accessible.role: Accessible.Pane
         Accessible.name: qsTr("G-code of %1").arg(CamGcode.title)
 
@@ -94,6 +98,14 @@ Item {
                         font: Theme.strongFont
                         elide: Text.ElideMiddle
                         text: CamGcode.title
+                        // T-103: cut short in a narrow viewer: in full in its tooltip.
+                        readonly property bool hovered: titleHover.hovered
+                        HoverHandler {
+                            id: titleHover
+                        }
+                        HoverToolTip {
+                            text: parent.truncated ? parent.text : ""
+                        }
                     }
                     Label {
                         objectName: "gcodePath"
@@ -102,6 +114,14 @@ Item {
                         font: Theme.smallFont
                         elide: Text.ElideMiddle
                         text: qsTr("%1 lines, %2").arg(CamGcode.lineCount).arg(CamGcode.path)
+                        // T-103: a long path is cut in the middle: in full in its tooltip.
+                        readonly property bool hovered: pathHover.hovered
+                        HoverHandler {
+                            id: pathHover
+                        }
+                        HoverToolTip {
+                            text: parent.truncated ? parent.text : ""
+                        }
                     }
                 }
                 ToolButton {
@@ -128,7 +148,7 @@ Item {
                     objectName: "gcodeFind"
                     width: tools.width - matchLabel.width - 4 * Theme.controlHeightSmall - 5 * Theme.spacingXs
                     iconName: "search"
-                    placeholderText: qsTr("Find (Ctrl+F)")
+                    placeholderText: qsTr("Find") // T-103: fits a narrow viewer (Ctrl+F still goes to it)
                     text: CamGcode.findText
                     Accessible.name: qsTr("Find in the program")
                     onTextEdited: CamGcode.findText = text
@@ -235,6 +255,7 @@ Item {
                         id: line
                         required property int index
                         required property int lineNumber
+                        required property string lineText
                         required property string styled
                         required property bool hasMove
                         required property var matches
@@ -244,6 +265,10 @@ Item {
                         objectName: "gcodeLine." + index
                         width: ListView.view.contentWidth
                         height: root.rowHeight
+                        // T-103: a row of the list for screen readers (the list takes the keys: Up, Down, ...).
+                        Accessible.role: Accessible.ListItem
+                        Accessible.name: qsTr("Line %1: %2").arg(line.lineNumber).arg(line.lineText)
+                        Accessible.selected: line.selected
 
                         Rectangle {
                             anchors.fill: parent
@@ -329,7 +354,7 @@ Item {
                 font: Theme.smallFont
                 wrapMode: Text.Wrap
                 elide: Text.ElideNone
-                maximumLineCount: 2
+                // T-103: as many lines as it needs (a narrow viewer at a large scale cut it at two)
                 text: CamGcode.lineInfo
             }
         }

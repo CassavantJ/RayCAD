@@ -356,7 +356,7 @@ Item {
                                             anchors.verticalCenter: parent.verticalCenter
                                             text: row.statusText
                                             font: Theme.smallFont
-                                            color: row.bad ? Theme.error : Theme.textSecondary
+                                            color: row.bad ? (row.current ? Theme.textPrimary : Theme.error) : Theme.textSecondary
                                             textFormat: Text.PlainText
                                         }
                                     }
@@ -494,7 +494,9 @@ Item {
                                 elide: Text.ElideNone
                                 maximumLineCount: 4
                                 font: Theme.smallFont
-                                color: row.bad ? Theme.error : row.warned ? Theme.warning : Theme.textSecondary
+                                // T-103: on the selected row the error colour is under 4.5:1; the row's status says it is bad.
+                                color: row.bad ? (row.current ? Theme.textPrimary : Theme.error)
+                                       : row.warned ? Theme.warning : Theme.textSecondary
                                 // T-059: a setup's cycle-time estimate on a line of its own; in full in the tooltip.
                                 // T-057: an operation's template.
                                 text: row.bad ? row.message
