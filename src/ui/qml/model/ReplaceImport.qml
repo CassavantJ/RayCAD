@@ -137,6 +137,7 @@ PanelBase {
                 // Which import (only when there are several and none was selected).
                 ComboBox {
                     objectName: "replaceImportFeature"
+                    accessibleLabel: qsTr("Imported part to replace")
                     visible: Replacement.imports.length > 1 && !Replacement.hasResult
                     width: parent.width
                     model: Replacement.imports
@@ -221,11 +222,28 @@ PanelBase {
                         Accessible.role: Accessible.ListItem
                         Accessible.name: root.fateLabel(modelData.fate) + ": " + root.faceTitle(modelData)
                         Accessible.selected: current
+                        // T-103: each row a Tab stop; Enter or Space shows its face (as a click). The list scrolls to
+                        // the row that takes the focus.
+                        activeFocusOnTab: true
+                        Keys.onReturnPressed: Replacement.current = row.current ? -1 : row.index
+                        Keys.onEnterPressed: Replacement.current = row.current ? -1 : row.index
+                        Keys.onSpacePressed: Replacement.current = row.current ? -1 : row.index
+                        onActiveFocusChanged: {
+                            if (!activeFocus)
+                                return
+                            if (y < flick.contentY)
+                                flick.contentY = y
+                            else if (y + height > flick.contentY + flick.height)
+                                flick.contentY = Math.min(y + height - flick.height,
+                                                          Math.max(0, flick.contentHeight - flick.height))
+                        }
 
                         Rectangle {
                             anchors.fill: parent
                             radius: Theme.radiusSmall
                             color: row.current ? Theme.selectionFill : rowHover.hovered ? Theme.controlBgHover : "transparent"
+                            border.width: row.activeFocus ? Theme.focusRingWidth : 0
+                            border.color: Theme.focusRing
                         }
                         HoverHandler {
                             id: rowHover

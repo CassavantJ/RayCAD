@@ -39,7 +39,7 @@ Item {
             ToolButton {
                 objectName: "constraintTool.dimension"
                 iconName: "glyph-dimension"
-                focusPolicy: Qt.NoFocus // the keys stay with the sketch (Delete, Esc)
+                focusPolicy: Qt.TabFocus // a click leaves the keys with the sketch (Delete, Esc); Tab reaches it (T-103)
                 checked: SketchConstraints.dimensionTool
                 toolTipText: qsTr("Smart dimension: length, distance, angle, radius or diameter of what you pick")
                              + root.shortcut("sketch.constrain.dimension", hovered)
@@ -69,7 +69,7 @@ Item {
                         objectName: "constraintButton." + wrap.modelData.name
                         iconName: wrap.modelData.icon
                         enabled: wrap.modelData.enabled
-                        focusPolicy: Qt.NoFocus
+                        focusPolicy: Qt.TabFocus
                         toolTipText: wrap.modelData.title
                         onClicked: Commands.trigger("sketch.constrain." + wrap.modelData.name)
                     }
@@ -92,7 +92,7 @@ Item {
             ToolButton {
                 objectName: "constraintTool.driven"
                 iconName: "driven"
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 enabled: SketchConstraints.selectedIsDimension
                 checked: SketchConstraints.selectedDriven
                 toolTipText: SketchConstraints.selectedDriven
@@ -105,7 +105,7 @@ Item {
             ToolButton {
                 objectName: "constraintTool.delete"
                 iconName: "delete"
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 enabled: SketchConstraints.selected !== ""
                 toolTipText: qsTr("Delete the selected constraint or dimension (Delete)")
                 onClicked: Commands.trigger("sketch.constrain.delete")
@@ -153,7 +153,7 @@ Item {
                     objectName: "constraintIssue." + index
                     width: issueColumn.width
                     checkable: false
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.TabFocus
                     text: modelData.title + " · " + modelData.why
                     primary: modelData.selected
                     onClicked: SketchConstraints.selectConstraint(modelData.cid)

@@ -18,6 +18,7 @@
 #include <QtCore/QVariant>
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QKeyEvent>
 #include <QtGui/QKeySequence>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QStyleHints>
@@ -1052,6 +1053,21 @@ bool CommandCatalog::eventFilter(QObject* watched, QEvent* event)
     if (watched != window_) {
         return QObject::eventFilter(watched, event);
     }
+    // The open popups (a menu, the palette) under the window's overlay: they handle their own clicks and keys.
+    const auto popups = [this] {
+        std::vector<QQuickItem*> out;
+        for (QQuickItem* child : window_->contentItem()->childItems()) {
+            if (!child->inherits("QQuickOverlay")) {
+                continue;
+            }
+            for (QQuickItem* popup : child->childItems()) {
+                if (popup->isVisible()) {
+                    out.push_back(popup);
+                }
+            }
+        }
+        return out;
+    };
     // Only looks; every event goes on to the items unchanged.
     switch (event->type()) {
     case QEvent::MouseButtonPress: {
@@ -1060,19 +1076,31 @@ bool CommandCatalog::eventFilter(QObject* watched, QEvent* event)
         if (e->button() != Qt::RightButton) {
             break;
         }
-        // Not on an open popup (a menu, the palette): those handle their own clicks.
+        // Not on an open popup.
         const QPointF at = e->scenePosition();
         bool onPopup = false;
-        for (QQuickItem* child : window_->contentItem()->childItems()) {
-            if (!child->inherits("QQuickOverlay")) {
-                continue;
-            }
-            for (QQuickItem* popup : child->childItems()) {
-                onPopup = onPopup || (popup->isVisible() && popup->contains(popup->mapFromScene(at)));
-            }
+        for (QQuickItem* popup : popups()) {
+            onPopup = onPopup || popup->contains(popup->mapFromScene(at));
         }
         rightDown_ = !onPopup;
         rightAt_ = at;
+        break;
+    }
+    case QEvent::KeyPress: {
+        // T-103: the Menu key and Shift+F10 open the context menu of what has the focus (the 3D view, a body row),
+        // as a right-click there would; not while a popup is open.
+        auto* e = static_cast<QKeyEvent*>(event);
+        const Qt::KeyboardModifiers mods = e->modifiers() & ~Qt::KeypadModifier;
+        const bool menuKey = (e->key() == Qt::Key_Menu && mods == Qt::NoModifier) ||
+                             (e->key() == Qt::Key_F10 && mods == Qt::ShiftModifier);
+        if (!menuKey || e->isAutoRepeat() || !popups().empty()) {
+            break;
+        }
+        QPointF at(window_->width() / 2.0, window_->height() / 2.0);
+        if (QQuickItem* f = window_->activeFocusItem(); f != nullptr && f != window_->contentItem()) {
+            at = f->mapToScene(QPointF(f->width() / 2, f->height() / 2));
+        }
+        QMetaObject::invokeMethod(this, [this, at] { emit contextMenuRequested(at); }, Qt::QueuedConnection);
         break;
     }
     case QEvent::MouseMove: {

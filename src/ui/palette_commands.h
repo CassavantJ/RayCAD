@@ -80,7 +80,8 @@ public:
     static void provideFor(QQmlEngine* engine, CommandCatalog* commands);
 
     // Watches the window's right button (without taking any event from the items): a press and release within the
-    // drag distance, not on a popup, emits contextMenuRequested. Right drags (pan, orbit) are left alone.
+    // drag distance, not on a popup, emits contextMenuRequested. Right drags (pan, orbit) are left alone. T-103: the
+    // Menu key and Shift+F10 emit it too, at the middle of the item with the keyboard focus (no popup open).
     void attachWindow(QQuickWindow* window);
     void setShortcuts(ShortcutManager* shortcuts) { shortcuts_ = shortcuts; }
     // T-023: view.section.* and view.draft.* run on the section view (section_model.h).
