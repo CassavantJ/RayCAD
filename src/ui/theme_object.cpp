@@ -196,9 +196,26 @@ std::shared_ptr<const render::Theme> ThemeObject::resolve(const QString& mode) c
     return nullptr;
 }
 
+void ThemeObject::setViewportBackdropForTests(double grey)
+{
+    testBackdrop_ = grey < 0 ? -1 : std::min(grey, 1.0);
+    apply(resolve(mode_));
+}
+
 void ThemeObject::apply(std::shared_ptr<const render::Theme> theme)
 {
-    if (theme == nullptr || theme == current_) {
+    if (theme == nullptr) {
+        return;
+    }
+    if (testBackdrop_ >= 0) {
+        // A copy with the 3D view's background replaced (linear RGB: grey 0 and 1 are the same encoded).
+        auto copy = std::make_shared<render::Theme>(*theme);
+        const auto g = static_cast<float>(decode(testBackdrop_));
+        for (render::Token t : {render::Token::ViewportBgTop, render::Token::ViewportBgBottom}) {
+            copy->colors[static_cast<std::size_t>(t)] = render::Color{g, g, g, 1.0F};
+        }
+        theme = std::move(copy);
+    } else if (theme == current_) {
         return;
     }
     current_ = std::move(theme);

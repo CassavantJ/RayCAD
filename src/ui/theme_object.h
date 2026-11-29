@@ -191,6 +191,10 @@ public:
     Q_INVOKABLE qreal metric(const QString& name, qreal fallback = 0) const;
     // Applies the OS scheme. Called by the QStyleHints connection; public so tests can simulate an OS switch.
     void setSystemDark(bool dark);
+    // Tests (T-103, the contrast audit): the 3D view's background (both ends of its gradient) is this grey in every
+    // theme, 0 black to 1 white, so glass panels can be judged over a pure black and a pure white backdrop; a
+    // negative value gives the themes' own background back.
+    void setViewportBackdropForTests(double grey);
 
 #define RAY_UI_TOKEN_GETTER(prop, tok)                                                                                 \
     QColor prop() const { return color(render::Token::tok); }
@@ -328,6 +332,7 @@ private:
 
     std::vector<std::shared_ptr<const render::Theme>> themes_;
     std::shared_ptr<const render::Theme> current_;
+    double testBackdrop_ = -1; // setViewportBackdropForTests; < 0: none
     QStringList loadErrors_;
     QString mode_ = QStringLiteral("system");
     bool systemDark_ = false;

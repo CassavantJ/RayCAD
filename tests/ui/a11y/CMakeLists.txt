@@ -3,7 +3,7 @@
 # be reachable by Tab and labelled for screen readers (../a11y_audit.h).
 find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Qml Quick Test)
 
-add_executable(ray_ui_a11y_tests a11y_test.cpp ../a11y_audit.cpp)
+add_executable(ray_ui_a11y_tests a11y_test.cpp ../a11y_audit.cpp ../contrast_audit.cpp)
 target_link_libraries(ray_ui_a11y_tests PRIVATE ray_ui ray_render ray_api Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick
                                                 Qt6::Test Catch2::Catch2)
 # The replace dialog's state writes a new revision of a part as STEP (kernel::exportStep).
@@ -13,12 +13,16 @@ target_include_directories(ray_ui_a11y_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/ui
 target_compile_definitions(ray_ui_a11y_tests PRIVATE RAY_CORPUS_ROOT_DIR="${CMAKE_SOURCE_DIR}/tests/corpus")
 set_property(TARGET ray_ui_a11y_tests PROPERTY FOLDER "tests")
 
+# Keyboard and labels; the text contrast (../contrast_audit.h) in both themes over black and white backdrops.
 add_test(NAME ray_ui_a11y_tests COMMAND ray_ui_a11y_tests "~[contrast]~[scale]")
-set_tests_properties(ray_ui_a11y_tests PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 4)
-ray_test_runtime_path(ray_ui_a11y_tests QT)
-get_test_property(ray_ui_a11y_tests ENVIRONMENT_MODIFICATION _mods)
-if(NOT _mods)
-    set(_mods)
-endif()
-list(APPEND _mods "QSG_NO_VSYNC=set:1")
-set_tests_properties(ray_ui_a11y_tests PROPERTIES ENVIRONMENT_MODIFICATION "${_mods}")
+add_test(NAME ray_ui_a11y_contrast COMMAND ray_ui_a11y_tests "[contrast]")
+foreach(_test IN ITEMS ray_ui_a11y_tests ray_ui_a11y_contrast)
+    set_tests_properties(${_test} PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 4)
+    ray_test_runtime_path(${_test} QT)
+    get_test_property(${_test} ENVIRONMENT_MODIFICATION _mods)
+    if(NOT _mods)
+        set(_mods)
+    endif()
+    list(APPEND _mods "QSG_NO_VSYNC=set:1")
+    set_tests_properties(${_test} PROPERTIES ENVIRONMENT_MODIFICATION "${_mods}")
+endforeach()

@@ -279,21 +279,33 @@ Item {
         Text {
             text: "X"
             font: Theme.smallFont
-            color: Theme.axisX
+            // T-103: the letter in the text colour, with a halo of the view's colour where it crosses another axis's
+            // line (4.5:1 in both themes); the line keeps the axis colour.
+            color: Theme.textPrimary
+            style: Text.Outline
+            styleColor: Theme.viewportBgBottom
             x: triad.ex.x + (triad.ex.x - triad.cx) * 0.25 - width / 2
             y: triad.ex.y + (triad.ex.y - triad.cy) * 0.25 - height / 2
         }
         Text {
             text: "Y"
             font: Theme.smallFont
-            color: Theme.axisY
+            // T-103: the letter in the text colour, with a halo of the view's colour where it crosses another axis's
+            // line (4.5:1 in both themes); the line keeps the axis colour.
+            color: Theme.textPrimary
+            style: Text.Outline
+            styleColor: Theme.viewportBgBottom
             x: triad.ey.x + (triad.ey.x - triad.cx) * 0.25 - width / 2
             y: triad.ey.y + (triad.ey.y - triad.cy) * 0.25 - height / 2
         }
         Text {
             text: "Z"
             font: Theme.smallFont
-            color: Theme.axisZ
+            // T-103: the letter in the text colour, with a halo of the view's colour where it crosses another axis's
+            // line (4.5:1 in both themes); the line keeps the axis colour.
+            color: Theme.textPrimary
+            style: Text.Outline
+            styleColor: Theme.viewportBgBottom
             x: triad.ez.x + (triad.ez.x - triad.cx) * 0.25 - width / 2
             y: triad.ez.y + (triad.ez.y - triad.cy) * 0.25 - height / 2
         }
