@@ -296,7 +296,10 @@ Result<PostOutput> runProgram(Session& s, const Declaration& decl, const PostJob
         setBool(c, sec, "clockwise", ps.op->cutting.clockwise);
         setStr(c, sec, "coolant", coolantName(ps.op->cutting.coolant));
         setVal(c, sec, "start", point(c, u, ps.toolpath->startX, ps.toolpath->startY, ps.toolpath->startZ));
-        setNum(c, sec, "clearanceZ", u.mm(ps.op->heights.clearance));
+        // The clearance plane in the section's work coordinates: where the generator put it and the toolpath starts
+        // (Toolpath::startX/Y/Z, cam.h). Not Operation::heights.clearance, which is measured from the operation type's
+        // reference (the stock top, the highest hole top, ...) and equals the plane only when work zero is there.
+        setNum(c, sec, "clearanceZ", u.len(ps.toolpath->startZ));
         setNum(c, sec, "minZ", u.len(st.minZ));
         setNum(c, sec, "maxZ", u.len(st.maxZ));
         setNum(c, sec, "cutDistance", u.lenD(st.cutLengthNm));

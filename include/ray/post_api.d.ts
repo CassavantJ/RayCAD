@@ -97,7 +97,8 @@ interface Section {
   index: number; name: string; opType: string;
   tool: ToolInfo; toolChanged: boolean; nextTool: ToolInfo | null;
   rpm: number; clockwise: boolean; coolant: "off" | "flood" | "mist" | "through" | "air";
-  start: MoveXYZ; clearanceZ: number; minZ: number; maxZ: number;
+  start: MoveXYZ; clearanceZ: number; minZ: number; maxZ: number;   // clearanceZ: the operation's clearance plane, a
+                                                                   // Z in work coordinates (where the toolpath starts)
   cutDistance: number; estimatedSeconds: number;
 }
 interface ProgramContext {

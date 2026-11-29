@@ -131,8 +131,16 @@ Each file exists as `_mm.nc` and `_inch.nc`.
     unknown height. With the assertion the round trip still reports that move (it cannot know what M6 does).
 12. Z first before a retract (T-043 finding M2, raised for the Mazak posts): that `G91 G28 Z0.` and `G0 G53 Z0.` move
     only Z is FANUC practice but [F1, unverified], and RS274/NGC's G28 goes to a home position that may include X and Y
-    (N 3.5.8). So when the tool is below the operation's clearance height at a tool change or the end, it first rapids
-    straight up to that height (golden 06-coolant: `G0 Z25.` before `G91 G28 Z0.`).
+    (N 3.5.8). So when the tool is below the operation's clearance plane at a tool change or the end, it first rapids
+    straight up to that plane (golden 06-coolant: `G0 Z25.` before `G91 G28 Z0.`). The plane is a Z in the setup's
+    work coordinates (`section.clearanceZ`, where the operation's toolpath starts). Before 2026-11-29 the host gave
+    the operation's clearance height as entered, measured from its type's reference (the stock top, the highest hole
+    top), which is the plane only when work zero is at that reference: with Z0 on the bottom of the part the tool
+    rose only to Z15 instead of Z35 (test "clearanceZ is a work-coordinate Z"). Since then the tool also rises to the
+    next operation's plane when that is higher, so a reference return that moves X and Y does so at a height safe for
+    both (the M3 flow's Mazak program: the drilling's plane Z14, the chamfer's Z15; `G0 Z15.` before `G91 G28 Z0.`).
+    No golden changed: in the matrix the toolpaths start at the clearance height as entered, the same in every
+    section.
 
 ## G and M words this post can write (for T-043)
 
