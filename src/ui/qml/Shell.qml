@@ -247,6 +247,10 @@ FocusScope {
                     GcodeView {
                         id: gcodeViewHost
                         anchors.fill: parent
+                        // T-103: clear of the panels on the left and below the view cube (which moves down in a
+                        // narrow view) and the selection filter.
+                        leftReserve: parent.coverLeft
+                        topInset: viewportArea.rightTop
                     }
                     // T-076: the setup sheet dialog (cam/SetupSheetDialog.qml), over everything as the post dialog.
                     SetupSheetDialog {
@@ -273,6 +277,8 @@ FocusScope {
                         id: simGcodeHost
                         objectName: "simGcodeViewHost"
                         anchors.fill: parent
+                        leftReserve: simPanelHost.coverLeft // T-103: as in CAM
+                        topInset: viewportArea.rightTop
                         anchors.bottomMargin: parent.coverBottom
                     }
                     Timeline {
@@ -284,6 +290,27 @@ FocusScope {
                 }
             }
         }
+        // T-103: how far the floating panels on the left of the view reach (the current workspace's, the Design tools'
+        // and the section panel): the view cube keeps clear of them.
+        readonly property real panelsLeft: {
+            const loader = workspaceLoaders.count > AppContext.workspace ? workspaceLoaders.itemAt(AppContext.workspace)
+                                                                        : null
+            const ws = loader ? loader.item : null
+            let left = ws && ws.coverLeft !== undefined ? ws.coverLeft : 0
+            if (designShown)
+                left = Math.max(left, featurePanelHost.coverLeft, directEditPanelHost.coverLeft)
+            if (sectionPanelItem.visible)
+                left = Math.max(left, sectionPanelItem.x + sectionPanelItem.width + Theme.panelGap)
+            if (readOnlyNoticeItem.visible)
+                left = Math.max(left, readOnlyNoticeItem.x + readOnlyNoticeItem.width + Theme.panelGap)
+            return left
+        }
+        // T-103: where a panel on the right of the view may start: below the view cube and its buttons, and below the
+        // selection filter (the cube moves down below it in a narrow view).
+        readonly property real rightTop: Math.max(viewCube.visible ? viewCube.coverBottom : 0,
+                                                  selectionFilterBar.visible
+                                                  ? selectionFilterBar.y + selectionFilterBar.height : 0)
+                                         + Theme.panelGap
         // T-044: the model tools and panels are the Design workspace's; entering CAM closes an open feature tool
         // (nothing changes in the document) and finishes the sketch being edited (its steps are saved already).
         readonly property bool camShown: AppContext.workspace === 1
@@ -318,6 +345,8 @@ FocusScope {
             anchors.fill: parent
             view: viewport.view
             visible: Session.hasDocument || !AppContext.hasSession
+            // T-103: hidden while the panels on the left would reach it (a narrow view at a large scale).
+            columnShown: viewportArea.panelsLeft + Theme.spacingS <= width - columnWidth - Theme.spacingS
             // A narrow view: the selection filter (top centre) would reach under the cube (top right), so the cube
             // goes below it.
             topInset: selectionFilterBar.visible
@@ -340,13 +369,17 @@ FocusScope {
         }
         // T-098: the open feature tool's property panel and the Extrude offer after a sketch (model/FeaturePanel.qml).
         FeaturePanel {
+            id: featurePanelHost
             anchors.fill: parent
             visible: viewportArea.designShown
+            extraTop: sectionPanelItem.visible ? sectionPanelItem.height + Theme.panelGap : 0 // T-103: below it
         }
         // T-083: the direct-edit tools' panel (model/DirectEditPanel.qml), in the feature panel's place.
         DirectEditPanel {
+            id: directEditPanelHost
             anchors.fill: parent
             visible: viewportArea.designShown
+            extraTop: sectionPanelItem.visible ? sectionPanelItem.height + Theme.panelGap : 0 // T-103: below it
         }
         // T-083: the reference review (panels/References.qml), bottom right, made the first time it is shown.
         Loader {
@@ -400,19 +433,27 @@ FocusScope {
 
         // T-019: someone else holds the document's write lock.
         ReadOnlyNotice {
+            id: readOnlyNoticeItem
+            // T-103: centred in the view beside the model tools column in Design (a narrow view laid it over them).
+            readonly property real leftInset: viewportArea.designShown
+                                              ? Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap
+                                              : Theme.spacingL
             anchors.top: selectionFilterBar.visible ? selectionFilterBar.bottom : parent.top
             anchors.topMargin: selectionFilterBar.visible ? shell.gap : 0
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(parent.width - 2 * Theme.spacingL, implicitWidth)
+            x: leftInset + Math.max(0, (parent.width - leftInset - Theme.spacingL - width) / 2)
+            width: Math.min(parent.width - leftInset - Theme.spacingL, implicitWidth)
             visible: Session.readOnly
         }
 
         // T-023: section view and draft analysis (panels/Section.qml), opened from the top bar and the commands.
         Section {
+            id: sectionPanelItem
             anchors.left: parent.left
+            // T-103: beside the model tools column in Design (it lay over it), as the feature panel.
+            anchors.leftMargin: viewportArea.designShown ? Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap : 0
             anchors.top: selectionFilterBar.visible ? selectionFilterBar.bottom : parent.top
             anchors.topMargin: selectionFilterBar.visible ? shell.gap : 0
-            width: Math.min(parent.width - 2 * Theme.spacingL, implicitWidth)
+            width: Math.max(0, Math.min(parent.width - anchors.leftMargin - Theme.spacingL, implicitWidth))
             // Never past the bottom of the view area (it scrolls instead) at small window sizes.
             height: Math.max(0, Math.min(implicitHeight, parent.height - anchors.topMargin
                                          - (selectionFilterBar.visible ? selectionFilterBar.height : 0)))

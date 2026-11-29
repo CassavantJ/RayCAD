@@ -232,5 +232,6 @@ Item {
     // T-093: the constraint toolbar and the list of conflicting constraints (ConstraintsPanel.qml).
     ConstraintsPanel {
         anchors.fill: parent
+        leftReserve: toolbar.visible ? toolbar.width + Theme.panelGap : 0 // T-103: clear of the sketch tools
     }
 }

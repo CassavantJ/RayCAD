@@ -180,8 +180,8 @@ private:
                 out.warnings.push_back(where + ": " + ordinal(i, n) + " was split by an earlier change; all " +
                                        std::to_string(r.elements.size()) + " pieces are blended.");
             } else if (r.state == naming::ResolveState::Merged) {
-                out.warnings.push_back(where + ": " + ordinal(i, n) +
-                                       " is now part of a longer edge; the whole edge is blended.");
+                // (The words of the reference review's row: a Merged edge may have grown, shrunk or been reshaped.)
+                out.warnings.push_back(where + ": " + ordinal(i, n) + " changed shape; the whole edge is blended.");
             } else if (r.state == naming::ResolveState::Repaired) {
                 out.warnings.push_back(where + ": " + ordinal(i, n) + " uses a repair the user confirmed.");
             }

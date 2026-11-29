@@ -408,6 +408,114 @@ TEST_CASE("Direct edit: deleting a referenced face gives Broken", "[naming][dire
     }
 }
 
+namespace {
+
+// A revolve about the vertical axis through `at` (oracle.h Feature, FType::Revolve): the profile's u along x, v along
+// z, the turn from +x towards +y.
+Feature revolveAbout(const std::string& id, BOp op, Vec3 at, Loop loop, double angle)
+{
+    Feature f;
+    f.id = id;
+    f.type = FType::Revolve;
+    f.op = op;
+    f.role = "revolve";
+    f.frame.o = at;
+    f.frame.xd = {1, 0, 0};
+    f.frame.n = {0, -1, 0}; // frame.yd() = n x xd = +z
+    f.loops = {std::move(loop)};
+    f.dist = angle;
+    return f;
+}
+
+} // namespace
+
+TEST_CASE("Revolve (the revolve block's model): every face of a revolve is its own owner's, and an edit beside it "
+          "leaves its references Exact",
+          "[naming][directedit]")
+{
+    // The owners of a revolve (oracle.cpp addRevolveOwners), each kind on a 60 x 40 x 10 block: R1 a ring joined
+    // on the top, all the way round (cylinders and a plane); R2 a groove cut three quarters of the way round, its outer
+    // wall leaning (a cone, a floor, a cylinder, two caps through the axis); R3 a ring under a sphere; R4 a groove of
+    // circular section (a torus). Each face of theirs must be described by its owner alone (the material side of the
+    // walls included: mutation "revolve-side" turns it, and this fails), and pulling the block's front face in, away
+    // from all of them, must leave every reference about them Exact and judged so.
+    const double kPiHere = 3.141592653589793;
+    const double H = std::sqrt(15.0), dv = 0.3 * H; // the dome's ring: radii 1 and 4
+    Ent arc;
+    arc.k = 'A';
+    arc.x0 = 4;
+    arc.y0 = -dv;
+    arc.x1 = 1;
+    arc.y1 = H - dv;
+    arc.cx = 0;
+    arc.cy = -dv;
+    arc.r = 4;
+    arc.tag = 2;
+    Script base = block(60, 40, 10);
+    base.push_back(revolveAbout("R1", BOp::Join, {20, 20, 10}, rect(3, -1, 6, 4), 2 * kPiHere));
+    base.push_back(
+        revolveAbout("R2", BOp::Cut, {45, 20, 10},
+                     Loop{1, {line(2, -4, 5, -4, 1), line(5, -4, 6, 1, 2), line(6, 1, 2, 1, 3), line(2, 1, 2, -4, 4)}},
+                     1.5 * kPiHere));
+    base.push_back(revolveAbout("R3", BOp::Join, {8, 30, 10},
+                                Loop{1, {line(1, -dv, 4, -dv, 1), arc, line(1, H - dv, 1, -dv, 3)}}, 2 * kPiHere));
+    base.push_back(revolveAbout("R4", BOp::Cut, {10, 10, 10}, circle(4, 0, 1.5), 2 * kPiHere));
+
+    FeatRefs picks;
+    const Builder b0 = buildScript(base, Mode::Author, picks);
+    for (const std::string& f : b0.failed())
+        std::printf("  baseline failure: %s\n", f.c_str());
+    REQUIRE(b0.failed().empty());
+    auto s0 = sampleShape(b0.shape());
+    REQUIRE(s0.has_value());
+    const Owners owners = buildOwners(b0.builtScript());
+    const TruthBuilder tb(owners, **s0);
+    using T = kernel::SurfaceType;
+    const std::vector<std::pair<std::string, T>> expected{
+        {"R1/s2", T::Cylinder}, {"R1/s3", T::Plane},    {"R1/s4", T::Cylinder}, {"R2/s1", T::Plane},
+        {"R2/s2", T::Cone},     {"R2/s4", T::Cylinder}, {"R2/c0/1", T::Plane},  {"R2/c1/1", T::Plane},
+        {"R3/s2", T::Sphere},   {"R3/s3", T::Cylinder}, {"R4/s1", T::Torus}};
+    for (const auto& [key, type] : expected) {
+        INFO("owner " << key);
+        const std::vector<std::uint32_t> faces = facesOn(key, owners, **s0);
+        REQUIRE_FALSE(faces.empty());
+        for (const std::uint32_t f : faces) {
+            CHECK((*s0)->of(SubKind::Face)[f].type == static_cast<int>(type));
+            const TruthDesc& d = tb.faceDescriptions()[f];
+            INFO("face " << f << ": " << d.why);
+            REQUIRE(d.ok);
+            CHECK(d.cons.size() == 1);
+            CHECK(d.cons[0].alts == std::vector<std::string>{key});
+        }
+    }
+    // Every face of the block is described by someone.
+    for (std::uint32_t f = 0; f < (*s0)->of(SubKind::Face).size(); ++f) {
+        INFO("face " << f << ": " << tb.faceDescriptions()[f].why);
+        CHECK(tb.faceDescriptions()[f].ok);
+    }
+
+    Script edited = base;
+    edited.push_back(directEdit("E1", EKind::Offset, {"F01/s1"}, -1.0));
+    const Run r = run(base, edited);
+    REQUIRE(r.failed.empty());
+    checkNoneWrong(r, "revolves beside a pulled face");
+    std::size_t onRevolves = 0;
+    for (const Outcome& o : r.out) {
+        bool ofRevolve = false;
+        for (const Constraint& c : o.ref.record.truth.cons)
+            for (const std::string& a : c.alts)
+                ofRevolve = ofRevolve || a[0] == 'R';
+        if (!ofRevolve)
+            continue;
+        ++onRevolves;
+        INFO("reference " << o.ref.record.base.index << " [" << o.ref.record.truth.cat << "] " << o.ref.names << ": "
+                          << stateText(o.resolved.state) << " " << o.resolved.reason);
+        CHECK(o.resolved.state == naming::ResolveState::Exact);
+        CHECK(o.verdict == Verdict::Correct);
+    }
+    CHECK(onRevolves >= expected.size());
+}
+
 TEST_CASE("Oracle (round 3): a hole opened up over a smaller one at the same depth merges their floors",
           "[naming][directedit]")
 {

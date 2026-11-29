@@ -19,6 +19,18 @@ T.Menu {
 
     delegate: MenuItem {}
 
+    // T-103: as wide as its widest entry (its list view says no width of its own), so no entry is cut short at any
+    // scale; worked out each time it opens (an entry's text can change: "Undo Import part.stp").
+    onAboutToShow: {
+        let widest = 0
+        for (let i = 0; i < count; ++i) {
+            const entry = itemAt(i)
+            if (entry)
+                widest = Math.max(widest, entry.implicitWidth)
+        }
+        contentWidth = widest
+    }
+
     contentItem: ListView {
         implicitHeight: contentHeight
         model: control.contentModel

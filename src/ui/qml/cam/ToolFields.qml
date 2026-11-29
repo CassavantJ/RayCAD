@@ -73,12 +73,15 @@ Column {
 
             Row {
                 spacing: Theme.spacingS
+                // T-103: a label longer than its column (a narrow editor at a large scale) goes on to a second line
+                // rather than being cut.
                 Label {
                     width: form.labelWidth
-                    height: Theme.controlHeight
+                    height: Math.max(Theme.controlHeight, implicitHeight)
                     verticalAlignment: Text.AlignVCenter
                     secondary: true
-                    elide: Text.ElideRight
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
                     text: fieldRow.modelData.label
                 }
                 // The control: a field or a choice to edit; text where the item is read-only (only one is made).

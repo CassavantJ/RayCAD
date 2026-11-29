@@ -49,6 +49,7 @@ set(RAY_SLOW_TESTS
     ray_naming_random_directedit_review4
     ray_naming_random_directedit_review5
     ray_naming_random_directedit_review6
+    ray_naming_random_directedit_revolve1 # and the block with revolves
     ray_naming_random_perturbed
     ray_sketch_drag_agreement
     ray_cam_invariants_slow   # the property tests of every operation type on their large seed sets (T-058)
@@ -82,6 +83,7 @@ set(RAY_MSVC_DEBUG_DISABLED_TESTS
     ray_naming_random_directedit_review4
     ray_naming_random_directedit_review5
     ray_naming_random_directedit_review6
+    ray_naming_random_directedit_revolve1
     ray_naming_random_perturbed
     ray_kernel_directedit_corpus # T-080: 1,337 edits on unoptimised OpenCASCADE, many past their time limit
     ray_kernel_directedit_nist)
@@ -159,7 +161,8 @@ set(RAY_SANITIZER_HEAVY_TESTS
     ray_naming_random_directedit_review3
     ray_naming_random_directedit_review4
     ray_naming_random_directedit_review5
-    ray_naming_random_directedit_review6)
+    ray_naming_random_directedit_review6
+    ray_naming_random_directedit_revolve1)
 
 # The slow naming blocks, each in a nightly CI job of its own family (build-test.yml, sanitizers.yml): run one at a
 # time after everything else they took the Release and ASan jobs past the 4-hour limit (run 45646624932: Windows
@@ -167,7 +170,8 @@ set(RAY_SANITIZER_HEAVY_TESTS
 # Labels directedit-blocks and directedit-blocks-2 to -4: the T-081b ones, in four jobs, since there are ten blocks of
 # 1,000 sequences at 39 to 53 minutes each on the Windows runner, one at a time (nightly 46192959444: directedit 226 of
 # 240 minutes for the replays and 4 blocks; directedit2 stopped at the limit in its sixth block). At most 3 blocks a
-# job keeps a Windows job under about 180 minutes.
+# job keeps a Windows job under about 180 minutes. (The revolve block, the eleventh, went to the fourth job, which had
+# two.)
 # Labels naming-blocks and naming-blocks-2: the T-081a ones. The Release jobs run both labels in one job (about 80
 # minutes on Windows); under AddressSanitizer they are two jobs, since in one they ran past the limit in nightly
 # 46192959444 (190 minutes of tests, after about 70 of Linux dependency build: the vcpkg cache restored no package).
@@ -197,7 +201,8 @@ set(RAY_DIRECTEDIT_BLOCK_TESTS_3
     ray_naming_random_directedit_review4)
 set(RAY_DIRECTEDIT_BLOCK_TESTS_4
     ray_naming_random_directedit_review5
-    ray_naming_random_directedit_review6)
+    ray_naming_random_directedit_review6
+    ray_naming_random_directedit_revolve1)
 
 # Tests whose pass or fail is a wall-clock budget, set for a developer's machine (PLAN.md section 9 rows, UI-thread
 # gaps, benchmarks): every <test>_wallclock split below (RAY_WALLCLOCK_SPLITS) and these. They get the label bench, which
@@ -234,6 +239,7 @@ set(RAY_TEST_PROCESSORS
     ray_naming_random_directedit_review4=8
     ray_naming_random_directedit_review5=8
     ray_naming_random_directedit_review6=8
+    ray_naming_random_directedit_revolve1=8
     ray_naming_random_perturbed=8
     ray_naming_s4=7             # 7.0
     ray_naming_random_smoke=5   # 4.8
@@ -321,6 +327,12 @@ set(RAY_TEST_LOCKS
     desktop=ray_ui_directedit_scale_1_5
     desktop=ray_ui_directedit_scale_2
     desktop=ray_ui_a11y_tests # T-103
+    desktop=ray_ui_a11y_contrast
+    desktop=ray_ui_a11y_scale_1
+    desktop=ray_ui_a11y_scale_1_25
+    desktop=ray_ui_a11y_scale_1_5
+    desktop=ray_ui_a11y_scale_2
+    desktop=ray_ui_a11y_scale_2_5
     desktop=ray_ui_cam_tests
     desktop=ray_ui_cam_operation_tests
     desktop=ray_ui_cam_operation_scale_1

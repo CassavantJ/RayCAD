@@ -452,7 +452,7 @@ FocusScope {
                             target: folderField
                             text: folderField.full
                         }
-                        placeholderText: qsTr("A local folder or a network share")
+                        placeholderText: qsTr("Any folder") // T-103: fits the field at every scale
                         Accessible.name: qsTr("Output folder")
                         onTextEdited: CamPost.setValue("directory", text)
                         Keys.onReturnPressed: CamPost.post()

@@ -13,7 +13,10 @@ Item {
     // The ViewportItem to steer.
     required property var view
     // How far down the cube and its view buttons reach in the top-right corner: panels on the right go below it.
-    readonly property real coverBottom: cubeColumn.y + cubeColumn.height
+    readonly property real coverBottom: cubeColumn.visible ? cubeColumn.y + cubeColumn.height : 0
+    // T-103: false hides the cube and its buttons (the axis triad stays): the shell does so while the panels on the
+    // left of a narrow view would reach them. The standard views stay on the commands and the view's context menu.
+    property bool columnShown: true
     // The width of the cube and its view buttons (the shell checks what else is at the top of the view against it).
     readonly property real columnWidth: cubeColumn.width
     // Where the cube starts below the top edge, over the usual margin: the shell moves it down below the selection
@@ -55,6 +58,7 @@ Item {
     Column {
         id: cubeColumn
         objectName: "viewCubeColumn"
+        visible: root.columnShown
         anchors.top: parent.top
         anchors.right: parent.right
         anchors.margins: Theme.spacingS
@@ -279,21 +283,33 @@ Item {
         Text {
             text: "X"
             font: Theme.smallFont
-            color: Theme.axisX
+            // T-103: the letter in the text colour, with a halo of the view's colour where it crosses another axis's
+            // line (4.5:1 in both themes); the line keeps the axis colour.
+            color: Theme.textPrimary
+            style: Text.Outline
+            styleColor: Theme.viewportBgBottom
             x: triad.ex.x + (triad.ex.x - triad.cx) * 0.25 - width / 2
             y: triad.ex.y + (triad.ex.y - triad.cy) * 0.25 - height / 2
         }
         Text {
             text: "Y"
             font: Theme.smallFont
-            color: Theme.axisY
+            // T-103: the letter in the text colour, with a halo of the view's colour where it crosses another axis's
+            // line (4.5:1 in both themes); the line keeps the axis colour.
+            color: Theme.textPrimary
+            style: Text.Outline
+            styleColor: Theme.viewportBgBottom
             x: triad.ey.x + (triad.ey.x - triad.cx) * 0.25 - width / 2
             y: triad.ey.y + (triad.ey.y - triad.cy) * 0.25 - height / 2
         }
         Text {
             text: "Z"
             font: Theme.smallFont
-            color: Theme.axisZ
+            // T-103: the letter in the text colour, with a halo of the view's colour where it crosses another axis's
+            // line (4.5:1 in both themes); the line keeps the axis colour.
+            color: Theme.textPrimary
+            style: Text.Outline
+            styleColor: Theme.viewportBgBottom
             x: triad.ez.x + (triad.ez.x - triad.cx) * 0.25 - width / 2
             y: triad.ez.y + (triad.ez.y - triad.cy) * 0.25 - height / 2
         }

@@ -2,32 +2,46 @@
 // session: in each main state of the application every control shown is reachable by Tab and labelled for screen
 // readers (../a11y_audit.h says what that means and how it is found).
 #include "../a11y_audit.h"
+#include "../contrast_audit.h"
+#include "../layout_audit.h"
 #include "../scene_graph_probe.h"
+#include "../screen/test_screen.h"
 #include "../window_focus.h"
 #include "app_context.h"
 #include "app_host.h"
 #include "app_options.h"
+#include "cam/post_tool.h"
 #include "cam/setup_tree.h"
 #include "files.h"
+#include "model/feature_tree.h"
 #include "model/replace_import.h"
 #include "palette_commands.h"
 #include "scene_controller.h"
 #include "selection_model.h"
 #include "session.h"
+#include "session_recovery.h"
+#include "sketch/sketch_mode.h"
+#include "theme_object.h"
 #include "viewport_item.h"
 
 #include "engine_test_util.h" // tests/unit/cam: the test-only operation type and the library items' JSON
 
 #include <ray/kernel.h>
+#include <ray/store.h>
 #include <ray_api/viewer.h>
 
+#include <QtCore/QDateTime>
 #include <QtCore/QDir>
+#include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QMouseEvent>
+#include <QtGui/QScreen>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlComponent>
 #include <QtQml/QQmlEngine>
@@ -35,15 +49,19 @@
 #include <QtQuick/QQuickWindow>
 #include <QtTest/QTest>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_session.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
 using namespace ray;
+using Catch::Approx;
 using ray::ui::AppHost;
 using ray::ui::AppOptions;
 namespace ct = ray::cam::test;
@@ -58,16 +76,19 @@ struct Window {
     QTemporaryDir userData;
     std::unique_ptr<AppHost> host;
 
-    explicit Window(QSize size = QSize(1440, 900))
+    explicit Window(QSize size = QSize(1440, 900), std::unique_ptr<ui::IRecoverySource> recovery = {})
     {
         AppOptions options;
         options.theme = QStringLiteral("dark");
+        options.glass = true; // the contrast audit judges glass panels (their tint over the backdrop)
         options.size = size;
         host = std::make_unique<AppHost>(options, cache.path());
         REQUIRE(host->optionError().isEmpty());
         const bool loaded = host->load();
         INFO(host->errorString().toStdString() << " " << host->warnings().join(QStringLiteral("; ")).toStdString());
         REQUIRE(loaded);
+        if (recovery)
+            host->setRecoverySource(std::move(recovery));
         host->show();
         REQUIRE(QTest::qWaitForWindowExposed(host->window()));
         REQUIRE(ray::test::focusWindow(host->window()));
@@ -150,6 +171,9 @@ ray::test::A11yOptions options()
                                                              "field, typed (Shift+P opens it with the field focused)")},
         {QStringLiteral("featureHandle."), QStringLiteral("a drag handle over the view: its value is the panel's "
                                                           "field, typed")},
+        {QStringLiteral("simMarker."), QStringLiteral("a problem's mark on the timeline: Ctrl+Left and Ctrl+Right go "
+                                                      "to the previous and next problem, and the Simulate panel lists "
+                                                      "each problem as a Tab stop")},
     };
     o.exempt = {
         {QStringLiteral("viewportItem"), QStringLiteral("the 3D view: picking is by pointer; the view's keys and the "
@@ -160,22 +184,27 @@ ray::test::A11yOptions options()
 
 // Audits the window (or only `scope`, a modal dialog shown in it) in the state named. A popup's own object is no item:
 // `scope` then names an item in it (its background, an entry), and the popup's item that holds it is the scope.
+const QQuickItem* scopeItem(const Window& w, const char* scope, bool popup)
+{
+    if (scope == nullptr)
+        return nullptr;
+    QQuickItem* s = nullptr;
+    REQUIRE(QTest::qWaitFor([&] { return (s = w.find(QString::fromLatin1(scope))) && s->isVisible(); }, 10000));
+    if (popup) {
+        QQuickItem* p = s;
+        while (p != nullptr && !p->inherits("QQuickPopupItem"))
+            p = p->parentItem();
+        REQUIRE(p != nullptr);
+        s = p;
+    }
+    return s;
+}
+
 void audit(const Window& w, const char* state, const char* scope = nullptr, bool popup = false)
 {
     REQUIRE(ray::test::focusWindow(w.window()));
     ray::test::A11yOptions o = options();
-    if (scope != nullptr) {
-        QQuickItem* s = nullptr;
-        REQUIRE(QTest::qWaitFor([&] { return (s = w.find(QString::fromLatin1(scope))) && s->isVisible(); }, 10000));
-        if (popup) {
-            QQuickItem* p = s;
-            while (p != nullptr && !p->inherits("QQuickPopupItem"))
-                p = p->parentItem();
-            REQUIRE(p != nullptr);
-            s = p;
-        }
-        o.scope = s;
-    }
+    o.scope = scopeItem(w, scope, popup);
     QTest::qWait(100);
     const ray::test::A11yReport r = ray::test::auditWindow(w.window(), o);
     INFO(state << ": " << r.describe());
@@ -254,16 +283,37 @@ Item {
     CHECK(r.tabCycled);
 }
 
-TEST_CASE("every control of the main states is reachable by Tab and labelled", "[a11y][keyboard]")
+namespace {
+
+// ---------- The states, walked with a check in each ----------
+// check(window, state name, scope (an item's objectName) or null, whether the scope is in a popup)
+// A state can say that its keys belong to something that takes them all while it lasts (drawing in the sketch: the
+// typed size, Tab between sizes, Enter, Esc): the Tab walk is then not done there (the report says so); the contrast
+// and the layout are judged as anywhere.
+struct Check {
+    std::function<void(const Window&, const char*, const char*, bool)> fn;
+    bool tabWalk = false; // this is the keyboard check
+    void operator()(const Window& w, const char* state, const char* scope = nullptr, bool popup = false,
+                    bool keysHeld = false) const
+    {
+        if (keysHeld && tabWalk) {
+            WARN(state << ": the keys are held by what is going on (no Tab walk here)");
+            return;
+        }
+        fn(w, state, scope, popup);
+    }
+};
+
+// The start screen, the palette, settings and shortcuts; Design with an imported part and its panels, tools, menus
+// and dialogs; the unsaved-changes dialog; the start screen with a recent file.
+void walkMain(Window& w, const Check& check)
 {
-    RAY_REQUIRE_RHI();
-    Window w;
-    audit(w, "start screen");
+    check(w, "start screen");
     show(w, "ui.commandPalette", "commandPaletteBackground");
-    audit(w, "command palette", "commandPaletteBackground", true);
+    check(w, "command palette", "commandPaletteBackground", true);
     escape(w);
     show(w, "ui.settings", "settingsBackground");
-    audit(w, "settings: general", "settingsBackground", true);
+    check(w, "settings: general", "settingsBackground", true);
     // Each section in turn (Down in the section list).
     for (const char* section :
          {"settings: appearance", "settings: graphics", "settings: navigation", "settings: keyboard"}) {
@@ -276,52 +326,57 @@ TEST_CASE("every control of the main states is reachable by Tab and labelled", "
     }
     escape(w);
     show(w, "ui.keyboardShortcuts", "shortcutSettingsBackground");
-    audit(w, "keyboard shortcuts", "shortcutSettingsBackground", true);
+    check(w, "keyboard shortcuts", "shortcutSettingsBackground", true);
     escape(w);
 
     w.open(kPlate);
-    audit(w, "design, a part open");
+    check(w, "design, a part open");
     // A face selected: its properties.
     {
         const render::ItemId item = w.host->scene()->itemForBody(0);
         w.host->selection()->applyClick(render::PickHit{item, kernel::SubKind::Face, 0, Vec3{}, 0}, Qt::NoModifier);
         QTest::qWait(300);
     }
-    audit(w, "design, a face selected");
+    check(w, "design, a face selected");
     // The context menu of the 3D view, from the keyboard (Shift+F10 with the view focused).
     w.host->viewport()->forceActiveFocus();
     QTest::keyClick(w.window(), Qt::Key_F10, Qt::ShiftModifier);
-    audit(w, "context menu (Shift+F10)", "contextItem.view.fitSelection", true);
+    check(w, "context menu (Shift+F10)", "contextItem.view.fitSelection", true);
     escape(w);
     // The File menu.
     {
         QQuickItem* file = w.find(QStringLiteral("fileMenuButton"));
         REQUIRE(file != nullptr);
         QMetaObject::invokeMethod(file, "click");
-        audit(w, "file menu", "fileMenu.new", true);
+        check(w, "file menu", "fileMenu.new", true);
         escape(w);
         QQuickItem* options = w.find(QStringLiteral("viewOptions"));
         REQUIRE(options != nullptr);
         QMetaObject::invokeMethod(options, "click");
-        audit(w, "view options menu", "openShortcutSettings", true);
+        check(w, "view options menu", "openShortcutSettings", true);
         escape(w);
     }
     show(w, "measure.tool", "measurePanel");
-    audit(w, "measure");
+    check(w, "measure");
     show(w, "view.section.toggle", "sectionPanel");
-    audit(w, "section");
-    w.run("view.section.toggle");
+    check(w, "section");
+    // A tool opened with the section panel open: the tool's panel goes below it (they lay over each other).
     show(w, "directEdit.pushPull", "directEditPanel");
-    audit(w, "push/pull");
+    check(w, "section and push/pull");
+    escape(w);
+    QMetaObject::invokeMethod(w.find(QStringLiteral("sectionPanelClose")), "click");
+    REQUIRE(QTest::qWaitFor([&] { return !w.find(QStringLiteral("sectionPanel"))->isVisible(); }, 5000));
+    show(w, "directEdit.pushPull", "directEditPanel");
+    check(w, "push/pull");
     escape(w);
     show(w, "model.tool.datumPlane", "featurePanel");
-    audit(w, "datum plane tool");
+    check(w, "datum plane tool");
     escape(w);
     show(w, "references.review", "referenceReview");
-    audit(w, "reference review");
+    check(w, "reference review");
     w.run("references.review");
     show(w, "replaceImport.open", "replaceImport");
-    audit(w, "replace import");
+    check(w, "replace import");
     // Replaced by another file: the summary and its rows.
     {
         QTemporaryDir dir;
@@ -337,22 +392,21 @@ TEST_CASE("every control of the main states is reachable by Tab and labelled", "
         REQUIRE(QTest::qWaitFor([&] { return r->hasResult() && !r->busy() && w.settled(); }, kTimeoutMs));
         REQUIRE(QTest::qWaitFor([&] { return w.find(QStringLiteral("replaceImportRow.0")) != nullptr; }, 20000));
         QTest::qWait(500);
-        audit(w, "replace import, the summary");
+        check(w, "replace import, the summary");
     }
     // Closing the changed document: the unsaved-changes dialog; then the start screen with the part as a recent file.
     REQUIRE(w.run("file.close"));
-    audit(w, "unsaved changes", "unsavedChangesDialog");
+    check(w, "unsaved changes", "unsavedChangesDialog");
     QMetaObject::invokeMethod(w.find(QStringLiteral("unsavedDiscard")), "click");
     REQUIRE(QTest::qWaitFor([&] { return !w.host->session()->hasDocument(); }, kTimeoutMs));
     QTest::qWait(500);
-    audit(w, "start screen with a recent file");
+    check(w, "start screen with a recent file");
 }
 
-TEST_CASE("CAM and Simulate: every control reachable by Tab and labelled", "[a11y][keyboard][cam]")
+// A setup with two operations (one with a reference to review); CAM with its panels and dialogs; Simulate.
+void walkCam(Window& w, const Check& check)
 {
-    RAY_REQUIRE_RHI();
     ct::Gate::instance().reset();
-    Window w;
     w.host->app()->operationTypes()->add(std::make_unique<ct::TestOperation>());
     w.open(kPlate);
     // A setup and two operations: one on the plate's first face, one whose face cannot be found (a review row).
@@ -376,37 +430,58 @@ TEST_CASE("CAM and Simulate: every control reachable by Tab and labelled", "[a11
     QTest::qWait(500);
     show(w, "references.review", "referenceReview");
     REQUIRE(QTest::qWaitFor([&] { return w.find(QStringLiteral("referenceRow.1")) != nullptr; }, kTimeoutMs));
-    audit(w, "reference review with rows");
+    check(w, "reference review with rows");
     w.run("references.review");
 
     w.host->context()->setWorkspace(ui::kCamWorkspace);
     REQUIRE(QTest::qWaitFor(
         [&] { return w.find(QStringLiteral("camTree")) && w.find(QStringLiteral("camTree"))->isVisible(); }, 20000));
     QTest::qWait(500);
-    audit(w, "cam, a setup and two operations");
+    check(w, "cam, a setup and two operations");
     auto* tree = w.singleton<ui::SetupTreeModel>("CamTreeModel");
     tree->setCurrentIndex(0);
     show(w, "cam.tree.edit", "setupPanel");
-    audit(w, "setup panel");
+    check(w, "setup panel");
     escape(w);
     tree->setCurrentIndex(tree->rowOf(QString::fromStdString(ct::id('c', 1))));
     show(w, "cam.tree.edit", "operationPanel");
-    audit(w, "operation panel");
+    check(w, "operation panel");
     escape(w);
     show(w, "cam.toolLibrary.open", "toolLibraryBackground");
-    audit(w, "tool library", "toolLibraryBackground", true);
+    check(w, "tool library", "toolLibraryBackground", true);
+    // A tool chosen in the list: its editor.
+    if (QQuickItem* row = w.find(QStringLiteral("toolRow.0")); row != nullptr && row->isVisible()) {
+        const QPointF at = row->mapToScene(QPointF(row->width() / 2, row->height() / 2));
+        for (const QEvent::Type type : {QEvent::MouseMove, QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            QMouseEvent e(type, at, w.window()->mapToGlobal(at),
+                          type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+            QGuiApplication::sendEvent(w.window(), &e);
+            QCoreApplication::processEvents();
+        }
+        QQuickItem* fields = nullptr;
+        REQUIRE(QTest::qWaitFor(
+            [&] { return (fields = w.find(QStringLiteral("toolFieldsScroll"))) && fields->isVisible(); }, 10000));
+        QTest::qWait(200);
+        check(w, "tool library, a tool's card", "toolLibraryBackground", true);
+    } else {
+        WARN("the tool library shows no tool to open: its tool editor is not checked");
+    }
     escape(w);
     show(w, "cam.templates.open", "templatesBackground");
-    audit(w, "templates", "templatesBackground", true);
+    check(w, "templates", "templatesBackground", true);
     escape(w);
     show(w, "cam.fixtures.open", "fixturesPanel");
-    audit(w, "fixtures");
+    check(w, "fixtures");
     escape(w);
     tree->setCurrentIndex(0);
     show(w, "cam.setupSheet.open", "sheetDialog");
-    audit(w, "setup sheet", "sheetDialog");
+    check(w, "setup sheet", "sheetDialog");
     escape(w);
-    // The post dialog, once the toolpaths are generated (when the test library's machine has a post to choose).
+    // The post dialog, once the toolpaths are generated (operation 2, whose face cannot be found, suppressed: it
+    // would hold the post back).
+    REQUIRE(tree->setSuppressed(tree->rowOf(QString::fromStdString(ct::id('c', 2))), true));
+    QTest::qWait(500);
     w.host->app()->cam()->generateAllStale(w.host->app()->active()->document->state(),
                                            w.host->app()->active()->document->build());
     QTest::qWait(1500);
@@ -415,8 +490,27 @@ TEST_CASE("CAM and Simulate: every control reachable by Tab and labelled", "[a11
         QQuickItem* post = nullptr;
         if (QTest::qWaitFor([&] { return (post = w.find(QStringLiteral("postDialog"))) && post->isVisible(); },
                             20000)) {
-            audit(w, "post dialog", "postDialog");
-            escape(w);
+            check(w, "post dialog", "postDialog");
+            // Posted (into a temporary folder: never the user's), then the G-code view with the program.
+            auto* poster = w.singleton<ui::PostToolModel>("CamPost");
+            QTemporaryDir out;
+            // A shipped post (the test machine names a dialect, not a post the library has).
+            poster->setPost(QStringLiteral("haas-ngc"));
+            REQUIRE(QTest::qWaitFor([&] { return poster->postState() != QLatin1String("loading"); }, kTimeoutMs));
+            INFO("post '" << poster->postId().toStdString() << "': " << poster->postState().toStdString() << ", "
+                          << poster->postMessage().toStdString());
+            REQUIRE(poster->postState() == QLatin1String("ok"));
+            poster->setValue(QStringLiteral("directory"), QDir::toNativeSeparators(out.path()));
+            REQUIRE(QTest::qWaitFor([&] { return !poster->checking(); }, kTimeoutMs));
+            INFO("post blocked: " << poster->postBlockedReason().toStdString());
+            REQUIRE(poster->post());
+            REQUIRE(QTest::qWaitFor([&] { return poster->state() == QLatin1String("done"); }, kTimeoutMs));
+            poster->showGcode();
+            QQuickItem* gcode = nullptr;
+            REQUIRE(QTest::qWaitFor([&] { return (gcode = w.find(QStringLiteral("gcodeView"))) && gcode->isVisible(); },
+                                    20000));
+            QTest::qWait(300);
+            check(w, "G-code view with a program");
         } else {
             WARN("the post dialog did not open: not audited");
         }
@@ -428,13 +522,19 @@ TEST_CASE("CAM and Simulate: every control reachable by Tab and labelled", "[a11
     REQUIRE(QTest::qWaitFor(
         [&] { return w.find(QStringLiteral("simPanel")) && w.find(QStringLiteral("simPanel"))->isVisible(); }, 20000));
     QTest::qWait(500);
-    audit(w, "simulate");
+    check(w, "simulate");
+    // A run: the timeline along the bottom.
+    REQUIRE(w.run("cam.sim.run"));
+    QQuickItem* timeline = nullptr;
+    REQUIRE(QTest::qWaitFor([&] { return (timeline = w.find(QStringLiteral("simTimeline"))) && timeline->isVisible(); },
+                            kTimeoutMs));
+    QTest::qWait(500);
+    check(w, "simulate after a run");
 }
 
-TEST_CASE("Design with features: the tree, the sketch mode and a feature tool", "[a11y][keyboard]")
+// Design with a sketch, an extrude and a parameter (the feature tree), feature tools, the sketch mode.
+void walkFeatures(Window& w, const Check& check)
 {
-    RAY_REQUIRE_RHI();
-    Window w;
     w.host->files()->newPart();
     REQUIRE(QTest::qWaitFor([&] { return w.host->session()->hasDocument(); }, kTimeoutMs));
     // A sketch and an extrude, so the tree has feature rows, the rollback bar and the parameters.
@@ -459,25 +559,369 @@ TEST_CASE("Design with features: the tree, the sketch mode and a feature tool", 
              R"({"id":"a1000000-0000-4000-8000-000000000001","name":"width","expression":"40 mm","kind":"length"})");
     REQUIRE(QTest::qWaitFor([&] { return w.settled() && w.host->scene()->bodyCount() == 1; }, kTimeoutMs));
     QTest::qWait(300);
-    audit(w, "design, a sketch, an extrude and a parameter");
+    check(w, "design, a sketch, an extrude and a parameter");
+    // Renaming the extrude in the tree (F2 on the current feature): the name field.
+    {
+        auto* tree = w.singleton<ui::FeatureTreeModel>("FeatureTree");
+        tree->setCurrentIndex(1);
+        QQuickItem* list = w.find(QStringLiteral("featureList"));
+        REQUIRE(list != nullptr);
+        list->forceActiveFocus();
+        QTest::keyClick(w.window(), Qt::Key_F2);
+        QQuickItem* rename = nullptr;
+        REQUIRE(QTest::qWaitFor(
+            [&] { return (rename = w.find(QStringLiteral("featureRename.1"))) && rename->isVisible(); }, 5000));
+        check(w, "renaming a feature");
+        rename->forceActiveFocus();
+        escape(w);
+    }
     show(w, "model.tool.extrude", "featurePanel");
-    audit(w, "extrude tool");
+    check(w, "extrude tool");
     escape(w);
     show(w, "model.tool.fillet", "featurePanel");
-    audit(w, "fillet tool");
+    check(w, "fillet tool");
     escape(w);
     REQUIRE(w.run("sketch.mode.new"));
     QQuickItem* plane = nullptr;
     REQUIRE(QTest::qWaitFor([&] { return (plane = w.find(QStringLiteral("sketchPlane.xy"))) && plane->isVisible(); },
                             20000));
     QTest::qWait(200);
-    audit(w, "new sketch: pick a plane");
+    check(w, "new sketch: pick a plane");
     QMetaObject::invokeMethod(plane, "click");
     REQUIRE(QTest::qWaitFor(
         [&] { return w.find(QStringLiteral("sketchToolbar")) && w.find(QStringLiteral("sketchToolbar"))->isVisible(); },
         20000));
     QTest::qWait(300);
-    audit(w, "sketch mode");
+    check(w, "sketch mode");
+    // Drawing a circle: its centre clicked, the pointer moved; the diameter's field shows.
+    {
+        REQUIRE(w.run("sketch.tool.circle"));
+        auto* sketchTool = w.singleton<ui::SketchModel>("SketchTool");
+        ui::ViewportItem* view = w.host->viewport();
+        const QPointF centre = view->mapToScene(sketchTool->mapToView(20, 12));
+        const QPointF rim = view->mapToScene(sketchTool->mapToView(24, 12));
+        view->forceActiveFocus();
+        const auto mouse = [&](QEvent::Type type, QPointF at, Qt::MouseButton button, Qt::MouseButtons buttons) {
+            QMouseEvent e(type, at, w.window()->mapToGlobal(at), button, buttons, Qt::NoModifier);
+            QGuiApplication::sendEvent(w.window(), &e);
+            QCoreApplication::processEvents();
+        };
+        mouse(QEvent::MouseMove, centre, Qt::NoButton, Qt::NoButton);
+        mouse(QEvent::MouseButtonPress, centre, Qt::LeftButton, Qt::LeftButton);
+        mouse(QEvent::MouseButtonRelease, centre, Qt::LeftButton, Qt::NoButton);
+        mouse(QEvent::MouseMove, rim, Qt::NoButton, Qt::NoButton);
+        QTest::keyClick(w.window(), '2'); // typing a size opens the field
+        QQuickItem* fields = nullptr;
+        REQUIRE(QTest::qWaitFor(
+            [&] { return (fields = w.find(QStringLiteral("sketchFields"))) && fields->isVisible(); }, 10000));
+        QTest::qWait(200);
+        // While drawing, Tab moves between the drawing's size fields and stays there (Esc leaves): a dialog's rule.
+        check(w, "sketch: drawing a circle, its size field", nullptr, false, true);
+        escape(w);
+    }
+}
+
+// The recovery prompt (a crashed session's journals) and the notice of a document another session holds.
+void walkDocuments(Window& w, const Check& check)
+{
+    QQuickItem* recovery = nullptr;
+    REQUIRE(QTest::qWaitFor(
+        [&] { return (recovery = w.find(QStringLiteral("recoveryDialog"))) && recovery->isVisible(); }, 10000));
+    QTest::qWait(300);
+    check(w, "recovery dialog", "recoveryDialog");
+    QQuickItem* later = w.find(QStringLiteral("recoveryLater"));
+    REQUIRE(later != nullptr);
+    QMetaObject::invokeMethod(later, "click");
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            QQuickItem* d = w.find(QStringLiteral("recoveryDialog"));
+            return d == nullptr || !d->isVisible();
+        },
+        5000));
+
+    // A part saved, then held by another session: it opens read-only, and says so.
+    QTemporaryDir work;
+    const QString raycad = QDir(work.path()).filePath(QStringLiteral("held part.raycad"));
+    w.open(kPlate);
+    w.host->files()->saveAs(raycad);
+    REQUIRE(QTest::qWaitFor([&] { return !w.host->session()->dirty() && w.host->session()->documentPath() == raycad; },
+                            kTimeoutMs));
+    w.host->files()->close();
+    REQUIRE(QTest::qWaitFor([&] { return !w.host->session()->hasDocument(); }, 10000));
+    store::OpenInfo info{};
+    auto other = store::IDocumentFile::open(raycad.toStdString(), store::OpenMode::ReadWrite, &info);
+    REQUIRE(other.has_value());
+    w.open(raycad);
+    QQuickItem* notice = nullptr;
+    REQUIRE(QTest::qWaitFor([&] { return (notice = w.find(QStringLiteral("readOnlyNotice"))) && notice->isVisible(); },
+                            10000));
+    QTest::qWait(300);
+    check(w, "read-only notice");
+    w.host->files()->close();
+    REQUIRE(QTest::qWaitFor([&] { return !w.host->session()->hasDocument(); }, 10000));
+    other->reset();
+}
+
+// A recovery source with one journal to offer (the prompt shows at start).
+struct FakeRecovery final : ui::IRecoverySource {
+    std::vector<ui::PendingRecovery> pending() override
+    {
+        ui::PendingRecovery p;
+        p.id = QStringLiteral("journal-1");
+        p.title = QStringLiteral("Untitled");
+        p.unsaved = true;
+        p.steps = 3;
+        p.lastWriteMs = QDateTime::currentMSecsSinceEpoch() - 120000;
+        return {p};
+    }
+    JobHandle<api::OpenDocument*> recover(const ui::PendingRecovery&) override { return {}; }
+    Status discard(const ui::PendingRecovery&) override { return {}; }
+};
+
+// The text contrast of what the window shows (or the dialog `scope`), in both themes, each over the theme's own view
+// background and over a pure black and a pure white one (glass panels: their tint over that backdrop).
+void contrast(const Window& w, const char* state, const char* scope, bool popup)
+{
+    const QQuickItem* s = scopeItem(w, scope, popup);
+    ui::ThemeObject* theme = w.host->theme();
+    const QString was = theme->mode();
+    for (const char* mode : {"dark", "light"}) {
+        REQUIRE(theme->setMode(QString::fromLatin1(mode)));
+        for (const double backdrop : {-1.0, 0.0, 1.0}) {
+            theme->setViewportBackdropForTests(backdrop);
+            QTest::qWait(250);
+            const char* over = backdrop < 0 ? "its own view background" : backdrop == 0 ? "black" : "white";
+            ray::test::ContrastOptions o;
+            o.scope = s;
+            o.panelsOnly = backdrop >= 0; // text drawn on the 3D view itself is judged on the theme's own background
+            o.inactiveColors = {theme->textDisabled()};
+            o.dumpName = QStringLiteral("%1 %2 %3")
+                             .arg(QString::fromLatin1(state), QString::fromLatin1(mode), QString::fromLatin1(over));
+            const ray::test::ContrastReport r = ray::test::auditContrast(w.window(), o);
+            INFO(state << ", " << mode << " theme over " << over << ": " << r.describe());
+            if (!r.issues.empty())
+                WARN(state << ", " << mode << " theme over " << over << ": " << r.describe());
+            if (const QString dir = qEnvironmentVariable("RAY_CONTRAST_DUMP"); !dir.isEmpty()) {
+                QFile log(QDir(dir).filePath(QStringLiteral("issues.txt")));
+                if (log.open(QIODevice::Append | QIODevice::Text))
+                    log.write(
+                        (QStringLiteral("%1, %2 over %3: ")
+                             .arg(QString::fromLatin1(state), QString::fromLatin1(mode), QString::fromLatin1(over)) +
+                         QString::fromStdString(r.describe()) + QLatin1Char('\n'))
+                            .toUtf8());
+            }
+            CHECK(r.texts > 0);
+            CHECK(r.issues.empty());
+        }
+    }
+    theme->setViewportBackdropForTests(-1);
+    theme->setMode(was);
+    QTest::qWait(150);
+}
+
+// The layout of what the window shows (or the dialog `scope`) at the scale this run has.
+void layout(const Window& w, const char* state, const char* scope, bool popup)
+{
+    ray::test::LayoutOptions o;
+    o.scope = scopeItem(w, scope, popup);
+    o.elideExempt = {
+        {QStringLiteral("simEventMessage."),
+         QStringLiteral("a problem's message: two lines in the list, in full when its row is chosen (Enter)")},
+    };
+    QTest::qWait(150);
+    const ray::test::LayoutReport r = ray::test::auditLayout(w.window(), o);
+    INFO(state << " at scale " << w.window()->devicePixelRatio() << ": " << r.describe());
+    for (const QString& e : r.exempted)
+        UNSCOPED_INFO("exempt: " << e.toStdString());
+    if (!r.issues.empty())
+        WARN(state << " at scale " << w.window()->devicePixelRatio() << ": " << r.describe());
+    if (const QString dir = qEnvironmentVariable("RAY_CONTRAST_DUMP"); !dir.isEmpty()) {
+        QString name = QString::fromLatin1(state);
+        name.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9]+")), QStringLiteral("_"));
+        w.window()->grabWindow().save(QDir(dir).filePath(QStringLiteral("layout_%1.png").arg(name)));
+        QFile log(QDir(dir).filePath(QStringLiteral("layout.txt")));
+        if (log.open(QIODevice::Append | QIODevice::Text))
+            log.write(
+                (QStringLiteral("%1 at %2: ").arg(QString::fromLatin1(state)).arg(w.window()->devicePixelRatio()) +
+                 QString::fromStdString(r.describe()) + QLatin1Char('\n'))
+                    .toUtf8());
+    }
+    CHECK(r.texts > 0);
+    CHECK(r.issues.empty());
+}
+
+// The window size for a run at RAY_TEST_SCALE: the default 1440 x 900, or what fits the test screen (RAY_TEST_SCREEN,
+// never the primary one) at that scale with room for the frame; the application centres the window on it. The shell
+// keeps its own minimum size (at 250 % the test screen is 1024 x 576 logical pixels: the minimum height just fits).
+QSize scaledSize()
+{
+    QScreen* screen = ray::test::screen::testScreen();
+    if (screen == nullptr)
+        screen = QGuiApplication::primaryScreen();
+    const QRect avail = screen->availableGeometry(); // logical pixels at this run's scale
+    return QSize(1440, 900).boundedTo(QSize(avail.width() - 40, avail.height() - 50));
+}
+
+const Check kKeyboard{
+    [](const Window& w, const char* state, const char* scope, bool popup) { audit(w, state, scope, popup); }, true};
+const Check kContrast{contrast};
+const Check kLayout{layout};
+
+// The device pixel ratio is the scale of the run (QT_SCALE_FACTOR with the platform's scaling off), and the window
+// lies on its screen.
+void checkScale(const Window& w)
+{
+    const double scale =
+        qEnvironmentVariableIsSet("RAY_TEST_SCALE") ? qEnvironmentVariable("RAY_TEST_SCALE").toDouble() : 0.0;
+    INFO("window " << w.window()->width() << " x " << w.window()->height() << " at device pixel ratio "
+                   << w.window()->devicePixelRatio());
+    if (scale > 0 && qEnvironmentVariable("QT_ENABLE_HIGHDPI_SCALING") == QLatin1String("0"))
+        CHECK(std::abs(w.window()->devicePixelRatio() - scale) < 0.01);
+    const QRect screen = w.window()->screen()->geometry();
+    CHECK(screen.contains(w.window()->geometry()));
+    WARN("layout at scale " << w.window()->devicePixelRatio() << ": window " << w.window()->width() << " x "
+                            << w.window()->height() << " on " << w.window()->screen()->name().toStdString());
+}
+
+} // namespace
+
+TEST_CASE("every control of the main states is reachable by Tab and labelled", "[a11y][keyboard]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    walkMain(w, kKeyboard);
+}
+
+TEST_CASE("CAM and Simulate: every control reachable by Tab and labelled", "[a11y][keyboard][cam]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    walkCam(w, kKeyboard);
+}
+
+TEST_CASE("Design with features: the tree, the sketch mode and a feature tool", "[a11y][keyboard]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    walkFeatures(w, kKeyboard);
+}
+
+TEST_CASE("text contrast 4.5:1 in the main states, both themes, glass over black and white", "[a11y][contrast]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    walkMain(w, kContrast);
+}
+
+TEST_CASE("text contrast 4.5:1 in CAM and Simulate, both themes, glass over black and white", "[a11y][contrast][cam]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    walkCam(w, kContrast);
+}
+
+TEST_CASE("text contrast 4.5:1 with features and sketching, both themes, glass over black and white",
+          "[a11y][contrast]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    walkFeatures(w, kContrast);
+}
+
+TEST_CASE("the recovery prompt and the read-only notice: reachable and labelled", "[a11y][keyboard]")
+{
+    RAY_REQUIRE_RHI();
+    Window w(QSize(1440, 900), std::make_unique<FakeRecovery>());
+    walkDocuments(w, kKeyboard);
+}
+
+TEST_CASE("text contrast 4.5:1 in the recovery prompt and the read-only notice", "[a11y][contrast]")
+{
+    RAY_REQUIRE_RHI();
+    Window w(QSize(1440, 900), std::make_unique<FakeRecovery>());
+    walkDocuments(w, kContrast);
+}
+
+TEST_CASE("layout at this scale: the recovery prompt and the read-only notice", "[a11y][scale]")
+{
+    RAY_REQUIRE_RHI();
+    Window w(scaledSize(), std::make_unique<FakeRecovery>());
+    checkScale(w);
+    walkDocuments(w, kLayout);
+}
+
+TEST_CASE("layout at this scale: the main states", "[a11y][scale]")
+{
+    RAY_REQUIRE_RHI();
+    Window w(scaledSize());
+    checkScale(w);
+    walkMain(w, kLayout);
+}
+
+TEST_CASE("layout at this scale: CAM and Simulate", "[a11y][scale][cam]")
+{
+    RAY_REQUIRE_RHI();
+    Window w(scaledSize());
+    checkScale(w);
+    walkCam(w, kLayout);
+}
+
+TEST_CASE("layout at this scale: features and sketching", "[a11y][scale]")
+{
+    RAY_REQUIRE_RHI();
+    Window w(scaledSize());
+    checkScale(w);
+    walkFeatures(w, kLayout);
+}
+
+TEST_CASE("the contrast audit finds what it is there to find", "[a11y][contrast][selftest]")
+{
+    // Grey on grey (too low), black on white (fine), a disabled grey (not judged), and a faded text (too low).
+    QQuickWindow window;
+    window.resize(600, 200);
+    window.setColor(Qt::white);
+    QQmlEngine engine;
+    QQmlComponent component(&engine);
+    component.setData(R"(import QtQuick
+Rectangle {
+    width: 600; height: 200; color: "#808080"
+    Text { objectName: "low"; x: 10; y: 10; text: "Grey on grey"; color: "#a0a0a0"; font.pixelSize: 20 }
+    Rectangle { x: 300; y: 0; width: 300; height: 200; color: "white"
+        Text { objectName: "fine"; x: 10; y: 10; text: "Black on white"; color: "black"; font.pixelSize: 20 }
+        Text { objectName: "faded"; x: 10; y: 60; text: "Faded"; color: "black"; opacity: 0.2; font.pixelSize: 20 }
+    }
+    Item { enabled: false; y: 100; width: 300; height: 100
+        Text { objectName: "disabled"; x: 10; y: 10; text: "Disabled"; color: "#909090"; font.pixelSize: 20 }
+    }
+})",
+                      QUrl(QStringLiteral("contrast.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    INFO(component.errorString().toStdString());
+    REQUIRE(root != nullptr);
+    auto* item = qobject_cast<QQuickItem*>(root.get());
+    REQUIRE(item != nullptr);
+    item->setParentItem(window.contentItem());
+    window.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&window));
+    QTest::qWait(100);
+    const ray::test::ContrastReport r = ray::test::auditContrast(&window, {});
+    INFO(r.describe());
+    const auto has = [&](const char* name) {
+        return std::any_of(r.issues.begin(), r.issues.end(),
+                           [&](const ray::test::ContrastIssue& i) { return i.where.startsWith(QLatin1String(name)); });
+    };
+    CHECK(r.texts == 3);
+    CHECK(has("low"));
+    CHECK(has("faded"));
+    CHECK_FALSE(has("fine"));
+    CHECK_FALSE(has("disabled"));
+    // The measured ratios are the colours' own: #a0a0a0 on #808080 is 1.5:1, black on white 21:1.
+    for (const auto& i : r.issues) {
+        if (i.where.startsWith(QLatin1String("low")))
+            CHECK(i.ratio ==
+                  Approx(ray::test::contrastRatio(QColor(0xa0, 0xa0, 0xa0), QColor(0x80, 0x80, 0x80))).margin(0.05));
+    }
+    CHECK(ray::test::contrastRatio(Qt::black, Qt::white) == Approx(21.0));
 }
 
 int main(int argc, char** argv)

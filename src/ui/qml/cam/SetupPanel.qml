@@ -686,7 +686,9 @@ Item {
                 y: modelData.y - height / 2
                 text: modelData.axis
                 font: Theme.strongFont
-                color: modelData.axis === "X" ? Theme.axisX : modelData.axis === "Y" ? Theme.axisY : Theme.axisZ
+                // T-103: the letter in the text colour on its halo (4.5:1 in both themes); the axis lines keep the axis
+                // colours (the light theme's blue Z letter was 4.4:1 on its halo).
+                color: Theme.textPrimary
                 style: Text.Outline
                 styleColor: Theme.panelBg
                 textFormat: Text.PlainText

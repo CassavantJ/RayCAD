@@ -13,6 +13,9 @@ Item {
     id: root
     objectName: "constraintsPanel"
 
+    // T-103: width kept free on the left (the sketch tools' column): the toolbar is centred in the rest.
+    property real leftReserve: 0
+
     function shortcut(id, hovered) {
         if (!hovered)
             return ""
@@ -25,15 +28,30 @@ Item {
         objectName: "constraintToolbar"
         visible: SketchTool.active
         anchors.bottom: parent.bottom
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(parent.width, toolRow.implicitWidth + 2 * Theme.spacingXs)
+        x: root.leftReserve + Math.max(0, (parent.width - root.leftReserve - width) / 2)
+        width: toolRow.width + 2 * Theme.spacingXs
         height: toolRow.implicitHeight + 2 * Theme.spacingXs
         clip: true
 
-        Row {
+        // T-103: one row where there is room; in a narrow view (a large scale) the tools go on to a second row
+        // instead of being cut off.
+        Flow {
             id: toolRow
-            anchors.verticalCenter: parent.verticalCenter
+            // The width of the tools in one row.
+            readonly property real naturalWidth: {
+                let w = 0
+                let n = 0
+                for (let i = 0; i < children.length; ++i) {
+                    if (children[i].visible && children[i].width > 0) {
+                        w += children[i].width
+                        ++n
+                    }
+                }
+                return w + Math.max(0, n - 1) * spacing
+            }
             x: Theme.spacingXs
+            y: Theme.spacingXs
+            width: Math.max(Theme.controlHeight, Math.min(naturalWidth, root.width - root.leftReserve - 2 * Theme.spacingXs))
             spacing: Theme.spacingXs / 2
 
             ToolButton {
@@ -48,11 +66,15 @@ Item {
                 onClicked: SketchConstraints.dimensionTool ? SketchConstraints.setDimensionTool(false)
                                                            : Commands.trigger("sketch.constrain.dimension")
             }
-            Rectangle {
+            Item { // a separator (a Flow places it; the line in its middle)
                 width: Theme.borderWidth
-                height: Theme.controlHeightSmall
-                anchors.verticalCenter: parent.verticalCenter
-                color: Theme.panelBorder
+                height: Theme.controlHeight
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: parent.width
+                    height: Theme.controlHeightSmall
+                    color: Theme.panelBorder
+                }
             }
             Repeater {
                 model: SketchConstraints.actions
@@ -83,11 +105,15 @@ Item {
                     }
                 }
             }
-            Rectangle {
+            Item { // a separator (a Flow places it; the line in its middle)
                 width: Theme.borderWidth
-                height: Theme.controlHeightSmall
-                anchors.verticalCenter: parent.verticalCenter
-                color: Theme.panelBorder
+                height: Theme.controlHeight
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: parent.width
+                    height: Theme.controlHeightSmall
+                    color: Theme.panelBorder
+                }
             }
             ToolButton {
                 objectName: "constraintTool.driven"
