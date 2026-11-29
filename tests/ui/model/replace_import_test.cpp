@@ -330,7 +330,10 @@ TEST_CASE("replacing an imported part with a new revision: the dialog, the colou
             CHECK(area.contains(dialog));
             CHECK(area.contains(panel));
             // Each whole: its title, its list (some of it) and its buttons inside it.
-            for (const char* name : {"replaceImportTitle", "replaceImportDone"})
+            // The cube is clear of the selection filter too (a narrow view puts it below the filter).
+            CHECK_FALSE(cube.intersects(sceneRect(w.shown(QStringLiteral("selectionFilter")))));
+            // The title, the summary (above the list: in view however little room the list has) and the buttons.
+            for (const char* name : {"replaceImportTitle", "replaceImportSummary", "replaceImportDone"})
                 CHECK(dialog.contains(sceneRect(w.shown(QString::fromLatin1(name)))));
             CHECK(sceneRect(w.shown(QStringLiteral("replaceImportList"))).height() > 0);
             CHECK(panel.contains(sceneRect(w.shown(QStringLiteral("referenceReviewTitle")))));

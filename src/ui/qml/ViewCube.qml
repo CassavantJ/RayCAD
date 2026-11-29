@@ -14,6 +14,11 @@ Item {
     required property var view
     // How far down the cube and its view buttons reach in the top-right corner: panels on the right go below it.
     readonly property real coverBottom: cubeColumn.y + cubeColumn.height
+    // The width of the cube and its view buttons (the shell checks what else is at the top of the view against it).
+    readonly property real columnWidth: cubeColumn.width
+    // Where the cube starts below the top edge, over the usual margin: the shell moves it down below the selection
+    // filter when a narrow view would otherwise put the two side by side over each other.
+    property real topInset: 0
 
     readonly property vector3d camRight: view ? view.viewRight : Qt.vector3d(1, 0, 0)
     readonly property vector3d camUp: view ? view.viewUp : Qt.vector3d(0, 0, 1)
@@ -53,6 +58,7 @@ Item {
         anchors.top: parent.top
         anchors.right: parent.right
         anchors.margins: Theme.spacingS
+        anchors.topMargin: Theme.spacingS + root.topInset
         spacing: Theme.spacingXs
 
         Item {

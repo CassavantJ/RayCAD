@@ -318,6 +318,12 @@ FocusScope {
             anchors.fill: parent
             view: viewport.view
             visible: Session.hasDocument || !AppContext.hasSession
+            // A narrow view: the selection filter (top centre) would reach under the cube (top right), so the cube
+            // goes below it.
+            topInset: selectionFilterBar.visible
+                      && selectionFilterBar.x + selectionFilterBar.width + Theme.spacingS
+                         > width - columnWidth - Theme.spacingS
+                      ? selectionFilterBar.y + selectionFilterBar.height : 0
         }
 
         SelectionFilterBar {
@@ -354,12 +360,14 @@ FocusScope {
             active: used
             visible: References.shown && Session.hasDocument
             width: item ? Math.min(parent.width - 2 * Theme.spacingL, item.implicitWidth) : 0
-            // Up to 60 % of the view; with the replace dialog above it, no more than leaves the dialog its minimum
-            // (its title, a row, its buttons), but never less than its own (only the lists scroll).
+            // Up to 60 % of the view, below the view cube and its buttons; with the replace dialog above it, no more
+            // than leaves the dialog its minimum (its title, a row, its buttons), but never less than its own (only
+            // the lists scroll).
             readonly property real roomLeft: replaceImportLoader.visible && replaceImportLoader.item
                                              ? parent.height - replaceImportLoader.y
                                                - replaceImportLoader.item.minimumHeight - Theme.spacingS
-                                             : parent.height
+                                             : parent.height - (viewCube.visible ? viewCube.coverBottom : 0)
+                                               - Theme.spacingS
             height: item ? Math.min(item.implicitHeight, parent.height,
                                     Math.max(item.minimumHeight, Math.min(parent.height * 0.6, roomLeft))) : 0
             sourceComponent: Component {

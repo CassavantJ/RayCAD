@@ -152,6 +152,18 @@ Item {
                             font: Theme.smallFont
                             text: DirectEdit.pickHint
                         }
+                        // Faces picked on another body are left out: one body at a time.
+                        Label {
+                            objectName: "directEditOtherBody"
+                            visible: text !== ""
+                            x: root.labelWidth + Theme.spacingS
+                            width: root.fieldWidth
+                            wrapMode: Text.Wrap
+                            elide: Text.ElideNone
+                            color: Theme.warning
+                            font: Theme.smallFont
+                            text: DirectEdit.otherBodyNote
+                        }
                     }
 
                     // Delete faces on a fillet that joins others: the whole run, in one click.
