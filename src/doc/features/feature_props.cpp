@@ -401,7 +401,11 @@ Result<kernel::Plane> facePlane(const RebuildContext& ctx, const naming::TopoRef
     if (ref.kind != kernel::SubKind::Face) {
         return invalid(what + ": the reference must be a planar face, not a " + subKindName(ref.kind) + ".");
     }
-    const naming::Resolved resolved = ctx.resolver.resolve(ref);
+    Result<naming::Resolved> answer = ctx.resolver.resolve(ref, ctx.job.cancel);
+    if (!answer) {
+        return tl::unexpected(std::move(answer.error())); // cancelled with the rebuild
+    }
+    const naming::Resolved& resolved = *answer;
     if (!resolved.usable()) {
         return failed(ErrorCode::ReferenceBroken, brokenMessage(resolved, what, "face"));
     }

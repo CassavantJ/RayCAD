@@ -4,13 +4,17 @@
 #include "naming_test_util.h"
 
 #include <import_naming.h>
+#include <naming_testing.h>
 #include <resolver.h>
 #include <shape_testing.h>
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <memory>
+#include <thread>
 #include <vector>
 
 using namespace ray;
@@ -339,6 +343,239 @@ TEST_CASE("Two bodies: a reference resolves only in its own body", "[naming][res
     CHECK(resolver->resolve(moved).elements == resolver->resolve(ref).elements);
     moved.body = test::bodyId(3);
     CHECK(resolver->resolve(moved).state == ResolveState::Broken);
+}
+
+namespace {
+
+bool sameAnswer(const Resolved& a, const Resolved& b)
+{
+    return a.state == b.state && a.elements == b.elements && a.reason == b.reason &&
+           a.repairConfirmed == b.repairConfirmed && a.identity == b.identity && a.derived == b.derived;
+}
+
+// Counts the cancel checks of the resolves on this thread (naming::testing::setCancelPollHook) and cancels `source` at
+// check number `at` (0: never).
+struct PollCounter {
+    explicit PollCounter(CancelSource* s = nullptr, std::size_t cancelAt = 0) : source(s), at(cancelAt)
+    {
+        naming::testing::setCancelPollHook([this] {
+            if (++polls == at && source != nullptr)
+                source->cancel();
+        });
+    }
+    ~PollCounter() { naming::testing::setCancelPollHook({}); }
+    PollCounter(const PollCounter&) = delete;
+    PollCounter& operator=(const PollCounter&) = delete;
+    CancelSource* source;
+    std::size_t at;
+    std::size_t polls = 0;
+};
+
+// Switches the caches resolvers of one shape share (naming::testing::setSharedTerritoriesEnabled), back on at the end.
+struct SharedTerritories {
+    explicit SharedTerritories(bool on) { naming::testing::setSharedTerritoriesEnabled(on); }
+    ~SharedTerritories() { naming::testing::setSharedTerritoriesEnabled(true); }
+    SharedTerritories(const SharedTerritories&) = delete;
+    SharedTerritories& operator=(const SharedTerritories&) = delete;
+};
+
+} // namespace
+
+// M6: a cancelled rebuild must not wait for its references. A resolve cancelled at any of its checks (each part of an
+// element the resolver's cache makes, each kernel distance) answers Error{Cancelled}, never Broken nor another answer,
+// and the resolver it ran on then answers every reference as one that was never cancelled does: what the cancelled
+// resolve had not finished making is not kept. (Each resolver with caches of its own, so that each cancel lands on
+// empty ones; the shared caches are the next case's.)
+TEST_CASE("A cancelled resolve is Cancelled, never an answer, and keeps nothing half made",
+          "[naming][resolver][cancel]")
+{
+    const SharedTerritories own(false);
+    const std::vector<Vec2> holes = grid4x4();
+    // A plate (planes and cylinders: point tests without the kernel) and a sphere (point tests by kernel distance).
+    for (const kernel::Shape& shape : {plate(holes), take(kernel::testing::makeSphere(Vec3{0, 0, 0}, 5.0))}) {
+        const ElementMap map = nameImported(kImport, shape);
+        const auto fresh = [&] {
+            return makeResolver({ResolverBody{kBody, map, shape}});
+        };
+        const auto elements = test::allElements(shape);
+        std::vector<TopoRef> refs;
+        for (const kernel::SubId sub : elements)
+            refs.push_back(fresh()->makeRef(kBody, sub));
+        std::vector<Resolved> expected;
+        {
+            const auto resolver = fresh();
+            for (const TopoRef& ref : refs)
+                expected.push_back(resolver->resolve(ref));
+        }
+        // With a token that is never cancelled: the same answers.
+        {
+            const auto resolver = fresh();
+            const CancelSource source;
+            for (std::size_t i = 0; i < refs.size(); ++i) {
+                const Result<Resolved> got = resolver->resolve(refs[i], source.token());
+                REQUIRE(got);
+                CHECK(sameAnswer(*got, expected[i]));
+            }
+        }
+        // With a token already cancelled: Cancelled, before any work.
+        {
+            CancelSource source;
+            source.cancel();
+            const PollCounter counter;
+            const Result<Resolved> got = fresh()->resolve(refs.front(), source.token());
+            REQUIRE_FALSE(got);
+            CHECK(got.error().code == ErrorCode::Cancelled);
+            CHECK(counter.polls == 0);
+        }
+        // Cancelled at its k-th check, the first resolve on a resolver (its cache empty): Cancelled; then that
+        // reference and others, on the same resolver, get the answers of one never cancelled.
+        const std::size_t picks[] = {0, refs.size() / 3, refs.size() / 2, refs.size() - 1};
+        for (const std::size_t pick : picks) {
+            std::size_t checks = 0;
+            {
+                const CancelSource source;
+                const PollCounter counter;
+                const Result<Resolved> got = fresh()->resolve(refs[pick], source.token());
+                REQUIRE(got);
+                checks = counter.polls;
+            }
+            INFO("reference " << pick << " (" << checks << " checks when not cancelled)");
+            if (elements[pick].kind == kernel::SubKind::Face)
+                CHECK(checks > 0);
+            const std::size_t stride = std::max<std::size_t>(1, checks / 24);
+            for (std::size_t k = 1; k <= checks; k += stride) {
+                INFO("cancelled at check " << k);
+                const auto resolver = fresh();
+                {
+                    CancelSource source;
+                    const PollCounter counter(&source, k);
+                    const Result<Resolved> got = resolver->resolve(refs[pick], source.token());
+                    REQUIRE_FALSE(got);
+                    CHECK(got.error().code == ErrorCode::Cancelled);
+                    CHECK(counter.polls == k); // it stopped at the check that saw the cancel
+                }
+                const Result<Resolved> again = resolver->resolve(refs[pick], CancelSource().token());
+                REQUIRE(again);
+                CHECK(sameAnswer(*again, expected[pick]));
+                CHECK(sameAnswer(resolver->resolve(refs[pick]), expected[pick]));
+                for (std::size_t i = k % 7; i < refs.size(); i += 7)
+                    CHECK(sameAnswer(resolver->resolve(refs[i]), expected[i]));
+            }
+        }
+    }
+}
+
+// M6: the resolvers of one shape share its caches (territory.h sharedTerritories), so what a cancelled resolve finished
+// making serves the next resolver of the shape (a rebuild cancelled and started again). Resolves on new resolvers, each
+// cancelled one check later than the one before, until one is not: the answers are those of resolvers that never shared
+// nor were cancelled.
+TEST_CASE("Resolvers of one shape share its caches, and a cancelled resolve leaves only what it finished in them",
+          "[naming][resolver][cancel]")
+{
+    const std::vector<Vec2> holes = grid4x4();
+    // New shapes, whose shared caches no resolver has filled yet.
+    for (const kernel::Shape& shape : {plate(holes), take(kernel::testing::makeSphere(Vec3{0, 0, 0}, 5.0))}) {
+        const ElementMap map = nameImported(kImport, shape);
+        const auto fresh = [&] {
+            return makeResolver({ResolverBody{kBody, map, shape}});
+        };
+        const auto elements = test::allElements(shape);
+        std::vector<TopoRef> refs;
+        std::vector<Resolved> expected;
+        {
+            const SharedTerritories own(false);
+            for (const kernel::SubId sub : elements)
+                refs.push_back(fresh()->makeRef(kBody, sub));
+            const auto resolver = fresh();
+            for (const TopoRef& ref : refs)
+                expected.push_back(resolver->resolve(ref));
+        }
+        for (const std::size_t pick : {std::size_t{0}, refs.size() / 2}) {
+            std::size_t cancelled = 0;
+            for (std::size_t k = 1;; ++k) {
+                CancelSource source;
+                const PollCounter counter(&source, k);
+                const Result<Resolved> got = fresh()->resolve(refs[pick], source.token());
+                if (got) {
+                    CHECK(sameAnswer(*got, expected[pick]));
+                    break;
+                }
+                CHECK(got.error().code == ErrorCode::Cancelled);
+                CHECK(counter.polls == k);
+                ++cancelled;
+                REQUIRE(k < 100000);
+            }
+            INFO("reference " << pick << ": cancelled " << cancelled << " times");
+            CHECK(cancelled > 0);
+        }
+        const auto resolver = fresh();
+        for (std::size_t i = 0; i < refs.size(); ++i)
+            CHECK(sameAnswer(resolver->resolve(refs[i]), expected[i]));
+        // What the resolvers before made, a new one does not make again: it checks the token less often than one with
+        // caches of its own (each check before a part it makes; what is left are those before kernel distances).
+        {
+            const CancelSource source;
+            const PollCounter counter;
+            REQUIRE(fresh()->resolve(refs.front(), source.token()));
+            const std::size_t warm = counter.polls;
+            const SharedTerritories own(false);
+            const PollCounter cold;
+            REQUIRE(fresh()->resolve(refs.front(), source.token()));
+            CHECK(warm < cold.polls);
+        }
+    }
+}
+
+// M6: the shared caches on several threads at once, some of whose resolves are cancelled at one of their first checks
+// while the others go on: every resolve not cancelled gives the answer of a resolver alone, uncancelled.
+TEST_CASE("Resolvers of one shape on eight threads, some resolves cancelled, answer as one alone does",
+          "[naming][resolver][cancel]")
+{
+    const kernel::Shape shape = plate(grid4x4()); // (new: its shared caches are empty)
+    const ElementMap map = nameImported(kImport, shape);
+    const auto fresh = [&] {
+        return makeResolver({ResolverBody{kBody, map, shape}});
+    };
+    std::vector<TopoRef> refs;
+    std::vector<Resolved> expected;
+    {
+        const SharedTerritories own(false);
+        for (const kernel::SubId sub : test::allElements(shape))
+            refs.push_back(fresh()->makeRef(kBody, sub));
+        const auto resolver = fresh();
+        for (const TopoRef& ref : refs)
+            expected.push_back(resolver->resolve(ref));
+    }
+    std::atomic<std::size_t> answered{0}, cancelled{0}, wrong{0};
+    std::vector<std::thread> threads;
+    for (std::size_t t = 0; t < 8; ++t)
+        threads.emplace_back([&, t] {
+            for (int round = 0; round < 3; ++round) {
+                const auto resolver = fresh();
+                for (std::size_t i = 0; i < refs.size(); ++i) {
+                    CancelSource source;
+                    const bool cancel = (i + t) % 3 == 0;
+                    const PollCounter counter(&source, cancel ? 1 + (7 * i + t) % 5 : 0);
+                    const Result<Resolved> got = resolver->resolve(refs[i], source.token());
+                    if (got) {
+                        ++answered;
+                        wrong += sameAnswer(*got, expected[i]) ? 0 : 1;
+                    } else {
+                        ++cancelled;
+                        wrong += cancel && got.error().code == ErrorCode::Cancelled ? 0 : 1;
+                    }
+                }
+            }
+        });
+    for (std::thread& t : threads)
+        t.join();
+    INFO(answered.load() << " answered, " << cancelled.load() << " cancelled");
+    CHECK(wrong.load() == 0);
+    CHECK(cancelled.load() > 0);
+    CHECK(answered.load() > cancelled.load());
+    const auto resolver = fresh();
+    for (std::size_t i = 0; i < refs.size(); ++i)
+        CHECK(sameAnswer(resolver->resolve(refs[i]), expected[i]));
 }
 
 namespace {
