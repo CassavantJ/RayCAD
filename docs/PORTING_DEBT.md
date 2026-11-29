@@ -24,8 +24,19 @@ answer.
 | directedit-holdout2 12:29 `plate_countersink_1.stp #29\|face 6` (move R3; insert cut X1; swap R1 and R2) | Exact {21} | not judged, not reviewed | Windows answers another element on other topology; not ruled |
 | main block 10:2 `open_pocket_step_1.stp #2\|edge 53` (change depth of R4; change size of R3 and R5) | Exact {55} | not judged | reviewed by geometry (the arc where R5's corner patch meets R1's blend, at z 1.445), but its reviewed-list entry was dropped: it needs an end-point signature from a macOS run (face 16 of the same sequence is listed) |
 
+| holdout6 3:1 `closed_pocket_3.stp #1\|face 3`, `edge 8`, `edge 19` (move R2) | Exact {25}, {63}, {36} | not judged ("whether the element also continues another piece of the logical element cannot be told"), not reviewed | first seen in nightly 46192959444 (da31ed4); not ruled |
+| directedit 7:29 `keyway_tslot_1.stp #29\|face 16` (move R1 by its width) | Exact {17} | WRONG different element, E {15} merged | first seen in nightly 46192959444; not ruled |
+
 The smoke failure (2:2) fails every macOS push (Release and Debug); the others fail the nightly naming and
-direct-edit jobs.
+direct-edit jobs. In nightly 46192959444 (da31ed4) 2:2, 4:7 and the two new rows failed; 4:31, 4:29 and 10:2 were not
+reported (their blocks failed on other answers or passed), and the review1 and holdout2 blocks passed.
+
+## Off Windows: naming answers on Linux and macOS
+
+| key | answer | oracle | known |
+|-|-|-|-|
+| `ray_naming_oracle_gate`, "Oracle (holdout3 17:1)": `nist_ftc_11_asme1_rb_geometry.stp #1\|edge 63` and `edge 64` | Exact, judged correct | pinned Repaired (random_test.cpp:1265, CHECK `l.answer == Answer::Repaired`) | the expectation was changed from Exact to Repaired as Windows answers it (7000c6d, approved by the user 2026-11-28); Linux GCC, macOS and the Linux ASan build still answer Exact. Fails `ray_naming_oracle_gate` on every Linux, macOS and ASan push since da31ed4 (per-push run 46192957320, sanitizers run 46192957315) |
+| directedit-sorted 7:11 `keyway_tslot_1.stp #11\|face 18` (change size of R3; apply resize_hole D1; insert cut X2 at 5) | Exact {19} | not judged (continuation unknown: no part of the logical element overlaps the pick mapped through the edit), not reviewed | Linux and macOS, nightly 46192959444; fails `ray_naming_random_directedit_sorted` there; not ruled |
 
 ## macOS: delete_hole leaves a seam sliver
 
@@ -59,6 +70,15 @@ The pinned direct-edit replay `directedit keyway_tslot_1.stp #0|vertex 0` (block
 tests/naming/oracle/random_directedit_test.cpp) is pinned Exact, judged correct, as Windows answers it. Off Windows it
 answers Broken (a miss since the round-8 post-condition); the case accepts that miss off Windows (`Case::exactOn`,
 T-081b round 7), so `ray_naming_directedit_replays` no longer fails on it there.
+
+## Linux and macOS CI: the vcpkg binary cache often restores nothing
+
+The cache entry is found by its exact key, but vcpkg then restores 0 of the 91 packages and builds them all again,
+about 65 to 75 minutes a job (every Linux, macOS and ASan job of da31ed4: runs 46192957320, 46192957315, 46192959444;
+also 45922381937; 91 restored in 45934693958). Windows restores 91 every time. A package's ABI hash must differ between
+the job that saved the entry and the one restoring it, on the same runner image version; which input differs is not
+known (a run with `vcpkg install --debug` would print the ABI inputs to compare). Since the key is found, the entry is
+never saved again. It costs time only, but it brought the ASan naming job past its limit in nightly 46192959444.
 
 ## Linux: segfaults under 4-way block load (T-081b round 7)
 
