@@ -147,7 +147,7 @@ Result<Made> make(const Inputs& in, JobContext& ctx)
     // THE GATE, as for posting: a sheet never describes a program from an operation that is not up to date.
     std::map<SetupId, Status> setupStates;
     if (in.build)
-        setupStates = cam_setup::setupStates(in.state, in.build, ctx);
+        setupStates = cam_setup::setupStates(in.state, in.build, ctx, in.carried.empty() ? nullptr : &in.carried);
     if (auto ok = ctx.cancel.check(); !ok)
         return tl::unexpected(ok.error());
     const std::vector<cp::Blocker> blocked = blockers(state, in.build != nullptr, in.setups, in.statuses, setupStates);
@@ -233,7 +233,9 @@ Result<Made> make(const Inputs& in, JobContext& ctx)
     }
     // The stock boxes: the setups resolve (the gate says so).
     for (std::size_t i = 0; i < inputs.size(); ++i) {
-        auto preview = cam_setup::previewSetup(in.state, in.build, in.setups[i], ctx);
+        const auto carried = in.carried.find(in.setups[i]);
+        auto preview = cam_setup::previewSetup(in.state, in.build, in.setups[i], ctx,
+                                               carried == in.carried.end() ? nullptr : carried->second.get());
         if (!preview)
             return tl::unexpected(preview.error());
         inputs[i].stock = preview->resolved.stockBounds;

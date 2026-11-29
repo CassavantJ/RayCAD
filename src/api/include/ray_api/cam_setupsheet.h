@@ -20,6 +20,7 @@
 
 #include <array>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -50,6 +51,10 @@ struct Inputs {
     std::string userDataDir;                            // the remembered post settings ("" for none)
     std::map<SetupId, std::vector<std::byte>> pictures; // PNG per setup; a setup without one gets "No picture"
     std::optional<std::string> date;                    // ISO date printed on the sheet (none when empty)
+    // Added by T-104: the stock a setup carried from an earlier one starts from (ICamEngine::carriedStock), by setup.
+    // A setup whose stock comes from an earlier setup cannot give its stock box without it: make() then fails with
+    // previewSetup's InvalidArgument (the earlier setup must be simulated first), as it always did.
+    std::map<SetupId, std::shared_ptr<const cam::CarriedStock>> carried;
 };
 struct Made {
     std::string html;
