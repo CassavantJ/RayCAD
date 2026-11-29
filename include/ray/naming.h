@@ -25,6 +25,8 @@
 // Amended by T-081b round 11: NamingInput::exactInputs and PickSamples::carrierHistory (identity by history: one-to-one
 // history and whole blend faces), an optional member of version 3, added without a version bump like the outline (a
 // reference without it loads and resolves as before).
+// Amended by M6 (cancellation): IResolver::resolve with a CancelToken, so that a cancelled rebuild is not held up by
+// its feature's references. Additive: the resolve without a token answers as before.
 //
 // Goal: a face, edge or vertex picked today still resolves after upstream edits, or fails loudly.
 // A reference NEVER silently resolves to a different element.
@@ -483,6 +485,13 @@ public:
     virtual ~IResolver() = default;
     // Sets Resolved::repairConfirmed from the reference.
     virtual Resolved resolve(const TopoRef&) const = 0;
+    // The same answer as resolve(ref), or Error{Cancelled} when `cancel` is cancelled before it returns (never Broken
+    // nor any other answer for a cancel). A cancelled resolve keeps nothing it had not finished: the next resolve of
+    // the same reference gives the answer resolve(ref) gives. makeResolver's resolver checks the token as it works
+    // (between its kernel queries: on NIST CTC 05 it returns within a few ms of the cancel); this default checks it
+    // before and after resolve(ref). A class that overrides only resolve(ref) brings this one in with
+    // `using IResolver::resolve;`.
+    virtual Result<Resolved> resolve(const TopoRef& ref, const CancelToken& cancel) const;
     // Records the element's names, neighbour names and hint, and its pick-time evidence (territory and
     // pickNeighbours). An element without a name gives a reference with no names (it resolves Broken).
     virtual TopoRef makeRef(BodyId, kernel::SubId) const = 0;
@@ -498,7 +507,11 @@ struct ResolverBody {
 // one listed is used. resolve() runs the stages of PLAN.md 3.3 in order: Exact (an ambiguous name also needs a
 // matching fingerprint), then lineage and family rules (Split, Merged) and Repaired, then Broken with the reason
 // in words. Nothing throws: an internal failure during resolve() is Broken. Null only when memory runs out.
-// Thread-safe for concurrent resolve() and makeRef() calls.
+// Thread-safe for concurrent resolve() and makeRef() calls. resolve(ref, cancel) checks `cancel` between its kernel
+// queries (each element's surface, curve and box as it is first read, and each point test that asks the kernel).
+// Resolvers of one shape (the same kernel::Shape::impl) share what they read of it, so a later resolver of the shape (a
+// rebuild's, after an earlier rebuild's) does not read it again; what is kept for shapes no resolver holds any more is
+// bounded (a few shapes) and let go, when the next resolver is made, once nothing else holds the shape.
 std::unique_ptr<IResolver> makeResolver(std::vector<ResolverBody> bodies);
 
 } // namespace ray::naming

@@ -12,6 +12,7 @@
 #include "features/resize_hole_feature.h"
 
 #include <directedit_testing.h> // src/kernel: the S9 cases of a corpus part, for the cancel test
+#include <naming_testing.h>     // src/naming: the resolver's checks of a cancel token
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -402,6 +403,7 @@ namespace {
 class FixedResolver final : public naming::IResolver {
 public:
     naming::Resolved answer{naming::ResolveState::Broken, {}, {}, false};
+    using naming::IResolver::resolve; // (the one with a cancel token: the default, around this one)
     naming::Resolved resolve(const naming::TopoRef& ref) const override
     {
         naming::Resolved r = answer;
@@ -861,9 +863,10 @@ TEST_CASE("a rebuild cancelled in a slow face deletion is released at once and l
 
         // The rebuilder, cancelled 2 s into the deletion's work on its kernel thread, three times (the best of the
         // three is the promise below). The 2 s count from the moment the deletion runs on its kernel thread: before
-        // that the rebuild resolves the feature's face references (naming::IResolver::resolve, which takes no cancel
-        // token), which took over 2 s in a Debug build (postcondition checks over optimal OCCT boxes), so a cancel
-        // 2 s after the rebuild started landed there and measured the reference resolution, not the deletion.
+        // that the rebuild resolves the feature's face references (naming::IResolver::resolve), which took over 2 s in
+        // a Debug build (postcondition checks over optimal OCCT boxes), so a cancel 2 s after the rebuild started
+        // landed there and measured the reference resolution, not the deletion. (Since M6 the resolve takes the
+        // rebuild's token: a cancel there is the [wallclock] case "A cancel that lands while a rebuild resolves".)
         const int baseline = kernel::testing::runningEditThreads();
         std::vector<double> releases;
         double resolveMs = 0.0;
@@ -967,4 +970,239 @@ TEST_CASE("a rebuild cancelled in a slow face deletion is released at once and l
     }
     CHECK(measured);
     kernel::testing::waitForAbandonedEdits();
+}
+
+namespace {
+
+// The resolver's checks of a cancel token on this thread (naming::testing::setCancelPollHook): whether one was made,
+// and how many after `cancelled` was set.
+struct ResolveWatch {
+    std::atomic<bool> started{false};
+    std::atomic<bool> cancelled{false};
+    std::atomic<int> afterCancel{0};
+    void install()
+    {
+        naming::testing::setCancelPollHook([this] {
+            started.store(true);
+            if (cancelled.load()) {
+                afterCancel.fetch_add(1);
+            }
+        });
+    }
+    static void remove() { naming::testing::setCancelPollHook({}); }
+};
+
+// Switches the caches resolvers of one shape share (naming::testing::setSharedTerritoriesEnabled), back on at the end.
+struct OwnTerritories {
+    OwnTerritories() { naming::testing::setSharedTerritoriesEnabled(false); }
+    ~OwnTerritories() { naming::testing::setSharedTerritoriesEnabled(true); }
+    OwnTerritories(const OwnTerritories&) = delete;
+    OwnTerritories& operator=(const OwnTerritories&) = delete;
+};
+
+} // namespace
+
+// [wallclock]: run alone, as ray_doc_tests_wallclock (tests/tiers.cmake). M6: a rebuild resolves its features'
+// references with its cancel token (naming::IResolver::resolve), so a cancel that lands while it resolves them releases
+// it at once: one resolve of a NIST CTC 05 fillet face takes about 185 ms in Release (seconds in Debug) on its own
+// caches, and before M6 could not be interrupted. Each resolver below has caches of its own (no resolver of the shape
+// before it made anything for it: the slowest resolve), and each cancel lands at a different time within the resolve.
+// The promise: the resolve returns within 20 ms of the cancel, the rebuild within 100 ms (M6's promise for a cancelled
+// rebuild), on the best of the attempts (one cancel can wait longer for its thread on a loaded machine). Asserted in
+// Release only; a Debug build prints the times.
+TEST_CASE("A cancel that lands while a rebuild resolves its references releases it at once", "[directedit][wallclock]")
+{
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](Clock::duration d) {
+        return std::chrono::duration<double, std::milli>(d).count();
+    };
+    DocEnv env;
+    env.import(std::string(RAY_CORPUS_DIR) + "/nist-pmi/nist_ctc_05_asme1_rd_geometry.stp", 1);
+    REQUIRE(env.settle(std::chrono::minutes(5)));
+    const DocStatePtr s0 = env.doc->state();
+    const BuildResultPtr b0 = env.doc->build();
+    BodyId body; // the largest solid of the file
+    double largest = -1.0;
+    for (const auto& [id, built] : b0->bodies) {
+        auto mp = kernel::massProps(built.shape);
+        if (built.shape.count(kernel::SubKind::Solid) == 1 && mp && mp->volume > largest) {
+            largest = mp->volume;
+            body = id;
+        }
+    }
+    REQUIRE(largest > 0);
+    const BuiltBody& part = b0->bodies.at(body);
+    auto cases = kernel::testing::directEditCases(part.shape);
+    REQUIRE(cases);
+    const auto fillet = std::find_if(cases->begin(), cases->end(), [](const kernel::testing::DirectEditCase& c) {
+        return c.edit == kernel::testing::DirectEdit::DeleteFillet && !c.faces.empty();
+    });
+    REQUIRE(fillet != cases->end());
+    std::optional<OwnTerritories> own;
+    own.emplace();
+    const auto resolverOf = [&] {
+        return naming::makeResolver({naming::ResolverBody{body, part.map, part.shape}});
+    };
+    std::vector<naming::TopoRef> refs;
+    for (const kernel::SubId& f : fillet->faces) {
+        refs.push_back(resolverOf()->makeRef(body, f));
+    }
+    // The answers, and how long the first reference takes on a resolver of its own.
+    std::vector<naming::Resolved> expected;
+    {
+        const auto resolver = resolverOf();
+        for (const naming::TopoRef& ref : refs) {
+            expected.push_back(resolver->resolve(ref));
+        }
+    }
+    double fullMs = 1e300;
+    for (int i = 0; i < 3; ++i) {
+        const auto resolver = resolverOf();
+        const CancelSource source;
+        const Clock::time_point t0 = Clock::now();
+        REQUIRE(resolver->resolve(refs.front(), source.token()));
+        fullMs = std::min(fullMs, ms(Clock::now() - t0));
+    }
+    std::printf("CTC 05 %s: one face reference resolved in %.1f ms (the best of 3, caches of its own)\n",
+                kernel::testing::directEditName(fillet->edit), fullMs);
+
+    // 1. The resolve itself, cancelled 1/8, 2/8, ... 7/8 of the way through.
+    std::vector<double> releases;
+    for (int eighth = 1; eighth <= 7; ++eighth) {
+        const auto resolver = resolverOf();
+        CancelSource source;
+        ResolveWatch watch;
+        std::optional<Result<naming::Resolved>> result;
+        Clock::time_point returned;
+        std::atomic<bool> done{false};
+        std::thread caller([&] {
+            watch.install();
+            result.emplace(resolver->resolve(refs.front(), source.token()));
+            returned = Clock::now();
+            ResolveWatch::remove();
+            done.store(true);
+        });
+        while (!watch.started.load() && !done.load()) {
+            std::this_thread::yield();
+        }
+        std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(fullMs * eighth / 8.0));
+        const Clock::time_point cancelled = Clock::now();
+        watch.cancelled.store(true);
+        source.cancel();
+        caller.join();
+        REQUIRE(result.has_value());
+        if (*result) {
+            std::printf("  cancelled at %d/8: it had already answered\n", eighth);
+            CHECK(result->value().state == expected.front().state);
+            continue;
+        }
+        CHECK(result->error().code == ErrorCode::Cancelled);
+        const double releaseMs = ms(returned - cancelled);
+        releases.push_back(releaseMs);
+        std::printf("  cancelled at %d/8: returned Cancelled after %.2f ms\n", eighth, releaseMs);
+        // Nothing half made kept: the same resolver answers every reference as before.
+        for (std::size_t i = 0; i < refs.size(); ++i) {
+            const naming::Resolved again = resolver->resolve(refs[i]);
+            CHECK(again.state == expected[i].state);
+            CHECK(again.elements == expected[i].elements);
+            CHECK(again.reason == expected[i].reason);
+        }
+    }
+    REQUIRE(releases.size() >= 3);
+    const double best = *std::min_element(releases.begin(), releases.end());
+    const double worst = *std::max_element(releases.begin(), releases.end());
+    std::printf("resolve cancelled: released after %.2f ms at best, %.2f ms at worst, of %zu\n", best, worst,
+                releases.size());
+#if defined(NDEBUG)
+    CHECK(best < 20.0);
+#else
+    if (!(best < 20.0)) {
+        WARN("Debug build: the best cancel -> return of a resolve took " << best << " ms (asserted in Release only)");
+    }
+#endif
+
+    // 2. The rebuild of a deletion of those faces, cancelled while it resolves them (a check of the token after the
+    // cancel tells that it was there), before the kernel's work starts.
+    const ICommandHandler* add = builtinCommandRegistry()->find("feature.delete_face.add");
+    REQUIRE(add != nullptr);
+    std::string faces = "[";
+    for (const naming::TopoRef& ref : refs) {
+        faces += (faces.size() > 1 ? "," : "") + refJson(ref);
+    }
+    auto s1 = add->apply(s0, addFeature("delete_face", 2, R"({"faces":)" + faces + "]}").argsJson);
+    REQUIRE(s1);
+    kernel::testing::waitForAbandonedEdits();
+    std::vector<double> rebuilds;
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        CancelSource source;
+        JobContext ctx{source.token(), {}};
+        ResolveWatch watch;
+        std::optional<Result<BuildResultPtr>> result;
+        Clock::time_point returned;
+        std::atomic<bool> done{false};
+        std::thread caller([&] {
+            watch.install();
+            result.emplace(env.rebuilder->rebuild(*s1, ctx));
+            returned = Clock::now();
+            ResolveWatch::remove();
+            done.store(true);
+        });
+        while (!watch.started.load() && !done.load()) {
+            std::this_thread::yield();
+        }
+        std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(fullMs * (attempt + 1) / 8.0));
+        const Clock::time_point cancelled = Clock::now();
+        watch.cancelled.store(true);
+        source.cancel();
+        caller.join();
+        REQUIRE(result.has_value());
+        const bool inResolve = watch.afterCancel.load() > 0;
+        if (*result) {
+            CHECK_FALSE(inResolve); // (a cancel the resolve saw is never a build with its references Broken)
+            std::printf("  rebuild cancelled after it had finished\n");
+            continue;
+        }
+        CHECK(result->error().code == ErrorCode::Cancelled);
+        const double releaseMs = ms(returned - cancelled);
+        std::printf("  rebuild cancelled %s: returned Cancelled after %.2f ms\n",
+                    inResolve ? "while it resolved the references" : "after it had resolved them", releaseMs);
+        if (inResolve) {
+            rebuilds.push_back(releaseMs);
+        }
+        kernel::testing::waitForAbandonedEdits();
+    }
+    REQUIRE_FALSE(rebuilds.empty());
+    const double bestRebuild = *std::min_element(rebuilds.begin(), rebuilds.end());
+    std::printf("rebuild cancelled while resolving: released after %.2f ms at best, of %zu\n", bestRebuild,
+                rebuilds.size());
+#if defined(NDEBUG)
+    CHECK(bestRebuild < 100.0);
+#else
+    if (!(bestRebuild < 100.0)) {
+        WARN("Debug build: the best cancel -> return of the rebuild took " << bestRebuild
+                                                                           << " ms (asserted in Release only)");
+    }
+#endif
+    CHECK(env.doc->build() == b0); // (the rebuilds above were the rebuilder's, not the document's)
+
+    // 3. The caches resolvers of one shape share (src/naming territory.h sharedTerritories): a new resolver of the
+    // shape (a rebuild's, as an edit after the part is dragged) finds what an earlier one made, its faces' surfaces and
+    // boxes.
+    own.reset();
+    resolverOf()->resolve(refs.front());
+    double sharedMs = 1e300;
+    for (int i = 0; i < 3; ++i) {
+        const auto resolver = resolverOf();
+        const Clock::time_point t0 = Clock::now();
+        const naming::Resolved r = resolver->resolve(refs.front());
+        sharedMs = std::min(sharedMs, ms(Clock::now() - t0));
+        CHECK(r.state == expected.front().state);
+        CHECK(r.elements == expected.front().elements);
+    }
+    std::printf("one face reference resolved in %.1f ms by a new resolver after another of the shape (the best of 3), "
+                "%.1f ms on caches of its own\n",
+                sharedMs, fullMs);
+#if defined(NDEBUG)
+    CHECK(sharedMs < fullMs);
+#endif
 }

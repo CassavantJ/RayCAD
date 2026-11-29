@@ -61,7 +61,9 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-// Territories and carrier data of one shape's elements, made once each; thread-safe.
+// Territories and carrier data of one shape's elements, made once each; thread-safe. What it makes depends on the shape
+// alone (deterministically), so one cache may serve every resolver of the shape (sharedTerritories). It holds a copy of
+// the shape (a handle: the same kernel::Shape::impl), so it may outlive the resolver that made it.
 class TerritoryCache {
 public:
     explicit TerritoryCache(const kernel::Shape& shape);
@@ -100,7 +102,7 @@ private:
     struct Lookup;
     const Carrier& carrier(kernel::SubId sub) const;
     const BoxIndex& boxIndex(kernel::SubKind kind) const;
-    const kernel::Shape& shape_;
+    const kernel::Shape shape_; // (its probes refer to it)
     mutable std::mutex lock_;
     mutable std::map<kernel::SubId, Territory> made_;
     mutable std::map<kernel::SubId, std::unique_ptr<Carrier>> carriers_;
@@ -110,6 +112,15 @@ private:
     // facesBox().
     std::unique_ptr<Lookup> lookup_;
 };
+
+// The TerritoryCache of `shape`, shared by the resolvers of that shape (M6: a rebuild makes a resolver per feature, and
+// a feature rebuilt again, as an edit is dragged, reads the same shape from the feature cache: its new resolver finds
+// every face's surface and box, and the box index, already made). Keyed by kernel::Shape::impl, which no other shape
+// can have while the cache, holding a copy of the shape, lives. The caches of the kSharedTerritories shapes last asked
+// for are kept; one that no resolver holds and whose shape nothing else holds is dropped at the next call (that shape
+// can never be asked for again). A null shape gets a cache of its own. Thread-safe.
+inline constexpr std::size_t kSharedTerritories = 8;
+std::shared_ptr<const TerritoryCache> sharedTerritories(const kernel::Shape& shape);
 
 // The other elements recorded with a reference to `sub` (naming.h PickNeighbour): siblings (a shared name family
 // or split parent; for an edge or vertex, an element of the same kind on exactly the faces of the picked one), then

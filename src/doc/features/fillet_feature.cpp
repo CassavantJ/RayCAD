@@ -150,7 +150,11 @@ private:
         std::vector<std::string> broken;
         const std::size_t n = props->edges.size();
         for (std::size_t i = 0; i < n; ++i) {
-            const naming::Resolved r = ctx.resolver.resolve(props->edges[i]);
+            Result<naming::Resolved> resolved = ctx.resolver.resolve(props->edges[i], ctx.job.cancel);
+            if (!resolved) {
+                return tl::unexpected(std::move(resolved.error())); // cancelled with the rebuild
+            }
+            const naming::Resolved& r = *resolved;
             if (!r.usable()) {
                 if (r.state == naming::ResolveState::Repaired) {
                     broken.push_back(ordinal(i, n) + " could not be found exactly; a likely match was found (" +
