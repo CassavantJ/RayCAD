@@ -85,3 +85,13 @@ never saved again. It costs time only, but it brought the ASan naming job past i
 WSL, GCC Release, four naming blocks at once (8 workers each): `[random-directedit-holdout2]` and `[random]` with
 placements and `[random-directedit-review1]` without each segfaulted once; each passed when rerun alone. No core or
 backtrace was captured.
+
+## Nightly 46229967716 on 7495b42 (M6 closing run): the jobs that failed off Windows
+
+Windows was green in every job. Not looked into, by the Windows-only rule; the failing sequences are in the job logs.
+
+- macOS `directedit`: `ray_naming_random_directedit` and `ray_naming_random_directedit_sorted`.
+- Linux `directedit`: `ray_naming_random_directedit_sorted`.
+- Linux `directedit4`: `ray_naming_random_directedit_review6`.
+- macOS `naming`: `ray_naming_random`, `ray_naming_random_holdout3`, `ray_naming_random_holdout6`.
+- macOS Release per-push job (run 46229967404) also failed.
