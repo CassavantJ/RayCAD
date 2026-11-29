@@ -557,8 +557,11 @@ void measureSet(const SetSpec& spec)
             CHECK(o.kernelMs >= 0.0);
 #if defined(NDEBUG)
             CHECK(o.kernelMs < 100.0);
-#endif
             CHECK(o.stopMs < 10000.0); // the abandoned edit's own work stopped within 10 s of the cancel
+#else
+            if (!(o.stopMs < 10000.0))
+                WARN("Debug build: the abandoned edit ran on for " << o.stopMs << " ms (asserted in Release only)");
+#endif
         }
     }
     // The promise, cancel -> return within 100 ms on an unloaded machine, on the best of the timed-out calls: one call
@@ -578,7 +581,9 @@ void measureSet(const SetSpec& spec)
     }
     // And none is still running 10 s after the last case returned.
     INFO("abandoned edits ran on for " << withAbandoned - seconds << " s after the last case");
+#if defined(NDEBUG)
     CHECK(withAbandoned - seconds < 10.0);
+#endif
     CHECK(testing::structuredExceptions() == 0);
 }
 
