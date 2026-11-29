@@ -45,11 +45,11 @@ jobs:
     # of Debug tests, then the Release build and every test still to come at 4 hours).
     # Per push the part is main (the quick tier). The nightly Release is six jobs (part): the slow tier but the
     # naming blocks (slow), the T-081a naming blocks (naming) and the T-081b direct-edit blocks in four (directedit,
-    # directedit2 to directedit4), labels naming-blocks, directedit-blocks and directedit-blocks-2 to -4 in
-    # tests/tiers.cmake. The blocks run one at a time on the 4-processor runner; after everything else in one job they
-    # took Windows past the 4-hour limit (run 45646624932: stopped at 114 of 121 tests), the six direct-edit blocks in
-    # one job took Linux past it (nightly 45910746033), and a direct-edit block takes about 48 minutes on Windows, so a
-    # job holds at most three (tests/tiers.cmake).
+    # directedit2 to directedit4), labels naming-blocks and naming-blocks-2, directedit-blocks and directedit-blocks-2
+    # to -4 in tests/tiers.cmake. The blocks run one at a time on the 4-processor runner; after everything else in one
+    # job they took Windows past the 4-hour limit (run 45646624932: stopped at 114 of 121 tests), the six direct-edit
+    # blocks in one job took Linux past it (nightly 45910746033), and a direct-edit block takes 39 to 53 minutes on
+    # Windows, so a job holds at most three (tests/tiers.cmake).
     # Windows is the only platform that gates until the app is finished (PLAN.md section 12, docs/PORTING_DEBT.md): the
     # Linux and macOS jobs still build and test on every push and nightly, as a record, but a failure there does not
     # fail the run (continue-on-error), and their names say so.
@@ -100,9 +100,9 @@ jobs:
             release-main)
               tests=release-quick-ci; win='-C Release -L "^quick$" -LE "^(bench|desktop)$"' ;;
             release-slow)
-              tests=release-slow-ci; win='-C Release -L "^slow$" -LE "^(bench|desktop|naming-blocks|directedit-blocks|directedit-blocks-2|directedit-blocks-3|directedit-blocks-4)$"' ;;
+              tests=release-slow-ci; win='-C Release -L "^slow$" -LE "^(bench|desktop|naming-blocks|naming-blocks-2|directedit-blocks|directedit-blocks-2|directedit-blocks-3|directedit-blocks-4)$"' ;;
             release-naming)
-              tests=release-naming-ci; win='-C Release -L "^naming-blocks$" -LE "^(bench|desktop)$"'
+              tests=release-naming-ci; win='-C Release -L "^naming-blocks(-2)?$" -LE "^(bench|desktop)$"'
               args="--target ray_naming_oracle_tests" ;;
             release-directedit)
               tests=release-directedit-ci; win='-C Release -L "^directedit-blocks$" -LE "^(bench|desktop)$"'

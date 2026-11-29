@@ -197,9 +197,9 @@ Every test has one of two CTest labels (`tests/tiers.cmake`):
 CI runs the quick tier on every push and pull request (`build-test.yml`: Debug and Release on Windows, Linux and
 macOS; `sanitizers.yml`: under AddressSanitizer), and the slow tier once a day (`nightly.yml`, at 06:23 UTC, skipped
 when `main` has no new commit since the last scheduled run; also started by hand from the Actions tab, optionally on
-another ref): per OS a Release job for the slow tests, one for the naming blocks (label `naming-blocks`) and two for
-the direct-edit blocks (`directedit-blocks`, `directedit-blocks-2` to `-4`), and the slow tests, the naming and the
-first direct-edit blocks under AddressSanitizer, there all but the few
+another ref): per OS a Release job for the slow tests, one for the naming blocks (labels `naming-blocks`,
+`naming-blocks-2`) and four for the direct-edit blocks (`directedit-blocks`, `directedit-blocks-2` to `-4`), and the
+slow tests, the naming blocks (two jobs) and the first direct-edit blocks under AddressSanitizer, there all but the few
 labelled `sanitizer-heavy` (too slow under ASan for the runner). Every test runs in exactly one of the two. A
 milestone closes only after one manual run of `nightly.yml` is green on Windows on its closing commit (PLAN.md section 12).
 Platform status: only Windows gates until the app is finished; the macOS and Linux jobs (and the Linux AddressSanitizer

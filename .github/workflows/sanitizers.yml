@@ -1,7 +1,7 @@
 # AddressSanitizer and UndefinedBehaviorSanitizer on Linux (Clang), preset linux-clang-asan.
 # The vcpkg libraries and Qt are not instrumented; RayCAD's own code and the tests are. Every test runs except those
 # labelled sanitizer-heavy or bench (tests/tiers.cmake): the quick tier per push and pull request, the slow tier
-# nightly (nightly.yml calls this workflow with scope nightly) in three jobs. The preset builds without precompiled
+# nightly (nightly.yml calls this workflow with scope nightly) in four jobs. The preset builds without precompiled
 # headers (RAY_PCH=OFF), so the quick job is also the one that proves every source includes what it uses.
 # Needs no secret. Actions are pinned to commit SHAs; the comment gives the release tag.
 name: sanitizers
@@ -36,11 +36,12 @@ env:
 
 jobs:
   asan-ubsan:
-    # The quick tier per push; nightly the slow tier in three jobs side by side: in one job with the quick tier it ran
+    # The quick tier per push; nightly the slow tier in four jobs side by side: in one job with the quick tier it ran
     # past the 4-hour limit (run 45528384533: about 35 minutes of build, then over two hours of tests with the slow
-    # naming blocks still to come). The slow naming blocks have jobs of their own, the T-081a ones (naming) and the
-    # T-081b direct-edit ones (directedit), labels in tests/tiers.cmake: with the rest of the slow tier they ran past it
-    # again (run 45646625017: the direct-edit block still running at 4 hours).
+    # naming blocks still to come). The slow naming blocks have jobs of their own, the T-081a ones in two (naming,
+    # naming2) and the T-081b direct-edit ones (directedit), labels in tests/tiers.cmake: with the rest of the slow tier
+    # they ran past it again (run 45646625017: the direct-edit block still running at 4 hours), and the T-081a ones in
+    # one job did too (nightly 46192959444).
     # Not gating: Windows is the only platform that gates until the app is finished (PLAN.md section 12,
     # docs/PORTING_DEBT.md), and there is no Windows sanitizer job; this one runs on Linux and reports.
     name: asan-ubsan-${{ matrix.tier }} (not gating)
@@ -50,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tier: ${{ fromJSON(inputs.scope == 'nightly' && '["slow", "naming", "directedit"]' || '["quick"]') }}
+        tier: ${{ fromJSON(inputs.scope == 'nightly' && '["slow", "naming", "naming2", "directedit"]' || '["quick"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,8 +67,9 @@ jobs:
           args=""
           case "${{ matrix.tier }}" in
             quick) labels='-L "^quick$" -LE "^(sanitizer-heavy|bench)$"' ;;
-            slow) labels='-L "^slow$" -LE "^(sanitizer-heavy|bench|naming-blocks|directedit-blocks|directedit-blocks-2|directedit-blocks-3|directedit-blocks-4)$"' ;;
+            slow) labels='-L "^slow$" -LE "^(sanitizer-heavy|bench|naming-blocks|naming-blocks-2|directedit-blocks|directedit-blocks-2|directedit-blocks-3|directedit-blocks-4)$"' ;;
             naming) labels='-L "^naming-blocks$" -LE "^(sanitizer-heavy|bench)$"'; args="--target ray_naming_oracle_tests" ;;
+            naming2) labels='-L "^naming-blocks-2$" -LE "^(sanitizer-heavy|bench)$"'; args="--target ray_naming_oracle_tests" ;;
             directedit) labels='-L "^directedit-blocks$" -LE "^(sanitizer-heavy|bench)$"'; args="--target ray_naming_oracle_tests" ;;
             *) echo "no tests for tier ${{ matrix.tier }}"; exit 1 ;;
           esac

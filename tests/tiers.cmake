@@ -163,22 +163,26 @@ set(RAY_SANITIZER_HEAVY_TESTS
 
 # The slow naming blocks, each in a nightly CI job of its own family (build-test.yml, sanitizers.yml): run one at a
 # time after everything else they took the Release and ASan jobs past the 4-hour limit (run 45646624932: Windows
-# Release stopped at 114 of 121 tests, the direct-edit block alone 36 minutes). Label naming-blocks: the T-081a blocks;
-# labels directedit-blocks and directedit-blocks-2 to -4: the T-081b ones, in four jobs since there are ten blocks of
-# 1,000 sequences, about 48 minutes each on the Windows runner and 35 on Linux (in one job they ran past the limit,
-# nightly 45910746033; nightly 46161138030 on Windows: directedit 156 minutes for the replays and 3 blocks, directedit2
-# 201 for 4 blocks, so 6 there would not fit). At most 3 blocks a job keeps a Windows job near 160 of its 240 minutes.
+# Release stopped at 114 of 121 tests, the direct-edit block alone 36 minutes).
+# Labels directedit-blocks and directedit-blocks-2 to -4: the T-081b ones, in four jobs, since there are ten blocks of
+# 1,000 sequences at 39 to 53 minutes each on the Windows runner, one at a time (nightly 46192959444: directedit 226 of
+# 240 minutes for the replays and 4 blocks; directedit2 stopped at the limit in its sixth block). At most 3 blocks a
+# job keeps a Windows job under about 180 minutes.
+# Labels naming-blocks and naming-blocks-2: the T-081a ones. The Release jobs run both labels in one job (about 80
+# minutes on Windows); under AddressSanitizer they are two jobs, since in one they ran past the limit in nightly
+# 46192959444 (190 minutes of tests, after about 70 of Linux dependency build: the vcpkg cache restored no package).
 # Local runs are unchanged.
 set(RAY_NAMING_BLOCK_TESTS
     ray_naming_random
     ray_naming_session
+    ray_naming_random_perturbed)
+set(RAY_NAMING_BLOCK_TESTS_2
     ray_naming_random_holdout
     ray_naming_random_holdout2
     ray_naming_random_holdout3
     ray_naming_random_holdout4
     ray_naming_random_holdout5
-    ray_naming_random_holdout6
-    ray_naming_random_perturbed)
+    ray_naming_random_holdout6)
 set(RAY_DIRECTEDIT_BLOCK_TESTS
     ray_naming_random_directedit
     ray_naming_directedit_replays
@@ -417,14 +421,15 @@ endforeach()
 foreach(_test IN LISTS RAY_BENCH_TESTS)
     ray_tier_set(${_test} APPEND LABELS bench)
 endforeach()
-foreach(_family naming-blocks directedit-blocks directedit-blocks-2 directedit-blocks-3 directedit-blocks-4)
-    if(_family STREQUAL "naming-blocks")
-        set(_list ${RAY_NAMING_BLOCK_TESTS})
-    elseif(_family STREQUAL "directedit-blocks")
-        set(_list ${RAY_DIRECTEDIT_BLOCK_TESTS})
-    else()
-        string(REPLACE "directedit-blocks-" "" _n "${_family}")
-        set(_list ${RAY_DIRECTEDIT_BLOCK_TESTS_${_n}})
+foreach(_family naming-blocks naming-blocks-2 directedit-blocks directedit-blocks-2 directedit-blocks-3
+        directedit-blocks-4)
+    # naming-blocks: RAY_NAMING_BLOCK_TESTS, naming-blocks-2: RAY_NAMING_BLOCK_TESTS_2, and so on.
+    string(REPLACE "-blocks" "_BLOCK_TESTS" _var "${_family}")
+    string(REPLACE "-" "_" _var "${_var}")
+    string(TOUPPER "RAY_${_var}" _var)
+    set(_list ${${_var}})
+    if(NOT _list)
+        message(FATAL_ERROR "tests/tiers.cmake: the ${_family} family has no list")
     endif()
     foreach(_test IN LISTS _list)
         if(NOT _test IN_LIST RAY_SLOW_TESTS)
