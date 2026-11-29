@@ -1082,7 +1082,9 @@ TEST_CASE("round trip: thread milling keeps the pitch per turn in every post's p
                 }
                 sweep += b.sweep;
                 if (std::abs(sweep - 2 * 3.14159265358979323846) < 1e-6) {
-                    const double pitch = std::abs(a.centre.x - 15) < 1e-6 ? 1.25 : 1.75;
+                    // Which feature: the centre as written is within a least count of X15 or X30 (an inch program's
+                    // 0.5906 in is 15.0012 mm), so the nearer one, not an exact match.
+                    const double pitch = std::abs(a.centre.x - 15) < 7.5 ? 1.25 : 1.75;
                     INFO("line " << a.line << " to " << b.line);
                     CHECK(std::abs(std::abs(b.to.z - a.from.z) - pitch) <= b.tol * 1.0001);
                     ++turns;

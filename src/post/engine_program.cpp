@@ -7,6 +7,7 @@
 #include "format.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace ray::post::detail {
@@ -25,6 +26,81 @@ private:
     JSContext* ctx_;
     JSValue v_;
 };
+
+// ARC CENTRE OFFSETS (ArcMove i, j, k; found by T-104). A control reads the centre of an I/J/K arc as the start point
+// as written plus the offsets as written, and RS274/NGC refuses an arc whose end point is farther from that centre
+// than the start by more than 0.0002 in or 0.002 mm, two least counts of the usual formats (N 3.5.3.2; controls have
+// such a limit as a parameter). The offsets used to be the exact centre minus the exact start, each word rounded on
+// its own: the radii as read could differ by up to about 2.3 least counts (a simulation of 200,000 random arcs), and
+// BP1's programs reached 0.000200 in exactly. Now the centre is chosen on the output grid, the offsets measured from
+// the start as it is written (Writer::axis rounds every axis word on the integer grid, half to even, as here):
+//   the grid point nearest the exact centre, unless the two radii it gives differ by more than one least count; then
+//   of the grid points within one least count of the exact centre, the one whose radii differ least (ties: the one
+//   nearer the exact centre, then the first in the order searched).
+// The radii as read then differ by at most about 1.2 least counts (the same simulation), and the centre moves at most
+// one least count, which the posts' own goldens and the T-043 round trip accept. The offsets are exact multiples of a
+// least count, so the post's rounding of them changes nothing. Along the plane's normal the offset is 0. Plain IEEE
+// arithmetic on integers in a fixed order, so every platform picks the same centre.
+std::array<double, 3> writtenArcOffsets(const Writer& w, const MotionEvent& e)
+{
+    const int decimals = w.coordinateFormat().decimals;
+    std::int64_t scale = 1;
+    for (int d = 0; d < decimals; ++d) {
+        scale *= 10;
+    }
+    const std::int64_t grid = w.grid();
+    const auto written = [&](Nm v) {
+        return fmt::roundGrid(v, decimals, grid);
+    }; // in least counts
+    const Nm centre[3] = {e.cx, e.cy, e.cz};
+    const Nm start[3] = {e.cx - e.i, e.cy - e.j, e.cz - e.k};
+    const Nm end[3] = {e.x, e.y, e.z};
+    // The in-plane axes (u, v) of the plane.
+    const int a = e.plane == cam::ArcPlane::YZ ? 1 : 0;
+    const int b = e.plane == cam::ArcPlane::XY ? 1 : 2;
+    const std::int64_t su = written(start[a]), sv = written(start[b]);
+    const std::int64_t eu = written(end[a]), ev = written(end[b]);
+    const std::int64_t cu0 = written(centre[a]), cv0 = written(centre[b]);
+    // The exact centre in least counts (one grid step is one nanometre: Nm values are grid values).
+    const double ecu = static_cast<double>(centre[a]) * static_cast<double>(scale) / static_cast<double>(grid);
+    const double ecv = static_cast<double>(centre[b]) * static_cast<double>(scale) / static_cast<double>(grid);
+    const auto length = [](std::int64_t du, std::int64_t dv) {
+        const double x = static_cast<double>(du), y = static_cast<double>(dv);
+        return std::sqrt(x * x + y * y);
+    };
+    const auto mismatch = [&](std::int64_t cu, std::int64_t cv) {
+        return std::fabs(length(eu - cu, ev - cv) - length(su - cu, sv - cv));
+    };
+    const auto away = [&](std::int64_t cu, std::int64_t cv) {
+        const double x = static_cast<double>(cu) - ecu, y = static_cast<double>(cv) - ecv;
+        return std::sqrt(x * x + y * y);
+    };
+    std::int64_t cu = cu0, cv = cv0;
+    if (mismatch(cu0, cv0) > 1.0) {
+        double best = mismatch(cu0, cv0), bestAway = away(cu0, cv0);
+        for (std::int64_t du = -1; du <= 1; ++du) {
+            for (std::int64_t dv = -1; dv <= 1; ++dv) {
+                const std::int64_t tu = cu0 + du, tv = cv0 + dv;
+                const double d = away(tu, tv);
+                if (d > 1.0) {
+                    continue;
+                }
+                const double m = mismatch(tu, tv);
+                if (m < best || (m == best && d < bestAway)) {
+                    best = m;
+                    bestAway = d;
+                    cu = tu;
+                    cv = tv;
+                }
+            }
+        }
+    }
+    std::array<double, 3> out{0.0, 0.0, 0.0};
+    // In output units: least counts over the scale.
+    out[static_cast<std::size_t>(a)] = static_cast<double>(cu - su) / static_cast<double>(scale);
+    out[static_cast<std::size_t>(b)] = static_cast<double>(cv - sv) / static_cast<double>(scale);
+    return out;
+}
 
 void setNum(JSContext* c, JSValueConst obj, const char* key, double v)
 {
@@ -212,9 +288,12 @@ private:
             num(A::aCx, u_.len(e.cx));
             num(A::aCy, u_.len(e.cy));
             num(A::aCz, u_.len(e.cz));
-            num(A::aI, u_.len(e.i));
-            num(A::aJ, u_.len(e.j));
-            num(A::aK, u_.len(e.k));
+            {
+                const std::array<double, 3> offsets = writtenArcOffsets(s_.writer(), e); // ARC CENTRE OFFSETS above
+                num(A::aI, offsets[0]);
+                num(A::aJ, offsets[1]);
+                num(A::aK, offsets[2]);
+            }
             num(A::aRadius, u_.lenD(e.radiusNm));
             num(A::aSweep, e.sweepDegrees);
             num(A::aFeed, u_.feed(e.feed));

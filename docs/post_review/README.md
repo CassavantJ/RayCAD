@@ -79,6 +79,12 @@ python tools/update_golden.py --produced M:\some\folder\fanuc --suite gcode/fanu
 python tools/update_golden.py --produced M:\some\folder\fanuc --suite gcode/fanuc --write  (after reading the diff)
 ```
 
+Arc centres (changed after T-104): the host gives every post `I`, `J`, `K` measured from the arc's start point as the
+program writes it, with the centre on the output's grid, so the start and end radii a control reads agree within
+about one least count (RS274/NGC refuses more than 0.0002 in / 0.002 mm; before the change they could differ by more
+than two least counts). `src/post/engine_program.cpp`, "ARC CENTRE OFFSETS", says how; 24 inch goldens changed by one
+least count in one `I`, `J` or `K` word on 396 lines, and no other word.
+
 The same test file also checks, for every golden, that the line map covers every line with an axis word, and, for a
 pairwise set of property combinations, that the realistic program passes the structural checks (safe start first,
 end block last, no feed move with the spindle stopped, no cycle or cutter compensation left on at a tool change or
