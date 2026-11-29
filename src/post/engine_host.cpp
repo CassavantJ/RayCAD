@@ -736,7 +736,9 @@ Result<Declaration> Session::readDeclaration()
             r.fail("capabilities.maxArcDegrees must be a whole number from 1 to 360");
         }
         d.motion.maxArcDegrees = maxDeg.value_or(360.0);
-        d.rigidTap = r.boolean(caps, "rigidTap", "capabilities.rigidTap", true).value_or(false);
+        // Not in post_api.d.ts since 2026-11-29: nothing acts on it. Still read, optional, so a post that declares it
+        // keeps working and PostInfo::caps reports it.
+        d.rigidTap = r.boolean(caps, "rigidTap", "capabilities.rigidTap", false).value_or(false);
         d.motion.cutterComp = r.boolean(caps, "cutterComp", "capabilities.cutterComp", true).value_or(false);
         d.toolLengthProbe = r.boolean(caps, "toolLengthProbe", "capabilities.toolLengthProbe", false).value_or(false);
         JSValue cycles = r.get(caps, "cannedCycles");
