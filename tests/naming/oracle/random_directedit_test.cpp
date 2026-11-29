@@ -361,6 +361,127 @@ std::optional<Feature> proposeSweep(const Samples& smp, double partSize, Rng& rn
     return feat;
 }
 
+// ---------------------------------------------------------------- revolves (the revolve block only)
+// SequenceOptions::revolves of the sequence the thread is running.
+thread_local bool tRevolves = false;
+
+// A profile for a revolve, in the coordinates (u away from the axis, v along it) of oracle.h Feature: a T-081a profile
+// (randomProfile), tilted in its plane half the time (its lines then make cones), or a ring under a sphere (a line
+// square to the axis, an arc about a point of the axis, a line along it). Placed beside the axis, from `gap` out, its
+// lowest 30 % (a join) or highest 30 % (a cut) through the face the axis stands on: no face of it lies on that face.
+Loop revolveProfile(Rng& rng, double s, bool cut)
+{
+    Loop l;
+    if (rng.chance(0.2)) {
+        // The sphere's centre stays on the axis: the ring is placed by its radii alone.
+        const double a = s * rng.uniform(0.15, 0.6), R = a + s * rng.uniform(0.5, 1.2);
+        const double H = std::sqrt(R * R - a * a), dv = 0.3 * H;
+        l.id = 1;
+        if (!cut)
+            l.ents = {lineEnt(a, -dv, R, -dv, 1), arcEnt(R, -dv, a, H - dv, 0, -dv, R, 2),
+                      lineEnt(a, H - dv, a, -dv, 3)};
+        else
+            l.ents = {arcEnt(a, dv - H, R, dv, 0, dv, R, 2), lineEnt(R, dv, a, dv, 1), lineEnt(a, dv, a, dv - H, 3)};
+        return l;
+    }
+    l = randomProfile(rng, s);
+    if (rng.chance(0.5)) {
+        const double b = rng.uniform(-0.6, 0.6), c = std::cos(b), sn = std::sin(b);
+        auto turn = [&](double& x, double& y) {
+            const double x1 = c * x - sn * y, y1 = sn * x + c * y;
+            x = x1;
+            y = y1;
+        };
+        for (Ent& e : l.ents) {
+            turn(e.x0, e.y0);
+            turn(e.x1, e.y1);
+            turn(e.cx, e.cy);
+        }
+    }
+    // The profile's box (an arc's or circle's whole circle: a little more than the profile).
+    double u0 = 1e300, u1 = -1e300, v0 = 1e300, v1 = -1e300;
+    for (const Ent& e : l.ents) {
+        if (e.k != 'C')
+            for (const auto& [x, y] : {std::make_pair(e.x0, e.y0), std::make_pair(e.x1, e.y1)}) {
+                u0 = std::min(u0, x);
+                u1 = std::max(u1, x);
+                v0 = std::min(v0, y);
+                v1 = std::max(v1, y);
+            }
+        if (e.k != 'L') {
+            u0 = std::min(u0, e.cx - e.r);
+            u1 = std::max(u1, e.cx + e.r);
+            v0 = std::min(v0, e.cy - e.r);
+            v1 = std::max(v1, e.cy + e.r);
+        }
+    }
+    const double gap = s * rng.uniform(0.15, 1.0);
+    const double du = gap - u0, dv = cut ? 0.3 * (v1 - v0) - v1 : -v0 - 0.3 * (v1 - v0);
+    for (Ent& e : l.ents) {
+        e.x0 += du;
+        e.x1 += du;
+        e.cx += du;
+        e.y0 += dv;
+        e.y1 += dv;
+        e.cy += dv;
+    }
+    return l;
+}
+
+// A revolve about the normal of a flat face, through a point of it (the face and point chosen as proposeSweep chooses
+// them): a ring joined onto the face or cut into it, all the way round or part of the way.
+std::optional<Feature> proposeRevolve(const Samples& smp, Rng& rng, const std::string& id, bool cut)
+{
+    std::vector<std::uint32_t> planar;
+    const auto& faces = smp.of(SubKind::Face);
+    for (std::uint32_t i = 0; i < faces.size(); ++i)
+        if (faces[i].type == static_cast<int>(kernel::SurfaceType::Plane) && faces[i].pts.size() >= 3)
+            planar.push_back(i);
+    if (planar.empty())
+        return std::nullopt;
+    if (tPortable)
+        sortByBoxes(
+            planar, [&](std::uint32_t i) { return boxOfSamples6(faces[i]); },
+            [&](std::uint32_t i) {
+                const Vec3 n = unit(faces[i].nrm);
+                return std::array<long long, 3>{std::llround(n.x * 1e3), std::llround(n.y * 1e3),
+                                                std::llround(n.z * 1e3)};
+            });
+    else if (!tByIndex)
+        std::stable_sort(planar.begin(), planar.end(),
+                         [&](std::uint32_t a, std::uint32_t b) { return boxKey(faces[a]) < boxKey(faces[b]); });
+    const ElemSamples& f = faces[planar[rng.below(planar.size())]];
+    std::vector<Vec3> pts = f.pts;
+    if (!tByIndex && !tPortable)
+        std::stable_sort(pts.begin(), pts.end(),
+                         [](const Vec3& a, const Vec3& b) { return roundedKey(a) < roundedKey(b); });
+    Vec3 point = pts[rng.below(pts.size())];
+    Vec3 n = unit(f.nrm);
+    if (tPortable) {
+        point = {snapped(point.x, 1e-6), snapped(point.y, 1e-6), snapped(point.z, 1e-6)};
+        n = unit(Vec3{snapped(n.x, 1e-9), snapped(n.y, 1e-9), snapped(n.z, 1e-9)});
+    }
+    const Vec3 e = std::abs(n.x) <= std::abs(n.y) && std::abs(n.x) <= std::abs(n.z) ? Vec3{1, 0, 0}
+                   : std::abs(n.y) <= std::abs(n.z)                                 ? Vec3{0, 1, 0}
+                                                                                    : Vec3{0, 0, 1};
+    const Vec3 x0 = unit(cross(e, n)), y0 = cross(n, x0);
+    const double a = rng.uniform(0, 2 * kPi);
+    Feature feat;
+    feat.id = id;
+    feat.type = FType::Revolve;
+    feat.op = cut ? BOp::Cut : BOp::Join;
+    feat.role = "revolve";
+    // The axis along the face's outward normal (frame.yd()), the profile's u along xd: frame.n = xd x axis.
+    feat.frame.o = point;
+    feat.frame.xd = add(mul(x0, std::cos(a)), mul(y0, std::sin(a)));
+    feat.frame.n = unit(cross(feat.frame.xd, n));
+    const double extent = norm(sub(f.boxMax, f.boxMin));
+    const double s = std::clamp(extent * rng.uniform(0.08, 0.25), 0.8, 30.0);
+    feat.loops = {revolveProfile(rng, s, cut)};
+    feat.dist = rng.chance(0.5) ? 2 * kPi : kPi * rng.uniform(0.6, 1.6);
+    return feat;
+}
+
 std::optional<bool> convexity(const Owner& A, const ElemSamples& edge, const ElemSamples& faceB)
 {
     if (edge.nodes.empty() || faceB.pts.empty())
@@ -699,6 +820,8 @@ struct SequenceResult {
     std::map<std::string, int> editCounts; // authoring and replay, "<role>: <outcome>"
     int timeouts = 0;
     int replayFailures = 0;
+    int revolves = 0;     // revolves in the baseline that built
+    long revolveRefs = 0; // references described by a revolve's owners (on its faces, or where they meet others)
     bool skipped = false;
     std::string skipReason;
     // For evidence (the [.evidence] test): the shapes the references were made on and resolved on, and the scripts.
@@ -721,6 +844,9 @@ struct SequenceOptions {
     // nothing:
     // for comparing what two platforms author ([.generator-portability]).
     bool authorOnly = false;
+    // The revolve block's generator (T-081b, after review block 6): revolves among the steps (proposeRevolve). Off,
+    // the generator draws exactly what it drew before revolves existed: every frozen block keeps its sequences.
+    bool revolves = false;
 };
 
 // One random edit of `edited` (the import, at 0, is never edited), as in T-081a, or a direct edit appended. Returns it
@@ -728,9 +854,13 @@ struct SequenceOptions {
 std::string randomEdit(Script& edited, const Part& part, const Builder& baseline, const Samples& now, Rng& rng,
                        int& inserted)
 {
-    std::vector<std::size_t> sweeps, blends, edits;
+    std::vector<std::size_t> sweeps, blends, edits, revolves;
     for (std::size_t i = 1; i < edited.size(); ++i)
-        (edited[i].type == FType::Sweep ? sweeps : edited[i].type == FType::Edit ? edits : blends).push_back(i);
+        (edited[i].type == FType::Sweep     ? sweeps
+         : edited[i].type == FType::Edit    ? edits
+         : edited[i].type == FType::Revolve ? revolves // (never edited: only suppressed, swapped or cut through)
+                                            : blends)
+            .push_back(i);
     const std::size_t roll = rng.below(100);
     if (roll < 45) {
         auto f = proposeEdit(baseline.builtScript(), baseline.shape(), now, part.size, rng,
@@ -786,6 +916,16 @@ std::string randomEdit(Script& edited, const Part& part, const Builder& baseline
         edited[i].suppressed = true;
         return "suppress " + edited[i].id;
     }
+    // The revolve block only (no draw otherwise): a revolve inserted instead of a cut, four times in ten.
+    if (roll >= 83 && roll < 92 && tRevolves && rng.chance(0.4)) {
+        const std::string id = "X" + std::to_string(++inserted);
+        auto f = proposeRevolve(*part.samples, rng, id, rng.chance(0.5));
+        if (!f)
+            return "no-op";
+        const std::size_t at = 1 + rng.below(edited.size());
+        edited.insert(edited.begin() + static_cast<std::ptrdiff_t>(at), *f);
+        return "insert revolve " + f->id + " at " + std::to_string(at);
+    }
     if (roll < 92) {
         auto f = proposeSweep(*part.samples, part.size, rng, "X" + std::to_string(++inserted), true);
         if (!f)
@@ -813,6 +953,7 @@ SequenceResult runSequence(const Part& part, int partIndex, int seq, const Seque
     SequenceResult out;
     tByIndex = opt.byIndex && !opt.portable;
     tPortable = opt.portable;
+    tRevolves = opt.revolves;
     Rng rng{opt.seedBase + static_cast<std::uint64_t>(partIndex) * 1000003ull + static_cast<std::uint64_t>(seq)};
     for (int i = 0; i < 4; ++i)
         rng.next();
@@ -859,7 +1000,10 @@ SequenceResult runSequence(const Part& part, int partIndex, int seq, const Seque
         }
         const std::size_t roll = rng.below(100);
         std::optional<Feature> f;
-        if (roll < 27)
+        // The revolve block only (no draw otherwise): a revolve in place of a cut or a boss, four times in ten.
+        if (opt.revolves && roll < 40 && rng.chance(0.4))
+            f = proposeRevolve(**smp, rng, id, roll < 27);
+        else if (roll < 27)
             f = proposeSweep(**smp, part.size, rng, id, true);
         else if (roll < 40)
             f = proposeSweep(**smp, part.size, rng, id, false);
@@ -910,6 +1054,20 @@ SequenceResult runSequence(const Part& part, int partIndex, int seq, const Seque
     const auto owners0 = std::make_shared<const Owners>(buildOwners(b.builtScript()));
     const std::vector<Ref> refs = recordReferences(b, owners0, *smp0, &out.excluded);
     out.refs = static_cast<long>(refs.size());
+    {
+        std::set<std::string> revolveIds;
+        for (const Feature& f : script)
+            if (f.type == FType::Revolve)
+                revolveIds.insert(f.id);
+        out.revolves = static_cast<int>(revolveIds.size());
+        for (const Ref& r : refs) {
+            bool on = false;
+            for (const Constraint& c : r.record.truth.cons)
+                for (const std::string& alt : c.alts)
+                    on = on || revolveIds.count(alt.substr(0, alt.find('/'))) != 0;
+            out.revolveRefs += on ? 1 : 0;
+        }
+    }
 
     Script edited = script;
     if (opt.script != nullptr) {
@@ -966,6 +1124,13 @@ SequenceResult runSequence(const Part& part, int partIndex, int seq, const Seque
                                   f.loops[0].ents.size(), profileWidth(f.loops[0]), f.dist);
                 else if (f.type == FType::Import)
                     std::snprintf(buf, sizeof buf, "    %s import\n", f.id.c_str());
+                else if (f.type == FType::Revolve)
+                    std::snprintf(
+                        buf, sizeof buf,
+                        "    %s%s revolve %s o=(%.3f %.3f %.3f) axis=(%.3f %.3f %.3f) %zu curves angle %.3f\n",
+                        f.id.c_str(), f.suppressed ? " (suppressed)" : "", f.op == BOp::Cut ? "cut" : "join",
+                        f.frame.o.x, f.frame.o.y, f.frame.o.z, f.frame.yd().x, f.frame.yd().y, f.frame.yd().z,
+                        f.loops[0].ents.size(), f.dist);
                 else if (f.type == FType::Edit) {
                     std::string t;
                     for (const std::string& k : f.edit.targets)
@@ -1026,6 +1191,7 @@ std::vector<Part> loadParts()
 struct BlockResult {
     Tally total;
     long judged = 0, replaced = 0, ops = 0, refused = 0, replayFailures = 0, refs = 0, timeouts = 0;
+    long revolves = 0, revolveSequences = 0, revolveRefs = 0; // the revolve block's (SequenceResult::revolves)
     std::vector<int> shortParts;
     std::map<std::string, long> skipped;
     std::map<std::string, long> excluded;
@@ -1132,6 +1298,9 @@ BlockResult runBlock(const char* title, const std::vector<Part>& parts, int perP
             r.refused += res.refused;
             r.replayFailures += res.replayFailures;
             r.refs += res.refs;
+            r.revolves += res.revolves;
+            r.revolveSequences += res.revolves > 0 ? 1 : 0;
+            r.revolveRefs += res.revolveRefs;
             for (const auto& [why, k] : res.excluded)
                 r.excluded[why] += k;
             std::size_t count = 0;
@@ -1198,6 +1367,9 @@ BlockResult runBlock(const char* title, const std::vector<Part>& parts, int perP
     std::printf("  %ld steps (%ld proposals refused while authoring, dropped), %ld feature failures on replay, %ld "
                 "references recorded\n",
                 r.ops, r.refused, r.replayFailures, r.refs);
+    if (opt.revolves)
+        std::printf("  revolves: %ld built in %ld judged sequences; %ld references described by a revolve's owners\n",
+                    r.revolves, r.revolveSequences, r.revolveRefs);
     std::printf("  direct edits by kind and outcome (authoring and replay, every sequence run; %ld past the time "
                 "limit):\n",
                 r.timeouts);
@@ -1322,7 +1494,8 @@ TEST_CASE("Holdout: 1,000 randomised sequences with direct edits, choices by geo
 // Holdouts with direct edits, choices by geometry: each block's seeds were first run once, unseen, on Windows and on
 // Linux after the fixes the block before it showed (T-081b round 2), and are kept as regression blocks.
 namespace {
-void runHoldout(const char* title, std::uint64_t seedBase, const std::string& prefix, bool portable = false)
+void runHoldout(const char* title, std::uint64_t seedBase, const std::string& prefix, bool portable = false,
+                bool revolves = false)
 {
     const std::uint64_t guardBefore = kernel::testing::structuredExceptions();
     const std::vector<Part> parts = loadParts();
@@ -1335,6 +1508,7 @@ void runHoldout(const char* title, std::uint64_t seedBase, const std::string& pr
     opt.seedBase = seedBase;
     opt.keyPrefix = prefix;
     opt.portable = portable;
+    opt.revolves = revolves;
     const BlockResult r = runBlock(title, parts, kSequencesPerPart, opt);
     checkNoFault(guardBefore);
     checkGates(r, kSequencesPerPart, prefix);
@@ -1405,6 +1579,18 @@ TEST_CASE("Review block 6: 1,000 randomised sequences with direct edits, the rev
     runHoldout("Direct-edit review block 6", 0x3B6E91D47A2C0000ull, "directedit-review6 ");
 }
 
+TEST_CASE("Revolve block 1: 1,000 randomised sequences with direct edits and revolves, choices by geometry",
+          "[random-directedit-revolve1]")
+{
+    // T-081b, after review block 6: the generator with revolves (SequenceOptions::revolves; proposeRevolve: rings
+    // joined onto a flat face or cut into it about its normal, all the way round or part of the way, their faces
+    // planes, cylinders, cones, tori and spheres), on a seed of its own (0x2D8F5B1E7A930000). Every other block keeps
+    // the generator it was frozen on: with revolves off it draws exactly what it drew before (the
+    // [.generator-portability] digests of the review5, review6 and sorted seeds, before and after). Gated as the
+    // holdouts; its first run's findings (docs/naming/KNOWN_MISSES.md) await the reviewer's rulings, none listed yet.
+    runHoldout("Direct-edit revolve block 1", 0x2D8F5B1E7A930000ull, "directedit-revolve1 ", false, true);
+}
+
 TEST_CASE("Direct-edit block of any seed: RAYCAD_NAMING_BLOCK_SEED=<hex>, choices by geometry",
           "[.random-directedit-seed]")
 {
@@ -1416,8 +1602,9 @@ TEST_CASE("Direct-edit block of any seed: RAYCAD_NAMING_BLOCK_SEED=<hex>, choice
         SKIP("RAYCAD_NAMING_BLOCK_SEED is not set");
     const std::uint64_t base = std::strtoull(seed, nullptr, 16);
     REQUIRE(base != 0);
+    // RAYCAD_NAMING_REVOLVES=1: with the revolve block's generator (SequenceOptions::revolves).
     runHoldout("Direct-edit block of a given seed", base, "directedit-seed" + std::string(seed) + " ",
-               std::getenv("RAYCAD_NAMING_PORTABLE") != nullptr);
+               std::getenv("RAYCAD_NAMING_PORTABLE") != nullptr, std::getenv("RAYCAD_NAMING_REVOLVES") != nullptr);
 }
 TEST_CASE("Generator portability: what the generators by geometry author, per sequence, to compare platforms",
           "[.generator-portability]")
@@ -1426,9 +1613,23 @@ TEST_CASE("Generator portability: what the generators by geometry author, per se
     // every part on the sorted block's seeds, with the generator by geometry and with the portable one, and prints one
     // line per sequence: "GEN <generator> <part> <sequence> <digest>", the digest of both scripts with every number to
     // 1e-4 (the same sequence on two platforms gives the same line). Compare two platforms' outputs line by line.
+    // Also for comparing two builds' generators on one platform (T-081b, the revolve block: the frozen blocks'
+    // sequences must not move): RAYCAD_PORTABILITY_SEED=<hex seed base> (another block's seeds),
+    // RAYCAD_PORTABILITY_GENERATORS=<sorted, portable and/or index, comma-separated> (default "sorted,portable";
+    // "index": choices by index, as the main block makes them), RAYCAD_PORTABILITY_REVOLVES=1 (the revolve block's
+    // generator, SequenceOptions::revolves).
     int perPart = 10;
     if (const char* n = std::getenv("RAYCAD_PORTABILITY_PER_PART"))
         perPart = std::clamp(std::atoi(n), 1, kSequencesPerPart);
+    std::uint64_t seedBase = SequenceOptions{}.seedBase;
+    if (const char* s = std::getenv("RAYCAD_PORTABILITY_SEED"))
+        seedBase = std::strtoull(s, nullptr, 16);
+    REQUIRE(seedBase != 0);
+    const std::string generators = [] {
+        const char* g = std::getenv("RAYCAD_PORTABILITY_GENERATORS");
+        return std::string(g != nullptr ? g : "sorted,portable");
+    }();
+    const bool revolves = std::getenv("RAYCAD_PORTABILITY_REVOLVES") != nullptr;
     const std::vector<Part> parts = loadParts();
     const auto digest = [](const std::string& text) {
         std::string rounded;
@@ -1462,13 +1663,16 @@ TEST_CASE("Generator portability: what the generators by geometry author, per se
     };
     struct Job {
         int part, seq;
-        bool portable;
+        const char* generator; // "sorted", "portable", "index"
     };
     std::vector<Job> jobs;
-    for (const bool portable : {false, true})
+    for (const char* generator : {"sorted", "portable", "index"}) {
+        if (("," + generators + ",").find("," + std::string(generator) + ",") == std::string::npos)
+            continue;
         for (int p = 0; p < kPartCount; ++p)
             for (int s = 0; s < perPart; ++s)
-                jobs.push_back({p, s, portable});
+                jobs.push_back({p, s, generator});
+    }
     std::vector<std::string> lines(jobs.size());
     std::atomic<std::size_t> nextJob{0};
     std::vector<std::thread> workers;
@@ -1476,13 +1680,15 @@ TEST_CASE("Generator portability: what the generators by geometry author, per se
         workers.emplace_back([&] {
             for (std::size_t j = nextJob++; j < jobs.size(); j = nextJob++) {
                 SequenceOptions opt;
-                opt.byIndex = false;
-                opt.portable = jobs[j].portable;
+                opt.seedBase = seedBase;
+                opt.byIndex = std::strcmp(jobs[j].generator, "index") == 0;
+                opt.portable = std::strcmp(jobs[j].generator, "portable") == 0;
+                opt.revolves = revolves;
                 opt.authorOnly = true;
                 const SequenceResult r =
                     runSequence(parts[static_cast<std::size_t>(jobs[j].part)], jobs[j].part, jobs[j].seq, opt);
-                lines[j] = std::string("GEN ") + (jobs[j].portable ? "portable " : "sorted ") +
-                           std::to_string(jobs[j].part) + " " + std::to_string(jobs[j].seq) + " " +
+                lines[j] = std::string("GEN ") + jobs[j].generator + " " + std::to_string(jobs[j].part) + " " +
+                           std::to_string(jobs[j].seq) + " " +
                            (r.skipped ? "skipped" : digest(r.scriptText + "|" + r.editedText));
             }
         });
@@ -2284,10 +2490,13 @@ TEST_CASE("Oracle and kernel (directedit replays): the refinements of T-081b on 
 
 namespace {
 
-// The baseline and edited scripts of pinned sequence `name` (tests/naming/oracle/pinned_scripts.txt).
-std::pair<std::string, std::string> pinnedScripts(const std::string& name)
+// The baseline and edited scripts of pinned sequence `name` (tests/naming/oracle/pinned_scripts.txt, or another file of
+// the same form: [.debug-scripted] with RAYCAD_PIN_FILE).
+std::pair<std::string, std::string> pinnedScripts(const std::string& name, const char* file = nullptr)
 {
-    std::ifstream in(std::filesystem::path(RAY_ORACLE_DIR) / "pinned_scripts.txt", std::ios::binary);
+    std::ifstream in(file != nullptr ? std::filesystem::path(file)
+                                     : std::filesystem::path(RAY_ORACLE_DIR) / "pinned_scripts.txt",
+                     std::ios::binary);
     REQUIRE(in.good());
     std::string line, base, edited;
     int where = 0; // 0 elsewhere, 1 baseline, 2 edited
@@ -3194,6 +3403,7 @@ TEST_CASE("debug: look at one sequence", "[.debug-directedit]")
     look.byIndex = std::getenv("RAYCAD_LOOK_SORTED") == nullptr;
     if (const char* seed = std::getenv("RAYCAD_LOOK_SEED"))
         look.seedBase = std::strtoull(seed, nullptr, 16);
+    look.revolves = std::getenv("RAYCAD_LOOK_REVOLVES") != nullptr; // the revolve block's generator
     const SequenceResult r = runSequence(pt, part, seq, look);
     setInspector({});
     for (const std::string& w : r.log.wrongs)
@@ -3366,6 +3576,7 @@ TEST_CASE("evidence: one judged reference of one sequence, written out", "[.evid
     look.byIndex = std::getenv("RAYCAD_LOOK_SORTED") == nullptr;
     if (const char* s = std::getenv("RAYCAD_LOOK_SEED"))
         look.seedBase = std::strtoull(s, nullptr, 16);
+    look.revolves = std::getenv("RAYCAD_LOOK_REVOLVES") != nullptr; // the revolve block's generator
     const SequenceResult r = runSequence(pt, part, seq, look);
     setInspector({});
     REQUIRE(seen.found);
@@ -3766,13 +3977,14 @@ TEST_CASE("debug: replay one pinned script", "[.debug-scripted]")
 {
     // RAYCAD_PIN_SCRIPT=<name in pinned_scripts.txt> RAYCAD_PIN_PART=<part index>: replays it and prints every answer
     // that is wrong or not judged (all with RAYCAD_PIN_ALL), with the pick's fingerprint centroid and measure (what a
-    // scripted pin finds the reference by).
+    // scripted pin finds the reference by). RAYCAD_PIN_FILE=<file>: the script from that file instead (the same form,
+    // as RAYCAD_DUMP_SCRIPTS writes them: to replay a sequence with a feature taken out).
     const char* name = std::getenv("RAYCAD_PIN_SCRIPT");
     const char* partText = std::getenv("RAYCAD_PIN_PART");
     REQUIRE(name != nullptr);
     REQUIRE(partText != nullptr);
     const int partIndex = std::atoi(partText);
-    const auto [baseline, edited] = pinnedScripts(name);
+    const auto [baseline, edited] = pinnedScripts(name, std::getenv("RAYCAD_PIN_FILE"));
     const Part part = loadPart(kParts[partIndex]);
     REQUIRE(part.base != nullptr);
     const Script s0 = scriptFromText(baseline, part.base);

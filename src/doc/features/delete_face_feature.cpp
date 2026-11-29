@@ -122,8 +122,9 @@ Result<ResolvedFaces> resolveFaces(const RebuildContext& ctx, std::span<const na
             out.warnings.push_back(where + ": " + which + " was split by an earlier change; all " +
                                    std::to_string(r.elements.size()) + " pieces are " + std::string(done) + ".");
         } else if (r.state == naming::ResolveState::Merged) {
-            out.warnings.push_back(where + ": " + which + " is now part of a larger face; the whole face is " +
-                                   std::string(done) + ".");
+            // (The words of the reference review's row: a Merged face may have grown, shrunk or been reshaped.)
+            out.warnings.push_back(where + ": " + which + " changed shape; the whole face is " + std::string(done) +
+                                   ".");
         } else if (r.state == naming::ResolveState::Repaired) {
             out.warnings.push_back(where + ": " + which + " uses a repair the user confirmed.");
         }

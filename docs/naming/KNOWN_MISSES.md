@@ -99,3 +99,50 @@ suggestion, reviewed)", apart from the WRONG count the gates hold at 0.
   (reviewed_unjudged.txt).
 - 12:40 edge 76: Merged {66} is flagged although the edge is identical (same end points, length 5.655066): the Merged flag
   is unnecessary (a flag, not a wrong answer).
+
+## Revolve block 1 (`[random-directedit-revolve1]`, seed 0x2D8F5B1E7A930000; first run, not reviewed)
+
+The direct-edit generator with revolves (random_directedit_test.cpp, SequenceOptions::revolves), first run on Windows
+Release with placements: 1,000 sequences, 836 revolves built in 590 of them, 172,068 resolutions (32,160 references
+described by a revolve's owners). 7 WRONG, 2 not judged, 2 congruence conflicts; every mutant caught, no usable
+Repaired, no injectivity violation. Nothing below is ruled: the WRONG answers are for the reviewer, and none is on a
+reviewed list. Measured for each: the descriptions of the WRONG references name no revolve owner; with the oracle's
+mutation `revolve-owners` (an oracle with no owner for a revolve's faces and no revolve volume) and with
+`revolve-volume`, every one of these verdicts is the same, so none comes from the oracle's revolve model; replayed
+from their scripts with the revolves taken out ([.debug-scripted], RAYCAD_PIN_FILE), 6:33 and 18:24 give no WRONG
+answer (the revolves make the topology there); 4:37 and 17:8 have no revolve at all.
+
+- 6:33 (suppress R2; move R4 by its width) `raycad-synthetic/flange_bolt_circle_1.stp #33`: R4, a cut sketched at
+  z 23.99 going up into R1 (a revolved ring joined onto the hub top, overhanging the hub's edge), moved 1.694 mm by
+  (1.666, 0.312, 0).
+  - `edge 67`: Exact {82} `edge(26.1689 -1.9093 23.9900 0.5323 ...)`; WRONG ghost (E {}). The pick (centroid
+    (24.4664, -2.2753), 0.5323 mm) moved by R4's move is (26.13, -1.96), 0.5323 mm: edge 82, the same length.
+  - `vertex 48`: Exact {53} `vertex(26.3296 -2.0988 23.9900)` and `vertex 49`: Exact {54}
+    `vertex(25.9341 -1.8281 23.9900)`; WRONG ghost (E {}). Each is its pick ((24.6642, -2.4107) and (24.2687, -2.1400))
+    moved by R4's move to within 1e-3 mm.
+  - `face 17` (R4's start cap at the hub-top level, 1.08 mm2): Exact {30} `face(25.6508 -3.0768 23.9900 3.8834)`;
+    WRONG unflagged merge (E {30} merged). Face 30 is 3.88 mm2.
+  - Measured: the oracle describes these by the hub top (I/i9) and R4's walls; after the move most of them lies beyond
+    the hub's edge (radius 25), in the ring's material, where I/i9's extent does not reach (edge 82: 0 of 24 samples
+    in it), so the description fits nothing and the oracle says gone. The face R4's start leaves there faces up (the
+    cut starts inside material), which the oracle's cut start cap (outward along the cut's direction reversed) does not
+    describe. The exact moved images point at the oracle's extrude model, not the resolver, for the edge and vertices.
+- 18:24 (apply delete_fillet D1; suppress R3; move R1 by its width) `nist-d2mi/827-9999-905.stp #24|edge 20`: Exact
+  {22} `edge(-0.3097 -2.3458 3.6050 0.5440 -0.4163 -2.0956 3.6050 -0.2031 -2.5960 3.6050)`; WRONG ghost (E {}). R1 is
+  a 0.688 mm boss, moved by (0.270, -0.633, 0); R3 (a revolved groove on its top) suppressed; R2 (a revolved groove
+  about an axis along the moved direction, through the boss's side) stays. The pick (0.147 mm, centroid (-0.7138,
+  -1.3970)) moved with R1 is (-0.444, -2.030): it ends 0.002 mm inside edge 22's end (-0.4163, -2.0956), the rest past
+  it, where R2's groove now cuts the moved boss. The oracle's "gone" and the resolver's Exact on the rest of the moved
+  top edge disagree; not ruled.
+- 4:37 (swap R2 and R3, two push/pulls) `raycad-synthetic/fillet_block_1.stp #37|edge 27`: Repaired {7}
+  `edge(0.0000 30.8333 27.0568 9.9588 ...)`; WRONG ghost (E {}): a flagged suggestion, not a silent answer. No revolve
+  in the sequence. Face 7 of the same sequence: Repaired {1}, not judged (no part of the logical element overlaps the
+  mapped pick).
+- 17:8 (change size of R4, a fillet) `nist-pmi/nist_ftc_11_asme1_rb_geometry.stp #8|edge 48`: Exact {48}; WRONG
+  unflagged merge (E {48} merged). No revolve in the sequence.
+- Not judged: 4:37 face 7 (above), and 17:41 (insert cut X1 at 3) `nist-pmi/nist_ftc_11_asme1_rb_geometry.stp
+  #41|vertex 2`: Exact {2} `vertex(20.9551 19.5628 -0.6885)` (an owner held the pick only by an edit's fill, which the
+  edited script does not have; element 2 is where it was).
+- Congruence conflicts (the one element congruent in place is not E, the answer judged correct): 3:45
+  `raycad-synthetic/closed_pocket_3.stp #45|face 10`, Split {4 7}; 5:26 `raycad-synthetic/fixture_plate_1.stp
+  #26|face 24`, Split {31 62}.

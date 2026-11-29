@@ -8,6 +8,7 @@ add_executable(ray_doc_tests
     expr_test.cpp
     hole_test.cpp
     json_test.cpp
+    model_reference_test.cpp # T-081b: a reference as model.reference makes it, through a feature's schema
     number_test.cpp
     parametric_test.cpp
     rebuild_document_test.cpp
@@ -32,6 +33,10 @@ target_include_directories(ray_doc_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/kernel
 # M6: the cancel of a rebuild while it resolves its references watches the resolver's checks of the token through the
 # naming test hooks (naming_testing.h, which includes no kernel or OCCT header).
 target_include_directories(ray_doc_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/naming")
+# T-081b: model_reference_test.cpp checks a feature command's arguments with the validator the API's registry runs on
+# every action (src/api schema.h and its JSON value, private to src/api: compiled in here, included as "api/...").
+target_sources(ray_doc_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/api/json.cpp" "${CMAKE_SOURCE_DIR}/src/api/schema.cpp")
+target_include_directories(ray_doc_tests PRIVATE "${CMAKE_SOURCE_DIR}/src")
 target_compile_definitions(ray_doc_tests PRIVATE RAY_CORPUS_DIR="${CMAKE_SOURCE_DIR}/tests/corpus/files"
     RAY_CORPUS_ROOT_DIR="${CMAKE_SOURCE_DIR}/tests/corpus")
 # Golden snapshot files; tests/lint/check_doc_schema.py validates the same files against schemas/doc*.schema.json.

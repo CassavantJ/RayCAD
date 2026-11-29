@@ -336,7 +336,8 @@ Result<MateFace> mateFace(RebuildContext& ctx, const naming::TopoRef& ref, const
         warnings.push_back(what + " was split by an earlier change; the " + std::to_string(resolved.elements.size()) +
                            " pieces are mated as one face.");
     } else if (resolved.state == naming::ResolveState::Merged) {
-        warnings.push_back(what + " is now part of a larger face; the whole face is mated.");
+        // (The words of the reference review's row: a Merged face may have grown, shrunk or been reshaped.)
+        warnings.push_back(what + " changed shape; the whole face is mated.");
     }
     // The centre projected onto the plane (the centroid of a planar face lies on it, up to rounding).
     const Vec3 normal = roundedNormal(plane->normal);

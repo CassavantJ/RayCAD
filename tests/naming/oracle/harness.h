@@ -9,6 +9,9 @@
 //    from its sweep origins (propagate with no input), then boolean it into the body and name the result
 //    (propagate with the body's and the tool's maps). The first New loop, or the first loop when there is no body
 //    yet, becomes the body.
+//  - Revolve (oracle.h Feature): as a sweep, each loop turned by kernel::revolve about the axis through frame.o along
+//    frame.yd(), named as the document's revolve feature names it (role "revolve", no placement: buildSweep without
+//    one), then joined or cut into the body.
 //  - Fillet, chamfer: its edges are references. While authoring (the baseline build), the oracle picks the edges of
 //    every picked target and a TopoRef is made of each; while replaying (an edited script), each TopoRef is
 //    resolved, judged by the oracle, and the edges of every usable() answer are blended. With none usable the
@@ -124,6 +127,7 @@ public:
 
 private:
     bool sweep(const Feature& f);
+    bool revolve(const Feature& f);
     bool blend(const Feature& f);
     bool edit(Feature& f); // fills f.edit's measured fields
     Script builtFeatures_;

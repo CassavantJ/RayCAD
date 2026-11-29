@@ -111,6 +111,11 @@
 // Refinements of T-081b round 12 (identity, docs/naming/POLICY.md; each pinned in random_directedit_test.cpp and
 // acceptance_test.cpp): WHOLE GENERATOR and SLID END (expect, oracle.cpp). Elements without identity are judged as
 // before.
+// REVOLVES (T-081b, after review block 6; the revolve block only, random_directedit_test.cpp): a revolve's owners are
+// its surfaces of revolution and caps (Feature, buildOwners), from the script alone; its volume counts as a sweep's
+// does where the map asks what material stayed (mapElement) and where the pick's boundary was (beyondPickBoundary).
+// It is not a sweep: the rules of moved, scaled or turned sweeps never apply to it (the scripts never edit one), and
+// the structural check (rigidOrStill, stillOwners) leaves its owners out. A torus that would cross itself has no owner.
 // RAYCAD_ORACLE_DEBUG_MERGED=1 prints, for every sample that makes an expected element merged, the baseline elements
 // it lies on.
 //
@@ -184,7 +189,8 @@ struct Frame {
     Vec3 yd() const { return cross(n, xd); }
     Vec3 at(double u, double v, double w = 0) const { return add(add(add(o, mul(xd, u)), mul(yd(), v)), mul(n, w)); }
 };
-enum class FType { Import, Sweep, Fillet, Chamfer, Edit };
+// (Revolve last: a script's text, scriptToText, writes the type as its number.)
+enum class FType { Import, Sweep, Fillet, Chamfer, Edit, Revolve };
 enum class BOp { New, Join, Cut };
 // A logical edge to blend: where owner `a` meets owner `b`. `convex` says on which side the material is.
 // `picked` targets are picked by the user; the others are blended by tangent propagation and listed so the
@@ -269,14 +275,23 @@ struct EditSpec {
     std::map<std::string, std::vector<std::shared_ptr<const FaceMesh>>> held;
 };
 
+// A revolve (FType::Revolve, T-081b after review block 6; kernel::revolve, the document's revolve feature): each loop
+// is its own region, drawn in the plane through frame.o spanned by frame.xd and frame.yd(), in the coordinates (u, v)
+// of those axes, and turned about the axis through frame.o along frame.yd() by `dist` radians (right-handed, 0 to 2 pi;
+// a full turn has no caps). Every u of the profile is positive: it lies on one side of the axis and does not touch it.
+// Its owners (buildOwners) are surfaces of revolution from the script alone: a line along the axis gives a cylinder,
+// one square to it a plane, any other a cone; an arc or circle a torus, or a sphere when its centre is on the axis; a
+// turn short of a full one adds two planar caps through the axis per loop, "<feature>/c0/<loop>" where the profile
+// is and "<feature>/c1/<loop>" where the turn ends. A torus whose tube is as wide as its ring or wider has no owner
+// (Owners::undescribable). The scripts never edit a revolve's own parameters: the oracle does not map a turned face.
 struct Feature {
     std::string id;
     FType type = FType::Sweep;
     BOp op = BOp::New;
-    std::string role; // "import", "extrude", "hole", "fillet", "chamfer", or a direct edit's
+    std::string role; // "import", "extrude", "hole", "fillet", "chamfer", "revolve", or a direct edit's
     Frame frame;
     std::vector<Loop> loops; // each loop is its own region; Cut extrudes along -n, New and Join along +n
-    double dist = 0;
+    double dist = 0;         // a sweep's depth; a revolve's angle (radians)
     std::vector<Target> targets;
     double size = 0; // fillet radius, chamfer distance
     bool suppressed = false;
@@ -306,7 +321,10 @@ struct Owner {
 struct Owners {
     std::vector<Owner> v;
     std::map<std::string, int> ix;
-    std::map<std::string, Feature> sweeps;    // the sweeps they come from, by id (mapElement: moved features)
+    std::map<std::string, Feature> sweeps; // the sweeps they come from, by id (mapElement: moved features)
+    // The revolves they come from, by id: their volumes (material that stays, mapElement; the air a revolved cut made,
+    // beyondPickBoundary). Never in `sweeps`, whose rules (moves, similarities, a cut's start cap) are an extrusion's.
+    std::map<std::string, Feature> revolves;
     std::shared_ptr<const ImportBase> import; // the imported base shape, if any (mapElement: material that stays)
     std::uint64_t serial = 0;                 // unique per buildOwners call (a cache key)
     // Keys of logical faces the script has but the oracle cannot describe: a blend whose analytic surface does not

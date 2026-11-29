@@ -42,7 +42,11 @@ constexpr std::size_t kVertex = 0, kEdge = 1, kFace = 2;
 // the same end elements, its slider moved along the curve, is E), slid-end-ends and slid-end-ground (its end-element
 // and third-edge tests: the negatives' checks); round 13: clockwise-loop (a clockwise profile loop, a mirrored profile,
 // has its walls' material side turned: off, every loop is taken as counter-clockwise) and clockwise-loop-sign (the
-// negatives' check: every loop taken as clockwise). For checking the pins only; never set in a gate run.
+// negatives' check: every loop taken as clockwise); after review block 6: revolve-side (a revolve's walls with their
+// material side the other way round: the revolve pin's negatives), revolve-volume (a revolve's volume not counted
+// as material that stayed, mapElement, nor as beyond the pick's boundary, beyondPickBoundary) and revolve-owners (no
+// owner for a revolve's faces: whether a verdict is the revolve model's at all). For checking the pins and measuring
+// only; never set in a gate run.
 
 // How near a point must be to a face held before an edit to lie on its ground (Owner::heldByOther), mm.
 constexpr double kHeldTolerance = 1e-3;
@@ -699,6 +703,215 @@ Result<std::shared_ptr<const ImportBase>> analyseImport(const kernel::Shape& sha
 // ---------------------------------------------------------------- owners from the script
 namespace {
 
+// A revolve's frame (oracle.h Feature, FType::Revolve): the axis through o along ax, the profile's u along xd, the
+// turn from xd towards -n (right-handed about ax), by `angle`.
+struct RevolveFrame {
+    Vec3 o, xd, n, ax;
+    double angle = 0;
+    bool full = false;
+};
+RevolveFrame revolveFrame(const Feature& f)
+{
+    RevolveFrame rf;
+    rf.o = f.frame.o;
+    rf.xd = f.frame.xd;
+    rf.n = f.frame.n;
+    rf.ax = f.frame.yd();
+    rf.angle = f.dist;
+    rf.full = !(f.dist < 2 * kPi - 1e-9);
+    return rf;
+}
+// A point in the revolve's cylindrical coordinates: rho from the axis, z along it, th the turn from the profile's
+// plane (0 to 2 pi).
+void revolveLocal(const RevolveFrame& rf, const Vec3& p, double& rho, double& z, double& th)
+{
+    const Vec3 d = sub(p, rf.o);
+    z = dot(d, rf.ax);
+    const double x = dot(d, rf.xd), y = -dot(d, rf.n);
+    rho = dmath::hypot(x, y);
+    th = normAng(dmath::atan2(y, x));
+}
+// Within the turn, with a margin of m (mm) at its ends.
+bool inTurn(const RevolveFrame& rf, double rho, double th, double m)
+{
+    if (rf.full)
+        return true;
+    const double ma = m / std::max(rho, 1e-9);
+    return th <= rf.angle + ma || th >= 2 * kPi - ma;
+}
+// The profile's plane turned by th: its u axis there, and the direction the turn goes (d/dth of the u axis).
+Vec3 turnedU(const RevolveFrame& rf, double th)
+{
+    return add(mul(rf.xd, dmath::cos(th)), mul(rf.n, -dmath::sin(th)));
+}
+Vec3 turnDirection(const RevolveFrame& rf, double th)
+{
+    return add(mul(rf.xd, -dmath::sin(th)), mul(rf.n, -dmath::cos(th)));
+}
+
+// Is p inside the volume revolve f swept, at least m from its boundary?
+bool insideRevolve(const Feature& f, const Vec3& p, double m)
+{
+    const RevolveFrame rf = revolveFrame(f);
+    double rho = 0, z = 0, th = 0;
+    revolveLocal(rf, p, rho, z, th);
+    if (!rf.full && (th > rf.angle || th * rho < m || (rf.angle - th) * rho < m))
+        return false;
+    for (const Loop& l : f.loops)
+        if (insideLoop(l, rho, z) && distLoop(l, rho, z) > m)
+            return true;
+    return false;
+}
+
+// The same revolve in both scripts (nothing about it edited).
+bool sameRevolve(const Feature& a, const Feature& b)
+{
+    auto same = [](const Vec3& x, const Vec3& y) {
+        return x.x == y.x && x.y == y.y && x.z == y.z;
+    };
+    if (a.type != FType::Revolve || b.type != FType::Revolve || a.op != b.op || a.dist != b.dist ||
+        !same(a.frame.o, b.frame.o) || !same(a.frame.n, b.frame.n) || !same(a.frame.xd, b.frame.xd) ||
+        a.loops.size() != b.loops.size())
+        return false;
+    for (std::size_t i = 0; i < a.loops.size(); ++i) {
+        if (a.loops[i].id != b.loops[i].id || a.loops[i].ents.size() != b.loops[i].ents.size())
+            return false;
+        for (std::size_t k = 0; k < a.loops[i].ents.size(); ++k) {
+            const Ent &x = a.loops[i].ents[k], &y = b.loops[i].ents[k];
+            if (x.k != y.k || x.tag != y.tag || x.x0 != y.x0 || x.y0 != y.y0 || x.x1 != y.x1 || x.y1 != y.y1 ||
+                x.cx != y.cx || x.cy != y.cy || x.r != y.r)
+                return false;
+        }
+    }
+    return true;
+}
+
+// The owners of revolve f (oracle.h Feature): a surface of revolution per profile entity, two planar caps per loop
+// when the turn is short of a full one. Mutation "revolve-side" (the negatives' check of the pins): every revolved
+// wall's material side taken the other way round.
+void addRevolveOwners(Owners& O, const Feature& f, const std::function<void(Owner)>& addOwner)
+{
+    // Mutation "revolve-owners" (a measurement, not a negative: is a verdict the revolve model's?): an oracle that
+    // cannot describe revolves, every one of their faces undescribable and their volumes unknown.
+    if (mutated("revolve-owners")) {
+        for (const Loop& l : f.loops) {
+            for (const Ent& e : l.ents)
+                O.undescribable.insert(f.id + "/s" + std::to_string(e.tag));
+            for (int cap = 0; cap < 2; ++cap)
+                O.undescribable.insert(f.id + "/c" + std::to_string(cap) + "/" + std::to_string(l.id));
+        }
+        return;
+    }
+    O.revolves[f.id] = f;
+    const RevolveFrame rf = revolveFrame(f);
+    const bool cut = f.op == BOp::Cut;
+    for (const Loop& l : f.loops) {
+        // The material side of a wall, as a sweep's (buildOwners): left of each entity of a counter-clockwise loop.
+        const double side = (cut ? -1.0 : 1.0) * (clockwise(l) ? -1.0 : 1.0) * (mutated("revolve-side") ? -1.0 : 1.0);
+        for (const Ent& e : l.ents) {
+            Owner o;
+            o.key = f.id + "/s" + std::to_string(e.tag);
+            o.cat = cut ? "revolved cut wall" : "revolved wall";
+            if (e.k == 'L') {
+                const double len = dmath::hypot(e.x1 - e.x0, e.y1 - e.y0);
+                if (!(len > 0)) {
+                    O.undescribable.insert(o.key);
+                    continue;
+                }
+                const double tx = (e.x1 - e.x0) / len, ty = (e.y1 - e.y0) / len;
+                // The outward normal in the profile's plane (u away from the axis, v along it).
+                const double nu = side * ty, nv = -side * tx;
+                if (std::abs(tx) <= 1e-9) {
+                    // Along the axis: a cylinder; on the axis it makes no face.
+                    if (!(e.x0 > 1e-9)) {
+                        O.undescribable.insert(o.key);
+                        continue;
+                    }
+                    o.c.k = Carrier::K::Cyl;
+                    o.c.p = rf.o;
+                    o.c.a = rf.ax;
+                    o.c.r = e.x0;
+                    o.c.sigma = nu > 0 ? +1 : -1;
+                    o.c.oriented = true;
+                } else if (std::abs(ty) <= 1e-9) {
+                    // Square to the axis: a plane (a ring, or a sector of one).
+                    o.c.k = Carrier::K::Plane;
+                    o.c.p = add(rf.o, mul(rf.ax, e.y0));
+                    o.c.a = mul(rf.ax, nv > 0 ? 1.0 : -1.0);
+                    o.c.oriented = true;
+                } else {
+                    o.c.k = Carrier::K::Cone;
+                    o.c.p = rf.o;
+                    o.c.a = rf.ax;
+                    o.c.q[0] = e.x0;
+                    o.c.q[1] = e.y0;
+                    o.c.q[2] = e.x1;
+                    o.c.q[3] = e.y1;
+                }
+                o.in = [=](const Vec3& p, double m) {
+                    double rho = 0, z = 0, th = 0;
+                    revolveLocal(rf, p, rho, z, th);
+                    const double t = (rho - e.x0) * tx + (z - e.y0) * ty;
+                    return t >= -m && t <= len + m && inTurn(rf, rho, th, m);
+                };
+            } else {
+                if (std::abs(e.cx) <= 1e-9) {
+                    // An arc about a point of the axis: a sphere.
+                    o.c.k = Carrier::K::Sphere;
+                    o.c.p = add(rf.o, mul(rf.ax, e.cy));
+                    o.c.r = e.r;
+                } else {
+                    // A torus; with its tube as wide as its ring or wider it crosses itself or the axis.
+                    if (!(e.cx > e.r + 1e-6)) {
+                        O.undescribable.insert(o.key);
+                        continue;
+                    }
+                    o.c.k = Carrier::K::Torus;
+                    o.c.p = add(rf.o, mul(rf.ax, e.cy));
+                    o.c.a = rf.ax;
+                    o.c.r = e.cx;
+                    o.c.r2 = e.r;
+                }
+                const double a0 = dmath::atan2(e.y0 - e.cy, e.x0 - e.cx);
+                const double span = e.k == 'C' ? 2 * kPi : normAng(dmath::atan2(e.y1 - e.cy, e.x1 - e.cx) - a0);
+                o.in = [=](const Vec3& p, double m) {
+                    double rho = 0, z = 0, th = 0;
+                    revolveLocal(rf, p, rho, z, th);
+                    if (!inTurn(rf, rho, th, m))
+                        return false;
+                    if (e.k == 'C')
+                        return true;
+                    const double a = normAng(dmath::atan2(z - e.cy, rho - e.cx) - a0), ma = m / e.r;
+                    return a <= span + ma || a >= 2 * kPi - ma;
+                };
+            }
+            addOwner(std::move(o));
+        }
+        if (rf.full)
+            continue;
+        for (int cap = 0; cap < 2; ++cap) {
+            Owner o;
+            o.key = f.id + "/c" + std::to_string(cap) + "/" + std::to_string(l.id);
+            o.cat = cap == 0 ? "revolve start face" : "revolve end face";
+            const double th = cap == 0 ? 0.0 : rf.angle;
+            const Vec3 u = turnedU(rf, th), t = turnDirection(rf, th);
+            // The material lies on the turn's side of the start cap and behind the end cap; a cut's the other way.
+            o.c.k = Carrier::K::Plane;
+            o.c.p = rf.o;
+            o.c.a = mul(t, (cut ? -1.0 : 1.0) * (cap == 0 ? -1.0 : 1.0));
+            o.c.oriented = true;
+            const Loop lp = l;
+            const Vec3 origin = rf.o, ax = rf.ax;
+            o.in = [=](const Vec3& p, double m) {
+                const Vec3 d = sub(p, origin);
+                const double pu = dot(d, u), pv = dot(d, ax);
+                return insideLoop(lp, pu, pv) || distLoop(lp, pu, pv) <= m;
+            };
+            addOwner(std::move(o));
+        }
+    }
+}
+
 // A direct edit's change to the owners (oracle.h EditSpec).
 void applyEdit(Owners& O, const Feature& f)
 {
@@ -815,8 +1028,10 @@ void applyEdit(Owners& O, const Feature& f)
     }
     // A sweep with an edited face is no longer the sweep the script describes: its volume is not what it moved or
     // kept (mapElement).
-    for (const std::string& key : touched)
+    for (const std::string& key : touched) {
         O.sweeps.erase(key.substr(0, key.find('/')));
+        O.revolves.erase(key.substr(0, key.find('/')));
+    }
 }
 
 } // namespace
@@ -934,6 +1149,8 @@ Owners buildOwners(const Script& script)
             }
         } else if (f.type == FType::Edit) {
             applyEdit(O, f);
+        } else if (f.type == FType::Revolve) {
+            addRevolveOwners(O, f, addOwner);
         } else {
             const bool fillet = f.type == FType::Fillet;
             for (std::size_t k = 0; k < f.targets.size(); ++k) {
@@ -2330,6 +2547,8 @@ Vec3 similarUnmap(const Feature& a, const Feature& b, double k, const Vec3& p)
 // own faces, which move by their own carriers.)
 bool insideSweep(const Feature& f, const Vec3& p, double m)
 {
+    if (f.type == FType::Revolve)
+        return insideRevolve(f, p, m);
     const Vec3 d = sub(p, f.frame.o);
     const double u = dot(d, f.frame.xd), v = dot(d, f.frame.yd());
     const double h = (f.op == BOp::Cut ? -1.0 : 1.0) * dot(d, f.frame.n);
@@ -2351,6 +2570,11 @@ bool beyondPickBoundary(const ElemSamples& s, const Owners& before)
         for (const Vec3& p : s.pts)
             if (insideSweep(f, p, kAnchorTolerance))
                 return true;
+    if (!mutated("revolve-volume"))
+        for (const auto& [id, f] : before.revolves)
+            for (const Vec3& p : s.pts)
+                if (insideRevolve(f, p, kAnchorTolerance))
+                    return true;
     return false;
 }
 
@@ -2695,6 +2919,11 @@ ElemSamples mapElement(const Samples& baseline, SubId element, const TruthDesc& 
         else if (f.op != BOp::Cut && sameSweep(f, it->second))
             keptMaterial.push_back(&f);
     }
+    // (A revolve never moves: the scripts do not edit one. Joined as it was, its material stays; insideSweep turns.)
+    for (const auto& [id, f] : before.revolves)
+        if (const auto it = after.revolves.find(id);
+            it != after.revolves.end() && f.op != BOp::Cut && sameRevolve(f, it->second) && !mutated("revolve-volume"))
+            keptMaterial.push_back(&f);
     // But not what lies in material that stayed where it was: inside the imported base (unchanged by every edit) or a
     // join the edit did not touch. A point there does not depend on the moved sweep (T-081a holdout3 18:7: a slot's
     // edge running through a boss and the imported part it was joined into; where the slot crosses the part, the
