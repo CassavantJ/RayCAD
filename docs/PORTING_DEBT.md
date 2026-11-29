@@ -105,3 +105,11 @@ after the last milestone: a `packaging/linux/` stage (the Qt and OCCT shared lib
 AppImage tool that is open source and available on the runner or through vcpkg), a `packaging/macos/` bundle and dmg
 (macdeployqt from the Qt kit), smoke tests in the spirit of `packaging/windows/smoke.py`, and their jobs in
 `package.yml` and `release.yml`.
+
+## Post goldens after the arc centre change (T-104 follow-up), produced on Windows only
+
+The host's arc centre offsets changed (`src/post/engine_program.cpp`, ARC CENTRE OFFSETS): the G-code goldens of
+`tests/golden/gcode`, `tests/golden/toolpaths/adaptive2d_chain.iso-test.nc` and `tests/golden/benchmarks`, and the
+1,000,000-move hash of `tests/unit/post/bench_test.cpp`, were written on Windows (MSVC). The choice uses only integer
+arithmetic, IEEE `sqrt` and comparisons in a fixed order, so the same bytes are expected on Linux and macOS; not yet
+seen on a Linux or macOS job.
