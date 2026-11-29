@@ -95,3 +95,13 @@ Windows was green in every job. Not looked into, by the Windows-only rule; the f
 - Linux `directedit4`: `ray_naming_random_directedit_review6`.
 - macOS `naming`: `ray_naming_random`, `ray_naming_random_holdout3`, `ray_naming_random_holdout6`.
 - macOS Release per-push job (run 46229967404) also failed.
+
+## Packages: the Linux AppImage and the macOS dmg (T-101), deferred
+
+PLAN.md T-101 also asks for an AppImage that runs on Ubuntu 22.04 and later and a macOS arm64 dmg that runs after the
+documented Gatekeeper step, each under 300 MB, with the same licence texts and source offer as the Windows package.
+Neither is made yet: `packaging/` and `.github/workflows/package.yml` build only the Windows zip and installer. To do
+after the last milestone: a `packaging/linux/` stage (the Qt and OCCT shared libraries beside the program, an
+AppImage tool that is open source and available on the runner or through vcpkg), a `packaging/macos/` bundle and dmg
+(macdeployqt from the Qt kit), smoke tests in the spirit of `packaging/windows/smoke.py`, and their jobs in
+`package.yml` and `release.yml`.

@@ -1,0 +1,180 @@
+# The Windows packages (T-101): the portable zip and the per-user installer, built from one Release build, each
+# smoke-tested from its own folder (packaging/windows/smoke.py). Started by hand (Actions, "package", Run workflow,
+# optionally with a ref) or by release.yml for a tag. Windows only until the app is finished: the AppImage and the
+# macOS dmg are deferred (docs/PORTING_DEBT.md).
+#
+# Tools: MSVC, CMake and Inno Setup 6 from the runner image, windeployqt from the Qt kit, Python's standard library.
+# The installer is built only here: the development PC has no installer tool (packaging/README.md).
+# Needs no secret. Actions are pinned to commit SHAs; the comment gives the release tag.
+name: package
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "The branch, tag or commit to package (empty: the branch the run starts on)"
+        type: string
+        required: false
+        default: ""
+  workflow_call:
+    inputs:
+      ref:
+        description: "The branch, tag or commit to package (empty: the caller's)"
+        type: string
+        required: false
+        default: ""
+    outputs:
+      version:
+        description: "The project version packaged (CMakeLists.txt)"
+        value: ${{ jobs.windows.outputs.version }}
+      artifact:
+        description: "The name of the artifact that holds the packages"
+        value: ${{ jobs.windows.outputs.artifact }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ inputs.ref || github.ref }}
+  cancel-in-progress: false
+
+env:
+  QT_VERSION: "6.12.0"
+
+jobs:
+  windows:
+    name: package-windows
+    runs-on: windows-latest
+    timeout-minutes: 180
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      artifact: ${{ steps.version.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          version=$(python -c "import re; print(re.search(r'project\(RayCAD VERSION ([0-9.]+)', open('CMakeLists.txt').read()).group(1))")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "artifact=raycad-windows-$version" >> "$GITHUB_OUTPUT"
+          # One timestamp for every entry of the zip: the commit's, so the same commit gives the same zip.
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          echo "RAYCAD_VERSION=$version" >> "$GITHUB_ENV"
+          python packaging/windows/winpe.py --self-test
+
+      # As in build-test.yml.
+      - name: Restore Qt
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/qt
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/fetch_qt.py') }}
+
+      - name: Install Qt
+        shell: bash
+        run: python tools/fetch_qt.py --out "$RUNNER_TEMP/qt" --version "$QT_VERSION" --module qtshadertools
+
+      - name: Set up vcpkg
+        shell: bash
+        run: |
+          baseline=$(python -c "import json; print(json.load(open('vcpkg-configuration.json'))['default-registry']['baseline'])")
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          root="$temp/vcpkg"
+          cache="$temp/vcpkg-cache"
+          mkdir -p "$root" "$cache"
+          git -C "$root" init -q
+          git -C "$root" remote add origin https://github.com/microsoft/vcpkg.git
+          git -C "$root" fetch -q --depth 1 origin "$baseline"
+          git -C "$root" checkout -q FETCH_HEAD
+          "$root/bootstrap-vcpkg.bat" -disableMetrics
+          echo "VCPKG_ROOT=$(cygpath -w "$root")" >> "$GITHUB_ENV"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=$(cygpath -w "$cache")" >> "$GITHUB_ENV"
+          echo "VCPKG_BASELINE=$baseline" >> "$GITHUB_ENV"
+
+      # Only restored here: build-test.yml saves the cache for this key.
+      - name: Restore vcpkg binary cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-x64-windows-${{ env.VCPKG_BASELINE }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**') }}
+          restore-keys: |
+            vcpkg-x64-windows-${{ env.VCPKG_BASELINE }}-
+            vcpkg-x64-windows-
+
+      - name: Build dependencies (vcpkg)
+        shell: bash
+        run: |
+          "$(cygpath -u "$VCPKG_ROOT")/vcpkg" install --triplet x64-windows --overlay-triplets=triplets --x-install-root=build/vcpkg_installed
+
+      # The two programs, and the kernel test program whose OCCT smoke the package test runs from the package folder.
+      - name: Build
+        shell: cmd
+        run: |
+          call tools\win-env.cmd || exit /b 1
+          cmake --preset windows-msvc || exit /b 1
+          cmake --build --preset windows-msvc-release --target raycad raycad-cli ray_kernel_tests || exit /b 1
+
+      - name: Stage and zip
+        shell: cmd
+        run: |
+          call tools\win-env.cmd || exit /b 1
+          python packaging\windows\stage.py --qt "%QT_ROOT_DIR%" --out dist\RayCAD-%RAYCAD_VERSION%-win64 --zip dist\RayCAD-%RAYCAD_VERSION%-win64.zip --manifest dist\RayCAD-%RAYCAD_VERSION%-win64-manifest.json || exit /b 1
+
+      - name: Smoke test (portable zip)
+        shell: cmd
+        run: python packaging\windows\smoke.py --zip dist\RayCAD-%RAYCAD_VERSION%-win64.zip --kernel-tests build\windows-msvc\bin\Release\ray_kernel_tests.exe
+
+      - name: Build the installer
+        shell: cmd
+        run: |
+          set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
+          if not exist "%ISCC%" (echo Inno Setup 6 is not on this runner image & exit /b 1)
+          "%ISCC%" /Q /DAppVersion=%RAYCAD_VERSION% /DSourceDir=%CD%\dist\RayCAD-%RAYCAD_VERSION%-win64 /DOutputDir=%CD%\dist packaging\windows\raycad.iss || exit /b 1
+
+      # Installed for the current user into a new folder, tested there, uninstalled. The runner's account is an
+      # administrator, so this cannot show that no rights are needed; the check reads the installer's manifest instead
+      # (asInvoker: Windows starts it without asking for elevation) and the registry key it writes (HKCU only).
+      - name: Install, smoke test, uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = "dist\RayCAD-$env:RAYCAD_VERSION-win64-setup.exe"
+          $bytes = [IO.File]::ReadAllBytes($setup)
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          if ($text -notmatch 'requestedExecutionLevel\s+level="asInvoker"') { throw "the installer does not run asInvoker" }
+          foreach ($f in @($setup, "dist\RayCAD-$env:RAYCAD_VERSION-win64.zip")) {
+            $mb = (Get-Item $f).Length / 1MB
+            "{0}: {1:N1} MB" -f $f, $mb
+            if ((Get-Item $f).Length -ge 300MB) { throw "$f is over 300 MB" }
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'raycad-install'
+          $p = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$dir`"", "/LOG=`"$env:RUNNER_TEMP\install.log`"") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\install.log"; throw "setup exited $($p.ExitCode)" }
+          $key = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object { $_.PSChildName -like '*6E3C9B47-2A1D-4F5E-9C8B-0D7A1F3E5B92*' }
+          if (-not $key) { throw "no uninstall entry under HKEY_CURRENT_USER" }
+          $machine = Get-ChildItem 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object { $_.PSChildName -like '*6E3C9B47-2A1D-4F5E-9C8B-0D7A1F3E5B92*' }
+          if ($machine) { throw "an uninstall entry under HKEY_LOCAL_MACHINE: the install was not per user" }
+          python packaging\windows\smoke.py --dir $dir --kernel-tests build\windows-msvc\bin\Release\ray_kernel_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "smoke test of the installed folder failed" }
+          $u = Start-Process -FilePath (Join-Path $dir 'unins000.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "uninstall exited $($u.ExitCode)" }
+          # The uninstaller hands over to a copy of itself in the temporary folder and can return before it is done.
+          $deadline = (Get-Date).AddSeconds(120)
+          while ((Test-Path (Join-Path $dir 'raycad.exe')) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path (Join-Path $dir 'raycad.exe')) { throw "uninstall left raycad.exe behind" }
+          "installed, tested and uninstalled for the current user"
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.version.outputs.artifact }}
+          path: |
+            dist/RayCAD-${{ steps.version.outputs.version }}-win64.zip
+            dist/RayCAD-${{ steps.version.outputs.version }}-win64-setup.exe
+            dist/RayCAD-${{ steps.version.outputs.version }}-win64-manifest.json
+          if-no-files-found: error
+          retention-days: 30
