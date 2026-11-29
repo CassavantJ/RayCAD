@@ -110,11 +110,14 @@ Item {
                         if (!pressed)
                             return
                         const p = mapToItem(root, mouse.x, mouse.y)
-                        FeatureTool.dragHandle(handle.modelData.key, p.x, p.y, false)
+                        // Shift: the small step (the extrude distance and the hole depth snap, as Push/Pull's arrow).
+                        FeatureTool.dragHandle(handle.modelData.key, p.x, p.y, false,
+                                               (mouse.modifiers & Qt.ShiftModifier) !== 0)
                     }
                     onReleased: mouse => {
                         const p = mapToItem(root, mouse.x, mouse.y)
-                        FeatureTool.dragHandle(handle.modelData.key, p.x, p.y, true)
+                        FeatureTool.dragHandle(handle.modelData.key, p.x, p.y, true,
+                                               (mouse.modifiers & Qt.ShiftModifier) !== 0)
                     }
                 }
             }

@@ -34,6 +34,7 @@
 #include "sketch/sketch_mode.h"
 #include "sketch/sketch_overlay.h"
 #include "ui_commands.h"
+#include "units.h"
 #include "viewport_item.h"
 #include "viewport_navigation.h"
 
@@ -642,6 +643,120 @@ TEST_CASE("a part by hand: extrude, cut, hole, fillet; edit; undo and redo", "[m
     w.settle();
     CHECK(w.stateHash() == end);
     CHECK(w.volume() == Approx(edited).epsilon(1e-4));
+    w.checkNoWarnings();
+}
+
+TEST_CASE("the extrude and hole-depth arrows snap as Push/Pull's: 0.005 in or 0.1 mm, a tenth with Shift",
+          "[model][snap]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.newDocument();
+    REQUIRE(w.host->units()->system() == UnitSystem::Inch);
+    // Drags the open tool's arrow `key` by `pixels` along it (Shift: `mods`), as a person would.
+    const auto drag = [&](const QString& key, double pixels, Qt::KeyboardModifiers mods) {
+        QQuickItem* knob = nullptr;
+        REQUIRE(QTest::qWaitFor(
+            [&] { return (knob = w.find(QStringLiteral("featureHandle.") + key)) && knob->isVisible(); }, 5000));
+        QVariantMap h;
+        for (const QVariant& v : w.tool()->handles()) {
+            if (v.toMap().value(QStringLiteral("key")).toString() == key)
+                h = v.toMap();
+        }
+        REQUIRE_FALSE(h.isEmpty());
+        const QPointF dir(h.value(QStringLiteral("tipX")).toDouble() - h.value(QStringLiteral("x")).toDouble(),
+                          h.value(QStringLiteral("tipY")).toDouble() - h.value(QStringLiteral("y")).toDouble());
+        const double len = std::hypot(dir.x(), dir.y());
+        REQUIRE(len > 1);
+        w.grab();
+        const QPointF from = knob->mapToScene(QPointF(knob->width() / 2, knob->height() / 2));
+        w.sendMouse(QEvent::MouseMove, from, Qt::NoButton, Qt::NoButton, mods);
+        w.sendMouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton, mods);
+        QPointF at = from;
+        for (int i = 0; i < 8; ++i) {
+            at += dir / len * (pixels / 8.0);
+            w.sendMouse(QEvent::MouseMove, at, Qt::LeftButton, Qt::LeftButton, mods);
+            QTest::qWait(20);
+        }
+        w.sendMouse(QEvent::MouseButtonRelease, at, Qt::LeftButton, Qt::NoButton, mods);
+        QCoreApplication::processEvents();
+    };
+    // The field's text: a number and the display unit; the number a whole multiple of `step` (in that unit).
+    const auto snapped = [&](const QString& key, const char* unit, double step) {
+        const QString text = w.tool()->values().value(key).toString();
+        INFO(key.toStdString() << " after the drag: '" << text.toStdString() << "'");
+        CHECK(text.endsWith(QLatin1Char(' ') + QLatin1String(unit)));
+        const double v = text.section(QLatin1Char(' '), 0, 0).toDouble();
+        CHECK(v > 0);
+        CHECK(std::abs(v / step - std::round(v / step)) < 1e-6);
+        return v;
+    };
+
+    // ---- The extrude distance, in inches: steps of 0.005 in, 0.0005 in with Shift ----
+    firstExtrude(w, "10 mm");
+    CHECK(w.tool()->values().value(QStringLiteral("distance")).toString() == QStringLiteral("10 mm")); // as typed
+    drag(QStringLiteral("distance"), 60, Qt::NoModifier);
+    CHECK(snapped(QStringLiteral("distance"), "in", 0.005) > 10 / 25.4);
+    w.previewed();
+    w.shot("t083_extrude_drag_snap_inch");
+    drag(QStringLiteral("distance"), -12, Qt::ShiftModifier);
+    snapped(QStringLiteral("distance"), "in", 0.0005);
+    w.previewed();
+    // A typed value stays exactly as typed.
+    w.typeInto(QStringLiteral("distance"), QStringLiteral("12.345 mm"));
+    CHECK(w.tool()->values().value(QStringLiteral("distance")).toString() == QStringLiteral("12.345 mm"));
+    w.previewed();
+
+    // ---- The same in millimetres (the display unit switched): steps of 0.1 mm, 0.01 mm with Shift ----
+    w.host->units()->setDisplaySystem(QStringLiteral("metric"));
+    REQUIRE(w.host->units()->system() == UnitSystem::Metric);
+    drag(QStringLiteral("distance"), 40, Qt::NoModifier);
+    CHECK(snapped(QStringLiteral("distance"), "mm", 0.1) > 12.345);
+    w.previewed();
+    w.shot("t083_extrude_drag_snap_mm");
+    drag(QStringLiteral("distance"), -10, Qt::ShiftModifier);
+    snapped(QStringLiteral("distance"), "mm", 0.01);
+    w.previewed();
+    w.typeInto(QStringLiteral("distance"), QStringLiteral("10 mm"));
+    w.previewed();
+    w.commit();
+    REQUIRE(w.host->scene()->bodyCount() == 1);
+
+    // ---- The hole depth: a point on a datum plane at the block's top, a blind hole ----
+    {
+        const FeatureId datum{Uuid::generate()};
+        REQUIRE(w.invoke("feature.datum_plane.add", R"({"id":")" + datum.value.toString() +
+                                                        R"(","props":{"base":{"principal":"xy"},"offset":"10 mm"}})"));
+        sketch::Sketch m;
+        m.entities.push_back(sketch::Entity{SketchEntId{Uuid::generate()}, sketch::Point{Vec2{20, 12.5}}, false});
+        REQUIRE(w.invoke("feature.sketch.add",
+                         api::sketch_edit::sketchAddArgs(FeatureId{Uuid::generate()}, "Hole points",
+                                                         R"({"datum":")" + datum.value.toString() + R"("})", m)));
+        w.settle();
+    }
+    openTool(w, "model.tool.hole", "hole");
+    w.tool()->setValue(QStringLiteral("end"), QStringLiteral("blind"));
+    w.typeInto(QStringLiteral("depth"), QStringLiteral("4 mm"));
+    w.previewed();
+    CHECK(w.tool()->values().value(QStringLiteral("depth")).toString() == QStringLiteral("4 mm")); // as typed
+    drag(QStringLiteral("depth"), 30, Qt::NoModifier);
+    CHECK(snapped(QStringLiteral("depth"), "mm", 0.1) > 4);
+    w.previewed();
+    drag(QStringLiteral("depth"), -6, Qt::ShiftModifier);
+    snapped(QStringLiteral("depth"), "mm", 0.01);
+    w.previewed();
+    w.shot("t083_hole_depth_drag_snap_mm");
+    // And in inches.
+    w.host->units()->setDisplaySystem(QStringLiteral("inch"));
+    REQUIRE(w.host->units()->system() == UnitSystem::Inch);
+    drag(QStringLiteral("depth"), 20, Qt::NoModifier);
+    snapped(QStringLiteral("depth"), "in", 0.005);
+    w.previewed();
+    drag(QStringLiteral("depth"), -6, Qt::ShiftModifier);
+    snapped(QStringLiteral("depth"), "in", 0.0005);
+    w.previewed();
+    w.shot("t083_hole_depth_drag_snap_inch");
+    w.tool()->cancel();
     w.checkNoWarnings();
 }
 

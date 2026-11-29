@@ -29,7 +29,9 @@
 //                feature that fails to build, shows its message in the panel and the last good preview stays.
 //   Handles      handles() lists the in-view drag handles in view coordinates: an arrow for the extrude distance and
 //                the hole depth, an angle handle for the revolve, a radius handle for fillet and chamfer.
-//                dragHandle() turns a pointer position into the field's value (and a new preview).
+//                dragHandle() turns a pointer position into the field's value (and a new preview). The extrude
+//                distance and the hole depth snap as Push/Pull's arrow does (directedit_logic.h): 0.1 mm or 0.005 in,
+//                a tenth of that with Shift (`fine`), in the same length text; a typed value stays as typed.
 //   OK / Cancel  commit() runs feature.<type>.add (or .edit) through the action registry: one undo step. cancel()
 //                ends the preview: the document is exactly as it was.
 //   After a sketch  when the sketch mode closes on a sketch with closed regions, offerSketch names it and the panel
@@ -158,7 +160,7 @@ public:
     Q_INVOKABLE void acceptOffer(); // Extrude the offered sketch
     Q_INVOKABLE void dismissOffer();
     // A handle dragged to (x, y) in view coordinates; `finished` on release.
-    Q_INVOKABLE void dragHandle(const QString& key, qreal x, qreal y, bool finished);
+    Q_INVOKABLE void dragHandle(const QString& key, qreal x, qreal y, bool finished, bool fine);
     // A click in the view (item coordinates): toggles a region or a point. True if it picked something.
     Q_INVOKABLE bool pickAt(qreal x, qreal y);
 
