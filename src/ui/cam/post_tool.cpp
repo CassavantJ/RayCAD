@@ -254,10 +254,10 @@ std::vector<std::string> PostToolModel::libraryRoots(bool shippedOnly) const
     return roots;
 }
 
-QString PostToolModel::proofOf(bool shipped, const post::PostInfo& info)
+QString PostToolModel::proofOf(const post::PostInfo& info)
 {
-    if (!shipped)
-        return {}; // a post of the user's own library: not labelled either way
+    // Only the file's own declaration counts: a copy in the user's library, or one that replaces a shipped post of the
+    // same name, is unproven until it names a control it has run on itself.
     return info.verifiedOn.empty() ? QStringLiteral("unproven") : QStringLiteral("proven");
 }
 
@@ -418,6 +418,7 @@ void PostToolModel::inspect()
     postTitle_.clear();
     postMessage_.clear();
     postProof_.clear();
+    postOverride_.clear();
     postState_ = postId_.isEmpty() ? QString() : QStringLiteral("loading");
     if (postId_.isEmpty())
         postMessage_ = trp("Choose a post: neither the setup nor its machine names one");
@@ -432,7 +433,7 @@ void PostToolModel::inspect()
     const std::string id = ss(postId_);
     struct Read {
         post::PostInfo info;
-        bool shipped = false; // the script is the one shipped with RayCAD (no other root overrides it)
+        std::string overrides; // the path read, when it stands in for a post of the same name shipped with RayCAD
     };
     JobHandle<Read> job = jobs->submit<Read>(
         JobInfo{"Read post", JobPriority::Interactive, false}, [roots, shippedRoots, id](JobContext&) -> Result<Read> {
@@ -444,7 +445,7 @@ void PostToolModel::inspect()
             if (!info)
                 return tl::unexpected(info.error());
             const std::string shippedPath = cp::findPost(shippedRoots, id);
-            return Read{std::move(*info), !shippedPath.empty() && shippedPath == path};
+            return Read{std::move(*info), !shippedPath.empty() && shippedPath != path ? path : std::string()};
         });
     QPointer<PostToolModel> self(this);
     job.then([self, serial](Result<Read> read) {
@@ -459,7 +460,8 @@ void PostToolModel::inspect()
         }
         const post::PostInfo* r = &read->info;
         self->info_ = *r;
-        self->postProof_ = proofOf(read->shipped, *r);
+        self->postProof_ = proofOf(*r);
+        self->postOverride_ = qs(read->overrides);
         self->postTitle_ = qs(r->title);
         self->postState_ = QStringLiteral("ok");
         const lib::MachineDef* machine = self->machine_ ? &*self->machine_ : nullptr;
@@ -478,24 +480,31 @@ QString PostToolModel::notice() const
 {
     if (!active())
         return {};
-    // PLAN.md risk 4. A shipped post says whether it has been run on a real control (its declaration's verifiedOn,
-    // docs/post_review); none has yet. A post of the user's own library is not labelled either way. The machine
-    // definition says whether it was checked against the real machine (MachineDef::verified).
+    // PLAN.md risk 4. A post says whether it has been run on a real control by its own declaration (verifiedOn,
+    // docs/post_review); no shipped post has yet, and a post in the user's library inherits nothing from a shipped
+    // one of the same name, which it replaces: the notice names it. The machine definition says whether it was
+    // checked against the real machine (MachineDef::verified).
     const QString dryRun =
         trp("Dry-run the program before cutting: single block, feed hold in reach, above the part (an air cut) or "
             "without a tool. Check the work offsets, tool lengths and tool changes.");
     const bool postUnproven = postProof_ == QLatin1String("unproven");
     const QString machine = machineName_.isEmpty() ? trp("none") : machineName_;
+    const QString replaces = postOverride_.isEmpty()
+                                 ? QString()
+                                 : trp("The post %1 used here is the file %2, not the post %1 that comes with RayCAD. ")
+                                       .arg(postId_, QDir::toNativeSeparators(postOverride_));
     if (postUnproven && !machineVerified_)
-        return trp("This post has not been proven on a real machine, and the machine definition (%1) has not been "
+        return replaces +
+               trp("This post has not been proven on a real machine, and the machine definition (%1) has not been "
                    "checked against one. ")
                    .arg(machine) +
                dryRun;
     if (postUnproven)
-        return trp("This post has not been proven on a real machine. ") + dryRun;
+        return replaces + trp("This post has not been proven on a real machine. ") + dryRun;
     if (!machineVerified_)
-        return trp("The machine definition (%1) has not been checked against the real machine. ").arg(machine) + dryRun;
-    return {};
+        return replaces +
+               trp("The machine definition (%1) has not been checked against the real machine. ").arg(machine) + dryRun;
+    return replaces.isEmpty() ? QString() : replaces + dryRun;
 }
 
 // ---------- values ----------

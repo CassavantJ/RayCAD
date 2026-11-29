@@ -84,9 +84,10 @@ yourself.
 6. Open the post dialog for a setup (the Post button on the setup's row in the CAM tree, or Ctrl+P in the CAM
    workspace) and choose your post's id in "Post processor".
 
-Why a new file name: a copy with the same name as a shipped post (say `fanuc.post.js` in your user library) silently
-replaces the shipped one for every setup that uses that id. The post dialog then also stops showing its "not proven"
-notice, because a post from your own library is not labelled either way. That does not mean it is proven.
+Why a new file name: a copy with the same name as a shipped post (say `fanuc.post.js` in your user library) replaces
+the shipped one for every setup that uses that id. The post dialog then says so at the top of its notice ("The post
+fanuc used here is the file …, not the post fanuc that comes with RayCAD"). Your copy inherits nothing from the shipped
+post: like every post, it is called unproven until its own file names a control in `verifiedOn`.
 
 ### How RayCAD picks up your changes
 
@@ -348,8 +349,9 @@ control model and its software version, as `"<machine and control>, software <ve
 program.
 
 - For **your own post**, add the control to `verifiedOn` once a program from it has gone through the proving steps on
-  that control, and keep your own note of what was proven (the program, the date, who ran it). The post dialog does not
-  label posts from your own library either way, but the setup sheet lists the controls under "Post proven on".
+  that control, and keep your own note of what was proven (the program, the date, who ran it). From then on the post
+  dialog no longer calls that post unproven, and the setup sheet lists the controls under "Post proven on". Only the
+  file's own `verifiedOn` counts: a copy of a post is unproven until its own list names a control.
 - For a **shipped post**, report what you found as `docs/post_review/README.md` describes ("Reporting a result"): the
   machine and control with its software version, the post and properties, the program, and what you did and what
   happened. A maintainer adds the control to the post's `verifiedOn` and records the result in the post's file in
@@ -407,9 +409,10 @@ definePost({
 | `helical` | boolean | Whether the control cuts helical arcs (an arc that also moves along the plane's normal axis). `false`: helices reach `onLinear` as lines. Required. |
 | `maxArcDegrees` | whole number, 1 to 360 (degrees) | The largest arc in one block. 360 allows full circles; 180 or 90 makes RayCAD split arcs into equal pieces. Required. |
 | `cannedCycles` | `CycleKind[]` | The cycles the post writes as canned cycles. The others are turned into plain moves, except `tap`, which stops posting. Required (may be `[]`). |
-| `rigidTap` | boolean | Declared by every post, but RayCAD does nothing with it today. Rigid or floating tapping is the post's choice (the FANUC post decides from its `tapping` property and `ctx.machine.rigidTapping`). Required. |
+| `toolLengthProbe` | boolean, optional | Default `false`. RayCAD reports it with the post and changes nothing in the program for it. |
 | `cutterComp` | boolean | Whether the post writes cutter compensation (G41/G42). `false`: a toolpath that uses compensation in the control stops posting. Required. |
 | `arcPlanes` | array of `"XY"`, `"XZ"`, `"YZ"`, optional | The planes the control cuts arcs in. Default: all three. An arc in another plane reaches `onLinear` as lines within 0.001 mm. |
+| (`rigidTap`) | boolean, not declared | Removed from `post_api.d.ts` on 2026-11-29: RayCAD never acted on it. The shipped posts still set it; that is accepted and changes nothing. Rigid or floating tapping is the post's choice (the FANUC post decides from its `tapping` property and `ctx.machine.rigidTapping`). |
 | `helicalPlanes` | array of `"XY"`, `"XZ"`, `"YZ"`, optional | The planes the control cuts helical arcs in. Default: all three. |
 
 Example, from `fanuc.post.js` (helices only in G17, so helices in other planes come as lines):

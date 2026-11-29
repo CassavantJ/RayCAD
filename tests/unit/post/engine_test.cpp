@@ -263,6 +263,14 @@ TEST_CASE("inspect refuses bad declarations and newer API versions", "[post][eng
     CHECK(declare("{ verifiedOn: [] }")->verifiedOn.empty());
     CHECK(declare("{ verifiedOn: ['Mill A, control B, software 1.0', 'Mill C'] }")->verifiedOn ==
           std::vector<std::string>{"Mill A, control B, software 1.0", "Mill C"});
+    // capabilities.rigidTap is no longer declared (post_api.d.ts): a post without it is accepted, one with it too.
+    {
+        const auto noRigid = declare("{ capabilities: { arcs: 'IJK', helical: true, maxArcDegrees: 360, "
+                                     "cannedCycles: [], cutterComp: false } }");
+        REQUIRE(noRigid.has_value());
+        CHECK_FALSE(noRigid->caps.rigidTap);
+        CHECK_FALSE(noRigid->caps.toolLengthProbe);
+    }
     const auto newer = declare("{ apiVersion: 2 }");
     REQUIRE_FALSE(newer.has_value());
     CHECK(newer.error().code == ErrorCode::FormatTooNew);
