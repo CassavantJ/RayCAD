@@ -6,6 +6,7 @@
 // slot narrower than the helix are full-width cuts by design (at the reduced feed); the engagement the passes hold is
 // measured on spike S5's pockets (adaptive2d_test.cpp and the engine's tests). Nor is the cut direction: the engine's
 // passes are not all climb.
+#include "edge_area_property.h"
 #include "property.h"
 
 #include <algorithm>
@@ -89,6 +90,7 @@ PropertyPlugin adaptivePlugin()
     p.tools = {lib::ToolType::FlatEndMill, lib::ToolType::BullEndMill};
     p.needs = {Feature::Kind::Pocket};
     p.geometry = pick::pocketFloors;
+    p.fixed = {{"area", "\"floors\""}, {"bottomOffset", "0"}}; // the floors (the edges: below)
     p.ranges = {{"stepover", {8, 40}},           {"stepdown", {1.5, 5}},       {"stockToLeaveWall", {0, 0.4}},
                 {"stockToLeaveFloor", {0, 0.3}}, {"helixDiameter", {40, 150}}, {"helixMinDiameter", {25, 40}},
                 {"rampAngle", {1, 6}},           {"reducedFeed", {20, 100}},   {"preDrillDiameter", {0, 0}}};
@@ -136,9 +138,55 @@ PropertyPlugin adaptivePlugin()
     return p;
 }
 
+// The tools that fit the first pocket of the case (edge_area_property.h): at most 35 % of its box's narrower side.
+std::vector<double> pocketFit(const PropertyCase& c)
+{
+    std::vector<double> fit;
+    if (const Feature* f = edge_area::firstPocket(c)) {
+        const Box2 b = boxOf(f->region[0]);
+        for (const double d : {3.0, 4.0, 5.0, 6.0, 8.0}) {
+            if (d <= 0.35 * std::min(b.x1 - b.x0, b.y1 - b.y0)) {
+                fit.push_back(d);
+            }
+        }
+    }
+    return fit;
+}
+
+// The area bounded by picked edges (gap G1, after T-104; edge_area_property.h): the claims of the floors plugin with
+// the coverage of the area the edges bound.
+PropertyPlugin adaptiveEdgesPlugin()
+{
+    PropertyPlugin p = adaptivePlugin();
+    p.needs = {Feature::Kind::Pocket};
+    p.geometry = edge_area::pickEdges;
+    p.fixed = {{"area", "\"outside\""}, {"bottomOffset", "0"}};
+    p.adjust = [](PropertyCase& c) {
+        edge_area::adjust(c, pocketFit(c));
+        std::string& json = c.op.paramsJson;
+        if (number(json, "helixMinDiameter", 30) > number(json, "helixDiameter", 75)) {
+            setParam(json, "helixMinDiameter", param(json, "helixDiameter"));
+        }
+    };
+    p.claims = [](const PropertyCase& c) {
+        Claims k = defaultClaims(c);
+        const std::string& json = c.op.paramsJson;
+        k.stockToLeaveWall = number(json, "stockToLeaveWall", 0);
+        k.stockToLeaveFloor = number(json, "stockToLeaveFloor", 0);
+        k.direction = Direction::Any;
+        k.maxRampAngleDeg = number(json, "rampAngle", 2);
+        k.helixMinDiameter = number(json, "helixMinDiameter", 30) / 100 * c.tool.diameter - 1e-5;
+        const double corner = c.tool.type == lib::ToolType::BullEndMill ? c.tool.cornerRadius : 0;
+        k.clears = {edge_area::coverage(c, 0.01 + corner)};
+        return k;
+    };
+    return p;
+}
+
 } // namespace
 
 RAY_INVARIANT_PROPERTY_TESTS("adaptive2d", "[property_adaptive2d]", adaptivePlugin())
+RAY_INVARIANT_PROPERTY_TESTS("adaptive2d bounded by edges", "[property_adaptive2d]", adaptiveEdgesPlugin())
 
 // One case by its seed, for a failure to be looked at alone: RAY_ADAPTIVE2D_SEED=<seed>, run "[.adaptive2d-seed]".
 TEST_CASE("invariant property: adaptive2d, one seed", "[.adaptive2d-seed]")

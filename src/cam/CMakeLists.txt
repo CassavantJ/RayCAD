@@ -79,6 +79,9 @@ add_library(ray_cam STATIC
     # the depths of the area above a floor face and the area at each, shared by pocket2d and adaptive2d
     ops/area_depths.cpp
     ops/area_depths.h
+    # after T-104 (gaps G1, G2): areas bounded by picked edges, down to a height (adaptive2d, pocket2d, slot)
+    ops/edge_areas.cpp
+    ops/edge_areas.h
     # after M3: the last-resort straight plunge of pocket2d, slot and adaptive2d with a centre-cutting tool
     ops/plunge_entry.cpp
     ops/plunge_entry.h

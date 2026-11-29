@@ -4,7 +4,9 @@
 // operation type; drill.h is its first instance.
 //
 // THE POCKET. Each picked face is the floor of one pocket: a planar face looking up the setup's Z
-// (geom2d::faceBoundary).
+// (geom2d::faceBoundary). With "area": "outside" (after T-104) each closed chain of picked edges bounds a pocket
+// instead (edge_areas.h: down to its height plus "bottomOffset"; outside the part's outline an open pocket out past the
+// stock, the strip 2 r + stockToLeaveWall + wallAllowance wide, inside a hole's or slot's outline a closed one).
 //   Closed pocket (geom2d::pocketAboveFace finds walls all round): the footprint is the wall loop at the floor.
 //   Open pocket (no wall all round): the footprint is the floor's outer loop united with a strip 2 r + stockToLeaveWall
 //   + wallAllowance wide outside every run of open edges, square at its ends (the run and its geom2d::offsetOpen

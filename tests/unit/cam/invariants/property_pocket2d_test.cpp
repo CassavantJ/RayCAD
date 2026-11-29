@@ -3,6 +3,7 @@
 // of them, parameters drawn from the schema; the checker with the claims pocketing makes: the floors cleared to the
 // scallop limit (plus a bull nose's corner radius, which stands at the walls), stock to leave on walls and floors, the
 // cut direction, ramp and helix limits.
+#include "edge_area_property.h"
 #include "property.h"
 
 #include <algorithm>
@@ -89,6 +90,7 @@ PropertyPlugin pocketPlugin()
     p.tools = {lib::ToolType::FlatEndMill, lib::ToolType::BullEndMill};
     p.needs = {Feature::Kind::Pocket};
     p.geometry = pick::pocketFloors;
+    p.fixed = {{"area", "\"floors\""}, {"bottomOffset", "0"}}; // the floors (the edges: below)
     p.ranges = {{"stepover", {30, 85}},          {"stepdown", {1.5, 5}},        {"stockToLeaveWall", {0, 0.4}},
                 {"stockToLeaveFloor", {0, 0.3}}, {"wallAllowance", {0.1, 0.4}}, {"floorAllowance", {0.1, 0.4}},
                 {"helixDiameter", {40, 150}},    {"rampAngle", {1, 6}},         {"preDrillDiameter", {0, 0}}};
@@ -166,9 +168,58 @@ PropertyPlugin pocketPlugin()
     return p;
 }
 
+// The tools that fit the first pocket of the case (edge_area_property.h): at most 35 % of its box's narrower side.
+std::vector<double> pocketFit(const PropertyCase& c)
+{
+    std::vector<double> fit;
+    if (const Feature* f = edge_area::firstPocket(c)) {
+        const Box2 b = boxOf(f->region[0]);
+        for (const double d : {3.0, 4.0, 5.0, 6.0, 8.0}) {
+            if (d <= 0.35 * std::min(b.x1 - b.x0, b.y1 - b.y0)) {
+                fit.push_back(d);
+            }
+        }
+    }
+    return fit;
+}
+
+// The area bounded by picked edges (gap G1, after T-104; edge_area_property.h): the claims of the floors plugin with
+// the coverage of the area the edges bound.
+PropertyPlugin pocketEdgesPlugin()
+{
+    PropertyPlugin p = pocketPlugin();
+    p.needs = {Feature::Kind::Pocket};
+    p.geometry = edge_area::pickEdges;
+    p.fixed = {{"area", "\"outside\""}, {"bottomOffset", "0"}};
+    p.adjust = [](PropertyCase& c) {
+        edge_area::adjust(c, pocketFit(c));
+        std::string& json = c.op.paramsJson;
+        if (c.tool.type == lib::ToolType::BullEndMill) {
+            const double flat = 100 * (c.tool.diameter - 2 * c.tool.cornerRadius) / c.tool.diameter;
+            if (number(json, "stepover", 45) >= 0.95 * flat) {
+                setParam(json, "stepover", std::to_string(std::floor(0.9 * flat)));
+            }
+        }
+    };
+    p.claims = [](const PropertyCase& c) {
+        Claims k = defaultClaims(c);
+        const std::string& json = c.op.paramsJson;
+        k.stockToLeaveWall = number(json, "stockToLeaveWall", 0);
+        k.stockToLeaveFloor = number(json, "stockToLeaveFloor", 0);
+        k.direction = Direction::Any;
+        k.maxRampAngleDeg = number(json, "rampAngle", 2);
+        k.helixMinDiameter = 0.3 * c.tool.diameter - 1e-6;
+        const double corner = c.tool.type == lib::ToolType::BullEndMill ? c.tool.cornerRadius : 0;
+        k.clears = {edge_area::coverage(c, 0.01 + corner)};
+        return k;
+    };
+    return p;
+}
+
 } // namespace
 
 RAY_INVARIANT_PROPERTY_TESTS("pocket2d", "[property_pocket2d]", pocketPlugin())
+RAY_INVARIANT_PROPERTY_TESTS("pocket2d bounded by edges", "[property_pocket2d]", pocketEdgesPlugin())
 
 // One case by its seed, for a failure to be looked at alone: RAY_POCKET2D_SEED=<seed>, run "[.pocket2d-seed]".
 TEST_CASE("invariant property: pocket2d, one seed", "[.pocket2d-seed]")

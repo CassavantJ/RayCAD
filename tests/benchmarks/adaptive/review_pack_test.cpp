@@ -1766,6 +1766,107 @@ TEST_CASE("The outside on the whole part takes no level of cut at a pocket floor
     }
 }
 
+// Gap G1 of docs/proving/parts.md (after T-104): the features above that the review pack roughs on models given a
+// floor (the ring cut down to it) are roughed here on the plain part, which has no floor face: adaptive2d with its area
+// bounded by the picked edges (edge_areas.h), the part's bottom outline (and BP3's slot outline) picked at the floor's
+// height. The same sweep checker on the same loops; T-063's acceptance: air cutting at most the feature's limit (15 %
+// for these), no reachable area left, no gouge beyond 10 um, no tool-down link removing material. Not in the report.
+TEST_CASE("Outside and through features roughed with the area bounded by edges, on the plain parts", "[outside]")
+{
+    Library lib;
+    const std::vector<Feature> feats = features(lib);
+    const auto byKey = [&](const std::string& key) -> const Feature& {
+        for (const Feature& f : feats) {
+            if (f.key == key) {
+                return f;
+            }
+        }
+        FAIL("no feature " << key);
+        throw std::logic_error("unreachable");
+    };
+    // The edges at height z whose middles pass `pred`.
+    const auto edgesAt = [](const kernel::Shape& s, double z, const std::function<bool(double, double)>& pred) {
+        std::vector<kernel::SubId> out;
+        for (std::uint32_t i = 0; i < s.count(kernel::SubKind::Edge); ++i) {
+            auto c = kernel::curveInfo(s, kernel::SubId{kernel::SubKind::Edge, i});
+            if (!c || std::abs(c->start.z - z) > 1e-6 || std::abs(c->end.z - z) > 1e-6) {
+                continue;
+            }
+            const double mx = c->type == kernel::CurveType::Circle ? c->center.x : (c->start.x + c->end.x) / 2;
+            const double my = c->type == kernel::CurveType::Circle ? c->center.y : (c->start.y + c->end.y) / 2;
+            if (pred(mx, my)) {
+                out.push_back(kernel::SubId{kernel::SubKind::Edge, i});
+            }
+        }
+        return out;
+    };
+    struct Case {
+        std::string key;
+        kernel::Shape part;
+        std::vector<kernel::SubId> edges;
+        Box3 stock;
+    };
+    std::vector<Case> cases;
+    {
+        const double floorZ = kBp1.t - inch(0.65);
+        const kernel::Shape s = box(Vec3{0, 0, floorZ}, Vec3{inch(6), inch(4), kBp1.t});
+        cases.push_back({"bp1_perimeter", s, edgesAt(s, floorZ, [](double, double) { return true; }),
+                         Box3{{kBp1.sx0, kBp1.sy0, 0}, {kBp1.sx1, kBp1.sy1, kBp1.t}}});
+    }
+    for (const auto& [key, top, depth] :
+         {std::tuple{"bp2_outside1", kBp2.t, 1.25}, std::tuple{"bp2_outside2", inch(2.0), 0.75}}) {
+        const double floorZ = top - inch(depth);
+        const kernel::Shape s = box(Vec3{0, 0, floorZ}, Vec3{inch(3), inch(3), top});
+        cases.push_back({key, s, edgesAt(s, floorZ, [](double, double) { return true; }),
+                         Box3{{kBp2.sx0, kBp2.sy0, 0}, {kBp2.sx1, kBp2.sy1, top}}});
+    }
+    {
+        const double t = inch(1.0), z = t - inch(0.9), fr = inch(0.3125);
+        kernel::Shape s = box(Vec3{0, 0, z}, Vec3{inch(4), inch(2), t});
+        s = cut(s, prism({roundedRect(inch(2.5), inch(-0.5), inch(4.5), inch(0.375), fr)}, z - 1, t + 2));
+        s = cut(s, prism({roundedRect(inch(2.5), inch(1.625), inch(4.5), inch(2.5), fr)}, z - 1, t + 2));
+        s = cut(s, prism({obround(inch(0.5), inch(0.8125), inch(2.0), inch(1.1875))}, z - 1, t + 2));
+        const auto inSlot = [](double x, double y) {
+            return x > inch(0.4) && x < inch(2.1) && y > inch(0.7) && y < inch(1.3);
+        };
+        const Box3 stock{{inch(-0.125), inch(-0.125), 0}, {inch(4.125), inch(2.125), t}};
+        cases.push_back({"bp3_profile", s, edgesAt(s, z, [&](double x, double y) { return !inSlot(x, y); }), stock});
+        cases.push_back({"bp3_slot", s, edgesAt(s, z, inSlot), stock});
+    }
+    for (const Case& c : cases) {
+        const Feature& f = byKey(c.key);
+        INFO(c.key);
+        REQUIRE_FALSE(c.edges.empty());
+        Strategy s = strategyFor(f, true);
+        s.params.insert(1, R"("area":"outside",)");
+        ResolvedGeometry g;
+        g.wcsFromModel = Xform::identity();
+        g.partShapes = {c.part};
+        g.stockBounds = c.stock;
+        for (const kernel::SubId& e : c.edges) {
+            g.selected.push_back(e);
+            g.selectedShapeIndex.push_back(0);
+        }
+        const Operation op = operationFor(s);
+        JobContext ctx;
+        const GenerateInput in{op, f.tool, nullptr, *f.machine, g};
+        auto tp = ops::makeAdaptive2dOperationType()->generate(in, ctx);
+        INFO((tp ? "" : tp.error().message));
+        REQUIRE(tp);
+        std::vector<Level> levels;
+        const Measures m = measure(f, s, *tp, levels);
+        WARN(c.key << " bounded by edges: " << m.levels << " levels, median " << m.median << " p99 " << m.p99
+                   << " deg (target " << m.targetDeg << "), air " << m.air << " %, uncut " << m.uncutMm2
+                   << " mm2, gouge " << m.gougeUm << " um, link removed " << m.linkRemovedMm2 << " mm2, "
+                   << tp->moves.size() << " moves");
+        CHECK(m.levels > 0);
+        CHECK(m.air <= f.airLimit);
+        CHECK(m.uncutMm2 <= 0.005);
+        CHECK(m.gougeUm <= 10.0);
+        CHECK(m.linkRemovedMm2 <= 0.005);
+    }
+}
+
 TEST_CASE("Time each generation of the adaptive review pack, alone", "[.][timing]")
 {
     using Clock = std::chrono::steady_clock;

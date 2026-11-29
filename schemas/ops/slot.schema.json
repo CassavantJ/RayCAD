@@ -7,10 +7,31 @@
   "additionalProperties": false,
   "x-heightsUsed": { "clearance": "stockTop", "retract": "stockTop", "feedPlane": "stockTop", "top": "stockTop" },
   "x-cuttingUsed": ["rpm", "clockwise", "feedCut", "feedPlunge", "feedRamp", "coolant"],
-  "x-geometry": { "kind": "face", "count": "oneOrMore", "description": "Click the floor of each slot." },
+  "x-geometry": { "kind": ["face", "edge"], "count": "oneOrMore", "description": "Click the floor of each slot, or, with the slot from edges, every edge of each slot's outline." },
   "x-toolTypes": ["flatEndMill"],
-  "x-propertyOrder": ["stepDown", "floorStock", "rampAngle", "minRampRun", "widthTolerance"],
+  "x-propertyOrder": ["slotFrom", "bottomOffset", "stepDown", "floorStock", "rampAngle", "minRampRun", "widthTolerance"],
   "properties": {
+    "slotFrom": {
+      "title": "Slot from",
+      "description": "How each slot is picked. Floor face: the slot's floor. Edges: for a slot through the part, which has no floor (added after T-104): every edge of the slot's closed outline, down to the edges' height plus 'Floor from the edges'.",
+      "type": "string",
+      "enum": ["floor", "edges"],
+      "x-enumTitles": ["Floor face", "Edges"],
+      "x-enumDescriptions": ["Pick the floor face of each slot", "Pick every edge of each slot's closed outline"],
+      "default": "floor",
+      "x-storeDefault": false
+    },
+    "bottomOffset": {
+      "title": "Floor from the edges",
+      "description": "Where each slot's floor is, from the lowest point of its outline's edges: positive above the edges, negative below them (the slot's bottom edges and 0 cut down to them).",
+      "type": "number",
+      "minimum": -1000,
+      "maximum": 1000,
+      "default": 0,
+      "x-unit": "length",
+      "x-relevantWhen": { "slotFrom": ["edges"] },
+      "x-storeDefault": false
+    },
     "stepDown": {
       "title": "Step down",
       "description": "The most each depth goes below the one before; the depths are spread evenly from the top to the floor.",
