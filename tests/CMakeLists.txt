@@ -45,6 +45,7 @@ add_subdirectory(unit/core_jobs)
 add_subdirectory(unit/sim)
 add_subdirectory(unit/post) # T-039
 add_subdirectory(unit/cycles) # canned cycles: backplot and post host agree
+add_subdirectory(benchmarks/parts) # T-104: BP1 to BP3 modelled, programmed, posted; tests/golden/benchmarks
 add_subdirectory(lint)
 add_subdirectory(apps)
 add_subdirectory(ui/screen) # RAY_TEST_SCREEN, for the window tests below
@@ -61,6 +62,7 @@ add_subdirectory(ui/sketch)
 add_subdirectory(ui/model) # T-098
 add_subdirectory(ui/cam) # T-044, T-045
 add_subdirectory(ui/cam_tools) # T-046 (sets up its own screen and driver-thread listeners)
+add_subdirectory(ui/a11y) # T-103
 # (Keep every add_subdirectory above this line: the sanitizer options below reach only the tests defined so far.)
 
 # ---------- Graphics driver threads ----------
@@ -73,7 +75,8 @@ foreach(_target IN ITEMS ray_render_tests ray_ui_controls_tests ray_ui_viewport_
                          ray_ui_cam_operation_tests ray_ui_cam_post_tests ray_ui_cam_flow_tests
                          ray_ui_cam_templates_tests ray_ui_cam_sheet_tests
                          ray_ui_cam_fixtures_tests # T-077
-                         ray_ui_cam_sim_tests) # T-074
+                         ray_ui_cam_sim_tests # T-074
+                         ray_ui_a11y_tests) # T-103
     target_sources(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support/driver_threads_listener.cpp")
 endforeach()
 
@@ -97,7 +100,8 @@ foreach(_target IN ITEMS ray_ui_controls_tests ray_ui_viewport_tests ray_ui_star
                          ray_ui_cam_post_tests ray_ui_cam_flow_tests
                          ray_ui_cam_templates_tests ray_ui_cam_sheet_tests
                          ray_ui_cam_fixtures_tests # T-077
-                         ray_ui_cam_sim_tests) # T-074
+                         ray_ui_cam_sim_tests # T-074
+                         ray_ui_a11y_tests) # T-103
     target_sources(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ui/screen/test_screen_listener.cpp")
     target_link_libraries(${_target} PRIVATE ray_ui_test_screen)
 endforeach()
@@ -115,7 +119,8 @@ foreach(_target IN ITEMS ray_ui_controls_tests ray_ui_viewport_tests ray_ui_star
                          ray_ui_cam_post_tests ray_ui_cam_flow_tests
                          ray_ui_cam_templates_tests ray_ui_cam_sheet_tests
                          ray_ui_cam_fixtures_tests # T-077
-                         ray_ui_cam_sim_tests) # T-074
+                         ray_ui_cam_sim_tests # T-074
+                         ray_ui_a11y_tests) # T-103
     target_sources(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ui/foreign_input_listener.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/ui/window_focus.cpp")
     target_link_libraries(${_target} PRIVATE Qt6::GuiPrivate) # window_focus.cpp: QWindowSystemInterface

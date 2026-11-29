@@ -1,6 +1,7 @@
 // Context menus (task T-021) for the viewport and the model tree. Place it over the area it serves (anchors.fill);
 // it takes no input itself: Commands.contextMenuRequested (a window event filter, palette_commands.h) reports
-// right-clicks and the instance whose area holds the point opens its menu.
+// right-clicks, and the Menu key or Shift+F10 at the item with the keyboard focus (T-103); the instance whose area
+// holds the point opens its menu (Up, Down and Enter in it, Esc closes).
 //
 //   viewport   the menu opens where the right button was pressed and released within the drag distance, so the
 //              navigation presets that drag with the right button (pan, orbit) keep working unchanged.

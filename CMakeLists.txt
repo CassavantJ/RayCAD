@@ -133,6 +133,8 @@ add_subdirectory(src/api)
 add_subdirectory(src/render)
 add_subdirectory(src/ui)
 
+# The programs, each with a Windows version resource made from PROJECT_VERSION (cmake/RayVersionResource.cmake).
+include(cmake/RayVersionResource.cmake)
 add_subdirectory(apps/raycad-cli)
 add_subdirectory(apps/raycad)
 

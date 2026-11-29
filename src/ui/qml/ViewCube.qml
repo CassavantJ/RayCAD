@@ -14,6 +14,11 @@ Item {
     required property var view
     // How far down the cube and its view buttons reach in the top-right corner: panels on the right go below it.
     readonly property real coverBottom: cubeColumn.y + cubeColumn.height
+    // The width of the cube and its view buttons (the shell checks what else is at the top of the view against it).
+    readonly property real columnWidth: cubeColumn.width
+    // Where the cube starts below the top edge, over the usual margin: the shell moves it down below the selection
+    // filter when a narrow view would otherwise put the two side by side over each other.
+    property real topInset: 0
 
     readonly property vector3d camRight: view ? view.viewRight : Qt.vector3d(1, 0, 0)
     readonly property vector3d camUp: view ? view.viewUp : Qt.vector3d(0, 0, 1)
@@ -53,6 +58,7 @@ Item {
         anchors.top: parent.top
         anchors.right: parent.right
         anchors.margins: Theme.spacingS
+        anchors.topMargin: Theme.spacingS + root.topInset
         spacing: Theme.spacingXs
 
         Item {
@@ -88,10 +94,15 @@ Item {
                     preferredRendererType: Shape.CurveRenderer
                     Accessible.role: Accessible.Button
                     Accessible.name: qsTr("%1 view").arg(modelData.label)
+                    // T-103: a Tab stop; Enter or Space looks from this side.
+                    activeFocusOnTab: true
+                    Keys.onReturnPressed: if (root.view) root.view.setStandardView(face.modelData.key)
+                    Keys.onEnterPressed: if (root.view) root.view.setStandardView(face.modelData.key)
+                    Keys.onSpacePressed: if (root.view) root.view.setStandardView(face.modelData.key)
 
                     ShapePath {
-                        strokeColor: Theme.controlBorder
-                        strokeWidth: Theme.borderWidth
+                        strokeColor: face.activeFocus ? Theme.focusRing : Theme.controlBorder
+                        strokeWidth: face.activeFocus ? Theme.focusRingWidth : Theme.borderWidth
                         joinStyle: ShapePath.RoundJoin
                         fillColor: faceHover.hovered ? Theme.controlBgHover : Theme.controlBg
                         PathPolyline {
@@ -139,16 +150,29 @@ Item {
                     radius: width / 2
                     x: at.x - width / 2
                     y: at.y - height / 2
-                    color: cornerHover.hovered ? Theme.accent : Theme.textSecondary
+                    color: cornerHover.hovered || activeFocus ? Theme.accent : Theme.textSecondary
+                    border.width: activeFocus ? Theme.focusRingWidth : 0
+                    border.color: Theme.focusRing
                     Accessible.role: Accessible.Button
-                    Accessible.name: qsTr("Corner view")
+                    // Which corner: "Top front right view" (the front is the -Y side, as the Front view's face).
+                    Accessible.name: qsTr("%1 %2 %3 view").arg(modelData.z > 0 ? qsTr("Top") : qsTr("Bottom"))
+                                     .arg(modelData.y < 0 ? qsTr("front") : qsTr("back"))
+                                     .arg(modelData.x > 0 ? qsTr("right") : qsTr("left"))
+                    // T-103: a Tab stop; Enter or Space looks from this corner.
+                    activeFocusOnTab: true
+                    function look() {
+                        if (root.view)
+                            root.view.viewAlong(-modelData.x, -modelData.y, -modelData.z)
+                    }
+                    Keys.onReturnPressed: look()
+                    Keys.onEnterPressed: look()
+                    Keys.onSpacePressed: look()
 
                     HoverHandler {
                         id: cornerHover
                     }
                     TapHandler {
-                        onTapped: if (root.view) root.view.viewAlong(-corner.modelData.x, -corner.modelData.y,
-                                                                    -corner.modelData.z)
+                        onTapped: corner.look()
                     }
                 }
             }

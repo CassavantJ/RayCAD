@@ -223,6 +223,7 @@ PanelBase {
                 ComboBox {
                     id: pullBox
                     objectName: "draftPull"
+                    accessibleLabel: pullLabel.text
                     anchors.left: pullLabel.right
                     anchors.leftMargin: Theme.spacingS
                     anchors.right: parent.right

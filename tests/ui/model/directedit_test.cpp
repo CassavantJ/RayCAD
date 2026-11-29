@@ -16,7 +16,11 @@
 //     push/pull steps in inches; the top face pulled in so the front face comes apart: Split rows for the operation
 //     that machines it (both pieces highlighted) and for a feature given it (which uses both pieces, and says so)
 //   - [scale] the review panel with a dozen rows from the shell's minimum window size up: title, list and footer in
-//     view (ctest runs it at 100 %, 150 % and 200 %)
+//     view, the view cube clear of the selection filter and of the panel (ctest runs it at 100 %, 150 % and 200 %)
+//   - two bodies: push/pull edits the first body picked, the panel says the other body's face is left out, and the
+//     other body stays as it is
+//
+// The cases draw at the Medium tier; RAY_T083_TIER=low or high runs them at another.
 //   - [wallclock] NIST CTC 05: a fillet deletion that runs for seconds shows how long, and Esc releases at once; the
 //     preview of a push/pull drag never stalls the UI thread past the budget (ui_budget.h)
 //
@@ -124,7 +128,12 @@ struct Window {
             host->app()->operationTypes()->add(std::make_unique<ct::TestOperation>());
         host->files()->setUseNativeDialogs(false);
         host->viewport()->setAnimationsEnabled(false);
-        host->scene()->setPreset(render::presetFor(render::Tier::Medium));
+        // Medium by default; RAY_T083_TIER=low or high runs the same cases at another tier (the overlays, the
+        // preview and the review's highlights are drawn by each).
+        const QString tier = qEnvironmentVariable("RAY_T083_TIER");
+        host->scene()->setPreset(render::presetFor(tier == QLatin1String("low")    ? render::Tier::Low
+                                                   : tier == QLatin1String("high") ? render::Tier::High
+                                                                                   : render::Tier::Medium));
         grab();
     }
 
@@ -1146,6 +1155,82 @@ std::string sketchJson(const std::vector<std::array<double, 4>>& rects,
 
 } // namespace
 
+TEST_CASE("two bodies: push/pull edits the first body picked, says what it leaves out, and leaves the other as it is",
+          "[directedit][e2e]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.newDocument();
+    // Two blocks side by side, each its own body: 40 x 30 x 20 and 40 x 30 x 10.
+    const std::string bodyA = "b0000000-0000-4000-8000-0000000000a1", bodyB = "b0000000-0000-4000-8000-0000000000a2";
+    const std::string s1 = "f0000000-0000-4000-8000-0000000000a1", s2 = "f0000000-0000-4000-8000-0000000000a3";
+    w.invoke("feature.sketch.add", R"({"id":")" + s1 + R"(","props":{"plane":{"principal":"xy"},"sketch":)" +
+                                       sketchJson({{0, 0, 40, 30}}, {}, 1) + "}}");
+    w.invoke("feature.extrude.add", R"({"id":"f0000000-0000-4000-8000-0000000000a2","props":{"sketch":")" + s1 +
+                                        R"(","distance":"20 mm","operation":"new","target":")" + bodyA + R"("}})");
+    w.invoke("feature.sketch.add", R"({"id":")" + s2 + R"(","props":{"plane":{"principal":"xy"},"sketch":)" +
+                                       sketchJson({{60, 0, 100, 30}}, {}, 50) + "}}");
+    w.invoke("feature.extrude.add", R"({"id":"f0000000-0000-4000-8000-0000000000a4","props":{"sketch":")" + s2 +
+                                        R"(","distance":"10 mm","operation":"new","target":")" + bodyB + R"("}})");
+    w.settle();
+    REQUIRE(w.host->scene()->bodyCount() == 2);
+    w.view()->fitAll();
+    // Each body's index in the scene and its top face, by its id.
+    const auto indexOf = [&](const std::string& id) {
+        int found = -1;
+        for (int i = 0; i < w.host->scene()->bodyCount(); ++i) {
+            if (w.bodyId(i).toStdString() == id)
+                found = i;
+        }
+        INFO("body " << id);
+        REQUIRE(found >= 0);
+        return found;
+    };
+    const auto topOf = [&](const std::string& id) {
+        return topFace(w.faces(indexOf(id)));
+    };
+    REQUIRE(topOf(bodyA).s.centroid.z == Approx(20).margin(1e-6));
+    REQUIRE(topOf(bodyB).s.centroid.z == Approx(10).margin(1e-6));
+
+    // Body B's top first, then body A's top added: the tool edits body B and says the other face is left out.
+    w.pick({topOf(bodyB).index}, Qt::NoModifier, indexOf(bodyB));
+    w.pick({topOf(bodyA).index}, Qt::ShiftModifier, indexOf(bodyA));
+    REQUIRE(w.host->selection()->entries().size() == 2);
+    w.view()->forceActiveFocus();
+    w.key(Qt::Key_P, Qt::ShiftModifier);
+    w.opened("pushPull");
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->pickCount() == 1; }, 5000));
+    CHECK(w.tool()->property("otherBodyNote").toString() ==
+          QStringLiteral("One body at a time: the face picked on another body is left out."));
+    CHECK(w.shown(QStringLiteral("directEditOtherBody"))->property("text").toString() ==
+          w.tool()->property("otherBodyNote").toString());
+    w.shown(QStringLiteral("directEditInput.distance"))->forceActiveFocus();
+    w.typeInFocused(QStringLiteral("5 mm"));
+    w.previewed("ok");
+    // The preview: body B grows, body A as it is.
+    CHECK(Window::volumeOf(previewShape(w, QString::fromStdString(bodyB))) == Approx(40 * 30 * 15).epsilon(1e-6));
+    CHECK(Window::volumeOf(previewShape(w, QString::fromStdString(bodyA))) == Approx(40 * 30 * 20).epsilon(1e-6));
+    w.shotsBothThemes("t083_multibody_pushpull");
+    const std::size_t undo0 = w.undoCount();
+    w.key(Qt::Key_Return);
+    REQUIRE(QTest::qWaitFor([&] { return !w.tool()->active() && w.undoCount() == undo0 + 1; }, kTimeoutMs));
+    w.settle();
+    CHECK(topOf(bodyB).s.centroid.z == Approx(15).margin(1e-6));
+    CHECK(topOf(bodyA).s.centroid.z == Approx(20).margin(1e-6));
+    CHECK(w.volume(indexOf(bodyA)) == Approx(40 * 30 * 20).epsilon(1e-6));
+
+    // Only body A's face picked: nothing is left out, and the note is gone.
+    w.pick({topOf(bodyA).index}, Qt::NoModifier, indexOf(bodyA));
+    w.view()->forceActiveFocus();
+    w.key(Qt::Key_P, Qt::ShiftModifier);
+    w.opened("pushPull");
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->pickCount() == 1; }, 5000));
+    CHECK(w.tool()->property("otherBodyNote").toString().isEmpty());
+    CHECK_FALSE(w.find(QStringLiteral("directEditOtherBody"))->isVisible());
+    w.tool()->cancel();
+    w.checkNoWarnings();
+}
+
 TEST_CASE("an inch document: steps and sizes in inches; a pull that splits a machined face lists Split",
           "[directedit][review][e2e]")
 {
@@ -1368,6 +1453,11 @@ TEST_CASE("the review panel keeps its title and its footer in view at every wind
         CHECK(l.bottom() <= b.top() + 0.5);
         // The list scrolls: the dozen rows do not fit.
         CHECK(list->property("contentHeight").toDouble() > l.height());
+        // The view cube and its buttons are whole, clear of the selection filter and of the panel.
+        const QRectF cube = sceneRect(w.shown(QStringLiteral("viewCubeColumn")));
+        CHECK(a.contains(cube));
+        CHECK_FALSE(cube.intersects(sceneRect(w.shown(QStringLiteral("selectionFilter")))));
+        CHECK_FALSE(cube.intersects(p));
         if (size == minimum)
             w.shotsBothThemes("t083_review_minimum_window");
     }

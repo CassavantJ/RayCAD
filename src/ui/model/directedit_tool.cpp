@@ -473,6 +473,7 @@ void DirectEditModel::open(de::Tool tool, std::optional<FeatureId> editId)
     message_.clear();
     hint_.clear();
     picks_.clear();
+    otherBodyFaces_ = 0;
     refsPending_ = 0;
     offerRun_.clear();
     currentDiameter_.reset();
@@ -547,6 +548,7 @@ void DirectEditModel::close()
     message_.clear();
     hint_.clear();
     picks_.clear();
+    otherBodyFaces_ = 0;
     ++pickSerial_; // references still on their way are dropped
     refsPending_ = 0;
     offerRun_.clear();
@@ -600,15 +602,18 @@ void DirectEditModel::applySelection()
         refCacheFor_ = shown;
     }
     std::vector<Pick> picks;
+    otherBodyFaces_ = 0;
     for (const SelectionEntry& e : selection_->entries()) {
         if (!e.sub || e.sub->kind != kernel::SubKind::Face)
             continue;
         const api::viewer::Body* body = scene_->body(e.body);
         if (body == nullptr)
             continue;
-        // Push/pull and delete edit one body (the first picked); resize one face.
-        if (!picks.empty() && body->id != picks.front().body)
+        // Push/pull and delete edit one body (the first picked; the panel says what is left out); resize one face.
+        if (!picks.empty() && body->id != picks.front().body) {
+            ++otherBodyFaces_;
             continue;
+        }
         Pick p;
         p.body = body->id;
         p.index = e.sub->index;
@@ -700,6 +705,15 @@ QString DirectEditModel::pickText() const
     if (tool_ == de::Tool::Resize)
         return trd("A face of the hole");
     return picks_.size() == 1 ? trd("1 face") : trd("%1 faces").arg(picks_.size());
+}
+
+QString DirectEditModel::otherBodyNote() const
+{
+    if (editId_ || otherBodyFaces_ == 0 || tool_ == de::Tool::Resize)
+        return {};
+    return otherBodyFaces_ == 1
+               ? trd("One body at a time: the face picked on another body is left out.")
+               : trd("One body at a time: the %1 faces picked on other bodies are left out.").arg(otherBodyFaces_);
 }
 
 QString DirectEditModel::pickHint() const

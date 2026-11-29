@@ -14,10 +14,14 @@ PanelBase {
     readonly property real preferredContentWidth: Theme.controlHeight * 11
     readonly property real contentWidth: Math.max(0, width - 2 * Theme.spacingM)
     implicitWidth: preferredContentWidth + 2 * Theme.spacingM
-    implicitHeight: header.implicitHeight + Theme.spacingS + flick.contentHeight + Theme.spacingS
+    // The title and, after a replace, the summary line stay above the list: only the list scrolls.
+    readonly property real topHeight: header.implicitHeight
+                                      + (summary.visible ? Theme.spacingS + summary.implicitHeight : 0)
+    implicitHeight: topHeight + Theme.spacingS + flick.contentHeight + Theme.spacingS
                     + footer.implicitHeight + 2 * Theme.spacingM
-    // The least the shell should give it beside the reference review: the title, a row's height of list, the buttons.
-    readonly property real minimumHeight: header.implicitHeight + 2 * Theme.spacingS + Theme.controlHeight * 1.5
+    // The least the shell should give it beside the reference review: the title and summary, a row's height of list,
+    // the buttons.
+    readonly property real minimumHeight: topHeight + 2 * Theme.spacingS + Theme.controlHeight * 1.5
                                           + footer.implicitHeight + 2 * Theme.spacingM
 
     function fateColor(fate) {
@@ -97,10 +101,24 @@ PanelBase {
             }
         }
 
+        // The summary ("2 faces changed, 1 new, 1 removed"), in view however little room the list has.
+        Label {
+            id: summary
+            objectName: "replaceImportSummary"
+            anchors.top: header.bottom
+            anchors.topMargin: Theme.spacingS
+            visible: Replacement.hasResult
+            width: root.contentWidth
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
+            font: Theme.strongFont
+            text: Replacement.summary
+        }
+
         Flickable {
             id: flick
             objectName: "replaceImportList"
-            anchors.top: header.bottom
+            anchors.top: summary.visible ? summary.bottom : header.bottom
             anchors.topMargin: Theme.spacingS
             anchors.bottom: footer.top
             anchors.bottomMargin: Theme.spacingS
@@ -119,6 +137,7 @@ PanelBase {
                 // Which import (only when there are several and none was selected).
                 ComboBox {
                     objectName: "replaceImportFeature"
+                    accessibleLabel: qsTr("Imported part to replace")
                     visible: Replacement.imports.length > 1 && !Replacement.hasResult
                     width: parent.width
                     model: Replacement.imports
@@ -178,16 +197,6 @@ PanelBase {
                     text: qsTr("Faces that did not change keep everything that refers to them. Changed, new and removed faces are listed for you to check. One step to undo.")
                 }
 
-                // The summary.
-                Label {
-                    objectName: "replaceImportSummary"
-                    visible: Replacement.hasResult
-                    width: parent.width
-                    wrapMode: Text.Wrap
-                    elide: Text.ElideNone
-                    font: Theme.strongFont
-                    text: Replacement.summary
-                }
                 Repeater {
                     model: Replacement.hasResult ? Replacement.notes : []
                     delegate: Label {
@@ -213,11 +222,28 @@ PanelBase {
                         Accessible.role: Accessible.ListItem
                         Accessible.name: root.fateLabel(modelData.fate) + ": " + root.faceTitle(modelData)
                         Accessible.selected: current
+                        // T-103: each row a Tab stop; Enter or Space shows its face (as a click). The list scrolls to
+                        // the row that takes the focus.
+                        activeFocusOnTab: true
+                        Keys.onReturnPressed: Replacement.current = row.current ? -1 : row.index
+                        Keys.onEnterPressed: Replacement.current = row.current ? -1 : row.index
+                        Keys.onSpacePressed: Replacement.current = row.current ? -1 : row.index
+                        onActiveFocusChanged: {
+                            if (!activeFocus)
+                                return
+                            if (y < flick.contentY)
+                                flick.contentY = y
+                            else if (y + height > flick.contentY + flick.height)
+                                flick.contentY = Math.min(y + height - flick.height,
+                                                          Math.max(0, flick.contentHeight - flick.height))
+                        }
 
                         Rectangle {
                             anchors.fill: parent
                             radius: Theme.radiusSmall
                             color: row.current ? Theme.selectionFill : rowHover.hovered ? Theme.controlBgHover : "transparent"
+                            border.width: row.activeFocus ? Theme.focusRingWidth : 0
+                            border.color: Theme.focusRing
                         }
                         HoverHandler {
                             id: rowHover

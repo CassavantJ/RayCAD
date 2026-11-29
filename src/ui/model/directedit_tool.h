@@ -90,6 +90,8 @@ class DirectEditModel : public QObject {
     Q_PROPERTY(int pickCount READ pickCount NOTIFY picksChanged)
     Q_PROPERTY(QString pickText READ pickText NOTIFY picksChanged)
     Q_PROPERTY(QString pickHint READ pickHint NOTIFY activeChanged)
+    // Delete faces and Push/Pull edit one body: faces picked on others are left out, and this says so ("" if none).
+    Q_PROPERTY(QString otherBodyNote READ otherBodyNote NOTIFY picksChanged)
     // Delete faces: the faces of the blend run a picked fillet face belongs to, when more than are picked; 0 otherwise.
     Q_PROPERTY(int blendRunCount READ blendRunCount NOTIFY offerChanged)
     // Push/pull: the arrow, [{key: "distance", x, y, tipX, tipY}] in view coordinates, from the middle of the first
@@ -122,6 +124,7 @@ public:
     int pickCount() const { return static_cast<int>(picks_.size()); }
     QString pickText() const;
     QString pickHint() const;
+    QString otherBodyNote() const;
     int blendRunCount() const { return offerRun_.size() > 1 ? static_cast<int>(offerRun_.size()) : 0; }
     QVariantList handles() const;
     bool handleDragging() const { return !dragKey_.isEmpty(); }
@@ -245,6 +248,7 @@ private:
 
     // Picks, their references (model.reference, cached per element of the build shown).
     std::vector<Pick> picks_;
+    int otherBodyFaces_ = 0; // faces selected on bodies other than the first picked one, left out
     std::map<std::pair<BodyId, std::uint32_t>, QJsonObject> refCache_;
     const void* refCacheFor_ = nullptr; // the scene snapshot the cache is for
     std::uint64_t pickSerial_ = 0;

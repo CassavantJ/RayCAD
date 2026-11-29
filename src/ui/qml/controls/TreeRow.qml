@@ -1,6 +1,8 @@
 // A row of a list or tree (model tree, operation list, recent files). Depth indents it; `expandable` shows the
 // disclosure chevron (click it, or Right/Left, to expand and collapse). `highlighted` is the selected state.
-// As a ListView / TreeView delegate, the view owns keyboard focus and sets highlighted from its selection.
+// As a ListView / TreeView delegate, the view owns keyboard focus and sets highlighted from its selection; it sets
+// `keyboardCurrent` on the row its arrow keys are on while it has the focus (the row then shows the focus ring).
+// Outside a list (a section header) set focusPolicy: Qt.StrongFocus so Tab stops on it.
 import QtQuick
 import QtQuick.Templates as T
 import RayCad.Ui
@@ -13,6 +15,7 @@ T.ItemDelegate {
     property bool expanded: false
     property string iconName: ""
     property string secondaryText: ""
+    property bool keyboardCurrent: false
     readonly property real indent: depth * Theme.spacingL
 
     signal expandToggled()
@@ -103,7 +106,7 @@ T.ItemDelegate {
                : control.down ? Theme.controlBgPressed
                : control.hovered && control.enabled ? Theme.controlBgHover
                : "transparent"
-        border.width: control.visualFocus ? Theme.focusRingWidth : 0
+        border.width: control.visualFocus || control.keyboardCurrent ? Theme.focusRingWidth : 0
         border.color: Theme.focusRing
 
         Rectangle {

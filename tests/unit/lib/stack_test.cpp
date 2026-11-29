@@ -407,7 +407,10 @@ TEST_CASE("roots read in the background join the stack on the UI thread; a slow 
         CHECK_FALSE(roots[1].open);
         CHECK(stack.library(1) == nullptr);
         CHECK(stack.tool(ray::ToolId{fixedId(3)}) == nullptr);
-        CHECK(blocked.load() == 1);
+        // The slow share's read is blocked in the hook, or about to be: setRootsInBackground promises a bounded wait,
+        // not that every read has started by then, and on a loaded machine the worker may reach the hook after it
+        // returned (seen once: 0 here, under load).
+        CHECK(dispatcher.runUntil([&] { return blocked.load() == 1; }, std::chrono::milliseconds(10000)));
         if (!roots[3].loading) { // a heavily loaded machine may not have read them within the wait: then below
             CHECK(stack.tool(ray::ToolId{fixedId(2)}) != nullptr);
         }

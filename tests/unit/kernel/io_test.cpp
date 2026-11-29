@@ -910,6 +910,29 @@ TEST_CASE("the committed test files import as expected", "[kernel][io]")
     }
 }
 
+TEST_CASE("a body whose shell has inconsistently oriented faces imports valid with the default healing", "[kernel][io]")
+{
+    // NIST/MTC CRADA box (fetch-only, tests/corpus/cache): ShapeFix_Shape left 7 of its 408 faces unorientable, the
+    // STEP reader's own fix (Heal::Reader) none (docs/reports/import-mtc-box-heal.md). A body Heal::Full leaves invalid
+    // now gets the reader's healing from a second read of the file (io_import.cpp SECOND PASS).
+    const std::filesystem::path file =
+        std::filesystem::path(RAY_CORPUS_ROOT_DIR) / "cache" / "nist-mtc" / "nist_mtc_crada_box_rev-d.stp";
+    if (!std::filesystem::exists(file))
+        SKIP("not fetched: " << file.string() << " (python tools/corpus_fetch.py --source nist-mtc)");
+    JobContext ctx;
+    const ImportResult full = take(importStep(file.string(), {}, ctx));
+    REQUIRE(full.bodies.size() == 1);
+    CHECK(take(testing::isValidShape(full.bodies[0].shape)));
+    for (const std::string& w : full.warnings)
+        CHECK(w.find("not valid geometry") == std::string::npos);
+    CHECK(full.bodies[0].shape.count(SubKind::Face) == 408);
+    ImportOptions reader;
+    reader.heal = Heal::Reader;
+    const ImportResult byReader = take(importStep(file.string(), reader, ctx));
+    REQUIRE(byReader.bodies.size() == 1);
+    CHECK(close(volumeOf(full.bodies[0].shape), volumeOf(byReader.bodies[0].shape), 1e-5));
+}
+
 // Regenerates the exporter-made files in tests/unit/kernel/data. Hidden; run by hand:
 //   set RAYCAD_IO_DATA_OUT=<folder>  then  ray_kernel_tests "[.io-generate]"
 TEST_CASE("generate the committed io test files", "[.io-generate]")

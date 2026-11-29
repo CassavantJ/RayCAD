@@ -25,6 +25,7 @@ Column {
     TreeRow {
         objectName: "parametersHeader"
         width: root.width
+        focusPolicy: Qt.StrongFocus // T-103: a section header outside a list: a Tab stop (Space folds it)
         text: qsTr("Parameters")
         expandable: true
         expanded: root.expanded
@@ -141,6 +142,7 @@ Column {
                 id: kindBox
                 objectName: "paramAddKind"
                 width: Theme.controlHeight * 3
+                accessibleLabel: qsTr("Kind of the new parameter")
                 textRole: "text"
                 valueRole: "value"
                 model: [

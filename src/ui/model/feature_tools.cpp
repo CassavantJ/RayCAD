@@ -11,6 +11,7 @@
 #include "../units.h"
 #include "../viewport_item.h"
 #include "../viewport_navigation.h"
+#include "directedit_logic.h" // the drag steps and their length text, shared with Push/Pull
 #include "feature_tree.h"
 #include "model_util.h"
 
@@ -2301,7 +2302,7 @@ QVariantList FeatureToolModel::handles() const
     return out;
 }
 
-void FeatureToolModel::dragHandle(const QString& key, qreal x, qreal y, bool finished)
+void FeatureToolModel::dragHandle(const QString& key, qreal x, qreal y, bool finished, bool fine)
 {
     if (!active())
         return;
@@ -2350,13 +2351,17 @@ void FeatureToolModel::dragHandle(const QString& key, qreal x, qreal y, bool fin
             }
         } else if (const auto base = handleBase(key, &dir)) {
             if (const auto t = closestOnLine(*base, dir, *ray)) {
-                double v = std::max(*t, 0.001);
-                if (key == QLatin1String("distance") && type_ == QLatin1String("extrude") &&
-                    values_.value(QStringLiteral("symmetric")).toBool()) {
-                    // The base moved back by half the distance: the pointer gives the whole length.
-                    v = std::max(*t, 0.001);
+                const double v = std::max(*t, 0.001); // symmetric extrude: the base is moved back, the pointer
+                                                      // gives the whole length all the same
+                const bool snapped = (key == QLatin1String("distance") && type_ == QLatin1String("extrude")) ||
+                                     (key == QLatin1String("depth") && type_ == QLatin1String("hole"));
+                if (snapped) {
+                    // As Push/Pull's arrow: whole steps of 0.1 mm or 0.005 in (a tenth with Shift), never 0.
+                    const bool inch = units_ && units_->system() == UnitSystem::Inch;
+                    values_[key] = directedit::lengthText(directedit::snapLength(v, inch, fine), inch, fine);
+                } else {
+                    values_[key] = lengthText(v);
                 }
-                values_[key] = lengthText(v);
             }
         }
         dragKey_ = finished ? QString() : key;

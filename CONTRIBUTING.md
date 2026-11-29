@@ -69,3 +69,15 @@ ctest --preset <your preset>         # all tests
 ```
 
 See `README.md` for how to build.
+
+## Releases and code signing
+
+`docs/release/` holds the release process, the code signing policy, the maintainer roles and the account security
+checklist. In short:
+
+- Commits reach `main` only from accounts with multi-factor authentication turned on. A pull request from any other
+  account is reviewed by the maintainer before it is merged.
+- Releases are built only by CI (`.github/workflows/release.yml`) from a release tag. Signing, once SignPath
+  Foundation has accepted the project, happens only in that workflow; nothing built on a developer's computer is
+  signed or attached to a release.
+- Build scripts and CI configuration decide what is built and signed, so a change to them is reviewed like any other.

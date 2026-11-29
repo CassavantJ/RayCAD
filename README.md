@@ -256,3 +256,10 @@ python tools/run_lints.py
 RayCAD is free software under the GNU Lesser General Public License, version 2.1 or (at your option) any
 later version. See `LICENSE`. Third-party components and their licences are listed in `THIRD_PARTY.md`.
 Contributions are accepted under the Developer Certificate of Origin; see `CONTRIBUTING.md`.
+
+## Packages and releases
+
+Windows packages (a portable zip and a per-user installer that needs no administrator rights) are built by
+`.github/workflows/package.yml` and, for a release tag, `.github/workflows/release.yml`; `packaging/README.md` says
+how, and how to build the zip locally. Releases are unsigned for now. Code signing policy:
+`docs/release/code-signing-policy.md`; release process: `docs/release/release-process.md`.
