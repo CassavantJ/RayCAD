@@ -1,0 +1,31 @@
+RayCAD @VERSION@: written offer of source code
+
+This package contains software under the GNU Lesser General Public License (LGPL): RayCAD itself
+(LGPL-2.1-or-later), Open CASCADE Technology (LGPL-2.1-only with the Open CASCADE exception), Qt
+(LGPL-3.0-only) and FreeCAD's PlaneGCS solver (LGPL-2.1-or-later). Their licence texts are in this
+folder.
+
+The complete corresponding source code is available, free of charge, from the RayCAD repository:
+
+  https://github.com/CassavantJ/RayCAD
+
+at the commit this package was built from: @COMMIT@
+(the release tag v@VERSION@ points at it). That source contains:
+
+  - RayCAD's own source, build scripts and packaging scripts (packaging/);
+  - the exact versions of every other library, pinned by vcpkg.json and vcpkg-configuration.json
+    (the vcpkg baseline), and RayCAD's changes to Open CASCADE Technology, QuickJS-NG and Clipper2
+    as patch files under ports/ (THIRD_PARTY.md says what each patch does);
+  - the vendored code under third_party/ (PlaneGCS, musl libm).
+
+Qt 6.12.0 is used unmodified, as the binaries The Qt Company publishes; its source is at
+https://download.qt.io/official_releases/qt/6.12/6.12.0/single/ and Open CASCADE Technology's at
+https://github.com/Open-Cascade-SAS/OCCT (tag V8_0_1, plus the patches above).
+
+For three years from the date this package was published, anyone may also ask for that source on a
+physical medium, for no more than the cost of making and sending it, by opening an issue at
+https://github.com/CassavantJ/RayCAD/issues .
+
+Replacing the libraries: Qt and Open CASCADE Technology are separate DLLs in this folder (Qt6*.dll,
+TK*.dll). You may replace them with your own builds of the same versions, or compatible ones; RayCAD
+loads whatever DLLs of those names are in its folder.

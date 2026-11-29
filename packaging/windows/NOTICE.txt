@@ -1,0 +1,24 @@
+RayCAD @VERSION@ for Windows (64-bit)
+
+RayCAD is free software under the GNU Lesser General Public License, version 2.1 or later
+(licenses/RayCAD-LICENSE.txt). It comes with no warranty.
+
+Machining warning: G-code that RayCAD writes has not been proven on every machine control. Check every
+program as the machine's own documentation and the proving checklist say (air cut, single block, soft
+material) before cutting metal.
+
+Third-party software in this package, each under its own licence (licenses/):
+
+  - Qt 6.12.0 (The Qt Company Ltd. and other contributors), under LGPL-3.0-only:
+    licenses/Qt-LGPL-3.0-only.txt with licenses/Qt-GPL-3.0-only.txt, which it builds on. Qt's own
+    third-party components and their notices are listed at
+    https://doc.qt.io/qt-6.12/licenses-used-in-qt.html
+  - Open CASCADE Technology 8.0.1 (Open Cascade SAS), under LGPL-2.1-only with the Open CASCADE
+    exception, modified by RayCAD's patches: licenses/opencascade-copyright.txt
+  - oneTBB, SQLite, Zstandard and the other libraries that ship as DLLs or are compiled into the
+    programs: one licence file each in licenses/, and THIRD_PARTY.md for versions, sources and use.
+  - The Microsoft Visual C++ runtime (vcruntime140*.dll, msvcp140*.dll, concrt140.dll), redistributed
+    as the Visual Studio licence allows.
+
+The source code of RayCAD and of the LGPL libraries, and how to replace Qt and Open CASCADE
+Technology with your own builds: licenses/SOURCE_OFFER.txt.
