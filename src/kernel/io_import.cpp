@@ -844,9 +844,16 @@ Result<Transferred> transferFile(Format format, IoTask& task, const std::filesys
                                   : transferIges(task, path, options, where);
 }
 
+std::string invalidWarning(const std::string& bodyName)
+{
+    return "Body '" + bodyName + "' is not valid geometry after import; operations on it may fail.";
+}
+
 // Steps 3 on, without the data exchange lock: the transferred document is this import's own.
+// invalid, if given, gets one flag per body of the result: it failed its check (and is not a triangle mesh).
 Result<ImportResult> runImport(Transferred transferred, std::vector<std::string> warnings, IoTask& task,
-                               const ImportOptions& options, std::string_view where)
+                               const ImportOptions& options, std::string_view where,
+                               std::vector<bool>* invalid = nullptr)
 {
     ImportResult result;
     result.warnings = std::move(warnings);
@@ -992,8 +999,9 @@ Result<ImportResult> runImport(Transferred transferred, std::vector<std::string>
                                           "' is a triangle mesh only (the file holds tessellated geometry, not exact "
                                           "surfaces): it can be shown, but not edited, measured exactly or machined.");
             else if (!body.valid)
-                result.warnings.push_back("Body '" + imported.name +
-                                          "' is not valid geometry after import; operations on it may fail.");
+                result.warnings.push_back(invalidWarning(imported.name));
+            if (invalid != nullptr)
+                invalid->push_back(!body.valid && !body.tessellated);
             result.bodies.push_back(std::move(imported));
         }
         task.report(kCheckEnd + (1.0 - kCheckEnd) * static_cast<double>(i + 1) / leaves.size(), kStagePlace);
@@ -1003,6 +1011,54 @@ Result<ImportResult> runImport(Transferred transferred, std::vector<std::string>
                                       "The file contains no solids, shells or faces that can be imported.", where));
     task.report(1.0, kStageDone);
     return result;
+}
+
+// SECOND PASS FOR BODIES HEAL::FULL LEFT INVALID (STEP). ShapeFix_Shape can leave a shell's faces oriented
+// inconsistently with their neighbours where the STEP reader's own processing (Heal::Reader) does not: the NIST/MTC box
+// kept 7 of its 408 faces BRepCheck_UnorientableShape after Heal::Full and none after Heal::Reader
+// (docs/reports/import-mtc-box-heal.md). The reader's processing runs inside its transfer with tolerances it works out
+// from the file there, so it cannot be applied to one body afterwards: the file is read and transferred once more with
+// Heal::Reader, and each invalid body is replaced by the body at the same place in that result when that one is valid
+// and has as many faces (the name and colour stay those of the first pass). Bodies that were valid are never touched,
+// so no import that worked changes; a file with no invalid body is read once, as before. Cancelled if the task is
+// stopped meanwhile; any other failure of the second pass keeps the first result.
+Status withReaderHealing(ImportResult& result, const std::vector<bool>& invalid, const std::filesystem::path& file,
+                         const ImportOptions& options, IoTask& task, std::string_view where)
+{
+    ImportOptions byReader = options;
+    byReader.heal = Heal::Reader;
+    std::vector<std::string> ignored;
+    std::unique_lock<std::mutex> exchange(detail::dataExchangeMutex(), std::defer_lock);
+    if (!detail::lockPolling(exchange, task))
+        return tl::unexpected(failure(ErrorCode::Cancelled, "Cancelled.", where));
+    Result<Transferred> transferred = detail::guarded(where, [&]() -> Result<Transferred> {
+        return transferFile(Format::Step, task, file, byReader, ignored, where);
+    });
+    exchange.unlock();
+    if (task.stopRequested())
+        return tl::unexpected(failure(ErrorCode::Cancelled, "Cancelled.", where));
+    if (!transferred)
+        return std::monostate{};
+    std::vector<bool> stillInvalid;
+    Result<ImportResult> second = detail::guarded(where, [&]() -> Result<ImportResult> {
+        return runImport(std::move(*transferred), {}, task, byReader, where, &stillInvalid);
+    });
+    if (task.stopRequested())
+        return tl::unexpected(failure(ErrorCode::Cancelled, "Cancelled.", where));
+    if (!second || second->bodies.size() != result.bodies.size() || stillInvalid.size() != invalid.size())
+        return std::monostate{};
+    for (std::size_t i = 0; i < result.bodies.size(); ++i) {
+        ImportedBody& body = result.bodies[i];
+        const ImportedBody& other = second->bodies[i];
+        if (!invalid[i] || stillInvalid[i] || other.shape.count(SubKind::Face) != body.shape.count(SubKind::Face))
+            continue;
+        body.shape = other.shape;
+        const std::string warning = invalidWarning(body.name);
+        if (const auto it = std::find(result.warnings.begin(), result.warnings.end(), warning);
+            it != result.warnings.end())
+            result.warnings.erase(it); // one body's warning: another body may have the same name
+    }
+    return std::monostate{};
 }
 
 Result<ImportResult> importFile(Format format, const std::string& path, const ImportOptions& options, JobContext& ctx,
@@ -1031,9 +1087,15 @@ Result<ImportResult> importFile(Format format, const std::string& path, const Im
             exchange.unlock();
             if (!transferred)
                 return Result<ImportResult>(tl::unexpected(std::move(transferred.error())));
-            return detail::guarded(at, [&]() -> Result<ImportResult> {
-                return runImport(std::move(*transferred), std::move(warnings), task, options, at);
+            std::vector<bool> invalid;
+            Result<ImportResult> result = detail::guarded(at, [&]() -> Result<ImportResult> {
+                return runImport(std::move(*transferred), std::move(warnings), task, options, at, &invalid);
             });
+            if (result && options.heal == Heal::Full && format == Format::Step &&
+                std::find(invalid.begin(), invalid.end(), true) != invalid.end())
+                if (auto cancelled = withReaderHealing(*result, invalid, file, options, task, at); !cancelled)
+                    return Result<ImportResult>(tl::unexpected(std::move(cancelled.error())));
+            return result;
         });
 }
 
