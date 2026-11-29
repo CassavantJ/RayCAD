@@ -36,7 +36,9 @@ The same matrix as the Smooth post (`01`-`16`, `20`, `30`, `31`), plus:
 | 33-preselect-separate-t | toolPreselect = separateT | the next tool's `T` alone after `M6` |
 
 As for the Smooth post (T-043 findings M1 and M2): the one-block pre-select form `T<this> T<next> M6` is not offered, and
-before a G28 or G53 retract the tool rapids up to the operation's clearance height when it is below it (06-coolant).
+before a G28 or G53 retract the tool rapids up to the operation's clearance plane, a Z in work coordinates, when it is
+below it, or to the next operation's plane before a tool change when that is higher (06-coolant; mazak-smooth.md,
+note 8).
 
 ## Starter machine
 

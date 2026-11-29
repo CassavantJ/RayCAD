@@ -106,8 +106,11 @@ G99, G80 and `G0 Z<clearance>` instead of G98, the `.warnings.txt` (dwell unit, 
    control applies the tool data length itself, G43 H must be checked so that the length is not applied twice.
 8. Work offsets G54.1 P (count), G28 / G53 behaviour, machine Z zero at the top of travel. Whether G28 (or G53) with Z
    alone moves only Z is unknown (RS274/NGC's G28 goes to a home position that may include X and Y, N 3.5.8), so
-   before the retract the tool first rapids straight up to the operation's clearance height when it is below it
-   (T-043 finding M2; golden 06-coolant shows `G0 Z25.` before `G91 G28 Z0.`).
+   before the retract the tool first rapids straight up to the operation's clearance plane when it is below it
+   (T-043 finding M2; golden 06-coolant shows `G0 Z25.` before `G91 G28 Z0.`). The plane is a Z in the setup's work
+   coordinates (`section.clearanceZ`, where the operation's toolpath starts); before 2026-11-29 it was the clearance
+   height as entered, which is that Z only when work zero is at the height's reference. Before a tool change the tool
+   rises to the higher of that plane and the next operation's (fanuc.md, note 12).
 9. High-speed / smoothing codes (G61.1, G05 P2) and their cancels.
 10. Coolant: M8/M9 only; mist, through-spindle and air codes unknown.
 11. Full circles in one IJK block, helical interpolation in G18/G19, R arcs over 180 degrees: avoided.
