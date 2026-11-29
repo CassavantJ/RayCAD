@@ -13,8 +13,12 @@ Item {
 
     // As the feature panel: right of the model tools column, below the selection filter.
     property real leftInset: Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap
-    property real topInset: Scene.bodyCount > 0 && !SketchTool.active
-                            ? Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap : 0
+    // T-103: room the shell keeps above it (the section panel, when open there).
+    property real extraTop: 0
+    property real topInset: (Scene.bodyCount > 0 && !SketchTool.active
+                             ? Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap : 0) + extraTop
+    // How far right it reaches over the view (the shell keeps the view cube clear of it).
+    readonly property real coverLeft: panel.visible ? panel.x + panel.width + Theme.panelGap : 0
 
     readonly property string tool: DirectEdit.tool
     readonly property var values: DirectEdit.values

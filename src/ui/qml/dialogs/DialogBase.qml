@@ -52,18 +52,35 @@ FocusScope {
     }
 
     Component.onCompleted: Qt.callLater(focusInitial)
-    onVisibleChanged: if (visible) Qt.callLater(focusInitial)
+    onVisibleChanged: {
+        if (visible)
+            Qt.callLater(focusInitial)
+        else
+            lastInside = null
+    }
 
     // T-103: a focused button moves on Tab itself (it is activeFocusOnTab), so the Keys handlers below never see that
     // Tab. Watch where the focus goes instead: when it leaves the dialog, put it back, round the dialog's own items in
     // the direction it went (Tab from the last item comes to the first, Shift+Tab from the first to the last).
     property Item lastInside: null
+    property bool closing: false
+    Component.onDestruction: {
+        closing = true
+        lastInside = null
+    }
+    function bringFocusBack(forward) {
+        if (dialog.closing || !dialog.visible)
+            return
+        const f = dialog.Window.activeFocusItem
+        if (f && !dialog.holds(f))
+            dialog.moveFocus(forward)
+    }
     Connections {
         target: dialog.Window.window
-        enabled: dialog.visible
+        enabled: dialog.visible && !dialog.closing
         function onActiveFocusItemChanged() {
             const f = dialog.Window.activeFocusItem
-            if (!f)
+            if (!f || dialog.closing)
                 return
             if (dialog.holds(f)) {
                 dialog.lastInside = f
@@ -72,7 +89,8 @@ FocusScope {
             const from = dialog.lastInside
             if (!from)
                 return
-            dialog.moveFocus(from.nextItemInFocusChain(true) === f)
+            // After this focus change has finished (a dialog being closed is not pulled back).
+            Qt.callLater(dialog.bringFocusBack, from.nextItemInFocusChain(true) === f)
         }
     }
 

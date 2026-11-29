@@ -15,8 +15,13 @@ Item {
     // The left edge of the panel (the model tools column is left of it) and its top (below the selection filter,
     // which the shell shows over the view while there are bodies and no sketch is open).
     property real leftInset: Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap
-    property real topInset: Scene.bodyCount > 0 && !SketchTool.active
-                            ? Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap : 0
+    // T-103: room the shell keeps above it (the section panel, when open there).
+    property real extraTop: 0
+    property real topInset: (Scene.bodyCount > 0 && !SketchTool.active
+                             ? Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap : 0) + extraTop
+    // How far right it (or the Extrude offer) reaches over the view (the shell keeps the view cube clear of it).
+    readonly property real coverLeft: Math.max(panel.visible ? panel.x + panel.width + Theme.panelGap : 0,
+                                               offer.visible ? offer.x + offer.width + Theme.panelGap : 0)
 
     readonly property string type: FeatureTool.type
     readonly property var values: FeatureTool.values

@@ -13,7 +13,10 @@ Item {
     // The ViewportItem to steer.
     required property var view
     // How far down the cube and its view buttons reach in the top-right corner: panels on the right go below it.
-    readonly property real coverBottom: cubeColumn.y + cubeColumn.height
+    readonly property real coverBottom: cubeColumn.visible ? cubeColumn.y + cubeColumn.height : 0
+    // T-103: false hides the cube and its buttons (the axis triad stays): the shell does so while the panels on the
+    // left of a narrow view would reach them. The standard views stay on the commands and the view's context menu.
+    property bool columnShown: true
     // The width of the cube and its view buttons (the shell checks what else is at the top of the view against it).
     readonly property real columnWidth: cubeColumn.width
     // Where the cube starts below the top edge, over the usual margin: the shell moves it down below the selection
@@ -55,6 +58,7 @@ Item {
     Column {
         id: cubeColumn
         objectName: "viewCubeColumn"
+        visible: root.columnShown
         anchors.top: parent.top
         anchors.right: parent.right
         anchors.margins: Theme.spacingS

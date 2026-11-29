@@ -93,6 +93,9 @@ Item {
         anchors.bottomMargin: Theme.spacingXs
         width: parent.width - 2 * Theme.spacingS
         horizontalAlignment: Text.AlignHCenter
+        // T-103: on two lines where the editor is narrow (a large scale) rather than cut.
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
         secondary: true
         font: Theme.smallFont
         text: root.hasProfile ? (Units.revision >= 0
