@@ -159,6 +159,9 @@ std::string LayoutReport::describe() const
 LayoutReport auditLayout(QQuickWindow* window, const LayoutOptions& options)
 {
     LayoutReport report;
+    // A frame first: positioners and layouts place their items when the window polishes before it renders, so the
+    // geometry read below is the one on screen (not the one before a late change, such as a notice that appeared).
+    (void)window->grabWindow();
     const QRectF windowRect(0, 0, window->width(), window->height());
     std::vector<QQuickItem*> items;
     collect(window->contentItem(), items);

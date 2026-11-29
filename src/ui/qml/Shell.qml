@@ -453,7 +453,7 @@ FocusScope {
             anchors.leftMargin: viewportArea.designShown ? Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap : 0
             anchors.top: selectionFilterBar.visible ? selectionFilterBar.bottom : parent.top
             anchors.topMargin: selectionFilterBar.visible ? shell.gap : 0
-            width: Math.min(parent.width - 2 * Theme.spacingL, implicitWidth)
+            width: Math.max(0, Math.min(parent.width - anchors.leftMargin - Theme.spacingL, implicitWidth))
             // Never past the bottom of the view area (it scrolls instead) at small window sizes.
             height: Math.max(0, Math.min(implicitHeight, parent.height - anchors.topMargin
                                          - (selectionFilterBar.visible ? selectionFilterBar.height : 0)))

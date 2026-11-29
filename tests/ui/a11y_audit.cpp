@@ -190,6 +190,7 @@ std::string A11yReport::describe() const
 A11yReport auditWindow(QQuickWindow* window, const A11yOptions& options)
 {
     A11yReport report;
+    (void)window->grabWindow(); // a frame first: the geometry read below is the one on screen
     const QRectF windowRect(0, 0, window->width(), window->height());
 
     // ---- Tab, round the window ----

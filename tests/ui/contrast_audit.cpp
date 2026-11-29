@@ -144,6 +144,9 @@ std::string ContrastReport::describe() const
 ContrastReport auditContrast(QQuickWindow* window, const ContrastOptions& options)
 {
     ContrastReport report;
+    // The window as it is, first: that frame also places what positioners hold, so the geometry read below is the one
+    // in the picture.
+    const QImage shown = window->grabWindow().convertToFormat(QImage::Format_ARGB32);
     const QRectF windowRect(0, 0, window->width(), window->height());
 
     // ---- The text items shown, and what to judge of them ----
@@ -182,8 +185,7 @@ ContrastReport auditContrast(QQuickWindow* window, const ContrastOptions& option
         judged.push_back({item, r, color, opacity});
     }
 
-    // ---- What lies behind them: the window with every text hidden (and as it is, to see which texts show) ----
-    const QImage shown = window->grabWindow().convertToFormat(QImage::Format_ARGB32);
+    // ---- What lies behind them: the window with every text hidden (`shown`, above: as it is) ----
     for (auto& [item, was] : texts)
         item->setOpacity(0);
     QCoreApplication::processEvents();
