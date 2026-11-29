@@ -64,9 +64,12 @@ left unreadable. A power cut has not been tested.
 There is no timed autosave. Instead every change you make is written to a recovery journal on your own PC as you make
 it (see "After a crash" below).
 
-**Save As** writes a new file. RayCAD will not replace a file that someone else has open. Be careful with Save As onto
-an existing file: RayCAD deletes the old file first and then writes the new one, so if that write fails, the old file
-is gone. Saving to a new name is safer.
+**Save As** writes a new file. RayCAD will not replace a file that someone else has open. Save As onto an existing
+file writes the new document beside it first (a file named like the old one with `.saving-` and a code added), flushes
+it to the disk, and only then puts it in the old file's place in one step. If anything fails before that step, the
+old file is left exactly as it was and the extra file is removed. A power cut at the moment of the swap leaves either
+the old file or the new one under the name, never a mix; a leftover `.saving-` file after a power cut can be deleted.
+(Until 2026-11-29 RayCAD deleted the old file first.)
 
 ## One person edits at a time
 

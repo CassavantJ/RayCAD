@@ -57,7 +57,9 @@ for every shipped post today. When someone who runs a control has reviewed a pos
 adds that control to `verifiedOn` and records the result here under the post's "Review record" with the same text;
 `tests/unit/post/shipped_posts_test.cpp` checks that every entry of `verifiedOn` is recorded in the post's document.
 No code changes: the post dialog reads `verifiedOn` and stops calling a shipped post unproven once it names a control.
-It does not change the program the post writes. Posts in a user's own library are not labelled either way.
+It does not change the program the post writes. A post in a user's own library is judged by its own `verifiedOn` the
+same way: unproven until its file names a control, whatever post it was copied from; one that has the name of a shipped
+post replaces it, and the dialog's notice says so by name (since 2026-11-29; before, such posts were not labelled).
 
 ## How the goldens are made
 

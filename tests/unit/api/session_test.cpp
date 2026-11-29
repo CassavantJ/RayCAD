@@ -1,6 +1,7 @@
 // The app session: import, save with the imported BREP objects, reopen without the source file, locks, errors,
 // several documents, recent files, export and events (task T-017).
 #include "api_test_util.h"
+#include "app_impl.h" // detail::testing::failSaves
 
 #include <ray/store.h>
 
@@ -8,6 +9,8 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 
@@ -334,6 +337,67 @@ TEST_CASE("save rules: no name, other extensions, existing files and overwrite",
     auto notOurs = app->wait(app->save(**third, text, true), kWait);
     REQUIRE_FALSE(notOurs);
     CHECK(std::filesystem::file_size(ray::test::fsPath(text)) == 5);
+}
+
+TEST_CASE("save as onto an existing file keeps the old file when the save fails", "[api][session][saveas]")
+{
+    TempDir dir;
+    auto app = makeTestApp("");
+    const auto bytesOf = [](const std::string& path) {
+        std::ifstream in(ray::test::fsPath(path), std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const auto leftovers = [&] {
+        std::vector<std::string> names;
+        for (const auto& e : std::filesystem::directory_iterator(dir.path())) {
+            const std::string name = e.path().filename().string();
+            if (name.find(".saving-") != std::string::npos)
+                names.push_back(name);
+        }
+        return names;
+    };
+
+    // The file to be replaced: a document with an imported part, saved and closed.
+    const std::string target = dir.file("part.raycad");
+    {
+        auto first = app->newDocument("");
+        REQUIRE(first);
+        REQUIRE(app->wait(app->importFile(**first, ray::test::kernelData("box_hole.step")), kWait));
+        REQUIRE(app->wait(app->save(**first, target), kWait));
+        REQUIRE(app->close(**first));
+    }
+    const std::string before = bytesOf(target);
+    REQUIRE_FALSE(before.empty());
+
+    // Another document saved over it, with every save's write failing after its file is created: the save fails,
+    // the old file is byte for byte what it was and still opens, and nothing is left beside it.
+    auto other = app->newDocument("");
+    REQUIRE(other);
+    ray::api::detail::testing::failSaves(true);
+    auto failed = app->wait(app->save(**other, target, true), kWait);
+    ray::api::detail::testing::failSaves(false);
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().code == ErrorCode::IoError);
+    CHECK(bytesOf(target) == before);
+    CHECK(leftovers().empty());
+    CHECK((*other)->path.empty()); // the document is still the unsaved one
+    {
+        auto reopened = app->wait(app->open(target), kWait);
+        REQUIRE(reopened);
+        CHECK((*reopened)->document->state()->features.size() == 1);
+        REQUIRE(app->close(**reopened));
+    }
+
+    // The same save without the fault replaces the file: the new document, under the old name, open read-write.
+    REQUIRE(app->wait(app->save(**other, target, true), kWait));
+    CHECK((*other)->path == target);
+    CHECK_FALSE((*other)->readOnly);
+    CHECK(leftovers().empty());
+    CHECK(bytesOf(target) != before);
+    REQUIRE(app->close(**other));
+    auto replaced = app->wait(app->open(target), kWait);
+    REQUIRE(replaced);
+    CHECK((*replaced)->document->state()->features.empty());
 }
 
 TEST_CASE("import into an open document is one undo step", "[api][session]")

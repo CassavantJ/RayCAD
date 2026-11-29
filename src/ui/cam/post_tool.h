@@ -76,9 +76,13 @@ class PostToolModel : public QObject {
     Q_PROPERTY(QString machineName READ machineName NOTIFY activeChanged)
     Q_PROPERTY(bool machineVerified READ machineVerified NOTIFY activeChanged)
     Q_PROPERTY(bool postProven READ postProven NOTIFY postChanged)
-    // "unproven": a post shipped with RayCAD that declares no control it has run on; "proven": one that declares one or
-    // more (PostInfo::verifiedOn); "": a post from the user's own library (not labelled), or not read yet.
+    // "proven": the post file read declares one or more controls it has run on (its own PostInfo::verifiedOn);
+    // "unproven": it declares none, whichever library it comes from; "": not read yet. A post in the user's library
+    // that has the name of one shipped with RayCAD inherits nothing from it.
     Q_PROPERTY(QString postProof READ postProof NOTIFY postChanged)
+    // The post read is another library's file in place of the one shipped with RayCAD under the same name: that
+    // file's path; "" otherwise. The notice says so.
+    Q_PROPERTY(QString postOverride READ postOverride NOTIFY postChanged)
     Q_PROPERTY(QString notice READ notice NOTIFY postChanged) // "" when nothing is unverified
     // Field values by key: programNumber, programComment (text), units ("inch" | "metric"), directory, pattern,
     // overwrite ("ask" | "replace" | "newName" | "refuse"), limitNameLength (bool).
@@ -129,8 +133,9 @@ public:
     bool machineVerified() const { return machineVerified_; }
     bool postProven() const { return postProof_ == QLatin1String("proven"); }
     QString postProof() const { return postProof_; }
-    // postProof for a post read from the library shipped with RayCAD (`shipped`) or from another root.
-    static QString proofOf(bool shipped, const post::PostInfo& info);
+    QString postOverride() const { return postOverride_; }
+    // postProof of a post file from its own declaration, wherever it comes from.
+    static QString proofOf(const post::PostInfo& info);
     QString notice() const;
     QVariantMap values() const { return values_; }
     QString fileName() const { return fileName_; }
@@ -237,7 +242,7 @@ private:
     bool machineVerified_ = false;
     int maxNameLength_ = 0;
     QStringList posts_;
-    QString postId_, postTitle_, postState_, postMessage_, postProof_;
+    QString postId_, postTitle_, postState_, postMessage_, postProof_, postOverride_;
     std::optional<post::PostInfo> info_;
     std::optional<lib::MachineDef> machine_; // the setup's embedded machine (the property defaults)
     QString rememberedPost_;                 // what was last used for the setup

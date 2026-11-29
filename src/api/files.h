@@ -21,6 +21,10 @@ std::string fileName(const std::string& utf8);
 std::string fileStem(const std::string& utf8);
 std::string lowerExtension(const std::string& utf8);
 bool fileExists(const std::string& utf8);
+// Moves `from` over `to` in one step: first `from`'s contents are flushed to the disk, then it is renamed over `to`
+// (Windows: MoveFileExW with MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH; elsewhere rename(2), then the folder
+// is flushed). Either `to` is the old file or the new one, never a mix; on failure `to` is untouched.
+Status replaceFile(const std::string& from, const std::string& to);
 
 // AppOptions::userDataDir resolved: the explicit value, else $RAYCAD_USER_DATA_DIR, else the platform folder.
 // "" when nothing can be found (no home directory) or the caller asked for no persistence.

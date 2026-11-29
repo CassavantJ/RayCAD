@@ -108,6 +108,12 @@ enum class ExportFormat { Step, Iges, Stl };
 // files of never-saved documents, which no user ever sees, and for a file a save-as created but could not finish.
 void removeDocumentFiles(const std::string& path);
 
+namespace testing {
+// While on, every save's write fails with IoError after its file is created (tests of what a failed save leaves).
+void failSaves(bool on);
+bool saveFault();
+} // namespace testing
+
 class AppImpl;
 std::unique_ptr<IActionRegistry> makeActionRegistry(AppImpl& app);
 Status registerBuiltinActions(AppImpl& app);
