@@ -9,7 +9,8 @@ RAYCAD_USER_DATA_DIR points at a new, empty folder, so nothing of a developer's 
 the build tree, saved settings) can stand in for something the package lacks. The steps:
 
   1. dependency walk: every import and delay-import of every program and DLL in the folder is a DLL in the folder or
-     part of Windows (winpe.py), and no OpenCASCADE or Qt DLL is anywhere on the stripped PATH;
+     part of Windows (winpe.py), and no OpenCASCADE or Qt DLL is anywhere on the stripped PATH; both programs carry
+     the version resource cmake/RayVersionResource.cmake gives them, with the version of CMakeLists.txt;
   2. raycad-cli --version, then a STEP file imported, described, and exported again as STEP, IGES and STL;
   3. the kernel's OCCT smoke test (ray_kernel_tests, "[kernel][occt]") copied into the folder and run there: it calls
      into every OpenCASCADE toolkit of src/kernel/CMakeLists.txt through its delay-load imports and checks that each
@@ -80,6 +81,8 @@ def step_walk(folder, env):
                 if low.endswith(".dll") and (low.startswith("qt6") or re.fullmatch(r"tk[a-z0-9]+\.dll", low)):
                     raise Failed(f"{os.path.join(d, name)} is on the stripped PATH: it could stand in for the package's")
     log(f"dependency walk: {checked} programs and DLLs, every import in the folder or in Windows")
+    for line in stage.check_version_resources(folder):
+        log(f"version resource: {line}")
 
 
 def step_cli(folder, env, work):
