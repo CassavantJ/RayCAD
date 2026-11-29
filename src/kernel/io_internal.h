@@ -124,6 +124,9 @@ private:
 // ctx.progress, and returns Error{Cancelled} within about 10 ms of ctx.cancel being cancelled (the task is then
 // abandoned). Returns success once the task is done; its result is then in the task.
 Status runOnIoThread(const std::shared_ptr<IoTask>& task, JobContext& ctx, std::string_view where);
+// When runOnIoThread on this thread last saw the cancel and abandoned its task (for the latency tests: from there the
+// caller is released at once).
+std::chrono::steady_clock::time_point& lastCancelSeen() noexcept;
 
 // Joins every I/O thread, including abandoned ones. For tests and orderly shutdown.
 void waitForIoThreads();

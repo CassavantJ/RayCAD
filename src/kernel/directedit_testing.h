@@ -128,6 +128,17 @@ public:
     HoldDirectEdits& operator=(const HoldDirectEdits&) = delete;
 };
 
+// The last direct edit called in the process: when it was entered, when its caller saw the cancel and abandoned its
+// kernel thread (unset if it was not cancelled), and when it returned. A cancel's latency splits into what the kernel
+// controls (seen -> returned, and the 10 ms poll before seen) and the caller thread waiting to be scheduled.
+struct DirectEditTiming {
+    std::chrono::steady_clock::time_point entered, cancelSeen, returned;
+    bool cancelled() const { return cancelSeen != std::chrono::steady_clock::time_point{}; }
+};
+DirectEditTiming lastDirectEditTiming();
+// The same for the last direct edit called on this thread.
+DirectEditTiming thisThreadLastDirectEditTiming();
+
 // Joins the kernel threads that abandoned (cancelled) direct edits are still finishing on, and how many are running
 // (io_internal.h: direct edits share the import threads).
 void waitForAbandonedEdits();

@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -783,6 +784,23 @@ int runningEditThreads()
     return detail::runningIoThreads();
 }
 
+namespace {
+std::mutex gTimingMutex;
+DirectEditTiming gTiming;
+thread_local DirectEditTiming tTiming;
+} // namespace
+
+DirectEditTiming lastDirectEditTiming()
+{
+    const std::lock_guard<std::mutex> lock(gTimingMutex);
+    return gTiming;
+}
+
+DirectEditTiming thisThreadLastDirectEditTiming()
+{
+    return tTiming;
+}
+
 EditEnd::EditEnd() : ticks_(std::make_shared<std::atomic<std::int64_t>>(detail::kEditRunning)) {}
 
 std::optional<std::chrono::steady_clock::time_point> EditEnd::time() const
@@ -804,3 +822,16 @@ EditEndScope::~EditEndScope()
 }
 
 } // namespace ray::kernel::testing
+
+namespace ray::kernel::detail {
+
+void recordEditTiming(std::chrono::steady_clock::time_point entered, std::chrono::steady_clock::time_point cancelSeen,
+                      std::chrono::steady_clock::time_point returned) noexcept
+{
+    const testing::DirectEditTiming timing{entered, cancelSeen, returned};
+    testing::tTiming = timing;
+    const std::lock_guard<std::mutex> lock(testing::gTimingMutex);
+    testing::gTiming = timing;
+}
+
+} // namespace ray::kernel::detail
