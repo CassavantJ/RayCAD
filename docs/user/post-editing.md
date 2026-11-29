@@ -654,17 +654,18 @@ One operation of the setup, in `onSectionStart`, `onSectionEnd` and `ctx.section
 | `clockwise` | boolean | Spindle direction: `true` for M3, `false` for M4. |
 | `coolant` | `"off"`, `"flood"`, `"mist"`, `"through"`, `"air"` | The operation's coolant. `"through"` is through-spindle coolant. |
 | `start` | `MoveXYZ`, output units | Where the toolpath starts: the point the post moves to in `onSectionStart`. |
-| `clearanceZ` | output units | The operation's **clearance height setting**, as entered. See the note below. |
+| `clearanceZ` | output units, a Z | The operation's clearance plane, a Z in the setup's work coordinates: where the operation's toolpath starts. The plane to go up to before a reference return or a tool change. |
 | `minZ`, `maxZ` | output units | The lowest and highest Z of the section's moves and start point (a cycle counts its R plane and clearance). |
 | `cutDistance` | output units | The length of the feed moves. |
 | `estimatedSeconds` | seconds | A rough time: feed moves at their feed, rapids at the machine's slowest rapid rate (left out when the machine gives none), and dwells; no acceleration. It is not the cycle-time estimate the CAM tree shows. |
 
-**Note on `clearanceZ`.** Despite its name it is not always a Z in work coordinates. It is the operation's clearance
-height setting as stored, and for most operation types that setting is measured from a reference, not from work zero:
-from the stock top for most types, from the highest hole top for drilling, and as an absolute Z only for engraving (the
-operation panel shows each height's reference). It equals a real Z only when that reference is at Z0. The shipped
-posts use it in `retract` to move the tool straight up in Z before a G28 or G53 retract, when the tool is below it.
-For a real Z, use `section.maxZ` or `section.start.z`.
+**Note on `clearanceZ`.** It is a Z in the setup's work coordinates, wherever work zero is. The clearance height you
+enter in the operation panel is measured from a reference (the stock top for most types, the highest hole top for
+drilling, work zero for engraving; the panel shows which); RayCAD adds the reference and gives the post the result,
+the same plane the toolpath starts at. The shipped posts use it in `retract` to move the tool straight up in Z before
+a G28 or G53 retract, when the tool is below it; before a tool change they take the higher of this section's and the
+next section's `clearanceZ`, since a reference return may move X and Y on some controls. Until 2026-11-29 RayCAD gave the height as entered, which was the
+plane only when work zero was at the reference; a post written against that older value needs no change.
 
 Example, `onSectionEnd` in `fanuc.post.js` (retract and stop only when the tool changes next or the program ends):
 
