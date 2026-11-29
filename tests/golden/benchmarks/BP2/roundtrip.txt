@@ -1,0 +1,13 @@
+Programs of BP2 read back by the T-043 interpreter (tests/unit/post/roundtrip) and compared with their toolpaths. One line per finding; none means the program matched.
+fanuc BP2_OP1: none
+fanuc BP2_OP2: none
+generic-iso BP2_OP1: none
+generic-iso BP2_OP2: none
+haas-classic BP2_OP1: none
+haas-classic BP2_OP2: none
+haas-ngc BP2_OP1: none
+haas-ngc BP2_OP2: none
+mazak-matrix BP2_OP1: none
+mazak-matrix BP2_OP2: none
+mazak-smooth BP2_OP1: none
+mazak-smooth BP2_OP2: none

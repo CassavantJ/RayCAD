@@ -1,0 +1,21 @@
+Programs of BP1 read back by the T-043 interpreter (tests/unit/post/roundtrip) and compared with their toolpaths. One line per finding; none means the program matched.
+fanuc BP1_OP1: 
+  line 4943 (X5.7015 Y3.6442 Z-0.0494 I0.0762 J0.0361): the arc reaches (144.8181, 92.5627, -1.2548), off section 9 'Counterbores' move 259 (counter-clockwise arc) (from (144.4326, 93.3766, -0.8155) to (140.7955, 91.1545, -1.0347) about (142.7322, 92.0723, -1.0347)) [rt-arc-end]
+fanuc BP1_OP2: none
+generic-iso BP1_OP1: 
+  line 4928 (X5.7015 Y3.6442 Z-0.0494 I0.0762 J0.0361): the arc reaches (144.8181, 92.5627, -1.2548), off section 9 'Counterbores' move 259 (counter-clockwise arc) (from (144.4326, 93.3766, -0.8155) to (140.7955, 91.1545, -1.0347) about (142.7322, 92.0723, -1.0347)) [rt-arc-end]
+generic-iso BP1_OP2: none
+haas-classic BP1_OP1: 
+  line 4921 (X5.7015 Y3.6442 Z-0.0494 I0.0762 J0.0361): the arc reaches (144.8181, 92.5627, -1.2548), off section 9 'Counterbores' move 259 (counter-clockwise arc) (from (144.4326, 93.3766, -0.8155) to (140.7955, 91.1545, -1.0347) about (142.7322, 92.0723, -1.0347)) [rt-arc-end]
+haas-classic BP1_OP2: none
+haas-ngc BP1_OP1: 
+  line 4922 (X5.7015 Y3.6442 Z-0.0494 I0.0762 J0.0361): the arc reaches (144.8181, 92.5627, -1.2548), off section 9 'Counterbores' move 259 (counter-clockwise arc) (from (144.4326, 93.3766, -0.8155) to (140.7955, 91.1545, -1.0347) about (142.7322, 92.0723, -1.0347)) [rt-arc-end]
+haas-ngc BP1_OP2: none
+mazak-matrix BP1_OP1: 
+  [Mazak reading 0] line 4933 (X5.7015 Y3.6442 Z-0.0494 I0.0762 J0.0361): the arc reaches (144.8181, 92.5627, -1.2548), off section 9 'Counterbores' move 259 (counter-clockwise arc) (from (144.4326, 93.3766, -0.8155) to (140.7955, 91.1545, -1.0347) about (142.7322, 92.0723, -1.0347)) [rt-arc-end]
+  [Mazak reading 1] line 4933 (X5.7015 Y3.6442 Z-0.0494 I0.0762 J0.0361): the arc reaches (144.8181, 92.5627, -1.2548), off section 9 'Counterbores' move 259 (counter-clockwise arc) (from (144.4326, 93.3766, -0.8155) to (140.7955, 91.1545, -1.0347) about (142.7322, 92.0723, -1.0347)) [rt-arc-end]
+mazak-matrix BP1_OP2: none
+mazak-smooth BP1_OP1: 
+  [Mazak reading 0] line 4933 (X5.7015 Y3.6442 Z-0.0494 I0.0762 J0.0361): the arc reaches (144.8181, 92.5627, -1.2548), off section 9 'Counterbores' move 259 (counter-clockwise arc) (from (144.4326, 93.3766, -0.8155) to (140.7955, 91.1545, -1.0347) about (142.7322, 92.0723, -1.0347)) [rt-arc-end]
+  [Mazak reading 1] line 4933 (X5.7015 Y3.6442 Z-0.0494 I0.0762 J0.0361): the arc reaches (144.8181, 92.5627, -1.2548), off section 9 'Counterbores' move 259 (counter-clockwise arc) (from (144.4326, 93.3766, -0.8155) to (140.7955, 91.1545, -1.0347) about (142.7322, 92.0723, -1.0347)) [rt-arc-end]
+mazak-smooth BP1_OP2: none

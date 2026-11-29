@@ -1,0 +1,1 @@
+section 6 (Tap #10-32): Haas NGC G84/G74 is rigid tapping [H1 p.82] and the machine definition does not list rigid tapping; check the machine has it

@@ -1,0 +1,1 @@
+post property smoothing = medium is not posted: the Haas classic control documents G187 with E (corner rounding) only [H1 p.17], not the P1/P2/P3 levels; set smoothingCorner for G187 E, or Setting 191 on the control
