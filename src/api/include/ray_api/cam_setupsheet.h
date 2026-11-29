@@ -35,10 +35,12 @@ struct View {
     Vec3 origin{}, x{}, y{}, z{};
     std::array<Vec3, 8> corners{};
 };
+// The stock each setup carried from an earlier one starts from (ICamEngine::carriedStock), by setup (T-104).
+using CarriedStocks = std::map<SetupId, std::shared_ptr<const cam::CarriedStock>>;
 // cam_setup::previewSetup of each setup, in the order given; a setup that does not resolve is left out (the gate
-// names it). Kernel queries: a worker.
+// names it), as is one whose stock comes from an earlier setup when `carried` lacks it. Kernel queries: a worker.
 std::vector<View> views(const doc::DocStatePtr& state, const doc::BuildResultPtr& build,
-                        const std::vector<SetupId>& setups, JobContext& ctx);
+                        const std::vector<SetupId>& setups, JobContext& ctx, const CarriedStocks* carried = nullptr);
 
 struct Inputs {
     std::vector<SetupId> setups; // one sheet each, in this order (the document's program order for "all setups")
@@ -54,7 +56,7 @@ struct Inputs {
     // Added by T-104: the stock a setup carried from an earlier one starts from (ICamEngine::carriedStock), by setup.
     // A setup whose stock comes from an earlier setup cannot give its stock box without it: make() then fails with
     // previewSetup's InvalidArgument (the earlier setup must be simulated first), as it always did.
-    std::map<SetupId, std::shared_ptr<const cam::CarriedStock>> carried;
+    CarriedStocks carried;
 };
 struct Made {
     std::string html;

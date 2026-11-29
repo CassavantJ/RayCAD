@@ -532,7 +532,9 @@ QJsonArray holeRefs(const Window& w, int setup, std::size_t count)
 }
 
 // Drill operation c<n> ("Drill <n>") in setup a<setup> on the first `holes` holes with the 6 mm drill, peck drilling.
-void addDrill(const Window& w, std::uint64_t n, int setup, std::size_t holes)
+// The holes are found in setup a<holesSetup> (0: the same setup); a setup whose stock is carried from an earlier one
+// finds no holes until that one has been simulated.
+void addDrill(const Window& w, std::uint64_t n, int setup, std::size_t holes, int holesSetup = 0)
 {
     const lib::Tool* t = w.host->app()->libraries()->tool(ToolId{Uuid::fromString(kDrill6.toStdString())});
     REQUIRE(t != nullptr);
@@ -550,7 +552,7 @@ void addDrill(const Window& w, std::uint64_t n, int setup, std::size_t holes)
                                                              {QStringLiteral("feedPlane"), 5},
                                                              {QStringLiteral("top"), 0},
                                                              {QStringLiteral("bottom"), 0}}},
-                     {QStringLiteral("geometry"), holeRefs(w, setup, holes)},
+                     {QStringLiteral("geometry"), holeRefs(w, holesSetup == 0 ? setup : holesSetup, holes)},
                      {QStringLiteral("params"), QJsonObject{{QStringLiteral("cycle"), QStringLiteral("peck")}}}};
     args.insert(
         QStringLiteral("library"),
@@ -895,6 +897,50 @@ TEST_CASE("the setup sheet is blocked like posting; every setup in one document;
     REQUIRE(QTest::qWaitFor([&] { return s->active() && !w.post()->active(); }, 5000));
     CHECK(s->choice() == QString::fromStdString(ct::id('a', 2)));
     w.sheetState("ready");
+    s->close();
+    w.checkNoWarnings();
+}
+
+// Gap G8 of docs/proving/parts.md (T-104 follow-up): the sheet of a setup whose stock is carried from an earlier setup
+// (T-075). The dialog used to resolve such a setup without its carried stock, so its picture was left out and the
+// sheet failed ("... must be simulated first"); it now takes the engine's carried stock (ICamEngine::carriedStock).
+TEST_CASE("the setup sheet of a setup whose stock comes from an earlier setup", "[cam][sheet][e2e]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.open(kPlate);
+    w.toWorkspace(ui::kCamWorkspace);
+    addSetup(w, 1);
+    addDrill(w, 1, 1, 3);
+    w.generate(1);
+    addSetup(w, 2);
+    (void)w.invokeResult("cam.setup.edit", R"({"id":")" + ct::id('a', 2) +
+                                               R"(","name":"Op 2 - carried","stock":{"type":"fromSetup","setup":")" +
+                                               ct::id('a', 1) + R"("}})");
+    addDrill(w, 2, 2, 2, 1);
+    w.generate(2); // simulates setup 1 for setup 2's stock
+    selectSetupRow(w);
+
+    // From the post dialog of setup 2, as a user opens the sheet of one setup.
+    REQUIRE(w.post()->open(QString::fromStdString(ct::id('a', 2))));
+    w.click(QStringLiteral("postSetupSheet"));
+    SetupSheetModel* s = w.sheet();
+    REQUIRE(QTest::qWaitFor([&] { return s->active() && !w.post()->active(); }, 5000));
+    CHECK(s->choice() == QString::fromStdString(ct::id('a', 2)));
+    w.sheetState("ready");
+    const SetupId second{Uuid::fromString(ct::id('a', 2))};
+    CHECK(s->pictures().count(second) == 1);
+    CHECK_THAT(s->html(), ContainsSubstring("Setup sheet: Op 2 - carried"));
+    CHECK_THAT(s->html(), ContainsSubstring("What the earlier setup left"));
+    REQUIRE(s->pageCount() >= 1);
+    w.shot(QStringLiteral("t104_sheet_carried"));
+
+    // Every setup in one document: the first from its box, the second from what the first left.
+    s->setChoice(QStringLiteral("all"));
+    w.sheetState("ready");
+    CHECK(s->pictures().size() == 2);
+    CHECK_THAT(s->html(), ContainsSubstring("Setup sheet: Op 1 - top"));
+    CHECK_THAT(s->html(), ContainsSubstring("Setup sheet: Op 2 - carried"));
     s->close();
     w.checkNoWarnings();
 }
