@@ -197,6 +197,12 @@ bool validUtf8(std::string_view text)
 
 } // namespace
 
+std::chrono::steady_clock::time_point& lastCancelSeen() noexcept
+{
+    thread_local std::chrono::steady_clock::time_point seen{};
+    return seen;
+}
+
 Status runOnIoThread(const std::shared_ptr<IoTask>& task, JobContext& ctx, std::string_view where)
 {
     if (ctx.cancel.cancelled())
@@ -225,8 +231,10 @@ Status runOnIoThread(const std::shared_ptr<IoTask>& task, JobContext& ctx, std::
         // Abandoned: the thread stops at OCCT's next poll and cleans up itself. If it is already committing its
         // result (an export renaming its file into place), it is waited for instead and its result returned, so a
         // Cancelled export never leaves a file behind and a file that appeared is never reported as Cancelled.
-        if (ctx.cancel.cancelled() && task->requestStop())
+        if (ctx.cancel.cancelled() && task->requestStop()) {
+            lastCancelSeen() = std::chrono::steady_clock::now();
             return tl::unexpected(cancelledError(where));
+        }
     }
     ioThreads().join(task.get());
     return std::monostate{};

@@ -30,6 +30,7 @@
 #include <gp_Pnt.hxx>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -148,6 +149,11 @@ std::atomic<int>& rawDirectEditHistory() noexcept;
 // (std::chrono::steady_clock ticks; kEditRunning until then); null: none is kept.
 inline constexpr std::int64_t kEditRunning = INT64_MIN;
 std::shared_ptr<std::atomic<std::int64_t>>& editEndRecord() noexcept;
+// Tests only (testing::lastDirectEditTiming): when the last direct edit in the process was called, when its caller saw
+// the cancel and abandoned it (the epoch if it was not cancelled) and when it returned. Never throws.
+void recordEditTiming(std::chrono::steady_clock::time_point entered, std::chrono::steady_clock::time_point cancelSeen,
+                      std::chrono::steady_clock::time_point returned) noexcept;
+
 // Tests only (testing::HoldDirectEdits): while `holds` is above 0, a direct edit's kernel thread waits before its OCCT
 // work (passDirectEditGate) until the hold ends or the edit is cancelled or abandoned; `waiting` counts the edits
 // there.

@@ -256,6 +256,8 @@ Result<OpResult> runEdit(JobContext& ctx, std::string_view where, Work work)
     if (auto ok = ctx.cancel.check(); !ok)
         return tl::unexpected(detail::cancelledError(where));
     CancelToken token = ctx.cancel;
+    const auto entered = std::chrono::steady_clock::now();
+    detail::lastCancelSeen() = {};
     std::shared_ptr<std::atomic<std::int64_t>> endRecord = detail::editEndRecord(); // tests only
     if (endRecord)
         endRecord->store(detail::kEditRunning);
@@ -276,6 +278,7 @@ Result<OpResult> runEdit(JobContext& ctx, std::string_view where, Work work)
                 endRecord->store(std::chrono::steady_clock::now().time_since_epoch().count());
             return out;
         });
+    detail::recordEditTiming(entered, detail::lastCancelSeen(), std::chrono::steady_clock::now());
     if (!result && result.error().code == ErrorCode::KernelFailure &&
         result.error().message.rfind("The geometry kernel failed:", 0) == 0) {
         // An exception inside OCCT (guarded()): say what it means for the user, keep OCCT's words for the log.
