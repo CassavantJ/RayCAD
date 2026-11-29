@@ -258,6 +258,7 @@ set(RAY_TEST_PROCESSORS
 set(RAY_WALLCLOCK_SPLITS
     ray_kernel_tests=ray_kernel_tests
     ray_doc_tests=ray_doc_tests # the sketch solve's cancel against its full time
+    ray_naming_tests=ray_naming_tests # makeRef and resolve on a few thousand faces against their budgets (T-081b)
     ray_cam_holes_tests=ray_cam_holes_tests
     ray_cam_cycletime_tests=ray_cam_cycletime_tests
     ray_cam_geom2d_tests=ray_cam_geom2d_tests

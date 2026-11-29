@@ -229,11 +229,12 @@ private:
 
     // An answer to a pick that had measure never holds an element of zero measure (detail::zeroMeasure; T-081a
     // holdout5 1:7): such elements are left out, and an answer left with none is Broken.
-    static Resolved withoutZeroMeasure(const kernel::Shape& shape, const Fingerprint& hint, Resolved r)
+    // (In the shape `territories` was made for, the body's, from its surfaces, boxes and curves made once.)
+    static Resolved withoutZeroMeasure(const detail::TerritoryCache& territories, const Fingerprint& hint, Resolved r)
     {
         if (r.state == ResolveState::Broken || r.elements.empty())
             return r;
-        std::erase_if(r.elements, [&](const kernel::SubId& s) { return detail::zeroMeasure(shape, s, hint); });
+        std::erase_if(r.elements, [&](const kernel::SubId& s) { return detail::zeroMeasure(territories, s, hint); });
         if (r.elements.empty())
             return broken("All that is left of the picked element has no area (or length).");
         return r;
@@ -248,7 +249,7 @@ private:
     static Resolved againstEvidence(const ResolverBody& body, const detail::TerritoryCache& territories,
                                     const TopoRef& ref, Resolved r)
     {
-        r = withoutZeroMeasure(body.shape, ref.hint, std::move(r));
+        r = withoutZeroMeasure(territories, ref.hint, std::move(r));
         if (r.state == ResolveState::Split && r.elements.size() == 1) {
             if (auto evidence =
                     detail::exactAgainstEvidence(body.map, body.shape, territories, r.elements.front(), ref))
@@ -275,7 +276,7 @@ private:
         // Whatever found the answer, it passes the post-condition last (postcondition.h).
         if (auto result = exact(*body, territories, ref, lookup))
             return detail::postcondition(body->map, territories, ref,
-                                         withoutZeroMeasure(body->shape, ref.hint, std::move(*result)));
+                                         withoutZeroMeasure(territories, ref.hint, std::move(*result)));
         // T-081a, in this order: lineage (Split, Merged), the family rule (Split, Merged), Repaired.
         if (auto result = detail::resolveThroughBuild(body->map, body->shape, ref))
             return detail::postcondition(body->map, territories, ref,

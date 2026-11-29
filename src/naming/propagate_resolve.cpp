@@ -949,7 +949,11 @@ std::optional<Resolved> resolveImpl(const ElementMap& map, const kernel::Shape& 
 
 } // namespace
 
-bool zeroMeasure(const kernel::Shape& shape, kernel::SubId element, const Fingerprint& hint)
+namespace {
+// zeroMeasure with the element's surface, box and curve as `surface()`, `box()` and `curve()` give them (the kernel's
+// surfaceInfo and curveInfo, elementBox).
+template <class SurfaceOf, class BoxOf, class CurveOf>
+bool zeroMeasureOf(kernel::SubId element, const Fingerprint& hint, SurfaceOf surface, BoxOf box, CurveOf curve)
 {
     try {
         // The picked element had measure: more than a quantum of length, or of width (area over the box diagonal).
@@ -957,21 +961,38 @@ bool zeroMeasure(const kernel::Shape& shape, kernel::SubId element, const Finger
             return false;
         // The measure as the kernel gives it now; an element whose geometry cannot be read is not known to have none.
         if (element.kind == SubKind::Face) {
-            const auto info = kernel::surfaceInfo(shape, element);
-            const auto box = elementBox(shape, element);
-            if (!info || !box)
+            const auto& info = surface();
+            const auto& b = box();
+            if (!info || !b)
                 return false;
-            const double diagonal = norm(sub(box->max, box->min));
+            const double diagonal = norm(sub(b->max, b->min));
             return std::abs(info->area) <= kZeroWidth * std::max(diagonal, kZeroWidth);
         }
         if (element.kind == SubKind::Edge) {
-            const auto info = kernel::curveInfo(shape, element);
+            const auto& info = curve();
             return info && std::abs(info->length) <= kZeroWidth;
         }
         return false;
     } catch (...) {
         return false;
     }
+}
+} // namespace
+
+bool zeroMeasure(const kernel::Shape& shape, kernel::SubId element, const Fingerprint& hint)
+{
+    return zeroMeasureOf(
+        element, hint, [&] { return kernel::surfaceInfo(shape, element); }, [&] { return elementBox(shape, element); },
+        [&] { return kernel::curveInfo(shape, element); });
+}
+
+bool zeroMeasure(const TerritoryCache& territories, kernel::SubId element, const Fingerprint& hint)
+{
+    // (TerritoryCache::surface, box and curve are those of the kernel and elementBox, each made once.)
+    return zeroMeasureOf(
+        element, hint, [&]() -> decltype(auto) { return territories.surface(element); },
+        [&]() -> decltype(auto) { return territories.box(element); },
+        [&]() -> decltype(auto) { return territories.curve(element); });
 }
 
 bool edgeContinuesUnderOtherName(const ElementMap& map, const kernel::Shape& shape, kernel::SubId edge)

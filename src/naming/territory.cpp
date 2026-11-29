@@ -3,9 +3,13 @@
 #include "territory.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <set>
 #include <utility>
+#include <vector>
 
 namespace ray::naming::detail {
 
@@ -1123,7 +1127,32 @@ struct Probe::Impl {
     kernel::SurfaceType surface = kernel::SurfaceType::Other;
     Vec3 origin{}, axis{};
     double radius = 0;
+
+    // A face, from its kernel::surfaceInfo.
+    void loadFace(const kernel::SurfaceInfo& info)
+    {
+        bounds = info.bounds;
+        outline = outlineOf(shape, element, info);
+        cylinder = cylinderDomainOf(shape, element, info);
+        surface = info.type;
+        origin = info.origin;
+        radius = info.radius;
+        if (!unitOf(info.axis, axis))
+            surface = kernel::SurfaceType::Other;
+        readable = true;
+    }
 };
+
+Probe::Probe(const kernel::Shape& shape, SubId face, const std::optional<kernel::SurfaceInfo>& info)
+    : impl_(new Impl(shape, face))
+{
+    try {
+        if (face.kind == SubKind::Face && info)
+            impl_->loadFace(*info);
+    } catch (...) {
+        impl_->readable = false;
+    }
+}
 
 Probe::Probe(const kernel::Shape& shape, SubId element) : impl_(new Impl(shape, element))
 {
@@ -1140,17 +1169,8 @@ Probe::Probe(const kernel::Shape& shape, SubId element) : impl_(new Impl(shape, 
             impl_->readable = impl_->curve.has_value();
             break;
         case SubKind::Face:
-            if (const auto info = kernel::surfaceInfo(shape, element)) {
-                impl_->bounds = info->bounds;
-                impl_->outline = outlineOf(shape, element, *info);
-                impl_->cylinder = cylinderDomainOf(shape, element, *info);
-                impl_->surface = info->type;
-                impl_->origin = info->origin;
-                impl_->radius = info->radius;
-                if (!unitOf(info->axis, impl_->axis))
-                    impl_->surface = kernel::SurfaceType::Other;
-                impl_->readable = true;
-            }
+            if (const auto info = kernel::surfaceInfo(shape, element))
+                impl_->loadFace(*info);
             break;
         case SubKind::Solid:
             break;
@@ -1224,31 +1244,79 @@ struct TerritoryCache::Carrier {
     double r = 0;
 };
 
-struct TerritoryCache::Element {
-    Element(const kernel::Shape& shape, SubId sub) : probe(shape, sub), box(elementBox(shape, sub))
-    {
-        if (sub.kind == SubKind::Face) {
-            if (auto info = kernel::surfaceInfo(shape, sub))
-                surface = *info;
-            if (auto s = kernel::faceSample(shape, sub))
-                sample = *s;
-        }
-        if (sub.kind == SubKind::Edge)
-            if (auto info = kernel::curveInfo(shape, sub))
-                curve = *info;
-    }
-    Probe probe;
-    std::optional<Box3> box;
-    std::optional<kernel::SurfaceInfo> surface;
-    std::optional<kernel::FaceSample> sample;
-    std::optional<kernel::CurveInfo> curve;
+// The elements of one kind by their boxes (TerritoryCache::boxCandidates): a uniform grid over the boxes that are
+// finite and span few cells, each such element listed in every cell its box overlaps; the others (no box, a box not
+// finite, or a large one) in `always`. Only a prefilter: whoever asks tests the box itself.
+struct TerritoryCache::BoxIndex {
+    static constexpr std::int64_t kMaxAlong = 256; // cells along an axis, at most
+    std::uint32_t count = 0;                       // elements of the kind
+    std::vector<std::uint32_t> always;             // ascending
+    Vec3 origin{};                                 // the low corner of the grid
+    double cell = 1;                               // its cells' size, mm
+    std::array<std::int64_t, 3> n{};               // cells along x, y, z; all 0 when no element is in the grid
+    std::vector<std::uint32_t> start; // cell c's elements: items[start[c]] .. items[start[c + 1]], ascending
+    std::vector<std::uint32_t> items;
+    double slack = 0; // added to every query's tolerance: far more than the rounding of its bounds
 };
 
-TerritoryCache::TerritoryCache(const kernel::Shape& shape) : shape_(shape) {}
+// Lock-free lookup, by index, of what the cache made (T-081b: the post-condition looks at the elements of the shape
+// many times over for every reference): one array of pointers per table and kind, made on first use, each slot set
+// once, under lock_, to what the table's map owns (whose addresses never change). Then the box indexes and
+// facesBox(), each made once.
+struct TerritoryCache::Lookup {
+    struct Table {
+        std::atomic<std::atomic<const void*>*> slots{nullptr}; // published (release) once count and owned are set
+        std::uint32_t count = 0;
+        std::unique_ptr<std::atomic<const void*>[]> owned;
+    };
+    static constexpr std::size_t kKinds = 4; // kernel::SubKind: Vertex, Edge, Face, Solid
+    std::mutex lock; // making a table, an index or the faces' box (never held while lock_ is, nor the other way)
+    std::array<Table, kKinds> carriers, territories;
+    std::array<std::array<Table, kKinds>, kKinds> adjacent; // [wanted][of]
+    // The parts of an element (TerritoryCache::probe, box, surface, curve, faceSample), each made when first asked
+    // for (a scan over every element's box needs no probe), owned here, under TerritoryCache::lock_.
+    std::array<Table, kKinds> probeSlots, boxSlots, surfaceSlots, curveSlots, sampleSlots;
+    std::map<SubId, std::unique_ptr<const Probe>> probes;
+    std::map<SubId, std::unique_ptr<const std::optional<Box3>>> boxes;
+    std::map<SubId, std::unique_ptr<const std::optional<kernel::SurfaceInfo>>> surfaces;
+    std::map<SubId, std::unique_ptr<const std::optional<kernel::CurveInfo>>> curves;
+    std::map<SubId, std::unique_ptr<const std::optional<kernel::FaceSample>>> samples;
+    std::array<std::atomic<const BoxIndex*>, kKinds> index{};
+    std::array<std::unique_ptr<const BoxIndex>, kKinds> ownedIndex;
+    std::atomic<bool> facesBoxMade{false};
+    std::optional<Box3> facesBox;
+
+    // The slot of `sub` in `tables`, or null when there is none (an index past the shape's elements of its kind).
+    std::atomic<const void*>* slot(std::array<Table, kKinds>& tables, const kernel::Shape& shape, SubId sub)
+    {
+        const auto k = static_cast<std::size_t>(sub.kind);
+        if (k >= kKinds)
+            return nullptr;
+        Table& t = tables[k];
+        std::atomic<const void*>* slots = t.slots.load(std::memory_order_acquire);
+        if (slots == nullptr) {
+            const std::lock_guard<std::mutex> guard(lock);
+            slots = t.slots.load(std::memory_order_relaxed);
+            if (slots == nullptr) {
+                t.count = shape.count(sub.kind);
+                t.owned = std::make_unique<std::atomic<const void*>[]>(t.count);
+                slots = t.owned.get();
+                t.slots.store(slots, std::memory_order_release);
+            }
+        }
+        return sub.index < t.count ? &slots[sub.index] : nullptr;
+    }
+};
+
+TerritoryCache::TerritoryCache(const kernel::Shape& shape) : shape_(shape), lookup_(std::make_unique<Lookup>()) {}
 TerritoryCache::~TerritoryCache() = default;
 
 const Territory& TerritoryCache::of(SubId element) const
 {
+    std::atomic<const void*>* slot = lookup_->slot(lookup_->territories, shape_, element);
+    if (slot != nullptr)
+        if (const void* made = slot->load(std::memory_order_acquire))
+            return *static_cast<const Territory*>(made);
     {
         const std::lock_guard<std::mutex> guard(lock_);
         const auto it = made_.find(element);
@@ -1257,11 +1325,18 @@ const Territory& TerritoryCache::of(SubId element) const
     }
     Territory t = territoryOf(shape_, element); // outside the lock: slow, and deterministic
     const std::lock_guard<std::mutex> guard(lock_);
-    return made_.emplace(element, std::move(t)).first->second;
+    const Territory& made = made_.emplace(element, std::move(t)).first->second;
+    if (slot != nullptr)
+        slot->store(&made, std::memory_order_release);
+    return made;
 }
 
 const TerritoryCache::Carrier& TerritoryCache::carrier(SubId element) const
 {
+    std::atomic<const void*>* slot = lookup_->slot(lookup_->carriers, shape_, element);
+    if (slot != nullptr)
+        if (const void* made = slot->load(std::memory_order_acquire))
+            return *static_cast<const Carrier*>(made);
     {
         const std::lock_guard<std::mutex> guard(lock_);
         const auto it = carriers_.find(element);
@@ -1271,7 +1346,8 @@ const TerritoryCache::Carrier& TerritoryCache::carrier(SubId element) const
     auto c = std::make_unique<Carrier>();
     try {
         if (element.kind == SubKind::Face) {
-            if (const auto info = kernel::surfaceInfo(shape_, element); info && unitOf(info->axis, c->a)) {
+            // (surface() and curve(): the kernel's surfaceInfo and curveInfo, made once for every use.)
+            if (const std::optional<kernel::SurfaceInfo>& info = surface(element); info && unitOf(info->axis, c->a)) {
                 c->p = info->origin;
                 c->r = info->radius;
                 if (info->type == kernel::SurfaceType::Plane) {
@@ -1285,7 +1361,7 @@ const TerritoryCache::Carrier& TerritoryCache::carrier(SubId element) const
                 }
             }
         } else if (element.kind == SubKind::Edge) {
-            if (const auto info = kernel::curveInfo(shape_, element)) {
+            if (const std::optional<kernel::CurveInfo>& info = curve(element)) {
                 if (info->type == kernel::CurveType::Line && unitOf(sub(info->end, info->start), c->a)) {
                     c->type = 2;
                     c->p = info->start;
@@ -1302,45 +1378,291 @@ const TerritoryCache::Carrier& TerritoryCache::carrier(SubId element) const
         c->known = false;
     }
     const std::lock_guard<std::mutex> guard(lock_);
-    return *carriers_.emplace(element, std::move(c)).first->second;
+    const Carrier& made = *carriers_.emplace(element, std::move(c)).first->second;
+    if (slot != nullptr)
+        slot->store(&made, std::memory_order_release);
+    return made;
 }
 
-const TerritoryCache::Element& TerritoryCache::element(SubId sub) const
+namespace {
+// The part of `sub` that `owned` holds, made by make() (a unique_ptr) when first asked for: looked up in its slot of
+// `tables` without a lock, else in `owned` under `lock`, else made outside the lock (slow, and deterministic: a thread
+// that made it too keeps the first one made) and published.
+template <class T, class Tables, class Lookup, class Make>
+const T& part(Lookup& lookup, Tables& tables, std::map<SubId, std::unique_ptr<const T>>& owned, std::mutex& lock,
+              const kernel::Shape& shape, SubId sub, Make make)
 {
+    std::atomic<const void*>* slot = lookup.slot(tables, shape, sub);
+    if (slot != nullptr)
+        if (const void* made = slot->load(std::memory_order_acquire))
+            return *static_cast<const T*>(made);
     {
-        const std::lock_guard<std::mutex> guard(lock_);
-        const auto it = elements_.find(sub);
-        if (it != elements_.end())
+        const std::lock_guard<std::mutex> guard(lock);
+        const auto it = owned.find(sub);
+        if (it != owned.end())
             return *it->second;
     }
-    auto e = std::make_unique<Element>(shape_, sub); // outside the lock: slow, and deterministic
+    std::unique_ptr<const T> fresh = make();
+    const std::lock_guard<std::mutex> guard(lock);
+    const T& made = *owned.emplace(sub, std::move(fresh)).first->second;
+    if (slot != nullptr)
+        slot->store(&made, std::memory_order_release);
+    return made;
+}
+} // namespace
+
+const std::vector<SubId>& TerritoryCache::adjacent(SubId of, SubKind wanted) const
+{
+    const auto w = static_cast<std::size_t>(wanted);
+    std::atomic<const void*>* slot = w < Lookup::kKinds ? lookup_->slot(lookup_->adjacent[w], shape_, of) : nullptr;
+    if (slot != nullptr)
+        if (const void* made = slot->load(std::memory_order_acquire))
+            return *static_cast<const std::vector<SubId>*>(made);
+    const std::pair<SubId, SubKind> key{of, wanted};
+    {
+        const std::lock_guard<std::mutex> guard(lock_);
+        const auto it = adjacent_.find(key);
+        if (it != adjacent_.end())
+            return it->second;
+    }
+    std::vector<SubId> found = kernel::adjacent(shape_, of, wanted); // outside the lock, deterministic
     const std::lock_guard<std::mutex> guard(lock_);
-    return *elements_.emplace(sub, std::move(e)).first->second;
+    const std::vector<SubId>& made = adjacent_.emplace(key, std::move(found)).first->second;
+    if (slot != nullptr)
+        slot->store(&made, std::memory_order_release);
+    return made;
+}
+
+const TerritoryCache::BoxIndex& TerritoryCache::boxIndex(SubKind kind) const
+{
+    const auto k = static_cast<std::size_t>(kind);
+    if (const BoxIndex* made = lookup_->index[k].load(std::memory_order_acquire))
+        return *made;
+    auto index = std::make_unique<BoxIndex>();
+    {
+        BoxIndex& x = *index;
+        x.count = shape_.count(kind);
+        const auto finite = [](const Box3& b) {
+            return std::isfinite(b.min.x) && std::isfinite(b.min.y) && std::isfinite(b.min.z) &&
+                   std::isfinite(b.max.x) && std::isfinite(b.max.y) && std::isfinite(b.max.z) && b.min.x <= b.max.x &&
+                   b.min.y <= b.max.y && b.min.z <= b.max.z;
+        };
+        // The boxes, and the box of the finite ones.
+        std::vector<const Box3*> boxes(x.count, nullptr);
+        Box3 all{};
+        std::size_t gridded = 0;
+        for (std::uint32_t i = 0; i < x.count; ++i) {
+            const std::optional<Box3>& b = box(SubId{kind, i});
+            if (!b || !finite(*b))
+                continue;
+            boxes[i] = &*b;
+            grow(all, b->min, gridded == 0);
+            grow(all, b->max, false);
+            ++gridded;
+        }
+        const std::array<double, 3> extent{all.max.x - all.min.x, all.max.y - all.min.y, all.max.z - all.min.z};
+        const double largest = std::max({extent[0], extent[1], extent[2]});
+        if (gridded > 0 && !std::isfinite(largest)) // (boxes too far apart for a grid: every element is near)
+            std::fill(boxes.begin(), boxes.end(), nullptr);
+        else if (gridded > 0) {
+            // Cubic cells, halved while there are at most about eight per gridded element (and 2^21 in all), at most
+            // 256 along an axis.
+            const auto cellsAlong = [&](double cell, std::size_t a) {
+                return std::min<std::int64_t>(BoxIndex::kMaxAlong,
+                                              static_cast<std::int64_t>(std::floor(extent[a] / cell)) + 1);
+            };
+            const auto total = [&](double cell) {
+                return cellsAlong(cell, 0) * cellsAlong(cell, 1) * cellsAlong(cell, 2);
+            };
+            const std::int64_t most = std::min<std::int64_t>(8 * static_cast<std::int64_t>(gridded) + 64, 1 << 21);
+            x.cell = largest > 0 ? largest : 1.0;
+            for (int halvings = 0; halvings < 40 && largest > 0 && total(x.cell / 2) <= most; ++halvings)
+                x.cell /= 2;
+            for (std::size_t a = 0; a < 3; ++a)
+                x.n[a] = cellsAlong(x.cell, a);
+            x.origin = all.min;
+            const double scale = std::max({std::abs(all.min.x), std::abs(all.min.y), std::abs(all.min.z),
+                                           std::abs(all.max.x), std::abs(all.max.y), std::abs(all.max.z)});
+            x.slack = 1e-6 + 1e-9 * scale;
+        }
+        // The cells an element's box spans, along each axis; elements over more than a few cells are always near.
+        const std::int64_t cells = x.n[0] * x.n[1] * x.n[2];
+        const std::int64_t large = std::max<std::int64_t>(64, cells / 16);
+        const auto along = [&](double v, std::size_t a, const Vec3& o) {
+            const double at = std::floor((v - (a == 0 ? o.x : a == 1 ? o.y : o.z)) / x.cell);
+            return at <= 0                                 ? std::int64_t{0}
+                   : at >= static_cast<double>(x.n[a] - 1) ? x.n[a] - 1
+                                                           : static_cast<std::int64_t>(at);
+        };
+        std::vector<std::array<std::int64_t, 6>> spans(x.count);
+        std::vector<std::uint32_t> perCell(static_cast<std::size_t>(cells) + 1, 0);
+        for (std::uint32_t i = 0; i < x.count; ++i) {
+            const Box3* b = boxes[i];
+            if (b == nullptr) {
+                x.always.push_back(i);
+                continue;
+            }
+            std::array<std::int64_t, 6>& s = spans[i];
+            s = {along(b->min.x, 0, x.origin), along(b->min.y, 1, x.origin), along(b->min.z, 2, x.origin),
+                 along(b->max.x, 0, x.origin), along(b->max.y, 1, x.origin), along(b->max.z, 2, x.origin)};
+            if ((s[3] - s[0] + 1) * (s[4] - s[1] + 1) * (s[5] - s[2] + 1) > large) {
+                boxes[i] = nullptr;
+                x.always.push_back(i);
+                continue;
+            }
+            for (std::int64_t cz = s[2]; cz <= s[5]; ++cz)
+                for (std::int64_t cy = s[1]; cy <= s[4]; ++cy)
+                    for (std::int64_t cx = s[0]; cx <= s[3]; ++cx)
+                        ++perCell[static_cast<std::size_t>((cz * x.n[1] + cy) * x.n[0] + cx) + 1];
+        }
+        for (std::size_t c = 1; c < perCell.size(); ++c)
+            perCell[c] += perCell[c - 1];
+        x.start = perCell;
+        x.items.resize(perCell.empty() ? 0 : perCell.back());
+        for (std::uint32_t i = 0; i < x.count; ++i) { // ascending in every cell
+            if (boxes[i] == nullptr)
+                continue;
+            const std::array<std::int64_t, 6>& s = spans[i];
+            for (std::int64_t cz = s[2]; cz <= s[5]; ++cz)
+                for (std::int64_t cy = s[1]; cy <= s[4]; ++cy)
+                    for (std::int64_t cx = s[0]; cx <= s[3]; ++cx)
+                        x.items[perCell[static_cast<std::size_t>((cz * x.n[1] + cy) * x.n[0] + cx)]++] = i;
+        }
+    }
+    // (Made outside the locks, deterministically: a thread that made one too discards its own.)
+    const std::lock_guard<std::mutex> guard(lookup_->lock);
+    if (const BoxIndex* made = lookup_->index[k].load(std::memory_order_relaxed))
+        return *made;
+    lookup_->ownedIndex[k] = std::move(index);
+    lookup_->index[k].store(lookup_->ownedIndex[k].get(), std::memory_order_release);
+    return *lookup_->ownedIndex[k];
+}
+
+void TerritoryCache::boxCandidates(SubKind kind, const Vec3& p, double tol, std::vector<std::uint32_t>& out) const
+{
+    out.clear();
+    if (static_cast<std::size_t>(kind) >= Lookup::kKinds)
+        return;
+    const BoxIndex& x = boxIndex(kind);
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || !std::isfinite(tol)) {
+        for (std::uint32_t i = 0; i < x.count; ++i)
+            out.push_back(i);
+        return;
+    }
+    out = x.always;
+    if (x.n[0] == 0)
+        return;
+    const double reach = std::max(tol, 0.0) + x.slack;
+    const auto along = [&](double v, std::size_t a) {
+        const double at = std::floor(v / x.cell);
+        return at <= 0                                 ? std::int64_t{0}
+               : at >= static_cast<double>(x.n[a] - 1) ? x.n[a] - 1
+                                                       : static_cast<std::int64_t>(at);
+    };
+    const std::array<std::int64_t, 6> s{along(p.x - reach - x.origin.x, 0), along(p.y - reach - x.origin.y, 1),
+                                        along(p.z - reach - x.origin.z, 2), along(p.x + reach - x.origin.x, 0),
+                                        along(p.y + reach - x.origin.y, 1), along(p.z + reach - x.origin.z, 2)};
+    std::size_t cells = 0;
+    for (std::int64_t cz = s[2]; cz <= s[5]; ++cz)
+        for (std::int64_t cy = s[1]; cy <= s[4]; ++cy)
+            for (std::int64_t cx = s[0]; cx <= s[3]; ++cx) {
+                const auto c = static_cast<std::size_t>((cz * x.n[1] + cy) * x.n[0] + cx);
+                out.insert(out.end(), x.items.begin() + x.start[c], x.items.begin() + x.start[c + 1]);
+                ++cells;
+            }
+    if (cells > 1 || !x.always.empty()) {
+        std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+    }
+}
+
+const std::optional<Box3>& TerritoryCache::facesBox() const
+{
+    if (lookup_->facesBoxMade.load(std::memory_order_acquire))
+        return lookup_->facesBox;
+    // (In face order, as the post-condition made it for every reference before; outside the locks, deterministically.)
+    std::optional<Box3> made;
+    bool first = true, unreadable = false;
+    Vec3 lo{}, hi{};
+    const std::uint32_t faces = shape_.count(SubKind::Face);
+    for (std::uint32_t i = 0; i < faces && !unreadable; ++i) {
+        const std::optional<Box3>& b = box(SubId{SubKind::Face, i});
+        if (!b) {
+            unreadable = true; // not known
+            break;
+        }
+        lo = first ? b->min : Vec3{std::min(lo.x, b->min.x), std::min(lo.y, b->min.y), std::min(lo.z, b->min.z)};
+        hi = first ? b->max : Vec3{std::max(hi.x, b->max.x), std::max(hi.y, b->max.y), std::max(hi.z, b->max.z)};
+        first = false;
+    }
+    if (!first && !unreadable)
+        made = Box3{lo, hi};
+    const std::lock_guard<std::mutex> guard(lookup_->lock);
+    if (!lookup_->facesBoxMade.load(std::memory_order_relaxed)) {
+        lookup_->facesBox = made;
+        lookup_->facesBoxMade.store(true, std::memory_order_release);
+    }
+    return lookup_->facesBox;
 }
 
 const Probe& TerritoryCache::probe(SubId sub) const
 {
-    return element(sub).probe;
+    return part(*lookup_, lookup_->probeSlots, lookup_->probes, lock_, shape_, sub, [&] {
+        // (A face's from surface(), the kernel's surfaceInfo made once.)
+        return sub.kind == SubKind::Face ? std::make_unique<const Probe>(shape_, sub, surface(sub))
+                                         : std::make_unique<const Probe>(shape_, sub);
+    });
 }
 
 const std::optional<Box3>& TerritoryCache::box(SubId sub) const
 {
-    return element(sub).box;
+    return part(*lookup_, lookup_->boxSlots, lookup_->boxes, lock_, shape_, sub, [&] {
+        // A face's box is its surface's bounds, as elementBox reads them (kernel::surfaceInfo): from surface(), made
+        // once for both.
+        if (sub.kind == SubKind::Face) {
+            std::optional<Box3> bounds;
+            try {
+                if (const std::optional<kernel::SurfaceInfo>& info = surface(sub))
+                    bounds = info->bounds;
+            } catch (...) { // (as elementBox: unreadable)
+            }
+            return std::make_unique<const std::optional<Box3>>(bounds);
+        }
+        return std::make_unique<const std::optional<Box3>>(elementBox(shape_, sub));
+    });
 }
 
 const std::optional<kernel::SurfaceInfo>& TerritoryCache::surface(SubId face) const
 {
-    return element(face).surface;
+    return part(*lookup_, lookup_->surfaceSlots, lookup_->surfaces, lock_, shape_, face, [&] {
+        std::optional<kernel::SurfaceInfo> out;
+        if (face.kind == SubKind::Face)
+            if (auto info = kernel::surfaceInfo(shape_, face))
+                out = *info;
+        return std::make_unique<const std::optional<kernel::SurfaceInfo>>(std::move(out));
+    });
 }
 
 const std::optional<kernel::CurveInfo>& TerritoryCache::curve(SubId edge) const
 {
-    return element(edge).curve;
+    return part(*lookup_, lookup_->curveSlots, lookup_->curves, lock_, shape_, edge, [&] {
+        std::optional<kernel::CurveInfo> out;
+        if (edge.kind == SubKind::Edge)
+            if (auto info = kernel::curveInfo(shape_, edge))
+                out = *info;
+        return std::make_unique<const std::optional<kernel::CurveInfo>>(std::move(out));
+    });
 }
 
 const std::optional<kernel::FaceSample>& TerritoryCache::faceSample(SubId face) const
 {
-    return element(face).sample;
+    return part(*lookup_, lookup_->sampleSlots, lookup_->samples, lock_, shape_, face, [&] {
+        std::optional<kernel::FaceSample> out;
+        if (face.kind == SubKind::Face)
+            if (auto s = kernel::faceSample(shape_, face))
+                out = *s;
+        return std::make_unique<const std::optional<kernel::FaceSample>>(std::move(out));
+    });
 }
 
 std::string TerritoryCache::carrierKey(SubId element) const

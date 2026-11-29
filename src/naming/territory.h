@@ -23,6 +23,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace ray::naming::detail {
 
@@ -44,6 +46,9 @@ Territory territoryOf(const kernel::Shape& shape, kernel::SubId sub);
 class Probe {
 public:
     Probe(const kernel::Shape& shape, kernel::SubId sub);
+    // The probe of face `face` from its kernel::surfaceInfo(shape, face) as given (nullopt: unreadable), the same as
+    // the one above makes.
+    Probe(const kernel::Shape& shape, kernel::SubId face, const std::optional<kernel::SurfaceInfo>& info);
     ~Probe();
     Probe(const Probe&) = delete;
     Probe& operator=(const Probe&) = delete;
@@ -76,18 +81,34 @@ public:
     const std::optional<kernel::CurveInfo>& curve(kernel::SubId edge) const;
     // A face's kernel::faceSample (its outward normal at a point of it), made once.
     const std::optional<kernel::FaceSample>& faceSample(kernel::SubId face) const;
+    // The indexes, ascending, of the elements of `kind` whose box (box()) may hold `p` within `tol`: every element of
+    // the kind whose box holds it so, every one without a box, and perhaps some others near it (every element of the
+    // kind when `p` or `tol` is not finite). A prefilter for a scan over every element of a kind that tests the box
+    // first (the post-condition's Checker::holds): the scan over these gives what the scan over all gives. The index
+    // behind it is made once per kind, from the boxes of all the kind's elements.
+    void boxCandidates(kernel::SubKind kind, const Vec3& p, double tol, std::vector<std::uint32_t>& out) const;
+    // The box of the boxes (box()) of all the shape's faces; nullopt when the shape has no face or a face has no box.
+    // Made once.
+    const std::optional<Box3>& facesBox() const;
+    // kernel::adjacent(shape(), of, wanted), made once.
+    const std::vector<kernel::SubId>& adjacent(kernel::SubId of, kernel::SubKind wanted) const;
     const kernel::Shape& shape() const { return shape_; }
 
 private:
     struct Carrier;
-    struct Element;
+    struct BoxIndex;
+    struct Lookup;
     const Carrier& carrier(kernel::SubId sub) const;
-    const Element& element(kernel::SubId sub) const;
+    const BoxIndex& boxIndex(kernel::SubKind kind) const;
     const kernel::Shape& shape_;
     mutable std::mutex lock_;
     mutable std::map<kernel::SubId, Territory> made_;
     mutable std::map<kernel::SubId, std::unique_ptr<Carrier>> carriers_;
-    mutable std::map<kernel::SubId, std::unique_ptr<Element>> elements_;
+    mutable std::map<std::pair<kernel::SubId, kernel::SubKind>, std::vector<kernel::SubId>> adjacent_;
+    // What is made, looked up by index without the lock (the maps above, or Lookup's own, own it), each element's
+    // probe, box, surface, curve and face sample (made separately, when first asked for), the box indexes and
+    // facesBox().
+    std::unique_ptr<Lookup> lookup_;
 };
 
 // The other elements recorded with a reference to `sub` (naming.h PickNeighbour): siblings (a shared name family

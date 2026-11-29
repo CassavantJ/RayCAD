@@ -483,7 +483,10 @@ std::optional<Resolved> exactAgainstEvidence(const ElementMap& map, const kernel
         // (An element whose fingerprint still matches the hint and that holds some of its territory is not run along:
         // its run into a face beside it on its plane is new territory there, not the pick come apart: block_blind_holes
         // 0:19 face 6. The post-condition still checks it, as every answer.)
-        const Probe probe(shape, element);
+        // (The probe `territories` made once, when it was made for this shape: the same.)
+        std::optional<Probe> local;
+        const Probe& probe =
+            &shape == &territories.shape() ? territories.probe(element) : local.emplace(shape, element);
         const std::size_t own = probe.count(ref.territory);
         // An edge that has grown along a face that now carries the names of another face as well as a pick-time face
         // of the edge (two faces unified into one): the edge along the other face's side was unified into it too, and

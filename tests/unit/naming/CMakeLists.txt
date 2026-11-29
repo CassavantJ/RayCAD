@@ -11,4 +11,8 @@ target_link_libraries(ray_naming_tests PRIVATE ray_naming ray_kernel ray_core Ca
 # The private headers of src/naming (test hooks) and src/kernel (shape_testing.h builders); neither includes an
 # OCCT header.
 target_include_directories(ray_naming_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/naming" "${CMAKE_SOURCE_DIR}/src/kernel")
-ray_add_test(ray_naming_tests)
+# Less its [wallclock] case (the makeRef and resolve budgets on a few thousand faces), which ray_naming_tests_wallclock
+# runs alone (tests/tiers.cmake).
+add_test(NAME ray_naming_tests COMMAND ray_naming_tests "~[wallclock]")
+set_property(TARGET ray_naming_tests PROPERTY FOLDER "tests")
+ray_test_runtime_path(ray_naming_tests)

@@ -117,5 +117,8 @@ bool edgeContinuesUnderOtherName(const ElementMap& map, const kernel::Shape& sha
 // Broken), and the resolver leaves them out of every answer. (A degenerate edge picked as such, at a sphere's pole,
 // had no measure at pick time either, and still resolves to itself.) Never throws.
 bool zeroMeasure(const kernel::Shape& shape, kernel::SubId element, const Fingerprint& hint);
+// The same in the shape `territories` was made for, from its surfaces, boxes and curves (each made once).
+class TerritoryCache;
+bool zeroMeasure(const TerritoryCache& territories, kernel::SubId element, const Fingerprint& hint);
 
 } // namespace ray::naming::detail

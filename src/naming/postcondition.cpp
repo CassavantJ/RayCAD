@@ -669,14 +669,15 @@ std::vector<SubId> namedFacesOf(const ElementMap& map, const Hash256& name, bool
     return faces;
 }
 
-// The elements of `kind` that lie on every one of `faces` (an edge both faces share, a vertex all of them meet at).
-std::vector<SubId> elementsBetween(const kernel::Shape& shape, const std::vector<SubId>& faces, SubKind kind)
+// The elements of `kind` that lie on every one of `faces` (an edge both faces share, a vertex all of them meet at), in
+// the shape `t` was made for.
+std::vector<SubId> elementsBetween(const TerritoryCache& t, const std::vector<SubId>& faces, SubKind kind)
 {
     std::vector<SubId> out;
     if (faces.empty())
         return out;
-    for (const SubId& e : kernel::adjacent(shape, faces.front(), kind)) {
-        const std::vector<SubId> around = kernel::adjacent(shape, e, SubKind::Face);
+    for (const SubId& e : t.adjacent(faces.front(), kind)) {
+        const std::vector<SubId>& around = t.adjacent(e, SubKind::Face);
         if (std::all_of(faces.begin(), faces.end(),
                         [&](const SubId& f) { return std::binary_search(around.begin(), around.end(), f); }))
             out.push_back(e);
@@ -686,7 +687,7 @@ std::vector<SubId> elementsBetween(const kernel::Shape& shape, const std::vector
 
 // PickSamples::between: `sub`, an edge or vertex, has one name, an nb.edge or nb.vertex name held by it alone, and it
 // is the only element of its kind on all the faces that name is made from.
-bool aloneBetweenItsFaces(const ElementMap& map, const kernel::Shape& shape, SubId sub)
+bool aloneBetweenItsFaces(const ElementMap& map, const TerritoryCache& t, SubId sub)
 {
     if (sub.kind != SubKind::Edge && sub.kind != SubKind::Vertex)
         return false;
@@ -694,7 +695,7 @@ bool aloneBetweenItsFaces(const ElementMap& map, const kernel::Shape& shape, Sub
     if (names.size() != 1 || map.find(names.front()) != sub)
         return false;
     const std::vector<SubId> faces = namedFacesOf(map, names.front());
-    const std::vector<SubId> between = elementsBetween(shape, faces, sub.kind);
+    const std::vector<SubId> between = elementsBetween(t, faces, sub.kind);
     if (traceLevel() >= 4) {
         const TopoName* r = map.record(names.front());
         std::fprintf(stderr, "POST pick %u between: role %s parents %zu named faces %zu elements between %zu\n",
@@ -1053,7 +1054,7 @@ public:
             const auto onAll = [&](const std::vector<Surface>& own) {
                 if (e.kind == SubKind::Face)
                     return t_.surface(e).has_value() && sameSurface(faceSurfaceOf(t_, e), own.front(), tol_);
-                const std::vector<SubId> faces = kernel::adjacent(t_.shape(), e, SubKind::Face);
+                const std::vector<SubId>& faces = t_.adjacent(e, SubKind::Face);
                 for (const Surface& m : own) {
                     bool found = false;
                     for (const SubId& f : faces)
@@ -1069,7 +1070,7 @@ public:
         if (e.kind == SubKind::Face)
             surfaces.push_back(faceSurfaceOf(t_, e));
         else
-            for (const SubId& f : kernel::adjacent(t_.shape(), e, SubKind::Face))
+            for (const SubId& f : t_.adjacent(e, SubKind::Face))
                 surfaces.push_back(faceSurfaceOf(t_, f));
         if (surfaces.empty() || !std::all_of(surfaces.begin(), surfaces.end(), analytic))
             return true;
@@ -1104,12 +1105,21 @@ public:
     // elsewhere)?
     bool heldElsewhere(SubId e) const
     {
-        const std::uint32_t count = t_.shape().count(ref_.kind);
+        std::vector<std::uint32_t> near;
         for (const Sample& s : mapped_)
-            for (std::uint32_t i = 0; i < count; ++i)
+            for (const std::uint32_t i : candidates(s, -1, near))
                 if (const SubId other{ref_.kind, i}; other != e && holds(other, s))
                     return true;
         return false;
+    }
+    // The elements of the pick's kind that may hold s (holds(e, s, within)): those whose box may hold s.p within what
+    // holds() tests the box with (TerritoryCache::boxCandidates), in index order; every other element fails that test.
+    const std::vector<std::uint32_t>& candidates(const Sample& s, double within, std::vector<std::uint32_t>& out) const
+    {
+        const double tol = within >= 0 ? within : tol_;
+        const double reach = s.end ? endStep() : 0.0;
+        t_.boxCandidates(ref_.kind, s.p, tol + reach, out);
+        return out;
     }
     // Does edge e meet a picked end, as mapped, and run from it the other way, back out of the pick (it shares only
     // that point with the pick)? (Not an edge that runs from there another way into the pick's place: a turned line.)
@@ -1471,7 +1481,7 @@ private:
     std::size_t carriersMet(SubId e, double tol = -1) const
     {
         tol = tol >= 0 ? tol : tol_;
-        const std::vector<SubId> faces = kernel::adjacent(t_.shape(), e, SubKind::Face);
+        const std::vector<SubId>& faces = t_.adjacent(e, SubKind::Face);
         std::size_t met = 0;
         for (const Surface& m : now_) {
             if (!analytic(m))
@@ -1676,7 +1686,7 @@ private:
         const std::size_t n = analyticCarriers();
         if (n < 2)
             return false;
-        const std::vector<SubId> faces = kernel::adjacent(t_.shape(), e, SubKind::Face);
+        const std::vector<SubId>& faces = t_.adjacent(e, SubKind::Face);
         std::size_t met = 0, moved = 0;
         for (const Surface& m : now_) {
             if (!analytic(m))
@@ -1720,7 +1730,7 @@ private:
             // not parallel).
             std::vector<Surface> faces;
             bool named = false;
-            for (const SubId& f : kernel::adjacent(t_.shape(), e, SubKind::Face)) {
+            for (const SubId& f : t_.adjacent(e, SubKind::Face)) {
                 const Surface fs = faceSurfaceOf(t_, f);
                 if (!analytic(fs)) {
                     for (const Hash256& name : map_.namesOf(f))
@@ -1836,19 +1846,10 @@ public:
     {
         if (mapped_.empty())
             return false;
-        bool first = true;
-        Vec3 lo{}, hi{};
-        const std::uint32_t faces = t_.shape().count(SubKind::Face);
-        for (std::uint32_t i = 0; i < faces; ++i) {
-            const std::optional<Box3>& b = t_.box(SubId{SubKind::Face, i});
-            if (!b)
-                return false; // unreadable: not known
-            lo = first ? b->min : Vec3{std::min(lo.x, b->min.x), std::min(lo.y, b->min.y), std::min(lo.z, b->min.z)};
-            hi = first ? b->max : Vec3{std::max(hi.x, b->max.x), std::max(hi.y, b->max.y), std::max(hi.z, b->max.z)};
-            first = false;
-        }
-        if (first)
+        const std::optional<Box3>& part = t_.facesBox(); // (none: a face unreadable, or no face; not known)
+        if (!part)
             return false;
+        const Vec3 &lo = part->min, &hi = part->max;
         for (const Sample& s : mapped_)
             if (s.p.x >= lo.x - tol_ && s.p.x <= hi.x + tol_ && s.p.y >= lo.y - tol_ && s.p.y <= hi.y + tol_ &&
                 s.p.z >= lo.z - tol_ && s.p.z <= hi.z + tol_)
@@ -1883,7 +1884,7 @@ Resolved Checker::decide(Resolved r) const
     std::size_t onAnswer = 0, interior = 0, nowhere = 0;
     std::set<SubId> elsewhere;
     bool againstSense = false;
-    const std::uint32_t count = t_.shape().count(kind);
+    std::vector<std::uint32_t> near; // (candidates(): the elements whose box may hold the sample)
     const bool interiors = std::any_of(mapped_.begin(), mapped_.end(), [](const Sample& s) { return !s.end; });
     for (const Sample& s : mapped_) {
         bool mine = false;
@@ -1902,7 +1903,7 @@ Resolved Checker::decide(Resolved r) const
             for (const SubId& a : answer)
                 againstSense = againstSense || t_.probe(a).on(s.p, tol_);
         bool somewhere = false;
-        for (std::uint32_t i = 0; i < count; ++i) {
+        for (const std::uint32_t i : candidates(s, -1, near)) {
             const SubId e{kind, i};
             if (!inAnswer(e) && holds(e, s)) {
                 elsewhere.insert(e);
@@ -2038,7 +2039,7 @@ Resolved Checker::decide(Resolved r) const
         // Not even near another element (within 0.05 mm: a mapped crossing a few hundredths off where the kernel put it
         // is still where the pick went).
         for (const Sample& s : mapped_)
-            for (std::uint32_t i = 0; i < count; ++i)
+            for (const std::uint32_t i : candidates(s, 0.05, near))
                 if (const SubId e{kind, i}; !inAnswer(e) && holds(e, s, 0.05)) {
                     trace("P1", answer, onAnswer, 1, "near another element");
                     return brokenBecause("The picked element, as its features moved it, lies by another element than "
@@ -2278,7 +2279,7 @@ PickSamples pickSamplesOf(const ElementMap& map, const TerritoryCache& territori
                     g = rank[static_cast<std::size_t>(g)];
         }
         out.whole = wholeGenerator(map, sub);
-        out.between = aloneBetweenItsFaces(map, shape, sub);
+        out.between = aloneBetweenItsFaces(map, territories, sub);
         // Sorted by feature, the owners' indexes with them.
         std::vector<std::size_t> order(out.placements.size());
         for (std::size_t i = 0; i < order.size(); ++i)
@@ -2320,19 +2321,10 @@ bool leftWithAMovedFeature(const ElementMap& map, const TerritoryCache& t, const
     const std::vector<Sample> picked = samplesOf(ref);
     if (picked.empty())
         return false;
-    bool first = true;
-    Vec3 lo{}, hi{};
-    const std::uint32_t faces = t.shape().count(SubKind::Face);
-    for (std::uint32_t i = 0; i < faces; ++i) {
-        const std::optional<Box3>& b = t.box(SubId{SubKind::Face, i});
-        if (!b)
-            return false;
-        lo = first ? b->min : Vec3{std::min(lo.x, b->min.x), std::min(lo.y, b->min.y), std::min(lo.z, b->min.z)};
-        hi = first ? b->max : Vec3{std::max(hi.x, b->max.x), std::max(hi.y, b->max.y), std::max(hi.z, b->max.z)};
-        first = false;
-    }
-    if (first)
+    const std::optional<Box3>& part = t.facesBox(); // (none: a face unreadable, or no face)
+    if (!part)
         return false;
+    const Vec3 &lo = part->min, &hi = part->max;
     // Each recorded placement that changed, and each recorded ground that the body moves carry otherwise now.
     std::vector<std::pair<Rigid, Rigid>> moves;
     for (const FeaturePlacement& then : s.placements)
@@ -2496,7 +2488,7 @@ Resolved postcondition(const ElementMap& map, const TerritoryCache& territories,
                     return false;
                 }
             }
-            const std::vector<SubId> between = elementsBetween(territories.shape(), faces, ref.kind);
+            const std::vector<SubId> between = elementsBetween(territories, faces, ref.kind);
             if (between.size() != 1 || between.front() != e) {
                 if (traceLevel() > 0)
                     std::fprintf(stderr, "POST derived identity: %zu elements between its faces\n", between.size());

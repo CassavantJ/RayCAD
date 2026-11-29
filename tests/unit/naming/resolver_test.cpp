@@ -341,7 +341,29 @@ TEST_CASE("Two bodies: a reference resolves only in its own body", "[naming][res
     CHECK(resolver->resolve(moved).state == ResolveState::Broken);
 }
 
-TEST_CASE("Runtime of makeRef and resolve on a body with a few thousand faces", "[naming][resolver][perf]")
+namespace {
+// Release only: unoptimised builds and sanitizers are far slower than the budgets below assume.
+bool optimisedBuild()
+{
+#if !defined(NDEBUG) || defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+    return false;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(undefined_behavior_sanitizer)
+    return false;
+#else
+    return true;
+#endif
+#else
+    return true;
+#endif
+}
+} // namespace
+
+// [wallclock]: run alone, as ray_naming_tests_wallclock (tests/tiers.cmake). The budgets are twice the times measured
+// in Release on the development machine after T-081b's post-condition was given its caches (makeRef about 4.0 s,
+// resolve about 0.48 s; before them resolve took about 100 s: the post-condition scanned every element of the shape,
+// through a locked map, for every sample of every reference).
+TEST_CASE("Runtime of makeRef and resolve on a body with a few thousand faces", "[naming][resolver][perf][wallclock]")
 {
     using Clock = std::chrono::steady_clock;
     const kernel::Shape star = take(kernel::testing::makeStarPrism(1500, 200.0, 180.0, 25.0));
@@ -363,4 +385,8 @@ TEST_CASE("Runtime of makeRef and resolve on a body with a few thousand faces", 
     };
     std::printf("[naming perf] %zu references: makeRef %.1f ms, resolve %.1f ms\n", elements.size(), ms(t1 - t0),
                 ms(t2 - t1));
+    if (optimisedBuild()) {
+        CHECK(ms(t1 - t0) < 8000.0);
+        CHECK(ms(t2 - t1) < 1000.0);
+    }
 }
