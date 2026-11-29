@@ -1,0 +1,107 @@
+# A release (T-102, docs/release/release-process.md): the Windows packages built from a tag, with SHA256SUMS.txt,
+# attached to a DRAFT GitHub release that the maintainer reviews and publishes by hand. It runs only when a tag
+# matching v* is pushed, or when started by hand for an existing tag; never on a branch push or a pull request.
+# Windows only until the app is finished (docs/PORTING_DEBT.md).
+#
+# Repeatable inputs: the tag's commit, the vcpkg baseline (vcpkg-configuration.json), Qt 6.12.0, actions pinned to
+# commit SHAs, the zip's entry order and timestamp (the commit time) and the installer's file times. Not pinned: the
+# runner image (its MSVC, Windows SDK, CMake and Inno Setup versions), so a rebuild is not promised to be identical
+# byte for byte; the manifest records what each build shipped.
+#
+# Code signing: not yet. When SignPath Foundation accepts the project (docs/release/code-signing-policy.md), a
+# signing job goes between "package" and "publish", on a GitHub-hosted runner, with SignPath's own action and the
+# project's API token as a secret; until then the packages are unsigned.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing tag to build and release, such as v0.1.0"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: check-tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Tag
+        id: tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "release: '$TAG' is not a version tag vX.Y.Z"; exit 1 ;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+
+      # The tag names the version the code says it is.
+      - name: Version
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          version=$(python3 -c "import re; print(re.search(r'project\(RayCAD VERSION ([0-9.]+)', open('CMakeLists.txt').read()).group(1))")
+          if [ "v$version" != "$TAG" ]; then
+            echo "release: tag $TAG but CMakeLists.txt says version $version"
+            exit 1
+          fi
+
+  package:
+    needs: check
+    uses: ./.github/workflows/package.yml
+    with:
+      ref: refs/tags/${{ needs.check.outputs.tag }}
+
+  publish:
+    needs: [check, package]
+    runs-on: ubuntu-latest
+    # The environment holds the rule that a maintainer approves each release (Settings, Environments, "release";
+    # docs/release/mfa-checklist.md). Without that setting the job runs at once.
+    environment: release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.check.outputs.tag }}
+      ARTIFACT: ${{ needs.package.outputs.artifact }}
+    steps:
+      - name: Download the packages
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT" --dir dist
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          ls -l
+          sha256sum -- *.zip *.exe *-manifest.json > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      # A draft: nothing is public until the maintainer publishes it on the releases page.
+      - name: Draft release
+        run: |
+          {
+            echo "RayCAD ${TAG#v} for Windows (64-bit): a portable zip and a per-user installer (no administrator rights)."
+            echo
+            echo "Unsigned: Windows SmartScreen may warn before the installer runs. Check the files against SHA256SUMS.txt"
+            echo "(docs/release/release-process.md). macOS and Linux packages are not made yet (docs/PORTING_DEBT.md)."
+            echo
+            echo "Code signing policy: https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/release/code-signing-policy.md"
+          } > notes.md
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "RayCAD ${TAG#v}" \
+            --notes-file notes.md dist/*.zip dist/*.exe dist/*-manifest.json dist/SHA256SUMS.txt
