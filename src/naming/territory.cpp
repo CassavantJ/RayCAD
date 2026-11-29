@@ -2,6 +2,8 @@
 // Deterministic module: no <cmath> trig (dmath), std::sqrt and std::abs only; no unordered containers.
 #include "territory.h"
 
+#include "naming_testing.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -650,6 +652,7 @@ PickOutline pickOutlineOf(const kernel::Shape& shape, SubId face)
             }
         }
     } catch (...) {
+        rethrowIfCancelled();
         out = PickOutline{};
     }
     return out;
@@ -726,6 +729,7 @@ std::vector<SubId> piecesInsideOutline(const kernel::Shape& shape, const std::ve
             return pieces;
         return kept;
     } catch (...) {
+        rethrowIfCancelled();
         return pieces;
     }
 }
@@ -802,6 +806,7 @@ std::vector<SubId> otherFacesInsideOutline(const kernel::Shape& shape, SubId ele
                 out.push_back(face);
         }
     } catch (...) {
+        rethrowIfCancelled();
         out.clear();
     }
     return out;
@@ -821,6 +826,7 @@ InPlace stillInPlace(const kernel::Shape& shape, SubId element, const TopoRef& r
                 return InPlace::TookNeighbour;
         return InPlace::Yes;
     } catch (...) {
+        rethrowIfCancelled();
         return InPlace::No;
     }
 }
@@ -865,6 +871,7 @@ bool liesOnOutline(const kernel::Shape& shape, SubId face, const PickOutline& ou
         }
         return false;
     } catch (...) {
+        rethrowIfCancelled();
         return false;
     }
 }
@@ -917,6 +924,7 @@ bool insidePickOutline(const PickOutline& outline, const Vec3& p)
         }
         return false;
     } catch (...) {
+        rethrowIfCancelled();
         return false;
     }
 }
@@ -940,6 +948,7 @@ bool piecesHoldMostOf(const kernel::Shape& shape, const std::vector<SubId>& piec
         }
         return 2 * held >= territory.points.size();
     } catch (...) {
+        rethrowIfCancelled();
         return false;
     }
 }
@@ -974,6 +983,7 @@ Territory territoryOf(const kernel::Shape& shape, SubId element)
             break;
         }
     } catch (...) {
+        rethrowIfCancelled();
     }
     return Territory{};
 }
@@ -1026,6 +1036,7 @@ std::vector<Vec3> facePointsOf(const kernel::Shape& shape, SubId face, std::size
             }
         }
     } catch (...) {
+        rethrowIfCancelled();
     }
     cover = 0;
     return {};
@@ -1071,6 +1082,7 @@ EdgePoints edgePointsOf(const kernel::Shape& shape, SubId edge)
         out.cover = gap / 2;
         out.known = true;
     } catch (...) {
+        rethrowIfCancelled();
         out.known = false;
     }
     return out;
@@ -1109,6 +1121,7 @@ std::optional<Box3> elementBox(const kernel::Shape& shape, SubId element)
             break;
         }
     } catch (...) {
+        rethrowIfCancelled();
     }
     return std::nullopt;
 }
@@ -1150,6 +1163,7 @@ Probe::Probe(const kernel::Shape& shape, SubId face, const std::optional<kernel:
         if (face.kind == SubKind::Face && info)
             impl_->loadFace(*info);
     } catch (...) {
+        rethrowIfCancelled();
         impl_->readable = false;
     }
 }
@@ -1176,6 +1190,7 @@ Probe::Probe(const kernel::Shape& shape, SubId element) : impl_(new Impl(shape, 
             break;
         }
     } catch (...) {
+        rethrowIfCancelled();
         impl_->readable = false;
     }
 }
@@ -1220,9 +1235,11 @@ bool Probe::on(const Vec3& p, double tol) const
         case SubKind::Solid:
             return false;
         }
+        pollCancel(); // (the kernel's distance is the slow part of a point test)
         const auto d = kernelDistance(m.shape, m.element, p);
         return d && d->value <= tol;
     } catch (...) {
+        rethrowIfCancelled();
         return false;
     }
 }
@@ -1323,6 +1340,7 @@ const Territory& TerritoryCache::of(SubId element) const
         if (it != made_.end())
             return it->second;
     }
+    pollCancel();                               // (naming_internal.h: a cancel stores nothing)
     Territory t = territoryOf(shape_, element); // outside the lock: slow, and deterministic
     const std::lock_guard<std::mutex> guard(lock_);
     const Territory& made = made_.emplace(element, std::move(t)).first->second;
@@ -1375,6 +1393,7 @@ const TerritoryCache::Carrier& TerritoryCache::carrier(SubId element) const
             }
         }
     } catch (...) {
+        rethrowIfCancelled(); // (then nothing is stored)
         c->known = false;
     }
     const std::lock_guard<std::mutex> guard(lock_);
@@ -1402,6 +1421,7 @@ const T& part(Lookup& lookup, Tables& tables, std::map<SubId, std::unique_ptr<co
         if (it != owned.end())
             return *it->second;
     }
+    pollCancel(); // (naming_internal.h: a cancel, here or in make(), stores nothing)
     std::unique_ptr<const T> fresh = make();
     const std::lock_guard<std::mutex> guard(lock);
     const T& made = *owned.emplace(sub, std::move(fresh)).first->second;
@@ -1425,6 +1445,7 @@ const std::vector<SubId>& TerritoryCache::adjacent(SubId of, SubKind wanted) con
         if (it != adjacent_.end())
             return it->second;
     }
+    pollCancel();
     std::vector<SubId> found = kernel::adjacent(shape_, of, wanted); // outside the lock, deterministic
     const std::lock_guard<std::mutex> guard(lock_);
     const std::vector<SubId>& made = adjacent_.emplace(key, std::move(found)).first->second;
@@ -1605,6 +1626,53 @@ const std::optional<Box3>& TerritoryCache::facesBox() const
     return lookup_->facesBox;
 }
 
+namespace {
+std::atomic<bool> gShareTerritories{true}; // naming::testing::setSharedTerritoriesEnabled
+} // namespace
+
+std::shared_ptr<const TerritoryCache> sharedTerritories(const kernel::Shape& shape)
+{
+    if (!shape.impl || !gShareTerritories.load(std::memory_order_relaxed))
+        return std::make_shared<const TerritoryCache>(shape);
+    struct Registry {
+        std::mutex lock;
+        std::vector<std::shared_ptr<const TerritoryCache>> kept; // least recently asked for first
+    };
+    // Never destroyed: no shape is freed while the process exits (after the kernel's own statics may be gone).
+    static Registry* const registry = new Registry();
+    std::vector<std::shared_ptr<const TerritoryCache>> dropped; // freed after the lock is released
+    std::shared_ptr<const TerritoryCache> out;
+    {
+        const std::lock_guard<std::mutex> guard(registry->lock);
+        std::vector<std::shared_ptr<const TerritoryCache>>& kept = registry->kept;
+        // A cache no resolver holds (only this list does) whose shape only it holds: nothing can ask for that shape
+        // again. (A count read in a race can only drop a cache that is still of use, which is never wrong: its shape's
+        // next resolver makes another. What keeps the key right is that a kept cache holds its shape.)
+        for (auto it = kept.begin(); it != kept.end();)
+            if (it->use_count() == 1 && (*it)->shape().impl.use_count() == 1) {
+                dropped.push_back(std::move(*it));
+                it = kept.erase(it);
+            } else {
+                ++it;
+            }
+        const auto found = std::find_if(kept.begin(), kept.end(), [&](const std::shared_ptr<const TerritoryCache>& c) {
+            return c->shape().impl == shape.impl;
+        });
+        if (found != kept.end()) {
+            out = *found;
+            kept.erase(found);
+        } else {
+            out = std::make_shared<const TerritoryCache>(shape);
+        }
+        kept.push_back(out);
+        if (kept.size() > kSharedTerritories) {
+            dropped.push_back(std::move(kept.front()));
+            kept.erase(kept.begin());
+        }
+    }
+    return out;
+}
+
 const Probe& TerritoryCache::probe(SubId sub) const
 {
     return part(*lookup_, lookup_->probeSlots, lookup_->probes, lock_, shape_, sub, [&] {
@@ -1625,6 +1693,7 @@ const std::optional<Box3>& TerritoryCache::box(SubId sub) const
                 if (const std::optional<kernel::SurfaceInfo>& info = surface(sub))
                     bounds = info->bounds;
             } catch (...) { // (as elementBox: unreadable)
+                rethrowIfCancelled();
             }
             return std::make_unique<const std::optional<Box3>>(bounds);
         }
@@ -1843,8 +1912,16 @@ std::vector<PickNeighbour> pickNeighboursOf(const ElementMap& map, const kernel:
             out.push_back(std::move(n));
         }
     } catch (...) {
+        rethrowIfCancelled();
     }
     return out;
 }
 
 } // namespace ray::naming::detail
+
+namespace ray::naming::testing {
+void setSharedTerritoriesEnabled(bool on) noexcept
+{
+    detail::gShareTerritories.store(on, std::memory_order_relaxed);
+}
+} // namespace ray::naming::testing

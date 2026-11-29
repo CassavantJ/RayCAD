@@ -974,6 +974,7 @@ bool zeroMeasureOf(kernel::SubId element, const Fingerprint& hint, SurfaceOf sur
         }
         return false;
     } catch (...) {
+        rethrowIfCancelled();
         return false;
     }
 }
@@ -1037,6 +1038,7 @@ bool edgeContinuesUnderOtherName(const ElementMap& map, const kernel::Shape& sha
             }
         return false;
     } catch (...) {
+        rethrowIfCancelled();
         return true;
     }
 }
@@ -1059,6 +1061,7 @@ bool holdsHintCentre(const kernel::Shape& shape, kernel::SubId face, const Finge
         const auto inside = insidePlanarFace(shape, face, p, *info);
         return inside.has_value() && *inside;
     } catch (...) {
+        rethrowIfCancelled();
         return false;
     }
 }
@@ -1068,6 +1071,7 @@ bool onPickedFaces(const ElementMap& map, const kernel::Shape& shape, kernel::Su
     try {
         return map.impl && neighboursStillAround(map, shape, element, ref);
     } catch (...) {
+        rethrowIfCancelled();
         return false;
     }
 }
@@ -1077,6 +1081,7 @@ std::optional<Resolved> resolveThroughBuild(const ElementMap& map, const kernel:
     try {
         return resolveImpl(map, shape, ref);
     } catch (...) {
+        rethrowIfCancelled();
         return broken("The reference could not be resolved because of an internal failure.");
     }
 }

@@ -298,7 +298,11 @@ namespace {
 Result<MateFace> mateFace(RebuildContext& ctx, const naming::TopoRef& ref, const std::string& what,
                           std::vector<std::string>& warnings)
 {
-    const naming::Resolved resolved = ctx.resolver.resolve(ref);
+    Result<naming::Resolved> answer = ctx.resolver.resolve(ref, ctx.job.cancel);
+    if (!answer) {
+        return tl::unexpected(std::move(answer.error())); // cancelled with the rebuild
+    }
+    const naming::Resolved& resolved = *answer;
     auto shape = ctx.shapeOf(ref.body);
     if (resolved.usable() && shape) {
         for (const kernel::SubId& face : resolved.elements) {

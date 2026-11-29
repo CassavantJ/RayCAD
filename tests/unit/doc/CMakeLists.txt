@@ -29,6 +29,9 @@ target_include_directories(ray_doc_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/doc" "
 # T-082: the direct-edit tests take the S9 cases of a corpus part from the kernel's test helpers (directedit_testing.h,
 # which includes no OCCT header), and read corpus parts.
 target_include_directories(ray_doc_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/kernel")
+# M6: the cancel of a rebuild while it resolves its references watches the resolver's checks of the token through the
+# naming test hooks (naming_testing.h, which includes no kernel or OCCT header).
+target_include_directories(ray_doc_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/naming")
 target_compile_definitions(ray_doc_tests PRIVATE RAY_CORPUS_DIR="${CMAKE_SOURCE_DIR}/tests/corpus/files"
     RAY_CORPUS_ROOT_DIR="${CMAKE_SOURCE_DIR}/tests/corpus")
 # Golden snapshot files; tests/lint/check_doc_schema.py validates the same files against schemas/doc*.schema.json.

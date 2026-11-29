@@ -1,6 +1,7 @@
 // Private to src/naming and its tests (T-081b round 8). Not a public interface. Includes no kernel or OCCT header.
 // Hooks for the resolver's mutation checks: a pin of the post-condition must fail with it switched off.
 #pragma once
+#include <functional>
 
 namespace ray::naming::testing {
 
@@ -53,5 +54,13 @@ void setHistoryIdentityEnabled(HistoryIdentity which, bool on) noexcept;
 bool historyIdentityEnabled(HistoryIdentity which) noexcept;
 void setSettleShortcutEnabled(bool on) noexcept;
 bool settleShortcutEnabled() noexcept;
+
+// M6: called at every check of a cancel token by a resolve on the calling thread (naming_internal.h pollCancel), just
+// before the check, so that a test can cancel the token at the n-th check. Empty: none. Applies to the calling thread
+// only.
+void setCancelPollHook(std::function<void()> hook);
+// M6: the caches resolvers of one shape share (territory.h sharedTerritories). Off, every resolver made after it has
+// caches of its own, as before M6. Default on. Never call it while another thread may be making a resolver.
+void setSharedTerritoriesEnabled(bool on) noexcept;
 
 } // namespace ray::naming::testing
