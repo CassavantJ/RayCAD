@@ -50,8 +50,8 @@ runs without one).
 ### Open findings for review
 
 1. **BP1, Counterbores, all six posts**: the interpreter reports one arc of the helical entry in the last counterbore
-   (`rt-arc-end`, near line 4,930 of each post's BP1 OP1 program): it reads the posted arc as still inside the toolpath's previous
-   arc. The helix's radius is 0.084 in and the posted centre differs from the toolpath's by about 0.0001 in at the
+   (`rt-arc-end`, near line 4,930 of each post's BP1 OP1 program): it reads the posted arc as still inside the
+   toolpath's previous arc. The helix's radius is 0.084 in and the posted centre differs from the toolpath's by about 0.0001 in at the
    four-decimal inch resolution. Not investigated further: either the interpreter's tolerance is too tight for small
    helical arcs in inch, or the posts' arc words lose too much at four decimals. Someone should settle which before
    T-105.

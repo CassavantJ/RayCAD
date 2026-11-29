@@ -171,8 +171,8 @@ Mazak-specific rule is [unverified] there; the post writes the common ISO subset
       (unsure item 7).
 - [ ] BP2's taps: plain `G84` after `M3`, no `M29`, for a floating holder (the Mazak definition does not say rigid;
       the post warns). For rigid tapping set the post's `tapping` property (M29 or G84.2/G84.3, unsure item 5).
-- [ ] `G83` writes `Q` on every hole block (not assumed modal). `G84` and `G85` (BP2's ream) never return with `G98`: the post uses `G99`, then `G80` and a rapid up (unsure item
-      3). The reamer feeds out of the hole (`G85`).
+- [ ] `G83` writes `Q` on every hole block (not assumed modal). `G84` and `G85` (BP2's ream) never return with
+      `G98`: the post uses `G99`, then `G80` and a rapid up (unsure item 3). The reamer feeds out of the hole (`G85`).
 - [ ] BP2 OP2's thread milling: helical `G2`/`G3` with `Z`, single-profile tool, two radial passes, each entering from
       the hole's centre by a half-circle arc. Check helical interpolation is available and reads `I J` with `Z`.
 
