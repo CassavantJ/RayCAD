@@ -360,9 +360,9 @@ bool optimisedBuild()
 } // namespace
 
 // [wallclock]: run alone, as ray_naming_tests_wallclock (tests/tiers.cmake). The budgets are twice the times measured
-// in Release on the development machine after T-081b's post-condition was given its caches (makeRef about 4.0 s,
-// resolve about 0.48 s; before them resolve took about 100 s: the post-condition scanned every element of the shape,
-// through a locked map, for every sample of every reference).
+// in Release on an idle development machine after T-081b's post-condition was given its caches (makeRef about
+// 2.3 s, resolve about 0.36 s; before them resolve took about 100 s: the post-condition scanned every element of the
+// shape, through a locked map, for every sample of every reference; at 71d2232, before the post-condition, 0.40 s).
 TEST_CASE("Runtime of makeRef and resolve on a body with a few thousand faces", "[naming][resolver][perf][wallclock]")
 {
     using Clock = std::chrono::steady_clock;
@@ -386,7 +386,7 @@ TEST_CASE("Runtime of makeRef and resolve on a body with a few thousand faces", 
     std::printf("[naming perf] %zu references: makeRef %.1f ms, resolve %.1f ms\n", elements.size(), ms(t1 - t0),
                 ms(t2 - t1));
     if (optimisedBuild()) {
-        CHECK(ms(t1 - t0) < 8000.0);
-        CHECK(ms(t2 - t1) < 1000.0);
+        CHECK(ms(t1 - t0) < 4600.0);
+        CHECK(ms(t2 - t1) < 720.0);
     }
 }
