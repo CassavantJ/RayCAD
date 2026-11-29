@@ -80,6 +80,13 @@ the job that saved the entry and the one restoring it, on the same runner image 
 known (a run with `vcpkg install --debug` would print the ABI inputs to compare). Since the key is found, the entry is
 never saved again. It costs time only, but it brought the ASan naming job past its limit in nightly 46192959444.
 
+## Linux and macOS: the revolve block has not run there
+
+`ray_naming_random_directedit_revolve1` (`[random-directedit-revolve1]`, seed 0x2D8F5B1E7A930000: the direct-edit
+generator with revolves, after review block 6) was authored and run on Windows only. Off Windows its generator authors
+other sequences (as every block's does), and its answers not judged there are on no reviewed list. Record what it gives
+there when the nightly first runs it (label directedit-blocks-4).
+
 ## Linux: segfaults under 4-way block load (T-081b round 7)
 
 WSL, GCC Release, four naming blocks at once (8 workers each): `[random-directedit-holdout2]` and `[random]` with

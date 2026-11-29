@@ -123,6 +123,10 @@ set_tests_properties(ray_naming_random_directedit_review5 PROPERTIES TIMEOUT 720
 add_test(NAME ray_naming_random_directedit_review6 COMMAND ray_naming_oracle_tests "[random-directedit-review6]")
 ray_test_runtime_path(ray_naming_random_directedit_review6)
 set_tests_properties(ray_naming_random_directedit_review6 PROPERTIES TIMEOUT 7200)
+# T-081b, after review block 6: the generator with revolves, on a seed of its own (the blocks above keep theirs).
+add_test(NAME ray_naming_random_directedit_revolve1 COMMAND ray_naming_oracle_tests "[random-directedit-revolve1]")
+ray_test_runtime_path(ray_naming_random_directedit_revolve1)
+set_tests_properties(ray_naming_random_directedit_revolve1 PROPERTIES TIMEOUT 7200)
 # The fifth block's seeds with every cos and sin of the inputs moved by a few ulp, as another platform's libm can give.
 add_test(NAME ray_naming_random_perturbed COMMAND ray_naming_oracle_tests "[random-perturbed]")
 ray_test_runtime_path(ray_naming_random_perturbed)

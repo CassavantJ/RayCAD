@@ -214,6 +214,9 @@ void Builder::apply(const Feature& f)
     case FType::Sweep:
         ok = sweep(f);
         break;
+    case FType::Revolve:
+        ok = revolve(f);
+        break;
     case FType::Fillet:
     case FType::Chamfer:
         ok = blend(f);
@@ -291,6 +294,53 @@ bool Builder::sweep(const Feature& f)
         const std::array<const kernel::Shape*, 2> shapes{&shape_, &tool->op.shape};
         naming::NamingInput input{fid, f.role, maps, &result->history, &result->shape, {}, std::span(shapes)};
         input.placement = toolInput.placement;
+        auto named = naming::propagate(input);
+        if (!named) {
+            failed_.push_back(f.id + ": naming failed: " + named.error().message);
+            continue;
+        }
+        record(std::move(*named), result->shape);
+        any = true;
+    }
+    return any;
+}
+
+bool Builder::revolve(const Feature& f)
+{
+    const FeatureId fid = featureIdOf(f.id);
+    bool any = false;
+    bool first = true;
+    for (const Loop& loop : f.loops) {
+        JobContext ctx;
+        const kernel::Profile profile{kernel::Plane{f.frame.o, f.frame.n, f.frame.xd}, {toKernel(loop)}};
+        auto tool = kernel::revolve(profile, f.frame.o, f.frame.yd(), f.dist, ctx);
+        if (!tool) {
+            failed_.push_back(f.id + " loop " + std::to_string(loop.id) + ": " + tool.error().message);
+            continue;
+        }
+        // As the document's revolve feature (revolve_feature.cpp, buildSweep): its role, no placement.
+        const naming::NamingInput toolInput{fid, f.role, {}, nullptr, &tool->op.shape, tool->origins};
+        auto toolNames = naming::propagate(toolInput);
+        if (!toolNames) {
+            failed_.push_back(f.id + ": naming the tool failed: " + toolNames.error().message);
+            continue;
+        }
+        if (!have_ || (f.op == BOp::New && first)) {
+            record(std::move(*toolNames), tool->op.shape);
+            any = true;
+            first = false;
+            continue;
+        }
+        first = false;
+        const kernel::BoolOp op = f.op == BOp::Cut ? kernel::BoolOp::Cut : kernel::BoolOp::Union;
+        auto result = kernel::boolean(op, shape_, tool->op.shape, ctx);
+        if (!result) {
+            failed_.push_back(f.id + " loop " + std::to_string(loop.id) + ": " + result.error().message);
+            continue;
+        }
+        const std::array<const naming::ElementMap*, 2> maps{&map_, &toolNames->map};
+        const std::array<const kernel::Shape*, 2> shapes{&shape_, &tool->op.shape};
+        const naming::NamingInput input{fid, f.role, maps, &result->history, &result->shape, {}, std::span(shapes)};
         auto named = naming::propagate(input);
         if (!named) {
             failed_.push_back(f.id + ": naming failed: " + named.error().message);

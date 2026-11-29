@@ -40,6 +40,12 @@ BLOCKS = {
     "directedit-review4": {"RAYCAD_LOOK_SORTED": "1", "RAYCAD_LOOK_SEED": "5A93D1E7C46B0000"},
     "directedit-review5": {"RAYCAD_LOOK_SORTED": "1", "RAYCAD_LOOK_SEED": "7E2B49C1D58A0000"},
     "directedit-review6": {"RAYCAD_LOOK_SORTED": "1", "RAYCAD_LOOK_SEED": "3B6E91D47A2C0000"},
+    # The block with revolves (its generator: RAYCAD_LOOK_REVOLVES).
+    "directedit-revolve1": {
+        "RAYCAD_LOOK_SORTED": "1",
+        "RAYCAD_LOOK_SEED": "2D8F5B1E7A930000",
+        "RAYCAD_LOOK_REVOLVES": "1",
+    },
 }
 
 MAX_FINDINGS = 12  # each replays one sequence: seconds to a minute
