@@ -87,8 +87,10 @@ can be turned off at installation, as SignPath's conditions require.
 
 - [ ] An unsigned release published first (SignPath signs only software that is already released in that form).
 - [ ] Application submitted by the maintainer (`signpath-application-DRAFT.md`) and accepted by SignPath Foundation.
-- [ ] Product name ("RayCAD") and one product version per build set in the version resources of every executable
-      (SignPath requires these attributes to be set and enforced). The executables have no version resource yet.
+- [x] Product name ("RayCAD") and one product version per build set in the version resources of every executable
+      (SignPath requires these attributes to be set and enforced). `cmake/RayVersionResource.cmake` gives
+      `raycad.exe` and `raycad-cli.exe` theirs from `project(RayCAD VERSION ...)`; `packaging/windows/stage.py` and
+      `smoke.py` fail a package whose programs lack it or carry another version.
 - [ ] A signing step in `.github/workflows/release.yml` (SignPath's GitHub action) and the SignPath project, signing
       policy and artifact configuration set up.
 - [ ] The term "Code signing policy", linking this page, on the repository's home page (`README.md`) and on each

@@ -14,8 +14,9 @@ VCToolsRedistDir names the Visual C++ runtime to ship). It
      that is not part of Windows from the vcpkg tree, the Qt kit or the Visual C++ runtime; one found nowhere fails;
   5. writes the licence folder (licenses/): RayCAD's licence, the licence file of every vcpkg port whose code ships,
      Qt's LGPL-3.0 and GPL-3.0 texts, the notices of the code compiled into RayCAD, and the written source offer;
-  6. checks the folder: under 300 MB, every import resolved inside it or by Windows, Qt and OCCT as separate DLLs, and
-     no trace of this computer's user name or profile path in any file;
+  6. checks the folder: both programs carry their version resource (cmake/RayVersionResource.cmake) with the version
+     of CMakeLists.txt, under 300 MB, every import resolved inside it or by Windows, Qt and OCCT as separate DLLs,
+     and no trace of this computer's user name or profile path in any file;
   7. optionally writes the portable zip, with sorted entries and one fixed timestamp (SOURCE_DATE_EPOCH, else the
      commit time) so the same folder always gives the same zip.
 
@@ -250,6 +251,51 @@ def write_licences(out, vcpkg, owners, shipped_dlls, version, commit):
     return ports
 
 
+def expected_version_resource():
+    """What cmake/RayVersionResource.cmake puts in every program's version resource, read from that file and from
+    project(RayCAD VERSION ...), so neither is repeated here."""
+    with open(os.path.join(ROOT, "cmake", "RayVersionResource.cmake"), encoding="utf-8") as f:
+        text = f.read()
+    values = dict(re.findall(r'set\((RAY_VERSION_\w+) "([^"]*)"\)', text))
+    for k in ("RAY_VERSION_COMPANY", "RAY_VERSION_PRODUCT", "RAY_VERSION_COPYRIGHT"):
+        if k not in values:
+            fail(f"no {k} in cmake/RayVersionResource.cmake")
+    return {"CompanyName": values["RAY_VERSION_COMPANY"], "ProductName": values["RAY_VERSION_PRODUCT"],
+            "LegalCopyright": values["RAY_VERSION_COPYRIGHT"], "version": project_version()}
+
+
+def check_version_resources(folder):
+    """Each program has its version resource, with the project's version, company, product and licence line, its
+    own file name and a description. Returns one line per program; fails on the first mismatch."""
+    want = expected_version_resource()
+    parts = (want["version"].split(".") + ["0", "0", "0"])[:3]
+    fixed = ".".join(parts + ["0"])
+    lines = []
+    for exe in PROGRAMS:
+        info = winpe.version_info(os.path.join(folder, exe))
+        if not info:
+            fail(f"{exe} has no version resource")
+        problems = []
+        for key in ("CompanyName", "ProductName", "LegalCopyright"):
+            if info.get(key) != want[key]:
+                problems.append(f"{key} {info.get(key)!r}, expected {want[key]!r}")
+        for key in ("FileVersion", "ProductVersion"):
+            if info.get(key) != want["version"]:
+                problems.append(f"{key} {info.get(key)!r}, expected {want['version']!r}")
+        for key in ("fixed", "product_fixed"):
+            if info.get(key) != fixed:
+                problems.append(f"binary {key} version {info.get(key)!r}, expected {fixed!r}")
+        if info.get("OriginalFilename", "").lower() != exe:
+            problems.append(f"OriginalFilename {info.get('OriginalFilename')!r}, expected {exe!r}")
+        if not info.get("FileDescription"):
+            problems.append("no FileDescription")
+        if problems:
+            fail(f"{exe}'s version resource: " + "; ".join(problems))
+        lines.append(f"{exe}: {info['ProductName']} {info['ProductVersion']}, {info['FileDescription']}, "
+                     f"{info['CompanyName']}")
+    return lines
+
+
 def check_privacy(out):
     """No file in the folder holds this computer's user name or profile path (build paths in debug info, settings
     written by a tool). Values come from the environment at run time; none is written into this script."""
@@ -379,6 +425,8 @@ def main():
     ports = write_licences(out, vcpkg, owners, shipped, version, commit)
 
     # Checks.
+    for line in check_version_resources(out):
+        log(f"version resource: {line}")
     checked = check_walk(out)
     for exe in PROGRAMS:
         normal, delayed = winpe.imports(os.path.join(out, exe))

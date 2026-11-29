@@ -18,7 +18,8 @@ that spreadsheet was not opened for this draft. The sections below are therefore
       to be signed; `release-process.md`).
 - [ ] `code-signing-policy.md` is linked as "Code signing policy" from `README.md` and from the release page.
 - [ ] Every item of `mfa-checklist.md` under "GitHub account" and "Repository settings" is done.
-- [ ] The executables carry the product name "RayCAD" and the release's version in their version resources.
+- [x] The executables carry the product name "RayCAD" and the release's version in their version resources
+      (`cmake/RayVersionResource.cmake`; the package checks enforce it).
 - [ ] The licence questions under "Licences" below are answered.
 
 ## Project

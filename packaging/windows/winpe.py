@@ -99,35 +99,49 @@ def system_dirs():
     return [os.path.join(root, "System32"), root]
 
 
-def version_strings(path):
-    """CompanyName and ProductName of a file's version resource, or ("", "") without one. Windows only."""
+VERSION_KEYS = ("CompanyName", "FileDescription", "FileVersion", "InternalName", "LegalCopyright",
+                "OriginalFilename", "ProductName", "ProductVersion")
+
+
+def version_info(path):
+    """A file's version resource: {"fixed": "a.b.c.d" (FILEVERSION), "product_fixed": (PRODUCTVERSION), and each
+    string of VERSION_KEYS that is set}, or {} without one. Windows only."""
     if sys.platform != "win32":
-        return "", ""
+        return {}
     import ctypes
     from ctypes import wintypes
 
     version = ctypes.WinDLL("version")
     size = version.GetFileVersionInfoSizeW(path, None)
     if not size:
-        return "", ""
+        return {}
     buf = ctypes.create_string_buffer(size)
     if not version.GetFileVersionInfoW(path, 0, size, buf):
-        return "", ""
+        return {}
+    out = {}
     ptr = ctypes.c_void_p()
     length = wintypes.UINT()
+    if version.VerQueryValueW(buf, "\\", ctypes.byref(ptr), ctypes.byref(length)) and length.value >= 24:
+        sig, _, fms, fls, pms, pls = struct.unpack_from("<IIIIII", ctypes.string_at(ptr.value, 24))
+        if sig == 0xFEEF04BD:
+            out["fixed"] = f"{fms >> 16}.{fms & 0xFFFF}.{fls >> 16}.{fls & 0xFFFF}"
+            out["product_fixed"] = f"{pms >> 16}.{pms & 0xFFFF}.{pls >> 16}.{pls & 0xFFFF}"
     if not version.VerQueryValueW(buf, "\\VarFileInfo\\Translation", ctypes.byref(ptr), ctypes.byref(length)):
-        return "", ""
+        return out
     lang, codepage = struct.unpack("<HH", ctypes.string_at(ptr.value, 4))
-
-    def query(key):
+    for key in VERSION_KEYS:
         sub = f"\\StringFileInfo\\{lang:04x}{codepage:04x}\\{key}"
         p = ctypes.c_void_p()
         n = wintypes.UINT()
         if version.VerQueryValueW(buf, sub, ctypes.byref(p), ctypes.byref(n)) and n.value:
-            return ctypes.wstring_at(p.value, n.value).rstrip("\0")
-        return ""
+            out[key] = ctypes.wstring_at(p.value, n.value).rstrip("\0")
+    return out
 
-    return query("CompanyName"), query("ProductName")
+
+def version_strings(path):
+    """CompanyName and ProductName of a file's version resource, or ("", "") without one. Windows only."""
+    info = version_info(path)
+    return info.get("CompanyName", ""), info.get("ProductName", "")
 
 
 # Parts of Windows whose version resource is not Microsoft's: the ICU libraries Windows has shipped in System32
