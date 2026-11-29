@@ -512,7 +512,7 @@ TEST_CASE("each resolve state is used, flagged or refused as the other features 
         auto out = s.rebuild(fx::kOffsetFaceType, "Offset Face", offsetProps({s.ref}, "1"), RS::Merged, {s.top});
         REQUIRE(out);
         REQUIRE(out->warnings.size() == 1);
-        CHECK(out->warnings[0] == "Offset Face 1: its face is now part of a larger face; the whole face is moved.");
+        CHECK(out->warnings[0] == "Offset Face 1: its face changed shape; the whole face is moved.");
     }
     SECTION("Repaired: refused until the user confirms it, then used with a warning")
     {
