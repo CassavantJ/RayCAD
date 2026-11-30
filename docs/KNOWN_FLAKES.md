@@ -6,6 +6,7 @@ most 2 at a time since 2026-11-27.
 
 | Date | Platform | Test | Parallelism | What happened | Rerun alone |
 |---|---|---|---|---|---|
+| 2026-11-30 | Windows, MSVC Release | `ray_ui_cam_sim_tests_wallclock` (pocket part at 0.05 mm, scrub) | quick tier, machine at about 60 % from other work | scrub stall 1381.6 ms against 50 ms: the UI thread blocked 1330 ms (wait reason 6, UserRequest) inside one QTimer event | passed |
 | 2026-11-27 | Windows, MSVC Release | `[random-directedit-holdout1]` (with placements) | 4 naming blocks at once, 8 workers each | exit 0xC0000374 (heap corruption) at start-up, before any sequence ran | passed, WRONG 0 |
 | 2026-11-26 | Windows, MSVC Release | `[random-directedit-holdout2]` (with placements) | 4 naming blocks at once | exit 0xC0000374 once, on an earlier build of the round | passed in later runs |
 

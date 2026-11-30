@@ -102,13 +102,17 @@ def core_masks():
 
 
 def set_affinity(mask):
-    """Sets this process's affinity (children inherit it); returns the previous mask."""
+    """Sets this process's affinity (children inherit it); returns the previous mask. Raises if Windows refuses."""
+    k32.GetCurrentProcess.restype = wt.HANDLE
+    k32.GetProcessAffinityMask.argtypes = [wt.HANDLE, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
+    k32.SetProcessAffinityMask.argtypes = [wt.HANDLE, ctypes.c_size_t]
     proc_mask = ctypes.c_size_t()
     sys_mask = ctypes.c_size_t()
     me = k32.GetCurrentProcess()
-    k32.GetProcessAffinityMask(me, ctypes.byref(proc_mask), ctypes.byref(sys_mask))
-    if mask:
-        k32.SetProcessAffinityMask(me, ctypes.c_size_t(mask))
+    if not k32.GetProcessAffinityMask(me, ctypes.byref(proc_mask), ctypes.byref(sys_mask)):
+        raise OSError(ctypes.get_last_error(), "GetProcessAffinityMask failed")
+    if mask and not k32.SetProcessAffinityMask(me, mask):
+        raise OSError(ctypes.get_last_error(), "SetProcessAffinityMask failed")
     return proc_mask.value
 
 
