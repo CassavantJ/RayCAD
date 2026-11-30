@@ -13,8 +13,8 @@
 //   - a second setup turned over with its stock from the first: its state in the CAM tree (no "simulated first"), its
 //     WCS shown from the carried stock, the setup panel's preview of that stock, and its simulation;
 //   - [wallclock] a larger program on a real pocket part: the UI thread while it runs, plays at 100x and scrubs, with
-//   the
-//     run time, frames and seek times measured.
+//     the run time, frames and seek times measured, each tier after the window has sat idle a while (kDriverSettleMs:
+//     the graphics driver's wait after a scrub; a hidden [measure] case reproduces it).
 // Screenshots go to build/shots/t074_*.png in both themes.
 // First, on their own: post_tool.h and operation_tool.h need these classes whole.
 #include "cam/operation_view.h"
@@ -1559,6 +1559,22 @@ std::uint64_t buildPocketJob(const Window& w)
         moves += st.toolpath ? st.toolpath->moves.size() : 0;
     return moves;
 }
+
+// The scrub stall of the pocket part at 0.1 mm (KNOWN_FLAKES, 2026-11-30): 97 to 176 ms in about 8 runs of 10, alone,
+// at 8360b92 and after it alike. Traced with a render-thread stack sampler and the scheduler's thread states: the UI
+// thread waits in Qt Quick's sync for the render thread, which is blocked in the kernel (KWAIT_REASON 27, WrResource:
+// a kernel lock; it ran 0.1 to 3 ms of the 100 to 175) inside D3DKMTCreateAllocation, called by the NVIDIA Direct3D 11
+// driver for an allocation of its own while QRhi::endFrame runs the frame's commands (the stock's tile uploads; with
+// other upload paths tried, in QRhiBuffer::create or the Map of a dynamic buffer instead). No other thread of the
+// process was in the graphics kernel then. It came once per run, 3.2 to 3.8 s after the previous tier's scrub ended
+// (a 0.2 mm scrub: about 60 uploads of 4 to 5 MB), wherever the test then was: the 0.1 mm scrub begins 3.5 s after
+// that, so the wait fell into it. Moving the next tier by 3 s moved the stall into its playback; with the window idle
+// for 6 s after a scrub, 3 runs of 3 had no frame over 60 ms at all. Upload size, rate, page size, chunking, dynamic
+// buffers, fresh buffers and the driver's threading option did not change it; Direct3D 12 stalled for seconds. So the
+// cause is the driver and the kernel, not the scrub: kDriverSettleMs keeps one tier's aftermath out of the next
+// tier's measurement. The hitch itself is real (a scrub 3.3 s after another at 0.1 mm alone: 91 ms in 1 run of 4);
+// the hidden case below reproduces it, and the watchdog names the render thread's own wait when it happens.
+constexpr int kDriverSettleMs = 6000;
 } // namespace
 
 TEST_CASE("a larger program on a pocket part: the UI thread while it runs, plays and scrubs",
@@ -1576,6 +1592,10 @@ TEST_CASE("a larger program on a pocket part: the UI thread while it runs, plays
     REQUIRE(s->canRun());
     // The same program at each tier preset's cell, budget and the UI thread's worst stall in each.
     for (const render::Tier tier : {render::Tier::Low, render::Tier::Medium, render::Tier::High}) {
+        // Each tier after the window has sat idle for kDriverSettleMs since the last one scrubbed: what is measured is
+        // this tier's own work, not the graphics driver's aftermath of the one before (kDriverSettleMs says what).
+        if (tier != render::Tier::Low)
+            ray::test::waitMs(kDriverSettleMs);
         const render::TierPreset preset = render::presetFor(tier);
         w.host->scene()->setPreset(preset);
         s->resetStats();
@@ -1643,6 +1663,61 @@ TEST_CASE("a larger program on a pocket part: the UI thread while it runs, plays
     }
     w.checkNoWarnings();
 }
+
+// Hidden (the graphics driver's wait, kDriverSettleMs): the schedule that stalled the case above, kept as a
+// measurement. Low's 0.2 mm, then Medium's 0.1 mm, each run, played at 100x for 3 s and scrubbed as above, with no
+// pause between them, so the 0.1 mm scrub begins about 3.5 s after the 0.2 mm one ended. The report gives the worst
+// UI-thread stall of the 0.1 mm stretches with the watchdog's account: when the driver's wait falls into one, the UI
+// thread waits for the render thread and the render thread is itself blocked (wait reason 27).
+TEST_CASE("measure: Low then Medium with no pause between them (the graphics driver's wait)",
+          "[.][ui][cam][sim][measure]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.open(kPocketPart);
+    w.toWorkspace(ui::kCamWorkspace);
+    (void)buildPocketJob(w);
+    w.toWorkspace(ui::kSimWorkspace);
+    SimToolModel* s = w.sim();
+    w.simIdle();
+    REQUIRE(s->canRun());
+    ray::test::UiWatchdog watchdog;
+    watchdog.start();
+    QElapsedTimer sinceScrub;
+    for (const render::Tier tier : {render::Tier::Low, render::Tier::Medium}) {
+        w.host->scene()->setPreset(render::presetFor(tier));
+        watchdog.reset();
+        REQUIRE(s->run());
+        REQUIRE(ray::test::waitFor([&] { return s->state() != QLatin1String("running"); }, kTimeoutMs * 3));
+        REQUIRE(s->state() == QStringLiteral("done"));
+        REQUIRE(ray::test::waitFor([&] { return !s->busy(); }, kTimeoutMs));
+        const ray::test::UiWatchdog::Gap run = watchdog.worst();
+        s->toStart();
+        REQUIRE(ray::test::waitFor([&] { return !s->busy(); }, kTimeoutMs));
+        watchdog.reset();
+        s->setSpeedIndex(6);
+        s->play();
+        ray::test::waitMs(3000);
+        s->pause();
+        REQUIRE(ray::test::waitFor([&] { return !s->busy(); }, kTimeoutMs));
+        const ray::test::UiWatchdog::Gap play = watchdog.worst();
+        const qint64 begunAfter = sinceScrub.isValid() ? sinceScrub.elapsed() : 0;
+        watchdog.reset();
+        for (int i = 0; i < 60; ++i) {
+            s->scrubTo((i * 37 % 60) / 60.0);
+            ray::test::waitMs(16);
+        }
+        REQUIRE(ray::test::waitFor([&] { return !s->busy(); }, kTimeoutMs));
+        sinceScrub.start();
+        const ray::test::UiWatchdog::Gap scrub = watchdog.worst();
+        WARN(render::presetFor(tier).simCellMm << " mm: run " << run.describe() << "\n  playback " << play.describe()
+                                               << "\n  scrub (begun " << begunAfter << " ms after the last one ended) "
+                                               << scrub.describe());
+    }
+    watchdog.stop();
+    w.checkNoWarnings();
+}
+
 // Hidden (a measurement for the report of the fixture checks, after T-074): the larger program on the pocket part at
 // Medium, simulated without fixtures and then with the library vise and parallels placed on its stock
 // (CamFixtures::placeOnStock):

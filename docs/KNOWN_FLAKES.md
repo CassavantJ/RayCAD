@@ -96,4 +96,22 @@ test's settle 240 s.
 | Test | What happened | Seen | Status |
 |---|---|---|---|
 | `ray_doc_s4_revolve` | access violation 9 s into a run that takes 51 s alone | once, in a quick tier on a quiet machine (the tier after naming round 15 was merged; that merge changes no product code) | not reproduced in 5 reruns alone; not traced. The development machine is known to misexecute now and then, so one crash is not evidence either way; a second one is |
-| `ray_ui_cam_sim_tests_wallclock` | scrub stall of 97 to 160 ms against 50 ms on the 0.1 mm pocket case; the UI thread is blocked, not starved | 2 of 3 runs alone on a quiet machine | a real fault, being traced; the earlier 1.38 s stall put down to load may be the same thing |
+
+### Explained 2026-11-30: the sim scrub stall is the graphics driver's
+
+`ray_ui_cam_sim_tests_wallclock`, pocket part at 0.1 mm: scrub stalls of 91 to 176 ms against 50 ms, alone on a quiet
+machine, in 8 of 10 runs at main and 9 of 10 at 8360b92 (before the T-100 round 2 commits, so not caused by them).
+Traced (temporary instrumentation, removed): the UI thread waits in Qt Quick's sync for the render thread, and the
+render thread is blocked in the kernel (KWAIT_REASON 27, WrResource; it ran 0.1 to 3 ms of the 100 to 175) inside
+`D3DKMTCreateAllocation`, which the NVIDIA Direct3D 11 driver calls for an allocation of its own while `QRhi::endFrame`
+runs the frame's commands. Nothing else in the process was in the graphics kernel then. It happens once, 3.2 to 3.8 s
+after the previous tier's scrub ends, whatever the test is doing then; the 0.1 mm scrub began 3.5 s after the 0.2 mm
+one ended, so the wait fell 0.1 to 0.3 s into it. Ruled out by experiment (2 to 5 runs each): the stock's upload size,
+rate, page size and chunking, dynamic or fresh buffers, MSAA, the backplot limit, mesh tolerances and the driver's
+threading option. Moving the next tier by 3 s moved the stall into its playback; Direct3D 12 stalled for seconds. The
+test now lets the window sit idle 6 s between tiers (`kDriverSettleMs` in `tests/ui/cam/sim_test.cpp`), so a tier
+measures its own work; the watchdog's report now also says when the render thread was itself blocked, and with what
+wait reason. **Known limit**: the hitch is real for a user who scrubs at 0.1 mm about 3.5 s after another scrub (1 run
+of 4 in a Medium-only reproduction); the hidden case "measure: Low then Medium with no pause between them" keeps the
+schedule that showed it. Not found: what holds the kernel lock (needs kernel tracing, which needs an administrator). The 1.38 s
+stall seen once under load (above) is probably the same wait, not verified.

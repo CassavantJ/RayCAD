@@ -70,6 +70,7 @@ struct States {
     int ui = -1; // KTHREAD_STATE: 1 Ready, 2 Running, 3 Standby, 5 Waiting, 7 DeferredReady
     int uiWaitReason = -1;
     int render = -1;
+    int renderWaitReason = -1;
 };
 
 bool runnable(int state)
@@ -106,6 +107,7 @@ bool sampleStates(DWORD ui, DWORD render, std::vector<unsigned char>& buffer, St
                         out.uiWaitReason = int(t[i].WaitReason);
                     } else if (tid == render && render != 0) {
                         out.render = int(t[i].ThreadState);
+                        out.renderWaitReason = int(t[i].WaitReason);
                     }
                 }
                 return out.ui >= 0;
@@ -175,6 +177,9 @@ std::string UiWatchdog::Gap::describe() const
         << (renderThread ? "the render thread while that was runnable but not run " : "a render thread not found ")
         << starvedMs << " ms, waiting for events " << idleMs << " ms; " << samples << " samples; " << events
         << " events, the longest stretch " << longestMs << " ms from a " << receiver << " event of type " << eventType;
+    if (renderWaitedMs > 0)
+        out << "; while it waited, the render thread was itself blocked " << renderWaitedMs
+            << " ms (commonest wait reason " << renderWaitReason << ")";
     return out.str();
 }
 
@@ -280,6 +285,14 @@ UiWatchdog::Gap UiWatchdog::complete(Gap g, std::uint64_t serial) const
         if (n > most) {
             most = n;
             g.waitReason = reason;
+        }
+    }
+    g.renderWaitedMs = double(s.renderWaited) * 1e-6;
+    most = 0;
+    for (const auto& [reason, n] : s.renderReasons) {
+        if (n > most) {
+            most = n;
+            g.renderWaitReason = reason;
         }
     }
     return g;
@@ -403,6 +416,10 @@ void UiWatchdog::watch()
             } else {
                 s.waited += span;
                 ++s.reasons[st.uiWaitReason];
+                if (st.render == 5) { // the render thread blocked too: what it waited for
+                    s.renderWaited += span;
+                    ++s.renderReasons[st.renderWaitReason];
+                }
             }
         }
         prevNs = begin;

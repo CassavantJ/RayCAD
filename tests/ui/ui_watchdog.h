@@ -63,6 +63,10 @@ public:
         double idleMs = 0;     // it was seen waiting for events in the event loop
         int samples = 0;       // thread-state samples taken in the gap
         bool renderThread = false;
+        // While the UI thread was seen blocked: the time the render thread was seen blocked as well, and its commonest
+        // KWAIT_REASON (27, WrResource, is a kernel lock: the graphics driver's, in the sim scrub stall).
+        double renderWaitedMs = 0;
+        int renderWaitReason = -1;
         // The longest stretch between two event deliveries inside the gap, and the event that began it.
         double longestMs = 0;
         const char* receiver = "";
@@ -92,9 +96,10 @@ protected:
 private:
     // What the samples saw in one gap, in ns.
     struct Sampled {
-        qint64 ready = 0, starved = 0, waited = 0, idle = 0;
+        qint64 ready = 0, starved = 0, waited = 0, idle = 0, renderWaited = 0;
         int samples = 0, failed = 0;
-        std::map<int, int> reasons; // of the samples that saw it blocked
+        std::map<int, int> reasons;       // of the samples that saw it blocked
+        std::map<int, int> renderReasons; // the render thread's, of those that saw it blocked too
     };
     void onTick();
     void watch();
