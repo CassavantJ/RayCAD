@@ -1,1 +1,1 @@
-section 7 (Tap M6x1): Haas classic control G84/G74 is rigid tapping [H1 p.82] and the machine definition does not list rigid tapping; check the machine has it
+section 8 (Tap M6x1): Haas classic control G84/G74 is rigid tapping [H1 p.82] and the machine definition does not list rigid tapping; check the machine has it

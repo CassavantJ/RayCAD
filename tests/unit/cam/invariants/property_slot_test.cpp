@@ -103,6 +103,7 @@ PropertyPlugin slotPlugin()
         }
         return out;
     };
+    p.fixed = {{"slotFrom", "\"floor\""}, {"bottomOffset", "0"}}; // the floors (the outlines: below)
     p.ranges = {{"stepDown", {0.5, 3}},
                 {"floorStock", {0, 0.3}},
                 {"rampAngle", {1, 8}},
@@ -145,6 +146,60 @@ PropertyPlugin slotPlugin()
     return p;
 }
 
+// Slots from their outlines (gap G2, after T-104; slotFrom "edges"): the rim of each picked slot at the plate's top,
+// down to the slot's floor (bottomOffset = its floor's height below the rim). The claims of the floors plugin. A slot
+// that runs out of the part has no closed rim and is refused.
+PropertyPlugin slotEdgesPlugin()
+{
+    PropertyPlugin p = slotPlugin();
+    p.fixed = {{"slotFrom", "\"edges\""}, {"bottomOffset", "0"}};
+    p.geometry = [](PropertyCase& c) {
+        std::vector<kernel::SubId> out;
+        const kernel::Shape& s = c.part.shape;
+        for (const auto& [face, f] : slotsOfOneWidth(c)) {
+            for (std::uint32_t i = 0; i < s.count(kernel::SubKind::Edge); ++i) {
+                const kernel::SubId e{kernel::SubKind::Edge, i};
+                const auto ci = kernel::curveInfo(s, e);
+                if (!ci || std::abs(ci->start.z) > 1e-6 || std::abs(ci->end.z) > 1e-6) {
+                    continue;
+                }
+                const double mx = (ci->start.x + ci->end.x) / 2, my = (ci->start.y + ci->end.y) / 2;
+                const double ax = ci->type == kernel::CurveType::Line ? mx : ci->center.x;
+                const double ay = ci->type == kernel::CurveType::Line ? my : ci->center.y;
+                const auto& loop = f->region.front();
+                double x0 = 1e300, y0 = 1e300, x1 = -1e300, y1 = -1e300;
+                for (const Vec2& p : loop) {
+                    x0 = std::min(x0, p.x);
+                    y0 = std::min(y0, p.y);
+                    x1 = std::max(x1, p.x);
+                    y1 = std::max(y1, p.y);
+                }
+                if (ax > x0 - 1e-3 && ax < x1 + 1e-3 && ay > y0 - 1e-3 && ay < y1 + 1e-3) {
+                    out.push_back(e);
+                }
+            }
+        }
+        return out;
+    };
+    const auto adjust = p.adjust;
+    p.adjust = [adjust](PropertyCase& c) {
+        adjust(c);
+        const auto slots = slotsOfOneWidth(c);
+        if (slots.empty()) {
+            return;
+        }
+        std::string& json = c.op.paramsJson;
+        const std::string key = "\"bottomOffset\":";
+        const auto at = json.find(key);
+        if (at != std::string::npos) {
+            const auto from = at + key.size();
+            json.replace(from, json.find_first_of(",}", from) - from, std::to_string(slots.front().second->floorZ));
+        }
+    };
+    p.minGenerated = 0.25; // slots that run out of the part are refused
+    return p;
+}
+
 } // namespace
 
 // As RAY_INVARIANT_PROPERTY_TESTS("slot", "[property_slot]", slotPlugin()) defines them: CTest runs the cases with the
@@ -156,6 +211,15 @@ TEST_CASE("invariant property: slot, quick seeds", "[cam][invariants][property][
 TEST_CASE("invariant property: slot, slow seeds", "[cam][invariants][property][property_slot][.slow]")
 {
     requireProperty(slotPlugin(), kSlowCases);
+}
+
+TEST_CASE("invariant property: slot from its outline, quick seeds", "[cam][invariants][property][property_slot]")
+{
+    requireProperty(slotEdgesPlugin(), kQuickCases);
+}
+TEST_CASE("invariant property: slot from its outline, slow seeds", "[cam][invariants][property][property_slot][.slow]")
+{
+    requireProperty(slotEdgesPlugin(), kSlowCases);
 }
 
 TEST_CASE("invariant property: slot, a tool wider than the slot is always refused",

@@ -4,6 +4,7 @@
 // sorted vectors only.
 #include "../../core/from_chars_double.h"
 #include "area_depths.h"
+#include "edge_areas.h"
 #include "op_params.h"
 #include "plunge_entry.h"
 #include "pocket2d.h"
@@ -170,6 +171,8 @@ Pt middleOf(const Regions& rs)
 // ---------- Parameters ----------
 
 struct Params {
+    bool outside = false;    // area "outside": bounded by picked edges, down to a height (edge_areas.h)
+    double bottomOffset = 0; // mm, from the edges
     bool climb = true;
     double stepoverPercent = 45;
     double stepdown = 2;
@@ -206,6 +209,8 @@ Result<Params> readParams(std::string_view paramsJson)
         return tl::unexpected(p.error());
     }
     Params out;
+    out.outside = p->text("area") == "outside";
+    out.bottomOffset = p->number("bottomOffset");
     out.climb = p->text("cutMode") == "climb";
     out.stepoverPercent = p->number("stepover");
     out.stepdown = p->number("stepdown");
@@ -622,8 +627,33 @@ private:
         return footprint;
     }
 
+    // Area "outside" (edge_areas.h): each closed chain of picked edges bounds a pocket, down to its height plus the
+    // bottom offset; the strip to run out past the stock is an open pocket's (pocket2d.h THE POCKET).
+    Status findEdgePockets()
+    {
+        auto found = edgeAreas(in_.geom, toNm(p_.bottomOffset), 2 * r_ + stockWall_ + wallAllowance_, ctx_);
+        if (!found) {
+            return tl::unexpected(found.error());
+        }
+        for (EdgeArea& e : *found) {
+            Pocket pk;
+            pk.selection = e.selection;
+            pk.part = e.part;
+            pk.open = e.outside;
+            pk.floor = e.floor;
+            pk.floorRegion = e.floorRegion;
+            pk.footprint = std::move(e.footprint);
+            pk.where = e.where;
+            pockets_.push_back(std::move(pk));
+        }
+        return {};
+    }
+
     Status findPockets()
     {
+        if (p_.outside) {
+            return findEdgePockets();
+        }
         const ResolvedGeometry& g = in_.geom;
         if (g.selected.empty()) {
             return invalid("Pick the floor of each pocket to machine");
@@ -641,7 +671,8 @@ private:
             }
             const std::size_t part = static_cast<std::size_t>(partIndex);
             if (sub.kind != kernel::SubKind::Face) {
-                return invalid(selectedWords(i) + " is not a face: pick the floor of each pocket");
+                return invalid(selectedWords(i) +
+                               " is not a face: pick the floor of each pocket (or bound the areas by edges: Area)");
             }
             if (!taken.insert({part, sub.index}).second) {
                 continue;

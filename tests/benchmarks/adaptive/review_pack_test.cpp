@@ -22,6 +22,7 @@
 //     ray_bench_adaptive_review "[write]"
 // (a hidden test case). "[timing]" (hidden) times each generation alone; the report does not take its numbers from it.
 #include "adaptive2d_test_util.h"
+#include "cam/ops/contour2d.h" // src/cam's private header of the type (the benchmark documents' old roughing)
 #include "s5_reference.h"
 #include "sweepcheck.h"
 
@@ -1764,6 +1765,348 @@ TEST_CASE("The outside on the whole part takes no level of cut at a pocket floor
             CHECK(depths == static_cast<std::size_t>(s.levels + (adaptive ? w.extraAdaptive : w.extraPocket)));
         }
     }
+}
+
+// Gap G1 of docs/proving/parts.md (after T-104): the features above that the review pack roughs on models given a
+// floor (the ring cut down to it) are roughed here on the plain part, which has no floor face: adaptive2d with its area
+// bounded by the picked edges (edge_areas.h), the part's bottom outline (and BP3's slot outline) picked at the floor's
+// height. The same sweep checker on the same loops; T-063's acceptance: air cutting at most the feature's limit (15 %
+// for these), no reachable area left, no gouge beyond 10 um, no tool-down link removing material. Not in the report.
+TEST_CASE("Outside and through features roughed with the area bounded by edges, on the plain parts", "[outside]")
+{
+    Library lib;
+    const std::vector<Feature> feats = features(lib);
+    const auto byKey = [&](const std::string& key) -> const Feature& {
+        for (const Feature& f : feats) {
+            if (f.key == key) {
+                return f;
+            }
+        }
+        FAIL("no feature " << key);
+        throw std::logic_error("unreachable");
+    };
+    // The edges at height z whose middles pass `pred`.
+    const auto edgesAt = [](const kernel::Shape& s, double z, const std::function<bool(double, double)>& pred) {
+        std::vector<kernel::SubId> out;
+        for (std::uint32_t i = 0; i < s.count(kernel::SubKind::Edge); ++i) {
+            auto c = kernel::curveInfo(s, kernel::SubId{kernel::SubKind::Edge, i});
+            if (!c || std::abs(c->start.z - z) > 1e-6 || std::abs(c->end.z - z) > 1e-6) {
+                continue;
+            }
+            const double mx = c->type == kernel::CurveType::Circle ? c->center.x : (c->start.x + c->end.x) / 2;
+            const double my = c->type == kernel::CurveType::Circle ? c->center.y : (c->start.y + c->end.y) / 2;
+            if (pred(mx, my)) {
+                out.push_back(kernel::SubId{kernel::SubKind::Edge, i});
+            }
+        }
+        return out;
+    };
+    struct Case {
+        std::string key;
+        kernel::Shape part;
+        std::vector<kernel::SubId> edges;
+        Box3 stock;
+    };
+    std::vector<Case> cases;
+    {
+        const double floorZ = kBp1.t - inch(0.65);
+        const kernel::Shape s = box(Vec3{0, 0, floorZ}, Vec3{inch(6), inch(4), kBp1.t});
+        cases.push_back({"bp1_perimeter", s, edgesAt(s, floorZ, [](double, double) { return true; }),
+                         Box3{{kBp1.sx0, kBp1.sy0, 0}, {kBp1.sx1, kBp1.sy1, kBp1.t}}});
+    }
+    for (const auto& [key, top, depth] :
+         {std::tuple{"bp2_outside1", kBp2.t, 1.25}, std::tuple{"bp2_outside2", inch(2.0), 0.75}}) {
+        const double floorZ = top - inch(depth);
+        const kernel::Shape s = box(Vec3{0, 0, floorZ}, Vec3{inch(3), inch(3), top});
+        cases.push_back({key, s, edgesAt(s, floorZ, [](double, double) { return true; }),
+                         Box3{{kBp2.sx0, kBp2.sy0, 0}, {kBp2.sx1, kBp2.sy1, top}}});
+    }
+    {
+        const double t = inch(1.0), z = t - inch(0.9), fr = inch(0.3125);
+        kernel::Shape s = box(Vec3{0, 0, z}, Vec3{inch(4), inch(2), t});
+        s = cut(s, prism({roundedRect(inch(2.5), inch(-0.5), inch(4.5), inch(0.375), fr)}, z - 1, t + 2));
+        s = cut(s, prism({roundedRect(inch(2.5), inch(1.625), inch(4.5), inch(2.5), fr)}, z - 1, t + 2));
+        s = cut(s, prism({obround(inch(0.5), inch(0.8125), inch(2.0), inch(1.1875))}, z - 1, t + 2));
+        const auto inSlot = [](double x, double y) {
+            return x > inch(0.4) && x < inch(2.1) && y > inch(0.7) && y < inch(1.3);
+        };
+        const Box3 stock{{inch(-0.125), inch(-0.125), 0}, {inch(4.125), inch(2.125), t}};
+        cases.push_back({"bp3_profile", s, edgesAt(s, z, [&](double x, double y) { return !inSlot(x, y); }), stock});
+        cases.push_back({"bp3_slot", s, edgesAt(s, z, inSlot), stock});
+    }
+    for (const Case& c : cases) {
+        const Feature& f = byKey(c.key);
+        INFO(c.key);
+        REQUIRE_FALSE(c.edges.empty());
+        Strategy s = strategyFor(f, true);
+        s.params.insert(1, R"("area":"outside",)");
+        ResolvedGeometry g;
+        g.wcsFromModel = Xform::identity();
+        g.partShapes = {c.part};
+        g.stockBounds = c.stock;
+        for (const kernel::SubId& e : c.edges) {
+            g.selected.push_back(e);
+            g.selectedShapeIndex.push_back(0);
+        }
+        const Operation op = operationFor(s);
+        JobContext ctx;
+        const GenerateInput in{op, f.tool, nullptr, *f.machine, g};
+        auto tp = ops::makeAdaptive2dOperationType()->generate(in, ctx);
+        INFO((tp ? "" : tp.error().message));
+        REQUIRE(tp);
+        std::vector<Level> levels;
+        const Measures m = measure(f, s, *tp, levels);
+        WARN(c.key << " bounded by edges: " << m.levels << " levels, median " << m.median << " p99 " << m.p99
+                   << " deg (target " << m.targetDeg << "), air " << m.air << " %, uncut " << m.uncutMm2
+                   << " mm2, gouge " << m.gougeUm << " um, link removed " << m.linkRemovedMm2 << " mm2, "
+                   << tp->moves.size() << " moves");
+        CHECK(m.levels > 0);
+        CHECK(m.air <= f.airLimit);
+        CHECK(m.uncutMm2 <= 0.005);
+        CHECK(m.gougeUm <= 10.0);
+        CHECK(m.linkRemovedMm2 <= 0.005);
+    }
+}
+
+// The roughing of the benchmark documents (tests/benchmarks/parts/BPn/bpN.cpp) before and after they took the area
+// bounded by edges (gap G1 of docs/proving/parts.md): the old contour roughing and the new adaptive roughing, each with
+// the documents' tool, machine, material, cutting data (cam::computeFeeds at the documents' widths and depths) and
+// parameters, on a plain model of the feature (the part's prism, its top at the stock top, the documents' depths from
+// the stock top), through the same sweep checker as the review pack. Wall stock is 0 in both (the documents leave 0.01
+// in, or 0.005 in the slot, for the finish contour, which is the same before and after and is not measured here; a
+// full-depth finishing pass is not a level the per-level checker can model) and the contour's tabs are left out.
+TEST_CASE("The benchmark documents' roughing, before (contour) and after (area bounded by edges)", "[outside][bp]")
+{
+    Library lib;
+    const lib::Tool threeQuarter = libTool("b16edfe8-9f02-420e-82c8-62142096cf91"); // 3/4 in 3FL carbide flat
+    const lib::Tool half4fl = libTool("1ba1e776-675a-43a1-8bd0-485e014c75ec");      // 1/2 in 4FL carbide flat
+    const auto edgesAt = [](const kernel::Shape& s, double z, const std::function<bool(double, double)>& pred) {
+        std::vector<kernel::SubId> out;
+        for (std::uint32_t i = 0; i < s.count(kernel::SubKind::Edge); ++i) {
+            auto c = kernel::curveInfo(s, kernel::SubId{kernel::SubKind::Edge, i});
+            if (!c || std::abs(c->start.z - z) > 1e-6 || std::abs(c->end.z - z) > 1e-6) {
+                continue;
+            }
+            const double mx = c->type == kernel::CurveType::Circle ? c->center.x : (c->start.x + c->end.x) / 2;
+            const double my = c->type == kernel::CurveType::Circle ? c->center.y : (c->start.y + c->end.y) / 2;
+            if (pred(mx, my)) {
+                out.push_back(kernel::SubId{kernel::SubKind::Edge, i});
+            }
+        }
+        return out;
+    };
+    struct Run {
+        std::string type, opClass, params;
+        double ae = 0, ap = 0; // what the feeds are calculated for, mm
+        double bottom = 0;     // heights.bottom (from the stock top)
+    };
+    struct Case {
+        std::string key;
+        kernel::Shape part;
+        std::vector<kernel::SubId> edges;
+        Box3 stock;
+        Feature f;
+        Run before, after;
+    };
+    const auto mm = [](double v) {
+        return std::to_string(v);
+    };
+    std::vector<Case> cases;
+    // BP1 perimeter: 1/2 in 3FL, Haas, 6061-T6; 0.655 in from the stock top.
+    {
+        Case c;
+        c.key = "BP1 perimeter";
+        const double t = inch(0.75), z = t - inch(0.655);
+        c.stock = Box3{{inch(-0.125), inch(-0.125), 0}, {inch(6.125), inch(4.125), t}};
+        c.part =
+            cut(box(Vec3{c.stock.min.x, c.stock.min.y, 0}, Vec3{c.stock.max.x, c.stock.max.y, t}),
+                prism({roundedRect(inch(-1), inch(-1), inch(7), inch(5), 0), roundedRect(0, 0, inch(6), inch(4), 0)}, z,
+                      t + 1));
+        c.edges = edgesAt(c.part, z, [](double x, double y) {
+            return x > -1e-6 && x < inch(6) + 1e-6 && y > -1e-6 && y < inch(4) + 1e-6;
+        });
+        c.f.tool = lib.halfInch;
+        c.f.material = &lib.al6061;
+        c.f.machine = &lib.haas;
+        c.f.stock = {rectLoop(c.stock.min.x, c.stock.min.y, c.stock.max.x, c.stock.max.y)};
+        c.f.pocket = {c.f.stock[0], rectLoop(0, 0, inch(6), inch(4))};
+        c.before = {"contour2d",
+                    "rough",
+                    R"({"side":"outside","direction":"climb","compensation":"computer","maxStepdown":)" +
+                        mm(inch(0.25)) + R"(,"roughPasses":1,"leadType":"arc"})",
+                    inch(0.115),
+                    inch(0.655) / 3,
+                    0};
+        c.after = {"adaptive2d",
+                   "rough",
+                   R"({"area":"outside","bottomOffset":0,"stepover":15,"stepdown":)" + mm(inch(0.33)) + "}",
+                   inch(0.5) * 0.15,
+                   inch(0.655) / 2,
+                   0};
+        cases.push_back(c);
+    }
+    // BP2 outside: 3/4 in 3FL, Mazak, 6061-T6; 1.30 in (setup 1) and 0.82 in (setup 2) from the stock top.
+    for (const auto& [key, depth, levelsBefore, stepBefore, levelsAfter, stepAfter] :
+         {std::tuple{"BP2 outside, setup 1", 1.3, 4, 0.4, 3, 0.45},
+          std::tuple{"BP2 outside, setup 2", 0.82, 3, 0.3, 2, 0.42}}) {
+        Case c;
+        c.key = key;
+        const double t = inch(2.1), z = t - inch(depth);
+        c.stock = Box3{{inch(-0.125), inch(-0.125), 0}, {inch(3.125), inch(3.125), t}};
+        c.part =
+            cut(box(Vec3{c.stock.min.x, c.stock.min.y, 0}, Vec3{c.stock.max.x, c.stock.max.y, t}),
+                prism({roundedRect(inch(-1), inch(-1), inch(4), inch(4), 0), roundedRect(0, 0, inch(3), inch(3), 0)}, z,
+                      t + 1));
+        c.edges = edgesAt(c.part, z, [](double x, double y) {
+            return x > -1e-6 && x < inch(3) + 1e-6 && y > -1e-6 && y < inch(3) + 1e-6;
+        });
+        c.f.tool = threeQuarter;
+        c.f.material = &lib.al6061;
+        c.f.machine = &lib.mazak;
+        c.f.stock = {rectLoop(c.stock.min.x, c.stock.min.y, c.stock.max.x, c.stock.max.y)};
+        c.f.pocket = {c.f.stock[0], rectLoop(0, 0, inch(3), inch(3))};
+        c.before = {"contour2d",
+                    "rough",
+                    R"({"side":"outside","direction":"climb","compensation":"computer","maxStepdown":)" +
+                        mm(inch(stepBefore)) + R"(,"roughPasses":1,"leadType":"arc"})",
+                    inch(0.115),
+                    inch(depth) / levelsBefore,
+                    0};
+        c.after = {"adaptive2d",
+                   "rough",
+                   R"({"area":"outside","bottomOffset":0,"stepover":15,"stepdown":)" + mm(inch(stepAfter)) + "}",
+                   inch(0.75) * 0.15,
+                   inch(depth) / levelsAfter,
+                   0};
+        cases.push_back(c);
+    }
+    // BP3: 4140 pre-hard, Fanuc; the profile 0.905 in from the stock top with the 1/2 in 4FL, the slot 0.51 in from
+    // the stock top (each setup's half) with the 1/4 in 3FL.
+    {
+        const double t = inch(1.0), z = t - inch(0.905), fr = inch(0.3125);
+        const Box3 stock{{inch(-0.125), inch(-0.125), 0}, {inch(4.125), inch(2.125), t}};
+        kernel::Shape s = box(Vec3{stock.min.x, stock.min.y, 0}, Vec3{stock.max.x, stock.max.y, t});
+        s = cutRing(s, stock.min.x, stock.min.y, stock.max.x, stock.max.y, roundedRect(0, 0, inch(4), inch(2), 0), z,
+                    t);
+        s = cut(s, prism({roundedRect(inch(2.5), inch(-0.5), inch(4.5), inch(0.375), fr)}, z, t + 1));
+        s = cut(s, prism({roundedRect(inch(2.5), inch(1.625), inch(4.5), inch(2.5), fr)}, z, t + 1));
+        Case c;
+        c.key = "BP3 profile";
+        c.part = s;
+        c.stock = stock;
+        c.edges = edgesAt(s, z, [](double x, double y) {
+            return x > -1e-6 && x < inch(4) + 1e-6 && y > -1e-6 && y < inch(2) + 1e-6;
+        });
+        c.f.tool = half4fl;
+        c.f.material = &lib.steel4140ph;
+        c.f.machine = &lib.fanuc;
+        c.f.stock = {rectLoop(stock.min.x, stock.min.y, stock.max.x, stock.max.y)};
+        sw::Loop outline = {{0, 0}, {inch(2.5), 0}};
+        arcPts(outline, inch(2.8125), inch(0.0625), fr, sw::kPi, sw::kPi / 2);
+        outline.push_back({inch(4), inch(0.375)});
+        outline.push_back({inch(4), inch(1.625)});
+        arcPts(outline, inch(2.8125), inch(1.9375), fr, -sw::kPi / 2, -sw::kPi);
+        outline.push_back({inch(2.5), inch(2)});
+        outline.push_back({0, inch(2)});
+        c.f.pocket = {c.f.stock[0], outline};
+        c.before = {"contour2d",
+                    "rough",
+                    R"({"side":"outside","direction":"climb","compensation":"computer","maxStepdown":)" +
+                        mm(inch(0.13)) + R"(,"roughPasses":3,"roughStepover":)" + mm(inch(0.15)) +
+                        R"(,"leadType":"arc"})",
+                    inch(0.15),
+                    inch(0.905) / 7,
+                    0};
+        c.after = {"adaptive2d",
+                   "rough",
+                   R"({"area":"outside","bottomOffset":0,"stepover":8,"stepdown":)" + mm(inch(0.46)) +
+                       R"(,"rampAngle":2})",
+                   inch(0.5) * 0.08,
+                   inch(0.905) / 2,
+                   0};
+        cases.push_back(c);
+
+        Case k;
+        k.key = "BP3 slot, one setup's half";
+        k.stock = stock;
+        k.part = cut(box(Vec3{stock.min.x, stock.min.y, 0}, Vec3{stock.max.x, stock.max.y, t}),
+                     prism({obround(inch(0.5), inch(0.8125), inch(2.0), inch(1.1875))}, -1, t + 1));
+        k.edges = edgesAt(k.part, t, [](double x, double y) {
+            return x > inch(0.4) && x < inch(2.1) && y > inch(0.7) && y < inch(1.3);
+        });
+        k.f.tool = lib.quarterInch;
+        k.f.material = &lib.steel4140ph;
+        k.f.machine = &lib.fanuc;
+        k.f.pocket = {obroundLoop(inch(0.5), inch(0.8125), inch(2.0), inch(1.1875))};
+        k.f.stock = grownBox(k.f.pocket, 10);
+        k.before = {"contour2d",
+                    "slot",
+                    R"({"side":"inside","direction":"climb","compensation":"computer","maxStepdown":)" +
+                        mm(inch(0.04)) + R"(,"leadType":"none","rampAngle":2})",
+                    inch(0.25),
+                    inch(0.04),
+                    -inch(0.51)};
+        k.after = {"adaptive2d",
+                   "rough",
+                   R"({"area":"outside","bottomOffset":)" + mm(-inch(0.51)) + R"(,"stepover":8,"stepdown":)" +
+                       mm(inch(0.25)) + R"(,"rampAngle":2})",
+                   inch(0.25) * 0.08,
+                   inch(0.51) / 3,
+                   0};
+        cases.push_back(k);
+    }
+    std::ostringstream table;
+    table << "| Feature | Roughing | Levels | Time | Air | Uncut mm2 | Gouge um | Link removed mm2 "
+             "|\n|-|-|-|-|-|-|-|-|\n";
+    for (Case& c : cases) {
+        INFO(c.key);
+        REQUIRE_FALSE(c.edges.empty());
+        ResolvedGeometry g;
+        g.wcsFromModel = Xform::identity();
+        g.partShapes = {c.part};
+        g.stockBounds = c.stock;
+        for (const kernel::SubId& e : c.edges) {
+            g.selected.push_back(e);
+            g.selectedShapeIndex.push_back(0);
+        }
+        for (const Run* r : {&c.before, &c.after}) {
+            auto feeds =
+                computeFeeds(FeedsInput{c.f.tool, *c.f.material, *c.f.machine, r->ae, r->ap, r->type, r->opClass});
+            REQUIRE(feeds);
+            Operation op = adaptiveOp(r->params, feeds->rpm, feeds->feedMmMin);
+            op.type = r->type;
+            op.cutting.feedPlunge = feeds->feedMmMin * 0.5; // the operation panel's "Use calculated"
+            op.cutting.feedRamp = feeds->feedMmMin * 0.75;
+            op.cutting.coolant = CuttingData::Coolant::Flood;
+            op.heights.clearance = inch(1.0);
+            op.heights.retract = inch(0.2);
+            op.heights.feedPlane = inch(0.1);
+            op.heights.bottom = r->bottom;
+            op.tool.stickOut = std::max(40.0, inch(1.5));
+            JobContext ctx;
+            const GenerateInput in{op, c.f.tool, nullptr, *c.f.machine, g};
+            auto tp = r->type == "adaptive2d" ? ops::makeAdaptive2dOperationType()->generate(in, ctx)
+                                              : ops::makeContour2dOperationType()->generate(in, ctx);
+            INFO(r->type << ": " << (tp ? "" : tp.error().message));
+            REQUIRE(tp);
+            Strategy s;
+            s.stepover = r->ae / c.f.tool.diameter;
+            std::vector<Level> levels;
+            const Measures m = measure(c.f, s, *tp, levels);
+            char row[512];
+            std::snprintf(row, sizeof row, "| %s | %s | %d | %.1f s | %.1f %% | %.4f | %.2f | %.4f |\n", c.key.c_str(),
+                          r == &c.before ? "before: contour" : "after: adaptive, bounded by edges", m.levels,
+                          m.totalSec, m.air, m.uncutMm2, m.gougeUm, m.linkRemovedMm2);
+            table << row;
+            if (r == &c.after) {
+                CHECK(m.air <= 15);
+                CHECK(m.uncutMm2 <= 0.005);
+                CHECK(m.gougeUm <= 10.0);
+                CHECK(m.linkRemovedMm2 <= 0.005);
+            }
+        }
+    }
+    WARN(table.str());
 }
 
 TEST_CASE("Time each generation of the adaptive review pack, alone", "[.][timing]")

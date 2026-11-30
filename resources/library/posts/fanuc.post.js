@@ -409,6 +409,9 @@ definePost({
     const last = next === undefined;
     if (!last && !next.toolChanged) return;
     const p = ctx.properties;
+    // Up to the higher of this operation's clearance plane and the next one's before the retract: a reference return
+    // may move X and Y too (see retract), and the next operation's plane is the height its tool travels at.
+    if (!last && next.clearanceZ > this.clearanceZ) this.clearanceZ = next.clearanceZ;
     // Tool change or program end: Z up first (unless toolChangeRetract is none: the builder's M6 macro retracts),
     // then spindle and coolant off [F1, unverified].
     this.retract(last ? p.endRetract : p.toolChangeRetract, out);

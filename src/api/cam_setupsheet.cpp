@@ -90,13 +90,18 @@ struct SheetParts {
 } // namespace
 
 std::vector<View> views(const doc::DocStatePtr& state, const doc::BuildResultPtr& build,
-                        const std::vector<SetupId>& setups, JobContext& ctx)
+                        const std::vector<SetupId>& setups, JobContext& ctx, const CarriedStocks* carried)
 {
     std::vector<View> out;
     for (const SetupId& id : setups) {
         if (!ctx.cancel.check())
             break;
-        auto preview = cam_setup::previewSetup(state, build, id, ctx);
+        const cam::CarriedStock* from = nullptr;
+        if (carried != nullptr) {
+            if (const auto it = carried->find(id); it != carried->end())
+                from = it->second.get();
+        }
+        auto preview = cam_setup::previewSetup(state, build, id, ctx, from);
         if (!preview)
             continue;
         View v;

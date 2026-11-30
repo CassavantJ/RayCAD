@@ -68,21 +68,23 @@ td.sign { height: 28pt; }
 <thead><tr><th>Tool</th><th>Description</th><th>Diameter</th><th>Flutes</th><th>Stick-out</th><th>Holder</th><th>Offsets</th><th>Used by</th></tr></thead>
 <tbody>
 <tr><td><b>T1</b></td><td><b>1/2 in 4FL carbide flat end mill</b><br>Flat end mill</td><td>0.5 in</td><td>4</td><td>1 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H1 D1</td><td>1. Face to 0.875</td></tr>
-<tr><td><b>T3</b></td><td><b>1/4 in 3FL carbide flat end mill</b><br>Flat end mill</td><td>0.25 in</td><td>3</td><td>0.75 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H3 D3</td><td>2. Slot from the back<br>3. Back pocket</td></tr>
-<tr><td><b>T7</b></td><td><b>1/4 in 90 deg carbide chamfer mill</b><br>Chamfer mill, 90&#176; included</td><td>0.25 in</td><td>4</td><td>0.75 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H7 D7</td><td>4. Deburr back edges</td></tr>
+<tr><td><b>T3</b></td><td><b>1/4 in 3FL carbide flat end mill</b><br>Flat end mill</td><td>0.25 in</td><td>3</td><td>0.75 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H3 D3</td><td>2. Rough slot from the back<br>3. Finish slot from the back<br>4. Back pocket</td></tr>
+<tr><td><b>T7</b></td><td><b>1/4 in 90 deg carbide chamfer mill</b><br>Chamfer mill, 90&#176; included</td><td>0.25 in</td><td>4</td><td>0.75 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H7 D7</td><td>5. Deburr back edges</td></tr>
 </tbody></table>
 <h2>Operations</h2>
 <table class="grid" width="100%" border="1" cellspacing="0" cellpadding="2">
 <thead><tr><th>#</th><th>Operation</th><th>Tool</th><th>Deepest Z</th><th>Spindle</th><th>Feed</th><th>Stock to leave</th><th>Est. time</th></tr></thead>
 <tbody>
 <tr><td>1</td><td><b>Face to 0.875</b><br>Facing</td><td><b>T1</b><br>&#216;0.5</td><td>Z 0<br>stepdown 0.1</td><td>1754 rpm CW<br>Flood coolant</td><td>cut 14 in/min<br>plunge 7 in/min<br>0.002 in per tooth</td><td>&#8212;</td><td>0:02:39</td></tr>
-<tr><td>2</td><td><b>Slot from the back</b><br>Contour</td><td><b>T3</b><br>&#216;0.25</td><td>Z -0.415</td><td>2807 rpm CW<br>Flood coolant</td><td>cut 6.7 in/min<br>plunge 3.4 in/min<br>0.0008 in per tooth</td><td>walls 0<br>floor 0</td><td>0:14:58</td></tr>
-<tr><td>3</td><td><b>Back pocket</b><br>Pocket</td><td><b>T3</b><br>&#216;0.25</td><td>Z -0.25<br>stepdown 0.05</td><td>3508 rpm CW<br>Flood coolant</td><td>cut 10.7 in/min<br>plunge 5.4 in/min<br>0.001 in per tooth</td><td>walls 0<br>floor 0</td><td>0:08:31</td></tr>
-<tr><td>4</td><td><b>Deburr back edges</b><br>Chamfer</td><td><b>T7</b><br>&#216;0.25</td><td>Z -0.0229</td><td>14035 rpm CW<br>Flood coolant</td><td>cut 43.3 in/min<br>plunge 21.7 in/min<br>0.0008 in per tooth</td><td>&#8212;</td><td>0:00:31</td></tr>
+<tr><td>2</td><td><b>Rough slot from the back</b><br>Adaptive roughing</td><td><b>T3</b><br>&#216;0.25</td><td>Z -0.415<br>stepdown 0.25</td><td>3508 rpm CW<br>Flood coolant</td><td>cut 19.4 in/min<br>plunge 9.7 in/min<br>0.0018 in per tooth</td><td>walls 0.005<br>floor 0</td><td>0:04:05</td></tr>
+<tr><td></td><td class="warning" colspan="7">Warning: At Z-1.905, Z-6.223 and Z-10.541: the area around X31.749 Y25.401 is entered by a ramp: a helix of 4.762 mm does not fit</td></tr>
+<tr><td>3</td><td><b>Finish slot from the back</b><br>Contour</td><td><b>T3</b><br>&#216;0.25</td><td>Z -0.415</td><td>4210 rpm CW<br>Flood coolant</td><td>cut 16.8 in/min<br>plunge 8.4 in/min<br>0.0013 in per tooth</td><td>walls 0<br>floor 0</td><td>0:01:25</td></tr>
+<tr><td>4</td><td><b>Back pocket</b><br>Pocket</td><td><b>T3</b><br>&#216;0.25</td><td>Z -0.25<br>stepdown 0.05</td><td>3508 rpm CW<br>Flood coolant</td><td>cut 10.7 in/min<br>plunge 5.4 in/min<br>0.001 in per tooth</td><td>walls 0<br>floor 0</td><td>0:08:31</td></tr>
+<tr><td>5</td><td><b>Deburr back edges</b><br>Chamfer</td><td><b>T7</b><br>&#216;0.25</td><td>Z -0.0229</td><td>14035 rpm CW<br>Flood coolant</td><td>cut 43.3 in/min<br>plunge 21.7 in/min<br>0.0008 in per tooth</td><td>&#8212;</td><td>0:00:31</td></tr>
 </tbody></table>
 <h2>Cycle time</h2>
-<p class="total">Estimated cycle time 0:26:39</p>
-<p>Cutting 0:26:24, rapids 0:00:12, 3 tool changes 0:00:03.</p>
+<p class="total">Estimated cycle time 0:17:11</p>
+<p>Cutting 0:17:01, rapids 0:00:08, 3 tool changes 0:00:03.</p>
 <p>An estimate from the toolpaths and the machine definition: the real time depends on the control's acceleration and look-ahead and on the feed and rapid overrides. Time the first part.</p>
 <p class="small">The machine&#39;s axis accelerations are not known: 1000 mm/s^2 was assumed.</p>
 <h2>Sign-off</h2>

@@ -9,6 +9,10 @@
 // come in from outside the stock. At each depth z the area is the footprint minus the material at z - stockToLeaveFloor
 // and above (islands lower than the top are cut over until the depth reaches them), keeping the pieces that meet the
 // floor face. The depths and the area at each are pocket2d's rule, in its one implementation: area_depths.h.
+// With "area": "outside" (after T-104) the areas are bounded by picked edges instead (edge_areas.h: each closed chain,
+// down to its height plus "bottomOffset"; outside the part's outline an open area out past the stock, with the strip
+// width of an open pocket, inside a hole's or slot's outline a closed one); the rest of this header applies to them
+// as to an area above a floor.
 //
 // HEIGHTS (Operation::heights) from the top of the stock box, as pocket2d.h HEIGHTS: clearance, retract and feedPlane
 // for linking, top where the material starts; ordered clearance >= retract >= feedPlane >= top, retract >= 0.

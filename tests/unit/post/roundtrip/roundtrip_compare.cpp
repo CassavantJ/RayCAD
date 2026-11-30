@@ -647,10 +647,19 @@ private:
         const double r = std::hypot(u0 - cu, v0 - cv);
         const double start = std::atan2(v0 - cv, u0 - cu);
         double acc = 0;
+        // How far the program's arcs may turn from the toolpath's, and their ends lie from it, as written. Each end
+        // point as written is within tol / sqrt(2) of the true one (each axis rounded to the least count), and the
+        // centre the program gives may lie up to ctol from the toolpath's (accepted below: a post may move it on the
+        // grid so that the start and end radii agree, engine_program.cpp ARC CENTRE OFFSETS). An angle measured about
+        // the written centre is then off by up to (|start error| + |centre offset|) / r at each end, so the sweep by
+        // (sqrt(2) tol + 2 offset) / r and an end point found from it by r times that. The tolerances below are that,
+        // with the centre offset this arc's segments actually have (never less than the 2 tol they always had).
+        // Before T-104 they were 2 tol whatever the centre: a 0.084 in helix posted in inch, its centre one least
+        // count from the toolpath's, read as not yet finished and failed (BP1, rt-arc-end).
+        double centreOffset = 0;
         while (j_ < segs().size()) {
             const Segment& s = segs()[j_];
             const double tol = s.tol;
-            const double atol = 2 * tol / std::max(r, 1e-6) + 1e-9;
             double su, sv, sa;
             planeCoords(p.plane, s.to, su, sv, sa);
             if (s.kind == SegKind::Arc) {
@@ -675,7 +684,15 @@ private:
                           "the arc's centre is " + pt(s.centre) + "; " + p.what + " turns about " + pt(p.centre));
                     return false;
                 }
+                if (!s.rFormat) { // an R arc's centre follows from its ends: its own tolerance above covers it
+                    centreOffset = std::max(centreOffset, std::hypot(scu - cu, scv - cv));
+                }
                 acc += s.sweep;
+            }
+            const double slack = std::max(2 * tol, std::sqrt(2.0) * tol + 2 * centreOffset);
+            const double atol = slack / std::max(r, 1e-6) + 1e-9;
+            if (s.kind == SegKind::Arc) {
+                // Checked above.
             } else if (s.kind == SegKind::Feed) {
                 // A line of a linearised arc: its end on the arc, the angle moving the arc's way.
                 const double ang = std::atan2(sv - cv, su - cu);
@@ -705,7 +722,7 @@ private:
             const double ang = start + (p.cw ? -acc : acc);
             const double eu = cu + r * std::cos(ang), ev = cv + r * std::sin(ang);
             const double ea = a0 + (a1 - a0) * std::min(acc / std::max(p.sweep, 1e-12), 1.0);
-            if (std::hypot(su - eu, sv - ev) > 2 * tol + 1e-9 || std::fabs(sa - ea) > 2 * tol + 1e-9) {
+            if (std::hypot(su - eu, sv - ev) > slack + 1e-9 || std::fabs(sa - ea) > 2 * tol + 1e-9) {
                 issue(s.line, "rt-arc-end",
                       "the arc reaches " + pt(s.to) + ", off " + p.what + " (from " + pt(p.from) + " to " + pt(p.to) +
                           " about " + pt(p.centre) + ")");

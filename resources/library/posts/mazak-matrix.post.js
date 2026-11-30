@@ -389,6 +389,9 @@ definePost({
     const last = next === undefined;
     if (!last && !next.toolChanged) return;
     const p = ctx.properties;
+    // Up to the higher of this operation's clearance plane and the next one's before the retract: a reference return
+    // may move X and Y too (see retract), and the next operation's plane is the height its tool travels at.
+    if (!last && next.clearanceZ > this.clearanceZ) this.clearanceZ = next.clearanceZ;
     this.retract(last ? p.endRetract : p.toolChangeRetract, out);
     out.block("M5");
     this.spindle = null;

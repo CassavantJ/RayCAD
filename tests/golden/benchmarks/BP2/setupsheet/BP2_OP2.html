@@ -68,24 +68,25 @@ td.sign { height: 28pt; }
 <thead><tr><th>Tool</th><th>Description</th><th>Diameter</th><th>Flutes</th><th>Stick-out</th><th>Holder</th><th>Offsets</th><th>Used by</th></tr></thead>
 <tbody>
 <tr><td><b>T1</b></td><td><b>2 in 45 deg 4-insert face mill</b><br>Face mill</td><td>2 in</td><td>4</td><td>0.2362 in</td><td>CAT40 shell mill arbour 3/4 in pilot, 50.8 mm gauge</td><td>H1 D1</td><td>1. Face to 2.000</td></tr>
-<tr><td><b>T2</b></td><td><b>3/4 in 3FL carbide flat end mill</b><br>Flat end mill</td><td>0.75 in</td><td>3</td><td>1.5 in</td><td>CAT40 end mill holder 3/4 in, 63.5 mm gauge</td><td>H2 D2</td><td>2. Outside rough and finish, remaining 0.75</td></tr>
-<tr><td><b>T4</b></td><td><b>1/2 in 90 deg carbide spot drill</b><br>Spot drill, 90&#176; point</td><td>0.5 in</td><td>2</td><td>0.625 in</td><td>CAT40 ER32 collet chuck, 70 mm gauge</td><td>H4 D4</td><td>3. Spot 3/8-16</td></tr>
-<tr><td><b>T10</b></td><td><b>5/16 in HSS-Co jobber drill</b><br>Drill, 135&#176; point</td><td>0.3125 in</td><td>2</td><td>3.1875 in</td><td>CAT40 keyless drill chuck 0-1/2 in, 100 mm gauge</td><td>H10 D10</td><td>4. Drill 5/16 for 3/8-16</td></tr>
-<tr><td><b>T11</b></td><td><b>6 mm single-profile 60 deg carbide thread mill</b><br>Thread mill</td><td>0.2362 in</td><td>3</td><td>0.7874 in</td><td>CAT40 ER16 collet chuck, 70 mm gauge</td><td>H11 D11</td><td>5. Thread mill 3/8-16</td></tr>
+<tr><td><b>T2</b></td><td><b>3/4 in 3FL carbide flat end mill</b><br>Flat end mill</td><td>0.75 in</td><td>3</td><td>1.5 in</td><td>CAT40 end mill holder 3/4 in, 63.5 mm gauge</td><td>H2 D2</td><td>2. Rough outside, remaining 0.75<br>3. Finish outside, remaining 0.75</td></tr>
+<tr><td><b>T4</b></td><td><b>1/2 in 90 deg carbide spot drill</b><br>Spot drill, 90&#176; point</td><td>0.5 in</td><td>2</td><td>0.625 in</td><td>CAT40 ER32 collet chuck, 70 mm gauge</td><td>H4 D4</td><td>4. Spot 3/8-16</td></tr>
+<tr><td><b>T10</b></td><td><b>5/16 in HSS-Co jobber drill</b><br>Drill, 135&#176; point</td><td>0.3125 in</td><td>2</td><td>3.1875 in</td><td>CAT40 keyless drill chuck 0-1/2 in, 100 mm gauge</td><td>H10 D10</td><td>5. Drill 5/16 for 3/8-16</td></tr>
+<tr><td><b>T11</b></td><td><b>6 mm single-profile 60 deg carbide thread mill</b><br>Thread mill</td><td>0.2362 in</td><td>3</td><td>0.7874 in</td><td>CAT40 ER16 collet chuck, 70 mm gauge</td><td>H11 D11</td><td>6. Thread mill 3/8-16</td></tr>
 </tbody></table>
 <h2>Operations</h2>
 <table class="grid" width="100%" border="1" cellspacing="0" cellpadding="2">
 <thead><tr><th>#</th><th>Operation</th><th>Tool</th><th>Deepest Z</th><th>Spindle</th><th>Feed</th><th>Stock to leave</th><th>Est. time</th></tr></thead>
 <tbody>
 <tr><td>1</td><td><b>Face to 2.000</b><br>Facing</td><td><b>T1</b><br>&#216;2</td><td>Z 0<br>stepdown 0.1</td><td>2506 rpm CW<br>Flood coolant</td><td>cut 39.5 in/min<br>plunge 19.7 in/min<br>0.0039 in per tooth</td><td>&#8212;</td><td>0:00:30</td></tr>
-<tr><td>2</td><td><b>Outside rough and finish, remaining 0.75</b><br>Contour</td><td><b>T2</b><br>&#216;0.75</td><td>Z -0.77</td><td>4177 rpm CW<br>Flood coolant</td><td>cut 104.3 in/min<br>plunge 52.2 in/min<br>0.0083 in per tooth</td><td>walls 0<br>floor 0</td><td>0:00:56</td></tr>
-<tr><td>3</td><td><b>Spot 3/8-16</b><br>Spot drilling, 2 holes</td><td><b>T4</b><br>&#216;0.5</td><td>Z -0.2<br>peck 0.0787</td><td>2506 rpm CW<br>Flood coolant</td><td>cut 12.5 in/min<br>plunge 6.3 in/min</td><td>&#8212;</td><td>0:00:14</td></tr>
-<tr><td>4</td><td><b>Drill 5/16 for 3/8-16</b><br>Peck drilling (full retract), 2 holes</td><td><b>T10</b><br>&#216;0.3125</td><td>Z -0.8647<br>peck 0.3</td><td>2406 rpm CW<br>Flood coolant</td><td>cut 15 in/min<br>plunge 7.5 in/min</td><td>&#8212;</td><td>0:00:23</td></tr>
-<tr><td>5</td><td><b>Thread mill 3/8-16</b><br>Thread milling</td><td><b>T11</b><br>&#216;0.2362</td><td>Z -0.6</td><td>6631 rpm CW<br>Flood coolant</td><td>cut 18.8 in/min<br>plunge 9.4 in/min<br>0.0009 in per tooth</td><td>&#8212;</td><td>0:03:00</td></tr>
+<tr><td>2</td><td><b>Rough outside, remaining 0.75</b><br>Adaptive roughing</td><td><b>T2</b><br>&#216;0.75</td><td>Z -0.77<br>stepdown 0.42</td><td>4177 rpm CW<br>Flood coolant</td><td>cut 105.3 in/min<br>plunge 52.6 in/min<br>0.0084 in per tooth</td><td>walls 0.01<br>floor 0</td><td>0:00:46</td></tr>
+<tr><td>3</td><td><b>Finish outside, remaining 0.75</b><br>Contour</td><td><b>T2</b><br>&#216;0.75</td><td>Z -0.77</td><td>5012 rpm CW<br>Flood coolant</td><td>cut 144.6 in/min<br>plunge 72.3 in/min<br>0.0096 in per tooth</td><td>walls 0<br>floor 0</td><td>0:00:09</td></tr>
+<tr><td>4</td><td><b>Spot 3/8-16</b><br>Spot drilling, 2 holes</td><td><b>T4</b><br>&#216;0.5</td><td>Z -0.2<br>peck 0.0787</td><td>2506 rpm CW<br>Flood coolant</td><td>cut 12.5 in/min<br>plunge 6.3 in/min</td><td>&#8212;</td><td>0:00:14</td></tr>
+<tr><td>5</td><td><b>Drill 5/16 for 3/8-16</b><br>Peck drilling (full retract), 2 holes</td><td><b>T10</b><br>&#216;0.3125</td><td>Z -0.8647<br>peck 0.3</td><td>2406 rpm CW<br>Flood coolant</td><td>cut 15 in/min<br>plunge 7.5 in/min</td><td>&#8212;</td><td>0:00:23</td></tr>
+<tr><td>6</td><td><b>Thread mill 3/8-16</b><br>Thread milling</td><td><b>T11</b><br>&#216;0.2362</td><td>Z -0.6</td><td>6631 rpm CW<br>Flood coolant</td><td>cut 18.8 in/min<br>plunge 9.4 in/min<br>0.0009 in per tooth</td><td>&#8212;</td><td>0:03:00</td></tr>
 </tbody></table>
 <h2>Cycle time</h2>
-<p class="total">Estimated cycle time 0:05:03</p>
-<p>Cutting 0:04:04, rapids 0:00:10, 5 tool changes 0:00:50.</p>
+<p class="total">Estimated cycle time 0:05:02</p>
+<p>Cutting 0:04:03, rapids 0:00:09, 5 tool changes 0:00:50.</p>
 <p>An estimate from the toolpaths and the machine definition: the real time depends on the control's acceleration and look-ahead and on the feed and rapid overrides. Time the first part.</p>
 <p class="small">The machine&#39;s axis accelerations are not known: 1000 mm/s^2 was assumed.</p>
 <p class="small">The machine&#39;s rapid rates are not known: 10000 mm/min was assumed.</p>

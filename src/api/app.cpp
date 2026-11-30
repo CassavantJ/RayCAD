@@ -17,8 +17,11 @@
 #include <ray_api/recent_files.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <exception>
 #include <new>
+#include <random>
 #include <system_error>
 #include <thread>
 
@@ -560,7 +563,57 @@ std::string lockText(const store::LockInfo& lock)
     }
     return who;
 }
+
+// Save as replaces only a RayCAD document nobody has open: one that opens read-write here (its lock taken and
+// released at once). A file that is not a RayCAD document fails to open and is never replaced.
+Status checkReplaceable(const std::string& path)
+{
+    store::OpenInfo info{};
+    auto probe = store::IDocumentFile::open(path, store::OpenMode::ReadWrite, &info);
+    if (!probe) {
+        return withContext(probe.error(), "checking the file to replace, " + path);
+    }
+    const bool lockedElsewhere = info.openedReadOnlyBecauseLocked;
+    probe->reset();
+    if (lockedElsewhere) {
+        return fail(ErrorCode::Locked,
+                    "'" + fileName(path) + "' is open " +
+                        (info.lock ? "by " + lockText(*info.lock) : std::string("elsewhere")) +
+                        " and cannot be replaced",
+                    path);
+    }
+    return std::monostate{};
+}
+
+// A name for the file a save as writes beside the one it replaces, unique within this process and unlikely to meet
+// another's.
+std::string uniqueSuffix()
+{
+    static std::atomic<std::uint64_t> counter{0};
+    std::random_device seed;
+    const std::uint64_t mixed = (std::uint64_t{seed()} << 32) ^ seed() ^ (counter.fetch_add(1) << 1);
+    static constexpr char kDigits[] = "0123456789abcdef";
+    std::string out;
+    for (int i = 0; i < 12; ++i) {
+        out += kDigits[(mixed >> (4 * i)) & 0xF];
+    }
+    return out;
+}
 } // namespace
+
+namespace testing {
+namespace {
+std::atomic<bool> gSaveFault{false};
+}
+void failSaves(bool on)
+{
+    gSaveFault.store(on);
+}
+bool saveFault()
+{
+    return gSaveFault.load();
+}
+} // namespace testing
 
 Result<OpenDocument*> AppImpl::openWork(const std::string& path, JobContext& ctx)
 {
@@ -869,47 +922,34 @@ Result<store::Commit> AppImpl::saveWork(DocEntry& entry, std::optional<std::stri
 
     std::unique_ptr<store::IDocumentFile> created;
     store::IDocumentFile* target = od.file.get();
+    // Save as onto an existing file writes a new file beside it and moves it over the old one only once it is
+    // complete, so the old file survives any failure before that (disk full, a read error, a crash).
+    std::string writePath = path;
+    bool replacing = false;
     if (asNew) {
         ctx.progress.set(0.0, "Creating the file");
         if (fileExists(path)) {
             if (!overwrite) {
                 return fail(ErrorCode::InvalidArgument, "A file named '" + fileName(path) + "' already exists", path);
             }
-            // Only a RayCAD document nobody has open is replaced.
-            store::OpenInfo info{};
-            auto probe = store::IDocumentFile::open(path, store::OpenMode::ReadWrite, &info);
-            if (!probe) {
-                return withContext(probe.error(), "checking the file to replace, " + path);
+            if (auto st = checkReplaceable(path); !st) {
+                return tl::unexpected<Error>(st.error());
             }
-            const bool lockedElsewhere = info.openedReadOnlyBecauseLocked;
-            probe->reset();
-            if (lockedElsewhere) {
-                return fail(ErrorCode::Locked,
-                            "'" + fileName(path) + "' is open " +
-                                (info.lock ? "by " + lockText(*info.lock) : std::string("elsewhere")) +
-                                " and cannot be replaced",
-                            path);
-            }
-            // Replacing the file cannot be undone, so it is the save's point of no return: a cancel before it leaves
-            // the file alone, one after it is too late and the save completes (the store would close here anyway).
-            if (!ctx.cancel.close()) {
-                return fail(ErrorCode::Cancelled, "Cancelled");
-            }
-            std::error_code ec;
-            std::filesystem::remove(toFsPath(path), ec);
-            if (ec) {
-                return fail(ErrorCode::IoError, "Cannot replace '" + fileName(path) + "': " + ec.message(), path);
-            }
+            replacing = true;
+            writePath = path + ".saving-" + uniqueSuffix();
         }
-        auto made = store::IDocumentFile::create(path);
+        auto made = store::IDocumentFile::create(writePath);
         if (!made) {
-            return withContext(made.error(), "creating " + path);
+            return withContext(made.error(), "creating " + writePath);
         }
         created = std::move(*made);
         target = created.get();
     }
 
     const auto write = [&]() -> Result<store::Commit> {
+        if (testing::saveFault()) {
+            return fail(ErrorCode::IoError, "Injected write failure (testing::failSaves)", writePath);
+        }
         // Every imported BREP object the state names, from the pool or the file the document came from.
         const std::vector<Hash256> needed = doc::referencedObjects(*state);
         Progress objectsProgress = ctx.progress.sub(0.6);
@@ -943,11 +983,32 @@ Result<store::Commit> AppImpl::saveWork(DocEntry& entry, std::optional<std::stri
     auto commit = write();
     if (!commit) {
         if (created) {
-            // A file this save created and could not finish is not left behind (a replaced one is gone already).
+            // A file this save created and could not finish is not left behind; a file it was to replace is untouched.
             created.reset();
-            removeDocumentFiles(path);
+            removeDocumentFiles(writePath);
         }
         return tl::unexpected<Error>(commit.error());
+    }
+    if (replacing) {
+        // The new file is complete. Checked again (someone may have opened the old one meanwhile), closed so it can
+        // be moved, moved over the old file in one step (the old one stays if the move fails), and opened again.
+        Status st = checkReplaceable(path);
+        created.reset();
+        if (st) {
+            st = replaceFile(writePath, path);
+        }
+        if (!st) {
+            removeDocumentFiles(writePath);
+            return tl::unexpected<Error>(st.error());
+        }
+        store::OpenInfo info{};
+        auto reopened = store::IDocumentFile::open(path, store::OpenMode::ReadWrite, &info);
+        if (!reopened || info.openedReadOnlyBecauseLocked) {
+            return fail(ErrorCode::Locked,
+                        "'" + fileName(path) + "' was saved, but someone opened it before RayCAD could open it again",
+                        path);
+        }
+        created = std::move(*reopened);
     }
 
     // A new file gets a new journal, from the saved state (changes made while a save-as ran are in neither).

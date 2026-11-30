@@ -10,12 +10,15 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <set>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace ray;
 using namespace ray::post;
@@ -260,6 +263,14 @@ TEST_CASE("inspect refuses bad declarations and newer API versions", "[post][eng
     CHECK(declare("{ verifiedOn: [] }")->verifiedOn.empty());
     CHECK(declare("{ verifiedOn: ['Mill A, control B, software 1.0', 'Mill C'] }")->verifiedOn ==
           std::vector<std::string>{"Mill A, control B, software 1.0", "Mill C"});
+    // capabilities.rigidTap is no longer declared (post_api.d.ts): a post without it is accepted, one with it too.
+    {
+        const auto noRigid = declare("{ capabilities: { arcs: 'IJK', helical: true, maxArcDegrees: 360, "
+                                     "cannedCycles: [], cutterComp: false } }");
+        REQUIRE(noRigid.has_value());
+        CHECK_FALSE(noRigid->caps.rigidTap);
+        CHECK_FALSE(noRigid->caps.toolLengthProbe);
+    }
     const auto newer = declare("{ apiVersion: 2 }");
     REQUIRE_FALSE(newer.has_value());
     CHECK(newer.error().code == ErrorCode::FormatTooNew);
@@ -435,6 +446,92 @@ TEST_CASE("the host services show in the output", "[post][engine]")
     CHECK(p.find("(10 mm 3FL carbide rough , flatEndMill D10.)") != std::string::npos); // Haas: lower case kept
     // The peck, expanded: re-entry 0.5 mm above the last depth, back to R after each peck.
     CHECK(p.find("G1 Z-2. F120.\nG0 Z2.\nZ-1.5\nG1 Z-6.\n") != std::string::npos);
+}
+
+// The host's arc centre offsets (engine_program.cpp, ARC CENTRE OFFSETS), found by T-104: on 1,500 random arcs and
+// helices, chained so each starts where the last ended, every arc as written has start and end radii within 1.25
+// least counts of each other (RS274/NGC N 3.5.3.2 allows 0.0002 in / 0.002 mm, two least counts) and its centre
+// within one least count of the toolpath's, in inch (4 decimals) and in mm (3). Before the fix the offsets were
+// rounded from the exact start, and the radii of BP1's programs differed by 0.000200 in.
+TEST_CASE("arcs as written: start and end radii agree within the output's resolution", "[post][engine]")
+{
+    Program p;
+    cam::Toolpath& t =
+        p.section("Arcs", "contour2d", 1, makeTool("6 mm end mill", lib::ToolType::FlatEndMill, 6, 3), 9000);
+    std::mt19937_64 rng(104);
+    const auto uniform = [&](double lo, double hi) {
+        return lo + (hi - lo) * static_cast<double>(rng() >> 11) / 9007199254740992.0; // 53 bits
+    };
+    struct Expected {
+        Nm cx, cy;
+    };
+    std::vector<Expected> centres;
+    Nm x = mm(50), y = mm(50), z = -mm(1);
+    t.moves.push_back(rapid(x, y, mm(5)));
+    t.moves.push_back(linear(x, y, z, mmPerMin(300), cam::MoveRole::Plunge));
+    for (int n = 0; n < 1500; ++n) {
+        const double r = uniform(0.2, 150.0) * 1e6; // nm
+        const double phi = uniform(0, 2 * 3.14159265358979);
+        const double sweep = uniform(0.05, 6.2);
+        const bool cw = rng() % 2 == 0;
+        const Nm cx = x - static_cast<Nm>(std::llround(r * std::cos(phi)));
+        const Nm cy = y - static_cast<Nm>(std::llround(r * std::sin(phi)));
+        const double end = phi + (cw ? -sweep : sweep);
+        // The end on the circle through the start (whose radius is the rounded one).
+        const double rs = std::sqrt(static_cast<double>(x - cx) * static_cast<double>(x - cx) +
+                                    static_cast<double>(y - cy) * static_cast<double>(y - cy));
+        x = cx + static_cast<Nm>(std::llround(rs * std::cos(end)));
+        y = cy + static_cast<Nm>(std::llround(rs * std::sin(end)));
+        if (n % 3 == 0) {
+            z -= um(50); // a helix now and then
+        }
+        t.moves.push_back(arc(cw, x, y, z, cx, cy, 0, mmPerMin(1000)));
+        centres.push_back({cx, cy});
+    }
+    for (const UnitSystem units : {UnitSystem::Inch, UnitSystem::Metric}) {
+        INFO((units == UnitSystem::Inch ? "inch" : "mm"));
+        p.units = units;
+        const auto out = postWith("iso-test.post.js", p);
+        REQUIRE(out.has_value());
+        const double lc = units == UnitSystem::Inch ? 1e-4 : 1e-3;    // the least count
+        const double unit = units == UnitSystem::Inch ? 25.4e6 : 1e6; // nm per program unit
+        double px = 0, py = 0, worstRadii = 0, worstCentre = 0;
+        std::size_t arcs = 0, current = 0, next = 1;
+        for (const std::string& line : lines(out->text)) {
+            if (line.empty() || line[0] == '(') {
+                continue;
+            }
+            const auto lx = wordValue(line, 'X'), ly = wordValue(line, 'Y');
+            const auto li = wordValue(line, 'I'), lj = wordValue(line, 'J');
+            const double ex = lx.value_or(px), ey = ly.value_or(py);
+            if (li || lj) {
+                const double ccx = px + li.value_or(0), ccy = py + lj.value_or(0);
+                const double r0 = std::hypot(px - ccx, py - ccy), r1 = std::hypot(ex - ccx, ey - ccy);
+                worstRadii = std::max(worstRadii, std::fabs(r1 - r0) / lc);
+                // The toolpath's centre of this arc: the pieces of one arc (maxArcDegrees 180) share it, so the
+                // next arc's centre is the next one only when this one's is not near.
+                const auto away = [&](std::size_t k) {
+                    return std::hypot(ccx - static_cast<double>(centres[k].cx) / unit,
+                                      ccy - static_cast<double>(centres[k].cy) / unit) /
+                           lc;
+                };
+                if (arcs > 0 && next < centres.size() && away(next) < away(current)) {
+                    current = next++;
+                } else if (arcs == 0) {
+                    current = 0;
+                    next = 1;
+                }
+                worstCentre = std::max(worstCentre, away(current));
+                ++arcs;
+            }
+            px = ex;
+            py = ey;
+        }
+        CHECK(arcs >= 1500);
+        CHECK(worstRadii <= 1.25);
+        CHECK(worstCentre <= 1.0 + 1e-6);
+        UNSCOPED_INFO("worst radius difference " << worstRadii << " least counts, centre " << worstCentre);
+    }
 }
 
 TEST_CASE("units: inch output converts every length and feed", "[post][engine]")

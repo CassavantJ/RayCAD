@@ -3,6 +3,7 @@
 // options. Every rule is stated in op.h; this file follows them in its order. Deterministic: integer nanometres,
 // std::map and sorted vectors only.
 #include "../area_depths.h"
+#include "../edge_areas.h"
 #include "../op_params.h"
 #include "../plunge_entry.h"
 #include "../pocket2d.h" // parsePointList: the pre-drilled points' grammar, shared with the form
@@ -226,6 +227,8 @@ std::string whereIn(const std::string& m)
 // ---------- Parameters ----------
 
 struct Params {
+    bool outside = false;    // area "outside": bounded by picked edges, down to a height (edge_areas.h)
+    double bottomOffset = 0; // mm, from the edges
     double stepoverPercent = 10;
     double stepdown = 4;
     double reducedFeedPercent = 50;
@@ -258,6 +261,8 @@ Result<Params> readParams(std::string_view paramsJson)
         return tl::unexpected(p.error());
     }
     Params out;
+    out.outside = p->text("area") == "outside";
+    out.bottomOffset = p->number("bottomOffset");
     out.stepoverPercent = p->number("stepover");
     out.stepdown = p->number("stepdown");
     out.reducedFeedPercent = p->number("reducedFeed");
@@ -652,8 +657,32 @@ private:
         return footprint;
     }
 
+    // Area "outside" (edge_areas.h): each closed chain of picked edges bounds an area, down to its height plus the
+    // bottom offset; the strip to run out past the stock is an open pocket's (THE AREAS).
+    Status findEdgeAreas()
+    {
+        std::vector<EdgeArea> found;
+        RAY_A2D_ASSIGN(found,
+                       edgeAreas(in_.geom, toNm(p_.bottomOffset), 2 * r_ + stockWall_ + kAdaptiveFitToleranceNm, ctx_));
+        for (EdgeArea& e : found) {
+            Area a;
+            a.selection = e.selection;
+            a.part = e.part;
+            a.open = e.outside;
+            a.floor = e.floor;
+            a.floorRegion = e.floorRegion;
+            a.footprint = std::move(e.footprint);
+            a.where = e.where;
+            areas_.push_back(std::move(a));
+        }
+        return {};
+    }
+
     Status findAreas()
     {
+        if (p_.outside) {
+            return findEdgeAreas();
+        }
         const ResolvedGeometry& g = in_.geom;
         if (g.selected.empty()) {
             return invalid("Pick the floor of each area to rough out");
@@ -671,7 +700,8 @@ private:
             }
             const std::size_t part = static_cast<std::size_t>(partIndex);
             if (sub.kind != kernel::SubKind::Face) {
-                return invalid(selectedWords(i) + " is not a face: pick the floor of each area");
+                return invalid(selectedWords(i) + " is not a face: pick the floor of each area (or bound the areas by "
+                                                  "edges: Area)");
             }
             if (!taken.insert({part, sub.index}).second) {
                 continue;

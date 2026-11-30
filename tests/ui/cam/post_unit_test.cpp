@@ -392,17 +392,15 @@ TEST_CASE("the output folder is shown under the home folder as ~, and otherwise 
     CHECK(PostToolModel::homeRelative(QString(), home).isEmpty());
 }
 
-// M3 closeout: a shipped post is proven only when its declaration names a control it has run on; a post from another
-// library root is not labelled either way.
-TEST_CASE("a shipped post is unproven until its declaration names a control it ran on", "[cam][post][ui]")
+// A post is proven only when its own declaration names a control it has run on, whichever library it comes from (a
+// post of the user's library is unproven until it says so itself; it inherits nothing from a shipped post).
+TEST_CASE("a post is unproven until its own declaration names a control it ran on", "[cam][post][ui]")
 {
     using ray::ui::PostToolModel;
     post::PostInfo info{};
-    CHECK(PostToolModel::proofOf(true, info) == QStringLiteral("unproven"));
-    CHECK(PostToolModel::proofOf(false, info).isEmpty());
+    CHECK(PostToolModel::proofOf(info) == QStringLiteral("unproven"));
     info.verifiedOn = {"Mill A, control B, software 1.0"};
-    CHECK(PostToolModel::proofOf(true, info) == QStringLiteral("proven"));
-    CHECK(PostToolModel::proofOf(false, info).isEmpty());
+    CHECK(PostToolModel::proofOf(info) == QStringLiteral("proven"));
 }
 
 TEST_CASE("the gate names every blocking state, for each operation", "[cam][post][gate]")

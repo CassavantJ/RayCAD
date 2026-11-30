@@ -108,9 +108,12 @@ Each file exists as `_mm.nc` and `_inch.nc`.
    program is posted; the round trip still reports the X/Y move at an unknown Z, as it cannot know what M6 does.
 8. Z first before a G28 retract (T-043 finding M2, raised for the Mazak posts): RS274/NGC's G28 goes to the home
    position by way of the programmed point (N 3.5.8), which may include X and Y, so with toolChangeRetract or
-   endRetract G28 the tool first rapids up to the operation's clearance height when it is below it. The default
+   endRetract G28 the tool first rapids up to the operation's clearance plane when it is below it. The default
    `G0 G53 Z0.` needs no such move: G53 moves only the axes programmed (N 3.5.12). No golden changed (in the matrix
-   the G28 programs already end at their clearance).
+   the G28 programs already end at their clearance). The plane is a Z in the setup's work coordinates
+   (`section.clearanceZ`, where the operation's toolpath starts); before 2026-11-29 it was the clearance height as
+   entered, which is that Z only when work zero is at the height's reference. Before a tool change the tool rises to
+   the higher of that plane and the next operation's (fanuc.md, note 12).
 
 ## G and M words this post can write (for T-043)
 

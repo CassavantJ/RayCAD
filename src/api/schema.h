@@ -17,7 +17,10 @@ namespace ray::api::schema {
 // the whole document, "/path", "/bodies/2/id"). The first problem in document order is reported.
 Status validate(const json::Value& schema, const json::Value& instance);
 
-// Adds the "default" of every top-level property the instance lacks (instance must be an object).
+// Adds the "default" of every top-level property the instance lacks (instance must be an object). A property annotated
+// "x-storeDefault": false is left out (added after T-104: a parameter added to an operation type after documents exist,
+// such as adaptive2d's "area", is not written into operations that do not set it, so their stored params, state hashes
+// and toolpath input hashes stay as they were; every reader takes its default).
 void fillDefaults(const json::Value& schema, json::Value& instance);
 
 // A JSON Pointer with '~' and '/' escaped.

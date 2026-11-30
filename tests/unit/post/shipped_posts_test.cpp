@@ -23,11 +23,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -478,5 +481,104 @@ TEST_CASE("shipped posts: refusals and warnings name their cause", "[post][shipp
         const auto out = postRun(id, p);
         REQUIRE(out.has_value());
         CHECK(out->text.find("T1 M6") != std::string::npos);
+    }
+}
+
+// Section.clearanceZ is a Z in the section's work coordinates (post_api.d.ts), the plane a post retracts to before a
+// reference return or a tool change. It was the operation's clearance height as entered, measured from the operation
+// type's reference (the stock top for most types): right only when the work zero is at that reference.
+TEST_CASE("clearanceZ is a work-coordinate Z: with Z0 at the bottom of the part every post retracts above the stock",
+          "[post][shipped][clearance]")
+{
+    // A part 20 mm high with Z0 on its bottom face (the table side): the stock top is Z20. Each operation's clearance
+    // is 15 mm and its retract 2 mm above the stock top (the reference of "stockTop" types, schemas/ops), so the
+    // generator's clearance plane, where the toolpath starts (Toolpath::startZ), is Z35 and its retract plane Z22.
+    // Each toolpath ends on its floor at Z10, so every post must take the tool up before its reference return.
+    constexpr std::int64_t kStockTop = 20, kClearance = 15, kRetract = 2;
+    constexpr std::int64_t kPlane = kStockTop + kClearance;
+    for (const std::string& id : allPosts()) {
+        for (const UnitSystem units : {UnitSystem::Metric, UnitSystem::Inch}) {
+            for (const char* method : {"G28", "G53"}) {
+                INFO(id << ", " << (units == UnitSystem::Inch ? "inch" : "mm") << ", retract " << method);
+                Program p = titled(3001, "Z0 at the part bottom");
+                p.machine = machineFor(id);
+                p.units = units;
+                p.properties = {{"toolChangeRetract", method}, {"endRetract", method}};
+                for (int s = 0; s < 2; ++s) {
+                    cam::Toolpath& t = millSection(p, "Pocket " + std::to_string(s + 1), s + 1,
+                                                   endMill(10 - 4 * s, "end mill " + std::to_string(s + 1)), 6000);
+                    p.ops.back().heights = cam::Heights{double(kClearance), double(kRetract), 1, 0, -10};
+                    t.startX = mm(10);
+                    t.startY = mm(10);
+                    t.startZ = mm(kPlane);
+                    auto& m = t.moves;
+                    m.push_back(rapid(mm(10), mm(10), mm(kPlane)));
+                    m.push_back(rapid(mm(10), mm(10), mm(kStockTop + kRetract)));
+                    m.push_back(linear(mm(10), mm(10), mm(10), mmPerMin(300), MoveRole::Plunge));
+                    m.push_back(linear(mm(40), mm(10), mm(10), mmPerMin(900)));
+                    m.push_back(linear(mm(40), mm(30), mm(10), mmPerMin(900)));
+                }
+                const auto out = postRun(id, p);
+                REQUIRE(out.has_value());
+                // Every rapid in Z alone, in work coordinates (not G53, G28, G30 or G91), goes to the toolpath's own
+                // retract plane or to the clearance plane or above; none below the stock top's clearance.
+                const double scale = units == UnitSystem::Inch ? 25.4 : 1.0;
+                const double plane = kPlane / scale, ownRetract = (kStockTop + kRetract) / scale;
+                std::string motion;
+                int checked = 0;
+                std::size_t at = 0;
+                while (at < out->text.size()) {
+                    std::size_t end = out->text.find('\n', at);
+                    if (end == std::string::npos)
+                        end = out->text.size();
+                    std::string line = out->text.substr(at, end - at);
+                    at = end + 1;
+                    for (std::size_t open; (open = line.find('(')) != std::string::npos;) {
+                        const std::size_t close = line.find(')', open);
+                        line.erase(open, close == std::string::npos ? std::string::npos : close - open + 1);
+                    }
+                    std::vector<std::string> words;
+                    for (std::size_t i = 0; i < line.size();) {
+                        if (std::isalpha(static_cast<unsigned char>(line[i]))) {
+                            std::size_t j = i + 1;
+                            while (j < line.size() && (std::isdigit(static_cast<unsigned char>(line[j])) ||
+                                                       line[j] == '.' || line[j] == '-'))
+                                ++j;
+                            words.push_back(line.substr(i, j - i));
+                            i = j;
+                        } else {
+                            ++i;
+                        }
+                    }
+                    bool machineCoords = false, hasXY = false;
+                    std::optional<double> z;
+                    for (const std::string& w : words) {
+                        const char letter = static_cast<char>(std::toupper(static_cast<unsigned char>(w[0])));
+                        const std::string value = w.substr(1);
+                        if (letter == 'G' && !value.empty()) {
+                            const double g = std::stod(value);
+                            if (g == 0 || g == 1 || g == 2 || g == 3)
+                                motion = "G" + std::to_string(int(g));
+                            else if (g == 80)
+                                motion = "G80";
+                            else if (g >= 73 && g <= 89)
+                                motion = "cycle";
+                            if (g == 53 || g == 28 || g == 30 || g == 91)
+                                machineCoords = true;
+                        } else if (letter == 'X' || letter == 'Y') {
+                            hasXY = true;
+                        } else if (letter == 'Z' && !value.empty()) {
+                            z = std::stod(value);
+                        }
+                    }
+                    if (!z || hasXY || machineCoords || motion != "G0")
+                        continue;
+                    ++checked;
+                    INFO("line '" << line << "'");
+                    CHECK((*z >= plane - 1e-3 || std::abs(*z - ownRetract) < 1e-3));
+                }
+                CHECK(checked > 0);
+            }
+        }
     }
 }

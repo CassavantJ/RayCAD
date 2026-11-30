@@ -667,13 +667,12 @@ TEST_CASE("a setup is posted from the CAM tree: post, properties, notice, folder
 // M3 closeout: whether a post is proven on a machine comes from its declaration (verifiedOn) and only for the posts
 // shipped with RayCAD; a post in the user's own library, even a copy of a shipped one or one with a shipped post's
 // name, is not labelled either way (the machine definition's own notice stays). The notice never blocks posting.
-TEST_CASE("the notice labels a shipped post unproven, a post of the user's library neither way", "[cam][post][notice]")
+TEST_CASE("the notice: every post unproven unless its own file says otherwise; a replaced shipped post is named",
+          "[cam][post][notice]")
 {
     RAY_REQUIRE_RHI();
     Window w;
     drillSetup(w);
-    // The user's library (the writable root) gets two posts: a copy of haas-ngc under its own name, and one that
-    // replaces haas-ngc itself (a higher root wins).
     std::string userRoot;
     for (const lib::LibraryStack::RootInfo& r : w.host->app()->libraries()->roots()) {
         if (r.writable)
@@ -683,38 +682,91 @@ TEST_CASE("the notice labels a shipped post unproven, a post of the user's libra
     const QString posts = QDir(QString::fromStdString(userRoot)).filePath(QStringLiteral("posts"));
     REQUIRE(QDir().mkpath(posts));
     const QString shipped = QStringLiteral(RAY_SHIPPED_POSTS_DIR "/haas-ngc.post.js");
-    REQUIRE(QFile::copy(shipped, QDir(posts).filePath(QStringLiteral("shop-ngc.post.js"))));
+    QString shippedText;
+    {
+        QFile f(shipped);
+        REQUIRE(f.open(QIODevice::ReadOnly));
+        shippedText = QString::fromUtf8(f.readAll());
+    }
+    REQUIRE(shippedText.contains(QStringLiteral("verifiedOn: [],")));
+    const auto write = [&](const QString& name, const QString& text) {
+        QFile f(QDir(posts).filePath(name));
+        REQUIRE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(text.toUtf8());
+    };
+    const auto choose = [&](PostToolModel* p, const QString& id) {
+        REQUIRE(QTest::qWaitFor([&] { return p->posts().contains(id); }, kTimeoutMs));
+        p->setPost(id);
+        REQUIRE(
+            QTest::qWaitFor([&] { return p->postState() == QLatin1String("ok") && p->postId() == id; }, kTimeoutMs));
+    };
+    const QString unproven = QStringLiteral("This post has not been proven on a real machine");
+    // A copy of haas-ngc under its own name, as shipped (no control named), and one that names a control it ran on.
+    write(QStringLiteral("shop-ngc.post.js"), shippedText);
+    QString proven = shippedText;
+    proven.replace(QStringLiteral("verifiedOn: [],"), QStringLiteral("verifiedOn: [\"Shop VMC, NGC 100.21\"],"));
+    write(QStringLiteral("shop-proven.post.js"), proven);
 
     openFromRow(w);
     PostToolModel* p = w.post();
     w.postRead();
+    // The shipped post: unproven, and not a replacement.
     CHECK(p->postId() == QStringLiteral("haas-ngc"));
     CHECK(p->postProof() == QStringLiteral("unproven"));
-    CHECK(p->notice().startsWith(QStringLiteral("This post has not been proven on a real machine")));
+    CHECK(p->postOverride().isEmpty());
+    CHECK(p->notice().startsWith(unproven));
     // It does not block: with a folder, Post is enabled.
     p->setValue(QStringLiteral("directory"), QDir::toNativeSeparators(w.out.path()));
     REQUIRE(QTest::qWaitFor([&] { return p->canPost(); }, kTimeoutMs));
 
-    // The user's post: no word about the post; the machine definition is still unverified, and the notice says that.
-    REQUIRE(QTest::qWaitFor([&] { return p->posts().contains(QStringLiteral("shop-ngc")); }, kTimeoutMs));
-    p->setPost(QStringLiteral("shop-ngc"));
-    REQUIRE(QTest::qWaitFor(
-        [&] { return p->postState() == QLatin1String("ok") && p->postId() == QLatin1String("shop-ngc"); }, kTimeoutMs));
-    CHECK(p->postProof().isEmpty());
-    CHECK_FALSE(p->postProven());
-    const QString notice = w.shown(QStringLiteral("postNoticeText"))->property("text").toString();
-    CHECK_FALSE(notice.contains(QStringLiteral("This post")));
-    CHECK(notice.startsWith(QStringLiteral("The machine definition (")));
-    CHECK(notice.contains(QStringLiteral("Dry-run the program before cutting")));
+    // The user's copy that names no control: unproven like the post it was copied from, shown on the dialog.
+    choose(p, QStringLiteral("shop-ngc"));
+    CHECK(p->postProof() == QStringLiteral("unproven"));
+    CHECK(p->postOverride().isEmpty());
+    CHECK(w.shown(QStringLiteral("postNoticeText"))->property("text").toString().startsWith(unproven));
     REQUIRE(QTest::qWaitFor([&] { return p->canPost(); }, kTimeoutMs));
+
+    // The user's post whose own file names a control: proven; the notice is left with the machine definition.
+    choose(p, QStringLiteral("shop-proven"));
+    CHECK(p->postProof() == QStringLiteral("proven"));
+    CHECK(p->postProven());
+    {
+        const QString notice = w.shown(QStringLiteral("postNoticeText"))->property("text").toString();
+        CHECK_FALSE(notice.contains(QStringLiteral("This post")));
+        CHECK(notice.startsWith(QStringLiteral("The machine definition (")));
+        CHECK(notice.contains(QStringLiteral("Dry-run the program before cutting")));
+    }
     p->close();
 
-    // haas-ngc in the user's library replaces the shipped one: not labelled either.
-    REQUIRE(QFile::copy(shipped, QDir(posts).filePath(QStringLiteral("haas-ngc.post.js"))));
+    // haas-ngc in the user's library replaces the shipped one (a higher root wins): it inherits nothing, so it is
+    // unproven, and the notice names it as the user's file standing in for the shipped post.
+    write(QStringLiteral("haas-ngc.post.js"), shippedText);
     openFromRow(w);
     w.postRead();
     CHECK(p->postId() == QStringLiteral("haas-ngc"));
-    CHECK(p->postProof().isEmpty());
+    CHECK(p->postProof() == QStringLiteral("unproven"));
+    const QString userFile = QDir::toNativeSeparators(QDir(posts).filePath(QStringLiteral("haas-ngc.post.js")));
+    CHECK(QDir::toNativeSeparators(p->postOverride()) == userFile);
+    {
+        const QString notice = w.shown(QStringLiteral("postNoticeText"))->property("text").toString();
+        CHECK(notice.startsWith(QStringLiteral("The post haas-ngc used here is the file ")));
+        CHECK(notice.contains(userFile));
+        CHECK(notice.contains(QStringLiteral("not the post haas-ngc that comes with RayCAD")));
+        CHECK(notice.contains(unproven));
+    }
+    p->close();
+
+    // The same replacement naming a control itself: proven, and still named as the replacement.
+    write(QStringLiteral("haas-ngc.post.js"), proven);
+    openFromRow(w);
+    w.postRead();
+    CHECK(p->postProof() == QStringLiteral("proven"));
+    CHECK_FALSE(p->postOverride().isEmpty());
+    {
+        const QString notice = w.shown(QStringLiteral("postNoticeText"))->property("text").toString();
+        CHECK(notice.startsWith(QStringLiteral("The post haas-ngc used here is the file ")));
+        CHECK_FALSE(notice.contains(unproven));
+    }
     p->close();
     w.checkNoWarnings();
 }
