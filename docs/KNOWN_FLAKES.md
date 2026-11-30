@@ -30,7 +30,16 @@ The checks are therefore of two kinds.
   machine, quiet (`bench::idleReferenceMs`, 18.0 ms on one thread), so on that machine, quiet, it is the same check.
   The reference is a floating-point chain and a pointer chase in a 512 KB ring (in the core's L2 cache): arithmetic
   alone is only 1.1 times slower on an E-core, the chase 1.85, the mix about 1.6, as the work is.
-- A sample whose two references disagree by more than 1.25 is taken again (6 tries). If none agrees, the check is still
+- The islands pocket (`p3`, with 4% to spare: 2.88 s quiet against 3 s) and its operation in
+  `ray_cam_adaptive2d_tests_wallclock` are measured on a core with no hyper-threading sibling when the machine has
+  one (`bench::NoSiblingScope`; found with `GetLogicalProcessorInformationEx`, a core with one logical processor;
+  on the development machine an E-core): a busy sibling slows that work 1.6 times while the reference hardly moves,
+  so beside other work on a hyper-threaded core it failed 15 of 20 runs at 50% load and 20 of 20 at 90%. The
+  allowance stays the P-core's (3000 / 18.0 ms): the work and the reference are 1.57 and 1.63 times slower on an
+  E-core, so the ratio reads about 4% lower there than on a quiet P-core. **On a machine without such a core** the
+  measurement stays on a hyper-threaded core, and p3 under heavy load can fail; only a change the references see
+  (their two times more than 1.25 apart) makes it "too unsteady". There, `RAY_BENCH_ABSOLUTE=1` on a quiet machine
+  is the arbiter.- A sample whose two references disagree by more than 1.25 is taken again (6 tries). If none agrees, the check is still
   judged when the verdict is the same against either reference; otherwise it is **not judged**: the output says
   `MACHINE TOO UNSTEADY` with the numbers, the test case is reported as skipped, and the test exits 4, which ctest
   shows as "Skipped". That is not a pass: rerun it alone.
@@ -62,3 +71,16 @@ Release only, and print the worst; the job-system check also measures its own pa
 | `ray_ui_cam_operation_tests` tap and dwell | the status line did not yet start "Dwell:" | the line follows the panel's state a moment after OK turns off | waits for it |
 | `ray_ui_cam_tools_tests_wallclock`, `ray_ui_cam_post_tests_wallclock` | gaps of 51 to 82 ms against 50 ms | their own wall-clock watchdogs counted time the UI thread waited for a processor | `ui_watchdog.h` |
 | `ray_cam_adaptive_tests_wallclock`, `ray_cam_adaptive2d_tests_wallclock` | p3 3.27 to 4.41 s against 3 s; the operation's addition 0.448 s against 0.25 s | load (no regression: see above) | ratio mode |
+
+### Fixed in T-080 round 10
+
+| Test | What happened | Cause | Now |
+|---|---|---|---|
+| `ray_api_tests` | timed out at 300 s in quick tiers on a busy machine; a replay with the OpenCASCADE DLLs off PATH hung | (1) slowness: 19 s alone, 218 to 339 s beside a 32-thread burner with the same CPU time (waiting for processors at thread hand-offs); (2) with a DLL missing, the delay-load failure inside the data exchange set-up's `std::call_once` left the once claimed for good, and the next import waited for ever (product, src/kernel) | eight CTest entries (`ray_api_tests_<part>`, by file), each well under 300 s at full load; `kWait` 120 s, under the timeout, so a stuck wait names itself; `detail::callOnceGuarded` (src/kernel/once_guard.h) |
+| `ray_api_tests` "closing a document cancels its generations" (DLLs off PATH) | waited 5 min | the generation it waits for never starts when the part cannot be built; `kWait` was 5 min, longer than the entry's timeout | fails after 120 s, naming the wait |
+| any job | a job (or a `parallelChunks` chunk) whose body ended by a structured exception was never completed, or ended the process | `catch (...)` under /EHsc does not see structured exceptions | the job system runs every body under one guard (jobs.cpp) and completes the job with an Internal error naming the exception |
+| `ray_core_jobs_tests` (90% load) | `waitFor` of a job's start failed at 5 s | a fresh pool's first task waited 337 ms (median) and up to 0.7 s for its thread beside a 32-thread burner, longer with more load: normal-priority threads waiting for a processor, not the pool | waits of 120 s (`TestDispatcher::runUntil` too) |
+
+Waits shorter than their CTest entry's timeout (300 s unless set): `kWait` of the api, CAM engine, fixture and template
+tests 120 s; the benchmark parts' `kWait`, the CAM document, fixture, sim session and BP1 waits and the direct-edit
+test's settle 240 s.

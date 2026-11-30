@@ -7,15 +7,26 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 using namespace std::chrono_literals;
 using ray::test::TestDispatcher;
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h> // RaiseException
+#endif
 
 namespace {
 
@@ -716,3 +727,53 @@ TEST_CASE("workerCount follows setWorkerCount and jobs keep running", "[jobs]")
         CHECK(handle.wait().value() == 4);
     }
 }
+
+#if defined(_WIN32)
+// T-080 round 9: with an OpenCASCADE DLL missing, ray_api_tests hung in "closing a document cancels its generations":
+// a job whose body ended by a structured exception (the delay-load failure) was never completed, so its waiters and
+// the job system's drain waited for ever. The job system now runs every body and every parallelChunks chunk under one
+// guard (jobs.cpp, "Structured exceptions in job bodies"). The whole case runs on a thread waited for with a limit, so
+// a regression fails here (and ends the process) instead of hanging.
+TEST_CASE("a job or a chunk that ends by a structured exception fails, and the job system drains", "[jobs]")
+{
+    auto finished = std::async(std::launch::async, [] {
+        TestDispatcher dispatcher;
+        auto jobs = ray::makeJobSystem(dispatcher, 2);
+        auto handle = jobs->submit<int>({"faults"}, [](ray::JobContext&) -> ray::Result<int> {
+            RaiseException(0xC06D007Eul, 0, 0, nullptr); // as the delay-load helper does
+            return 1;
+        });
+        const ray::Result<int> job = handle.wait();
+        // A C++ exception still reaches the catch clauses around the body.
+        auto thrown = jobs->submit<int>(
+            {"throws"}, [](ray::JobContext&) -> ray::Result<int> { throw std::runtime_error("thrown"); });
+        const ray::Result<int> cpp = thrown.wait();
+        ray::Status chunks;
+        auto outer = jobs->submit<int>({"chunks"}, [&](ray::JobContext& ctx) -> ray::Result<int> {
+            chunks = jobs->parallelChunks(8, 1, ctx, [](std::size_t chunk, std::size_t, std::size_t) -> ray::Status {
+                if (chunk == 3) {
+                    RaiseException(0xC0000005ul, 0, 0, nullptr);
+                }
+                return {};
+            });
+            return 0;
+        });
+        (void)outer.wait();
+        jobs.reset(); // the drain
+        return std::make_tuple(job, cpp, chunks);
+    });
+    if (finished.wait_for(60s) != std::future_status::ready) {
+        std::fputs("a job that ended by a structured exception was never completed: the job system hangs\n", stderr);
+        std::fflush(stderr);
+        std::_Exit(3); // the waiter would block for ever
+    }
+    const auto [job, cpp, chunks] = finished.get();
+    REQUIRE_FALSE(job.has_value());
+    CHECK(job.error().code == ray::ErrorCode::Internal);
+    CHECK(job.error().message.find("0xc06d007e") != std::string::npos);
+    REQUIRE_FALSE(cpp.has_value());
+    CHECK(cpp.error().message.find("thrown") != std::string::npos);
+    REQUIRE_FALSE(chunks.has_value());
+    CHECK(chunks.error().message.find("0xc0000005") != std::string::npos);
+}
+#endif

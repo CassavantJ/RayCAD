@@ -94,7 +94,8 @@ void roundTrip(const std::string& source, const TempDir& dir)
 
 } // namespace
 
-TEST_CASE("a STEP file imports, saves and reopens without the STEP file, with equal hashes", "[api][session]")
+TEST_CASE("a STEP file imports, saves and reopens without the STEP file, with equal hashes",
+          "[api][session][session-b]")
 {
     TempDir dir;
     SECTION("small STEP")
@@ -192,7 +193,7 @@ TEST_CASE("a file locked by another session opens read-only and names the lock h
     holder->reset();
 }
 
-TEST_CASE("two documents can be open at once", "[api][session]")
+TEST_CASE("two documents can be open at once", "[api][session][session-b]")
 {
     TempDir dir;
     auto app = makeTestApp(dir.file("user"));
@@ -400,7 +401,7 @@ TEST_CASE("save as onto an existing file keeps the old file when the save fails"
     CHECK((*replaced)->document->state()->features.empty());
 }
 
-TEST_CASE("import into an open document is one undo step", "[api][session]")
+TEST_CASE("import into an open document is one undo step", "[api][session][session-b]")
 {
     TempDir dir;
     auto app = makeTestApp("");

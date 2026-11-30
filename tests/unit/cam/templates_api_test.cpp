@@ -30,7 +30,7 @@ namespace dt = ray::doc::test;
 
 namespace {
 
-constexpr std::chrono::milliseconds kWait = std::chrono::minutes(5);
+constexpr std::chrono::milliseconds kWait = std::chrono::seconds(120);
 constexpr double kIn = 25.4;
 const std::string kBuiltin = std::string(RAY_SOURCE_DIR) + "/resources/library";
 

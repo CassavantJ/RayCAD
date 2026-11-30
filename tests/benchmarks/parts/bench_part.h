@@ -30,7 +30,8 @@ constexpr double in(double inches)
 {
     return inches * kIn;
 }
-inline constexpr std::chrono::milliseconds kWait = std::chrono::minutes(10);
+// Shorter than the CTest timeout of the benchmark entries (300 s), so that a wait that never ends names itself.
+inline constexpr std::chrono::milliseconds kWait = std::chrono::seconds(240);
 
 // A number as JSON with enough digits to round-trip.
 std::string num(double v);

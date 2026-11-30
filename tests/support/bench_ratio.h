@@ -99,19 +99,44 @@ private:
     double thread0_;
 };
 
-// While one lives, the calling thread stays on the logical processor it was on when it was made (Windows; elsewhere it
-// does nothing). Around a bracket on one thread: the references and the work run on the same core, so on a machine
-// with two kinds of core a thread moved between them in the middle of the work does not make the work look slower or
-// faster than its references.
+// A logical processor that is a whole core, with no hyper-threading sibling (Windows: a core of
+// GetLogicalProcessorInformationEx with one logical processor, among those the process may run on), or -1 when the
+// machine has none. The last such processor in the system's order.
+int noSiblingProcessor();
+
+// While one lives, the calling thread stays on one logical processor (Windows; elsewhere it does nothing): the one it
+// was on when it was made, or, inside a NoSiblingScope on a machine that has one, a core with no sibling. Around a
+// bracket on one thread: the references and the work run on the same core, so on a machine with two kinds of core a
+// thread moved between them in the middle of the work does not make the work look slower or faster than its
+// references; and on a core with no sibling, a busy hyper-thread sibling cannot slow the work (the CAM work 1.6 times,
+// the reference hardly) where the references do not see it.
 class PinToProcessor {
 public:
     PinToProcessor();
     ~PinToProcessor();
     PinToProcessor(const PinToProcessor&) = delete;
     PinToProcessor& operator=(const PinToProcessor&) = delete;
+    int processor() const { return processor_; } // -1: not pinned
+    bool noSibling() const { return noSibling_; }
 
 private:
     std::uintptr_t previous_ = 0;
+    int processor_ = -1;
+    bool noSibling_ = false;
+};
+
+// While one lives, the brackets of the calling thread pin to noSiblingProcessor() when there is one (the checks with
+// little to spare: the islands pocket). Without such a core they pin as before, and a failure with a busy sibling is a
+// failure (the references cannot tell it): docs/KNOWN_FLAKES.md.
+class NoSiblingScope {
+public:
+    NoSiblingScope();
+    ~NoSiblingScope();
+    NoSiblingScope(const NoSiblingScope&) = delete;
+    NoSiblingScope& operator=(const NoSiblingScope&) = delete;
+
+private:
+    bool previous_;
 };
 // With RAY_BENCH_SLOWDOWN: spins on the calling thread for (factor - 1) times the wall-clock time since `start`, for
 // work the test times on the wall clock itself (on other threads). Call it just before reading the span's end.
@@ -127,6 +152,8 @@ struct Sample {
     double threadMs = -1;   // the work, the calling thread's own running time (negative: not measured)
     double refBeforeThreadMs = -1, refAfterThreadMs = -1;
     bool partUnsteady = false; // the worst of several samples (worse()), one of which was not steady
+    int processor = -1;        // the logical processor it was pinned to (-1: not pinned)
+    bool noSibling = false;    // that processor is a core with no hyper-threading sibling
     bool onThread() const { return threadMs >= 0 && refBeforeThreadMs > 0 && refAfterThreadMs > 0; }
     double work() const { return onThread() ? threadMs : ms; }
     double refFirst() const { return onThread() ? refBeforeThreadMs : refBeforeMs; }
@@ -153,8 +180,11 @@ Sample bracket(F&& work, int threads = 1)
 {
     Sample s;
     std::optional<PinToProcessor> pin;
-    if (threads == 1)
+    if (threads == 1) {
         pin.emplace();
+        s.processor = pin->processor();
+        s.noSibling = pin->noSibling();
+    }
     const Timed before = reference(threads);
     s.refBeforeMs = before.wallMs;
     s.refBeforeThreadMs = before.threadMs;

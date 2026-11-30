@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdio>
 #include <limits>
+#include <optional>
 #include <set>
 
 using namespace ray;
@@ -767,6 +768,10 @@ TEST_CASE("adaptive2d's run time on S5's circle and islands pockets, and what th
         // machine, quiet): p2 750 / 18.0 = 41.7, p3 3250 / 18.0 = 181. What it adds beyond the engine is judged the
         // same way: 250 / 18.0 = 13.9. (If the engine itself is over the row, the operation is held to the engine's
         // time instead, as before.) RAY_BENCH_ABSOLUTE=1 checks the times themselves.
+        // p3's operation, with little to spare, on a core with no hyper-threading sibling when the machine has one.
+        std::optional<bench::NoSiblingScope> noSibling;
+        if (std::string(id) == "p3")
+            noSibling.emplace();
         bench::Sample engineBest, opBest, addsBest;
         bool have = false;
         for (int i = 0; i < 3; ++i) {

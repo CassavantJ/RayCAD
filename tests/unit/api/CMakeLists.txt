@@ -34,4 +34,26 @@ target_compile_definitions(ray_api_tests PRIVATE RAY_KERNEL_DATA_DIR="${CMAKE_SO
     # The built-in library as the build copies it beside the programs (src/api/CMakeLists.txt), for the post list.
     RAY_BUILTIN_LIBRARY_COPY="$<TARGET_FILE_DIR:ray_api_tests>/resources/library")
 add_dependencies(ray_api_tests ray_api_helper)
-ray_add_test(ray_api_tests)
+set_property(TARGET ray_api_tests PROPERTY FOLDER "tests")
+# Eight CTest entries, by source file (Catch2's -# makes every file a tag, "[#session_test]"), so that each stays well
+# under the 300 s timeout on a fully busy machine: the whole suite took 19 s alone and 218 to 339 s beside a 32-thread
+# burner, the time spent waiting for processors at thread hand-offs, not in work (T-080 round 9). The last entry takes
+# every file the others do not name, so a new file runs without being listed here.
+set(_api_named "[#session_test]" "[#recovery_test]" "[#cam_app_test]" "[#replace_import_test]" "[#actions_test]"
+    "[#features_test]" "[#hole_actions_test]")
+string(REPLACE ";" "~" _api_rest "~${_api_named}")
+foreach(_entry IN ITEMS
+        "session|[#session_test]~[session-b]"
+        "session_b|[#session_test][session-b]"
+        "recovery|[#recovery_test]"
+        "cam|[#cam_app_test]"
+        "replace_import|[#replace_import_test]"
+        "actions|[#actions_test],[#hole_actions_test]"
+        "features|[#features_test]"
+        "rest|${_api_rest}")
+    string(REPLACE "|" ";" _pair "${_entry}")
+    list(GET _pair 0 _name)
+    list(GET _pair 1 _spec)
+    add_test(NAME ray_api_tests_${_name} COMMAND ray_api_tests "-#" "${_spec}")
+    ray_test_runtime_path(ray_api_tests_${_name})
+endforeach()

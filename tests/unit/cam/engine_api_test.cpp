@@ -20,7 +20,7 @@ using ray::api::Caller;
 
 namespace {
 
-constexpr std::chrono::milliseconds kWait = std::chrono::minutes(5);
+constexpr std::chrono::milliseconds kWait = std::chrono::seconds(120);
 
 class TempDir {
 public:

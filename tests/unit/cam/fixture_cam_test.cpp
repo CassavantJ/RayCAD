@@ -151,7 +151,7 @@ TEST_CASE("src/cam refuses a fixture part body or a geometry reference on a fixt
 
 namespace {
 
-constexpr std::chrono::milliseconds kWait = std::chrono::minutes(5);
+constexpr std::chrono::milliseconds kWait = std::chrono::seconds(120);
 constexpr double kIn = 25.4;
 
 std::string invoke(api::HeadlessApp& app, const std::string& action, const std::string& args)

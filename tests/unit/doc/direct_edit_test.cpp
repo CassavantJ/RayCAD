@@ -826,7 +826,7 @@ TEST_CASE("a rebuild cancelled in a slow face deletion is released at once and l
     using Clock = std::chrono::steady_clock;
     DocEnv env;
     env.import(std::string(RAY_CORPUS_DIR) + "/nist-pmi/nist_ctc_05_asme1_rd_geometry.stp", 1);
-    REQUIRE(env.settle(std::chrono::minutes(5)));
+    REQUIRE(env.settle(std::chrono::seconds(240)));
     const DocStatePtr s0 = env.doc->state();
     const BuildResultPtr b0 = env.doc->build();
     // The largest solid of the file.
@@ -1018,7 +1018,7 @@ TEST_CASE("A cancel that lands while a rebuild resolves its references releases 
     };
     DocEnv env;
     env.import(std::string(RAY_CORPUS_DIR) + "/nist-pmi/nist_ctc_05_asme1_rd_geometry.stp", 1);
-    REQUIRE(env.settle(std::chrono::minutes(5)));
+    REQUIRE(env.settle(std::chrono::seconds(240)));
     const DocStatePtr s0 = env.doc->state();
     const BuildResultPtr b0 = env.doc->build();
     BodyId body; // the largest solid of the file

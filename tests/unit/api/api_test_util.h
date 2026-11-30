@@ -78,7 +78,9 @@ inline std::string jsonString(const std::string& s)
     return out + "\"";
 }
 
-inline constexpr std::chrono::milliseconds kWait = std::chrono::minutes(5);
+// How long a test waits for the app (a job, a UI turn). Shorter than the CTest timeout of its entry (300 s), so that a
+// wait that never ends fails naming itself instead of the whole entry timing out (T-080 round 9).
+inline constexpr std::chrono::milliseconds kWait = std::chrono::seconds(120);
 
 inline void writeBytes(const std::string& path, const std::string& bytes)
 {

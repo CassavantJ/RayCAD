@@ -265,7 +265,7 @@ struct Engine {
     {
         std::optional<Result<T>> result;
         job.then([&](Result<T> r) { result = std::move(r); });
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(240);
         while (!result && std::chrono::steady_clock::now() < deadline) {
             ui->runPending();
             std::this_thread::sleep_for(std::chrono::milliseconds(1));

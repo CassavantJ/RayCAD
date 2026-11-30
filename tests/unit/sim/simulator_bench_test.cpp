@@ -257,9 +257,9 @@ void runTier(const Tier& t, const SimProgram& sp, std::uint64_t moves, std::uint
         solidMs, processPeakMb());
     std::cout << line << std::endl;
     CHECK(info.keyframeBytes <= info.keyframeBudgetBytes);
-    // The allowed ratios keep the budgets on the development machine, quiet (bench::idleReferenceMs: 18.0 ms, taken as
-    // the same on 4 and 8 threads): the run's budget is the row's seconds per 100k times the motions; a seek's is the
-    // row's.
+    // The allowed ratios keep the budgets on the development machine, quiet (bench::idleReferenceMs: 19.7 ms on 4
+    // threads and 24.1 on 8, both provisional): the run's budget is the row's seconds per 100k times the motions; a
+    // seek's is the row's.
     if (optimisedBuild() && checkRun) {
         bench::judge({std::string(t.name) + ": the run (" + std::to_string(t.runBudget100k) + " s per 100k motions)",
                       t.runBudget100k * static_cast<double>(info.motions) / 100000.0 * 1e3, t.workers},

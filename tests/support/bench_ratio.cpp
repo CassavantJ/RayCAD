@@ -59,21 +59,21 @@ std::string fixed(double v, int digits)
 } // namespace
 
 // The development machine: i9-13900K (8 P-cores with hyper-threading, 16 E-cores), Windows 11, MSVC 19.51 Release.
-// ray_cam_adaptive_tests "[.bench-reference]" prints the best of 200 references on 1, 4 and 8 threads. On one thread:
-// 18.0 ms, pinned to a P-core (T-080 round 9, 2026-11-29; the rest of the machine was not idle, the best of 200 is the
-// core's own speed); pinned to an E-core 29.3 ms. On 4 and 8 threads it is taken as the same 18.0 ms: on an idle
-// machine each thread runs its own copy on a P-core of its own (8 of them). NOT MEASURED IDLE: the machine was never
-// quiet in round 9 (best seen 20.7 ms on 4 threads and 25.9 ms on 8 with it 72% busy); measure them on a quiet machine
-// and change these, and only these, when the reference workload changes.
+// ray_cam_adaptive_tests "[.bench-reference]" prints the best of 200 references on 1, 4 and 8 threads (T-080 round 9,
+// 2026-11-29). On one thread: 18.0 ms, the same in every run (pinned to a P-core, and unpinned); pinned to an E-core
+// 29.3 ms. On 4 and 8 threads: PROVISIONAL, 19.7 and 24.1 ms, the best of three runs taken with the machine 72 to 86%
+// busy with other agents' work (it was never quiet that day); on a quiet machine they are likely lower, which would
+// make the multi-worker checks' allowed ratios higher. Measure them on a quiet machine and change these, and only
+// these, when the reference workload changes.
 double idleReferenceMs(int threads)
 {
     switch (threads) {
     case 1:
         return 18.0;
     case 4:
-        return 18.0;
+        return 19.7;
     case 8:
-        return 18.0;
+        return 24.1;
     default:
         FAIL_CHECK("bench::idleReferenceMs: no idle time measured for " << threads << " threads");
         return 1e300;
@@ -214,12 +214,75 @@ Timed reference(int threads)
     return {std::chrono::duration<double, std::milli>(Clock::now() - t0).count(), -1};
 }
 
+namespace {
+thread_local bool t_noSibling = false;
+} // namespace
+
+int noSiblingProcessor()
+{
+#ifdef _WIN32
+    static const int chosen = [] {
+        DWORD_PTR processMask = 0, systemMask = 0;
+        if (!GetProcessAffinityMask(GetCurrentProcess(), &processMask, &systemMask))
+            return -1;
+        DWORD length = 0;
+        GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &length);
+        std::vector<unsigned char> buffer(length);
+        auto* first = reinterpret_cast<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buffer.data());
+        if (length == 0 || !GetLogicalProcessorInformationEx(RelationProcessorCore, first, &length))
+            return -1;
+        int found = -1;
+        for (DWORD at = 0; at < length;) {
+            const auto* info = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buffer.data() + at);
+            if (info->Relationship == RelationProcessorCore && info->Processor.GroupCount == 1 &&
+                info->Processor.GroupMask[0].Group == 0) {
+                const KAFFINITY mask = info->Processor.GroupMask[0].Mask;
+                const bool single = mask != 0 && (mask & (mask - 1)) == 0;
+                if (single && (mask & processMask) != 0) {
+                    int index = 0;
+                    while (((mask >> index) & 1) == 0)
+                        ++index;
+                    found = index;
+                }
+            }
+            at += info->Size;
+        }
+        return found;
+    }();
+    return chosen;
+#else
+    return -1;
+#endif
+}
+
+NoSiblingScope::NoSiblingScope() : previous_(t_noSibling)
+{
+    t_noSibling = true;
+}
+
+NoSiblingScope::~NoSiblingScope()
+{
+    t_noSibling = previous_;
+}
+
 PinToProcessor::PinToProcessor()
 {
 #ifdef _WIN32
-    const DWORD now = GetCurrentProcessorNumber();
-    if (now < 64)
-        previous_ = static_cast<std::uintptr_t>(SetThreadAffinityMask(GetCurrentThread(), DWORD_PTR(1) << now));
+    int target = static_cast<int>(GetCurrentProcessorNumber());
+    if (t_noSibling && noSiblingProcessor() >= 0) {
+        target = noSiblingProcessor();
+        noSibling_ = true;
+    }
+    if (target >= 0 && target < 64) {
+        previous_ = static_cast<std::uintptr_t>(SetThreadAffinityMask(GetCurrentThread(), DWORD_PTR(1) << target));
+        if (previous_ != 0) {
+            processor_ = target;
+            if (noSibling_)
+                SwitchToThread(); // move there now, before the first reference
+        } else {
+            noSibling_ = false;
+        }
+    }
 #endif
 }
 
@@ -319,6 +382,9 @@ void judge(const Check& check, const Sample& sample)
                    fixed(sample.refBeforeMs, 1) + " and " + fixed(sample.refAfterMs, 1) + ") on 1 thread"
              : "wall clock, reference " + fixed(sample.refBeforeMs, 1) + " and " + fixed(sample.refAfterMs, 1) +
                    " ms on " + std::to_string(check.threads) + (check.threads == 1 ? " thread" : " threads"));
+    if (sample.processor >= 0)
+        line += ", pinned to logical processor " + std::to_string(sample.processor) +
+                (sample.noSibling ? " (a core with no hyper-threading sibling)" : "");
     std::printf("[bench] %s%s\n", line.c_str(),
                 absoluteMode()    ? " [absolute]"
                 : sample.steady() ? ""

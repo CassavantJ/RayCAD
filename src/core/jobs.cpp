@@ -21,14 +21,25 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <malloc.h> // _resetstkoflw
+#endif
 
 namespace ray {
 
@@ -46,6 +57,59 @@ Error internalError(std::string what, const std::string& where)
         error.context.push_back(where);
     }
     return error;
+}
+
+// ---------- Structured exceptions in job bodies ----------
+// A job body (or a parallelChunks chunk) that ends by a structured exception (Windows: an access violation, a stack
+// overflow, an OpenCASCADE DLL that cannot be loaded, raised by the delay-load helper) must still complete, with a
+// failure: such an exception is not a C++ exception, so catch (...) under /EHsc does not see it, and the job used to
+// be left not done for ever (its waiters and the job system's drain with it; T-080 round 9). Here, in one place, the
+// body runs under __try: a structured exception is caught and its code returned; a C++ exception passes through
+// untouched to the catch clauses around (the filter leaves MSVC's C++ exception code to them). Off Windows nothing
+// catches a fault (the process ends), as before.
+using BodyThunk = void (*)(void*);
+
+#if defined(_WIN32)
+constexpr unsigned long kCppExceptionCode = 0xE06D7363ul;
+
+// This frame holds no C++ object with a destructor, which __try requires.
+unsigned long runCatchingStructured(BodyThunk thunk, void* context)
+{
+    __try {
+        thunk(context);
+    } __except (GetExceptionCode() == kCppExceptionCode ? EXCEPTION_CONTINUE_SEARCH : EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+    return 0;
+}
+#endif
+
+// Runs body(): 0 if it returned (or threw a C++ exception, which propagates), else the structured exception's code.
+template <class F>
+unsigned long guardStructured(F&& body)
+{
+    using Body = std::remove_reference_t<F>;
+#if defined(_WIN32)
+    const unsigned long code = runCatchingStructured([](void* context) { (*static_cast<Body*>(context))(); }, &body);
+    if (code == static_cast<unsigned long>(EXCEPTION_STACK_OVERFLOW)) {
+        (void)_resetstkoflw();
+    }
+    return code;
+#else
+    body();
+    return 0;
+#endif
+}
+
+std::string structuredText(unsigned long code)
+{
+    char hex[16];
+    std::snprintf(hex, sizeof hex, "%lx", code);
+    std::string text = std::string("structured exception 0x") + hex;
+    if (code == 0xC06D007Eul || code == 0xC06D007Ful) {
+        text += " (a DLL or one of its functions could not be loaded)";
+    }
+    return text;
 }
 
 std::int64_t nowNs()
@@ -369,7 +433,9 @@ void execute(JobStateBase& state) noexcept
                 if (!work) {
                     throw std::logic_error("job has no work");
                 }
-                work(ctx);
+                if (const unsigned long code = guardStructured([&] { work(ctx); }); code != 0) {
+                    state.setError(internalError(structuredText(code), impl.title));
+                }
             } catch (const std::exception& e) {
                 state.setError(internalError(e.what(), impl.title));
             } catch (...) {
@@ -614,7 +680,9 @@ public:
             const std::size_t end = std::min(count, begin + grain);
             Status status;
             try {
-                status = body(chunk, begin, end);
+                if (const unsigned long code = guardStructured([&] { status = body(chunk, begin, end); }); code != 0) {
+                    status = tl::unexpected<Error>(internalError(structuredText(code), "parallelChunks"));
+                }
             } catch (const std::exception& e) {
                 status = tl::unexpected<Error>(internalError(e.what(), "parallelChunks"));
             } catch (...) {
