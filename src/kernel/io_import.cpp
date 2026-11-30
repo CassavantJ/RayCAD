@@ -1104,7 +1104,8 @@ Result<ImportResult> importFile(Format format, const std::string& path, const Im
 void detail::initializeDataExchange()
 {
     static std::once_flag once;
-    std::call_once(once, [] {
+    // Not std::call_once: a DLL that cannot be loaded here must fail this import, not hang the next (shape_impl.h).
+    detail::callOnceGuarded(once, [] {
         {
             STEPCAFControl_Reader reader;
         }

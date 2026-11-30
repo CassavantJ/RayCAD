@@ -23,7 +23,7 @@ Shape::Impl::Impl(TopoDS_Shape stored) : shape(std::move(stored))
 const detail::AncestorIndex& Shape::Impl::ancestors(SubKind of, SubKind wanted) const
 {
     const std::size_t slot = detail::kindSlot(of) * detail::kSubKindCount + detail::kindSlot(wanted);
-    std::call_once(ancestorOnce_[slot], [&] {
+    detail::callOnceGuarded(ancestorOnce_[slot], [&] {
         detail::AncestorIndex built;
         TopExp::MapShapesAndUniqueAncestors(shape, detail::occtKind(of), detail::occtKind(wanted), built);
         ancestor_[slot] = std::move(built);

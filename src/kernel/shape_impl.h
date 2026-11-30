@@ -5,6 +5,8 @@
 #pragma once
 #include <ray/kernel.h>
 
+#include "once_guard.h"
+
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <NCollection_List.hxx>
@@ -100,11 +102,7 @@ namespace detail {
 // ---------- Errors ----------
 Error makeError(ErrorCode code, std::string message, std::string_view where);
 
-// Runs thunk(context). Standard_Failure, std::exception, any other C++ exception and, on Windows, a
-// structured exception (access violation, stack overflow, a delay-loaded DLL that is missing) are caught
-// and described in `message`. Returns true when thunk returned normally. Never throws.
-using GuardedThunk = void (*)(void*);
-bool runGuarded(GuardedThunk thunk, void* context, std::string& message) noexcept;
+// runGuarded() and callOnceGuarded(): once_guard.h.
 
 // How many faults (access violations, stack overflows and the like) were raised in this process since the kernel
 // was loaded, on any thread, whoever caught them: runGuarded() here, or OCCT itself (its thread pool runs jobs under

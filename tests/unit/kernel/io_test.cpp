@@ -4,6 +4,7 @@
 #include "kernel_test_util.h"
 
 #include <io_internal.h>
+#include <once_guard.h>
 #include <shape_testing.h>
 
 #include <algorithm>
@@ -17,12 +18,20 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <mutex>
 #include <random>
 #include <string>
 #include <thread>
 #include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h> // RaiseException
+#endif
 
 using namespace ray;
 using namespace ray::kernel;
@@ -933,6 +942,51 @@ TEST_CASE("a body whose shell has inconsistently oriented faces imports valid wi
     CHECK(close(volumeOf(full.bodies[0].shape), volumeOf(byReader.bodies[0].shape), 1e-5));
 }
 
+#if defined(_WIN32)
+// T-080 round 9: ray_api_tests hung in one order when an OpenCASCADE DLL could not be loaded. The first import's
+// once-only data exchange set-up (initializeDataExchange) raised the delay-load failure (structured exception
+// 0xC06D007E); guarded() caught it outside the std::call_once, which left the once claimed for good, and the next
+// import waited for it forever. The set-up now runs through callOnceGuarded: the failed call reports the failure and
+// the next one runs the set-up again. Here the set-up's failure is raised by hand, and the second call is waited for
+// on a thread with a time limit, so that a regression fails here instead of hanging.
+TEST_CASE("a set-up that fails with a structured exception fails its call and runs again on the next", "[kernel][io]")
+{
+    std::once_flag once;
+    std::atomic<int> runs{0};
+    // As an import calls it: inside the kernel's guard (detail::guarded runs its body through runGuarded).
+    struct Call {
+        std::once_flag* once;
+        std::atomic<int>* runs;
+        bool fail;
+    };
+    const auto setUp = [&](bool fail, std::string& message) {
+        Call call{&once, &runs, fail};
+        return kernel::detail::runGuarded(
+            [](void* context) {
+                const Call& c = *static_cast<Call*>(context);
+                kernel::detail::callOnceGuarded(*c.once, [&] {
+                    ++*c.runs;
+                    if (c.fail)
+                        RaiseException(0xC06D007Eul, 0, 0, nullptr); // as the delay-load helper does
+                });
+            },
+            &call, message);
+    };
+    std::string message;
+    REQUIRE_FALSE(setUp(true, message));
+    CHECK(message.find("0xc06d007e") != std::string::npos);
+    auto second = std::async(std::launch::async, [&] {
+        std::string m;
+        return setUp(false, m);
+    });
+    REQUIRE(second.wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+    CHECK(second.get());
+    CHECK(runs.load() == 2);
+    // Done once, it is not done again.
+    CHECK(setUp(false, message));
+    CHECK(runs.load() == 2);
+}
+#endif
 // Regenerates the exporter-made files in tests/unit/kernel/data. Hidden; run by hand:
 //   set RAYCAD_IO_DATA_OUT=<folder>  then  ray_kernel_tests "[.io-generate]"
 TEST_CASE("generate the committed io test files", "[.io-generate]")
