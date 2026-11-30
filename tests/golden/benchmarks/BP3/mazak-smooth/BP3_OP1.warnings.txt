@@ -1,1 +1,1 @@
-section 6 (Tap #10-32): the machine definition does not say rigid tapping, so G84/G74 is posted without M29 (floating tapping, or synchronous by parameter); set the post property tapping to choose [unverified]
+section 7 (Tap #10-32): the machine definition does not say rigid tapping, so G84/G74 is posted without M29 (floating tapping, or synchronous by parameter); set the post property tapping to choose [unverified]

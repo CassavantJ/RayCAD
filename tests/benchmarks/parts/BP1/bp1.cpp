@@ -135,9 +135,10 @@ void buildBp1(Part& p)
     p.embedLibrary({kHaas}, {kAl});
     p.note("Stock skins: 0.03 in above the plate's top, 0.095 in below its bottom. The through holes are drilled and "
            "tapped past the stock's bottom: set the parallels clear of the holes (the program comment says so).");
-    p.note("The perimeter is cut to the plate's bottom with four 0.03 in tabs, as section 12.3 asks. The skin under "
-           "it already holds the plate, so the tabs hold nothing; they stay as small lumps on the walls next to the "
-           "machined top in setup 2, where the perimeter chamfer runs over them. Remove them before setup 2.");
+    p.note("The perimeter is roughed adaptively (the area outside the plate's bottom edges) and finished by a contour "
+           "to the plate's bottom with four 0.03 in tabs, as section 12.3 asks. The skin under it already holds the "
+           "plate, so the tabs hold nothing; they stay as small lumps (the 0.01 in finish allowance) on the walls next "
+           "to the machined top in setup 2, where the perimeter chamfer runs over them. Remove them before setup 2.");
     p.note("The counterbores are milled (a 2D pocket on each counterbore floor, 1/4 in end mill, helix entry): "
            "RayCAD has no counterbore tool type or cycle.");
     p.note("The 1/4-20 holes are tapped rigid: the shipped Haas definition lists rigid tapping. The spot drill makes "
@@ -177,16 +178,26 @@ void buildBp1(Part& p)
                  num(in(0.005)) + "}");
     }
     {
-        const std::string n = "Perimeter rough and finish, tabs";
-        // 0.655 in from the stock top to the plate's bottom in three levels; 0.115 in radial for the roughing.
-        p.op(s1, n, "contour2d", 2,
-             p.feeds(s1, n, 2, "contour2d", "rough", in(0.115), in(0.655) / 3,
-                     "0.115 in radial (the 0.125 margin less the finish allowance), three levels of 0.44 D"),
+        const std::string n = "Rough perimeter";
+        // The area outside the plate's bottom outline (area bounded by edges), down to the plate's bottom: 0.655 in
+        // from the stock top in two levels of 0.3275 (0.655 D); 0.01 in left on the wall for the finish contour.
+        p.op(s1, n, "adaptive2d", 2,
+             p.feeds(s1, n, 2, "adaptive2d", "rough", in(0.5) * 0.15, in(0.655) / 2,
+                     "load 15 % of D, two levels of 0.655 D, entered from outside the stock"),
              mh, p.refs(kernel::SubKind::Edge, bottomOutline),
-             R"({"side":"outside","direction":"climb","compensation":"computer","maxStepdown":)" + num(in(0.25)) +
-                 R"(,"roughPasses":1,"finishPass":true,"finishAllowance":)" + num(in(0.01)) +
-                 R"(,"leadType":"arc","tabs":true,"tabShape":"rectangular","tabCount":4,"tabWidth":)" + num(in(0.25)) +
-                 R"(,"tabHeight":)" + num(in(0.03)) + "}");
+             R"({"area":"outside","bottomOffset":0,"stepover":15,"stepdown":)" + num(in(0.33)) +
+                 R"(,"stockToLeaveWall":)" + num(in(0.01)) + "}");
+    }
+    {
+        const std::string n = "Finish perimeter, tabs";
+        // One pass at the plate's bottom takes the 0.01 in the roughing left; four tabs.
+        p.op(s1, n, "contour2d", 2,
+             p.feeds(s1, n, 2, "contour2d", "finish", in(0.05), in(0.655),
+                     "finish preset; cuts 0.01 in at full depth, fed as for 0.05 (0.1 D) to keep chip thinning low"),
+             mh, p.refs(kernel::SubKind::Edge, bottomOutline),
+             R"({"side":"outside","direction":"climb","compensation":"computer","leadType":"arc","tabs":true,)"
+             R"("tabShape":"rectangular","tabCount":4,"tabWidth":)" +
+                 num(in(0.25)) + R"(,"tabHeight":)" + num(in(0.03)) + "}");
     }
     std::vector<std::uint32_t> allBores = tappedBores;
     allBores.insert(allBores.end(), cboreBores.begin(), cboreBores.end());

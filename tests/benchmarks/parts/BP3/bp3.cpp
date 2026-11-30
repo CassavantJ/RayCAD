@@ -154,8 +154,9 @@ void buildBp3(Part& p)
     p.note("T1 and T2 are the same 1/2 in 4FL end mill: T1 roughs and faces, T2 only finishes the profile, so the "
            "finishing edge stays sharp.");
     p.note(
-        "The through slot is cut half from each side (0.51 in from setup 1, 0.415 in from setup 2, 0.02 in "
-        "overlapping): the 1/4 in end mill's 0.75 in flutes are shorter than the slot's 0.905 in from the stock top.");
+        "The through slot is roughed adaptively (the area inside its outline) and finished by a contour, half from "
+        "each side (0.51 in from setup 1, 0.415 in from setup 2, 0.02 in overlapping): the 1/4 in end mill's 0.75 in "
+        "flutes are shorter than the slot's 0.905 in from the stock top.");
     p.note("The #10-32 holes are drilled through and tapped 0.5 in deep: the tap's 0.875 in flutes cannot tap the "
            "whole 0.875 in plus its lead.");
     p.note("The profile's finish pass is programmed on the contour with G41 (cutter compensation in the control), "
@@ -179,25 +180,33 @@ void buildBp3(Part& p)
     }
     {
         const std::string n = "Rough profile";
-        // 0.905 in from the stock top to the bracket's bottom in seven levels of 0.129 (0.26 D); three passes side
-        // by side, 0.15 apart, so the 0.5 of stock beside the narrow end is taken at most 0.15 + 0.115 at a time.
-        p.op(s1, n, "contour2d", 1,
-             p.feeds(s1, n, 1, "contour2d", "rough", in(0.15), in(0.905) / 7,
-                     "0.15 in radial (0.3 D) in steel, seven levels of 0.26 D"),
+        // The area outside the profile's bottom outline (area bounded by edges), down to the bracket's bottom: 0.905
+        // in from the stock top in two levels of 0.4525 (0.9 D); 0.01 in left for the finish contour.
+        p.op(s1, n, "adaptive2d", 1,
+             p.feeds(s1, n, 1, "adaptive2d", "rough", in(0.5) * 0.08, in(0.905) / 2,
+                     "load 8 % of D (the steel preset's most), two levels of 0.9 D, entered from outside the stock"),
              mh, p.refs(kernel::SubKind::Edge, bottomOutline),
-             R"({"side":"outside","direction":"climb","compensation":"computer","maxStepdown":)" + num(in(0.13)) +
-                 R"(,"roughPasses":3,"roughStepover":)" + num(in(0.15)) + R"(,"stockToLeave":)" + num(in(0.01)) +
-                 R"(,"leadType":"arc"})");
+             R"({"area":"outside","bottomOffset":0,"stepover":8,"stepdown":)" + num(in(0.46)) +
+                 R"(,"stockToLeaveWall":)" + num(in(0.01)) + R"(,"rampAngle":2})");
     }
     {
-        const std::string n = "Slot from the top";
-        // Half the slot from each side: 0.51 from the stock top here, inside the 1/4 in cutter's 0.75 flutes.
+        const std::string n = "Rough slot from the top";
+        // Half the slot from each side: the area inside the slot's top outline, 0.48 below it (0.51 from the stock
+        // top, inside the 1/4 in cutter's 0.75 flutes) in three levels of 0.17 (0.68 D); 0.005 left on the walls.
+        p.op(s1, n, "adaptive2d", 3,
+             p.feeds(s1, n, 3, "adaptive2d", "rough", in(0.25) * 0.08, in(0.51) / 3,
+                     "load 8 % of D, three levels of 0.68 D in steel"),
+             mh, p.refs(kernel::SubKind::Edge, slotTop),
+             R"({"area":"outside","bottomOffset":)" + num(-kSlot1) + R"(,"stepover":8,"stepdown":)" + num(in(0.25)) +
+                 R"(,"stockToLeaveWall":)" + num(in(0.005)) + R"(,"rampAngle":2})");
+    }
+    {
+        const std::string n = "Finish slot from the top";
         p.op(s1, n, "contour2d", 3,
-             p.feeds(s1, n, 3, "contour2d", "slot", in(0.25), in(0.04),
-                     "slot preset: the first lap cuts the full width; levels of 0.16 D in steel"),
+             p.feeds(s1, n, 3, "contour2d", "finish", in(0.025), in(0.51),
+                     "finish preset; cuts 0.005 in at full depth, fed as for 0.025 (0.1 D)"),
              contourHeights(-kSlot1), p.refs(kernel::SubKind::Edge, slotTop),
-             R"({"side":"inside","direction":"climb","compensation":"computer","maxStepdown":)" + num(in(0.04)) +
-                 R"(,"finishPass":true,"finishAllowance":)" + num(in(0.005)) + R"(,"leadType":"none","rampAngle":2})");
+             R"({"side":"inside","direction":"climb","compensation":"computer","leadType":"none","rampAngle":2})");
     }
     {
         const std::string n = "Finish profile, G41 with spring pass";
@@ -248,13 +257,23 @@ void buildBp3(Part& p)
              mh, "", R"({"stepdown":)" + num(in(0.1)) + "}");
     }
     {
-        const std::string n = "Slot from the back";
+        const std::string n = "Rough slot from the back";
+        // The area inside the slot's back outline (now on top), 0.415 below it, 0.02 into setup 1's: with the stock
+        // carried from setup 1 only what is left is cut. 0.51 from the stock top in three levels of 0.17 (0.68 D).
+        p.op(s2, n, "adaptive2d", 3,
+             p.feeds(s2, n, 3, "adaptive2d", "rough", in(0.25) * 0.08, in(0.51) / 3,
+                     "load 8 % of D, three levels of 0.68 D in steel"),
+             mh, p.refs(kernel::SubKind::Edge, slotBottom),
+             R"({"area":"outside","bottomOffset":)" + num(-kSlot2) + R"(,"stepover":8,"stepdown":)" + num(in(0.25)) +
+                 R"(,"stockToLeaveWall":)" + num(in(0.005)) + R"(,"rampAngle":2})");
+    }
+    {
+        const std::string n = "Finish slot from the back";
         p.op(s2, n, "contour2d", 3,
-             p.feeds(s2, n, 3, "contour2d", "slot", in(0.25), in(0.04),
-                     "slot preset: the first lap cuts the full width; levels of 0.16 D in steel"),
+             p.feeds(s2, n, 3, "contour2d", "finish", in(0.025), in(0.51),
+                     "finish preset; cuts 0.005 in at full depth, fed as for 0.025 (0.1 D)"),
              contourHeights(-kSlot2), p.refs(kernel::SubKind::Edge, slotBottom),
-             R"({"side":"inside","direction":"climb","compensation":"computer","maxStepdown":)" + num(in(0.04)) +
-                 R"(,"finishPass":true,"finishAllowance":)" + num(in(0.005)) + R"(,"leadType":"none","rampAngle":2})");
+             R"({"side":"inside","direction":"climb","compensation":"computer","leadType":"none","rampAngle":2})");
     }
     {
         const std::string n = "Back pocket";

@@ -33,7 +33,9 @@ pocket's does past its open edges, so no skin of wall stock is left standing acr
 side test and the refusals are in `src/cam/ops/edge_areas.h`; the depths and the area at each depth are then the
 floors' (`area_depths.h`), and with stock carried from an earlier setup only the material left is cut. The default is
 "floors" ("floor"), and both new parameters carry `"x-storeDefault": false` (below), so operations made before them
-keep their params, state hashes and toolpaths byte for byte.
+keep their params, state hashes and toolpaths byte for byte. The benchmark documents (`docs/proving/parts.md`) rough
+their outsides and BP3's through slot this way; that page has the times and the sweep checker's figures before and
+after.
 
 Known limits of the types as they are: `pocket2d` takes the walls as vertical (the footprint at the floor);
 `chamfer2d` and `engrave` take edges only (their generators refuse faces); geometry is picked on model faces and
