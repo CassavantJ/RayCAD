@@ -108,5 +108,10 @@ Result<std::vector<Hole>> holesOf(const doc::DocStatePtr& state, const doc::Buil
 Result<std::shared_ptr<const sim::Backplot>> backplot(const doc::DocStatePtr& state, const doc::BuildResultPtr& build,
                                                       const SetupId& setup, const cam::Toolpath& toolpath,
                                                       JobContext& ctx);
+// The same, built in chunks on `jobs` (T-100: sim::detail::buildBackplotChunked, the same bytes); call it from a job
+// of `jobs`.
+Result<std::shared_ptr<const sim::Backplot>> backplot(const doc::DocStatePtr& state, const doc::BuildResultPtr& build,
+                                                      const SetupId& setup, const cam::Toolpath& toolpath,
+                                                      IJobSystem& jobs, JobContext& ctx);
 
 } // namespace ray::api::cam_operation

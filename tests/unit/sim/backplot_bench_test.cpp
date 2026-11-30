@@ -2,6 +2,9 @@
 // wall clock, so it runs alone (ray_sim_tests_wallclock, tests/tiers.cmake), and the budget is checked only in an
 // optimised build without sanitizers.
 #include "backplot_test_util.h"
+#include "tridexel_test_util.h" // jobs()
+
+#include <ray_sim/backplot_chunked.h>
 
 #include "../../support/bench_ratio.h"
 
@@ -10,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <random>
 
@@ -97,7 +101,59 @@ cam::Toolpath mixedToolpath(std::size_t count)
     return toolpath(0, 0, 5, std::move(moves));
 }
 
+// The chunked build (T-100, ray_sim/backplot_chunked.h) against buildBackplot: the same bytes.
+void requireSameBackplot(const Backplot& a, const Backplot& b)
+{
+    REQUIRE(a.lineVertices.size() == b.lineVertices.size());
+    CHECK(std::memcmp(a.lineVertices.data(), b.lineVertices.data(), a.lineVertices.size() * sizeof(BackplotVertex)) ==
+          0);
+    CHECK(a.moveFirstVertex == b.moveFirstVertex);
+    CHECK(std::memcmp(&a.bounds, &b.bounds, sizeof(Box3)) == 0);
+}
+
+Backplot chunked(const cam::Toolpath& tp, const Xform& xf, double tol, int workers)
+{
+    jobs().setWorkerCount(workers);
+    JobContext ctx;
+    Result<Backplot> bp = sim::detail::buildBackplotChunked(tp, xf, tol, nullptr, jobs(), ctx);
+    jobs().setWorkerCount(8);
+    REQUIRE(bp.has_value());
+    return std::move(*bp);
+}
+
 } // namespace
+
+TEST_CASE("the backplot built in chunks on the job system is the backplot built in one pass",
+          "[sim][backplot][chunked]")
+{
+    // A few chunks of mixed moves, with what crosses a chunk boundary placed on one: a cycle that returns to its
+    // initial level just before a boundary and a dwell right after it (the next chunk starts where the cycle left the
+    // tool), and an arc just before the next one.
+    cam::Toolpath tp = mixedToolpath(3 * sim::detail::kBackplotChunkMoves + 1234);
+    const std::size_t k = sim::detail::kBackplotChunkMoves;
+    tp.moves[k - 1] = levels(cycle(MoveKind::CyclePeck, 10, 20, -8.0, 2.0, 2.5), 0.0, 25.0, cam::CycleReturn::Initial);
+    tp.moves[k] = blankMove(MoveKind::Dwell, MoveRole::Cut);
+    tp.moves[k + 1] = blankMove(MoveKind::Dwell, MoveRole::Cut);
+    tp.moves[2 * k - 1] = arc(true, ArcPlane::XY, 0, 0, 3, 5, 0, 3);
+    const Xform modelFromWcs{{0.0, -1.0, 0.0, 120.5, 1.0, 0.0, 0.0, -40.25, 0.0, 0.0, 1.0, 35.0}};
+    for (const double tol : {0.2, 0.01}) {
+        const Backplot one = buildBackplot(tp, modelFromWcs, tol);
+        for (const int workers : {1, 3, 8}) {
+            INFO("tolerance " << tol << ", " << workers << " workers");
+            requireSameBackplot(one, chunked(tp, modelFromWcs, tol, workers));
+        }
+    }
+    // A toolpath of one chunk or less is built in one pass.
+    const cam::Toolpath small = mixedToolpath(1000);
+    requireSameBackplot(buildBackplot(small, Xform::identity(), 0.05), chunked(small, Xform::identity(), 0.05, 8));
+    // A cancel stops it.
+    CancelSource source;
+    source.cancel();
+    JobContext cancelled{source.token(), {}};
+    const Result<Backplot> r = sim::detail::buildBackplotChunked(tp, modelFromWcs, 0.01, nullptr, jobs(), cancelled);
+    REQUIRE_FALSE(r.has_value());
+    CHECK(r.error().code == ErrorCode::Cancelled);
+}
 
 TEST_CASE("1 M mixed moves build in under 150 ms", "[sim][backplot][bench][wallclock]")
 {
@@ -138,6 +194,27 @@ TEST_CASE("1 M mixed moves build in under 150 ms", "[sim][backplot][bench][wallc
                   << sizeof(BackplotVertex) << " bytes per vertex)\n";
         if (level.checked && optimisedBuild()) {
             bench::judge({std::string("backplot of 1 M moves, tier ") + level.tier, level.budgetMs}, best);
+        }
+        // T-100: the build src/api uses, in chunks on the job system's 8 workers (ray_sim/backplot_chunked.h); the
+        // best of 3 after a warm-up, on the wall clock. Printed, not judged.
+        {
+            JobContext ctx;
+            const auto chunkedBuild = [&] {
+                Result<Backplot> bp =
+                    sim::detail::buildBackplotChunked(tp, modelFromWcs, level.tol, nullptr, jobs(), ctx);
+                REQUIRE(bp.has_value());
+                return std::move(*bp);
+            };
+            requireSameBackplot(build(), chunkedBuild());
+            double bestMs = 1e300;
+            for (int i = 0; i < 3; ++i) {
+                const auto t0 = std::chrono::steady_clock::now();
+                static_cast<void>(chunkedBuild());
+                bestMs = std::min(
+                    bestMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            }
+            std::cout << "[sim] backplot of " << kMoves << " mixed moves at " << level.tol << " mm (tier " << level.tier
+                      << "), in chunks on " << jobs().workerCount() << " workers: " << bestMs << " ms (best of 3)\n";
         }
     }
     bench::finish();

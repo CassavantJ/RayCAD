@@ -1,5 +1,6 @@
 // The on-screen simulation of one setup (ray_api/cam_sim_session.h, task T-074).
 #include <ray_api/cam_sim_session.h>
+#include <ray_sim/backplot_chunked.h>
 
 #include <ray/cam.h>
 #include <ray/sim.h>
@@ -578,9 +579,16 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
         for (const auto& path : program.toolpaths) {
             if (auto ok = ctx.cancel.check(); !ok)
                 return tl::unexpected(ok.error());
-            out->backplots.push_back(path ? std::make_shared<const sim::Backplot>(
-                                                sim::buildBackplot(*path, program.modelFromWcs, 0.01, program.machine))
-                                          : nullptr);
+            if (!path) {
+                out->backplots.push_back(nullptr);
+                continue;
+            }
+            // T-100: in chunks on the job system (the same bytes as sim::buildBackplot).
+            Result<sim::Backplot> bp = sim::detail::buildBackplotChunked(*path, program.modelFromWcs, 0.01,
+                                                                         program.machine, *impl_->jobs, ctx);
+            if (!bp)
+                return tl::unexpected(bp.error());
+            out->backplots.push_back(std::make_shared<const sim::Backplot>(std::move(*bp)));
         }
         out->stockBounds = boundsOf(program.stockSolid);
         impl_->stockBounds = out->stockBounds;

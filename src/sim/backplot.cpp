@@ -53,9 +53,13 @@
 // computing cost.
 #include "backplot.h"
 
+#include <ray_sim/backplot_chunked.h>
+
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
+#include <vector>
 
 namespace ray::sim {
 namespace detail {
@@ -165,20 +169,41 @@ class Walker {
 public:
     Walker(const cam::Toolpath& tp, const lib::MachineDef* machine, const Xform& xf, double tolMm, bool coarse,
            std::vector<ArcPlan>& arcs, Backplot* out)
-        : tp_(tp), machine_(machine), xf_(xf), tolNm_(tolMm * kNmPerMm), coarse_(coarse), arcs_(arcs), out_(out)
+        : tp_(tp), machine_(machine), xf_(xf), tolNm_(tolMm * kNmPerMm), coarse_(coarse), arcs_(arcs), out_(out),
+          end_(tp.moves.size())
     {
         if constexpr (!kEmit) {
             arcs_.clear();
         }
     }
+    // One chunk of the moves, [begin, end), for the chunked build (buildBackplotChunked): the tool is at `start` before
+    // move `begin`; only the first chunk writes vertex 0, the start; the emitting walker writes its vertices into the
+    // already sized out->lineVertices from index `firstVertex` on, instead of appending.
+    Walker(const cam::Toolpath& tp, const lib::MachineDef* machine, const Xform& xf, double tolMm, bool coarse,
+           std::vector<ArcPlan>& arcs, Backplot* out, std::size_t begin, std::size_t end, const Pos& start,
+           std::uint64_t firstVertex)
+        : Walker(tp, machine, xf, tolMm, coarse, arcs, out)
+    {
+        begin_ = begin;
+        end_ = end;
+        chunkStart_ = start;
+        chunked_ = true;
+        count_ = firstVertex;
+    }
 
     std::uint64_t run()
     {
-        cur_ = {tp_.startX, tp_.startY, tp_.startZ};
-        move_ = detail::kBackplotNoMove;
-        vertexNm(cur_, MoveKind::Rapid, MoveRole::Approach, 0);
-        const std::size_t n = tp_.moves.size();
-        for (std::size_t i = 0; i < n; ++i) {
+        if (chunked_) {
+            cur_ = chunkStart_;
+        } else {
+            cur_ = {tp_.startX, tp_.startY, tp_.startZ};
+        }
+        if (begin_ == 0) {
+            move_ = detail::kBackplotNoMove;
+            vertexNm(cur_, MoveKind::Rapid, MoveRole::Approach, 0);
+        }
+        const std::size_t n = end_;
+        for (std::size_t i = begin_; i < n; ++i) {
             const Move& mv = tp_.moves[i];
             move_ = static_cast<std::uint32_t>(i);
             const std::uint64_t first = count_;
@@ -214,11 +239,18 @@ public:
             }
         }
         if constexpr (kEmit) {
-            out_->moveFirstVertex[n] = static_cast<std::uint32_t>(count_);
-            out_->bounds = {{lo_[0], lo_[1], lo_[2]}, {hi_[0], hi_[1], hi_[2]}};
+            if (n == tp_.moves.size()) {
+                out_->moveFirstVertex[n] = static_cast<std::uint32_t>(count_);
+            }
+            if (!chunked_) {
+                out_->bounds = {{lo_[0], lo_[1], lo_[2]}, {hi_[0], hi_[1], hi_[2]}};
+            }
         }
         return count_;
     }
+
+    // The bounds of the vertices this walker wrote (the chunked build merges them).
+    Box3 bounds() const { return {{lo_[0], lo_[1], lo_[2]}, {hi_[0], hi_[1], hi_[2]}}; }
 
 private:
     void vertexMm([[maybe_unused]] double x, [[maybe_unused]] double y, [[maybe_unused]] double z,
@@ -236,7 +268,11 @@ private:
             v.pad = 0;
             v.feed = feedMm(feedUm);
             v.moveIndex = move_;
-            out_->lineVertices.push_back(v);
+            if (chunked_) {
+                out_->lineVertices[static_cast<std::size_t>(count_ - 1)] = v;
+            } else {
+                out_->lineVertices.push_back(v);
+            }
             lo_[0] = std::min(lo_[0], v.x), lo_[1] = std::min(lo_[1], v.y), lo_[2] = std::min(lo_[2], v.z);
             hi_[0] = std::max(hi_[0], v.x), hi_[1] = std::max(hi_[1], v.y), hi_[2] = std::max(hi_[2], v.z);
         }
@@ -372,6 +408,10 @@ private:
     std::vector<ArcPlan>& arcs_;
     std::size_t nextArc_ = 0;
     Backplot* out_;
+    std::size_t begin_ = 0;
+    std::size_t end_;
+    Pos chunkStart_{};
+    bool chunked_ = false;
     Pos cur_{};
     std::uint32_t move_ = 0;
     std::uint64_t count_ = 0;
@@ -381,6 +421,31 @@ private:
     float hi_[3] = {-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
                     -std::numeric_limits<float>::infinity()};
 };
+
+// Where the tool is after move `mv` when it was at `cur` before it: a move that ends anywhere ends at its own end
+// point, a cycle at its return level above its hole (Walker::cycle), a dwell or a cycle cancel where it was.
+Pos positionAfter(const Move& mv, const Pos& cur, const lib::MachineDef* /*machine*/)
+{
+    switch (mv.kind) {
+    case MoveKind::Rapid:
+    case MoveKind::Linear:
+    case MoveKind::ArcCW:
+    case MoveKind::ArcCCW:
+        return {mv.x, mv.y, mv.z};
+    case MoveKind::CycleDrill:
+    case MoveKind::CyclePeck:
+    case MoveKind::CycleChipBreak:
+    case MoveKind::CycleTap:
+    case MoveKind::CycleBore:
+    case MoveKind::CycleReam:
+        return {mv.x, mv.y,
+                mv.cycleReturn == cam::CycleReturn::Initial ? clampNm(mv.cycleClearance) : clampNm(mv.cycleRetract)};
+    case MoveKind::Dwell:
+    case MoveKind::CycleCancel:
+    default:
+        return cur;
+    }
+}
 
 double clampTolerance(double chordTol)
 {
@@ -412,6 +477,75 @@ Backplot buildBackplotLimited(const cam::Toolpath& tp, const Xform& modelFromWcs
     out.moveFirstVertex.resize(tp.moves.size() + 1);
     out.lineVertices.reserve(static_cast<std::size_t>(count));
     Walker<true>(tp, machine, modelFromWcs, tol, coarse, arcs, &out).run();
+    return out;
+}
+
+Result<Backplot> buildBackplotChunked(const cam::Toolpath& tp, const Xform& modelFromWcs, double chordTol,
+                                      const lib::MachineDef* machine, IJobSystem& jobs, JobContext& ctx)
+{
+    const std::size_t n = tp.moves.size();
+    if (n <= kBackplotChunkMoves) {
+        return buildBackplotLimited(tp, modelFromWcs, chordTol, machine, std::numeric_limits<std::uint32_t>::max(),
+                                    nullptr);
+    }
+    const double tol = clampTolerance(chordTol);
+    const std::size_t chunks = (n + kBackplotChunkMoves - 1) / kBackplotChunkMoves;
+    // Where each chunk starts: after the last move before it that leaves the tool somewhere (one pass, no arithmetic).
+    std::vector<Pos> starts(chunks);
+    {
+        Pos cur{tp.startX, tp.startY, tp.startZ};
+        for (std::size_t i = 0; i < n; ++i) {
+            if (i % kBackplotChunkMoves == 0) {
+                starts[i / kBackplotChunkMoves] = cur;
+            }
+            cur = positionAfter(tp.moves[i], cur, machine);
+        }
+    }
+    // 1. Count each chunk's vertices and plan its arcs.
+    std::vector<std::vector<ArcPlan>> arcs(chunks);
+    std::vector<std::uint64_t> counts(chunks, 0);
+    Status counted = jobs.parallelChunks(n, kBackplotChunkMoves, ctx, [&](std::size_t c, std::size_t b, std::size_t e) {
+        counts[c] = Walker<false>(tp, machine, modelFromWcs, tol, false, arcs[c], nullptr, b, e, starts[c], 0).run();
+        return Status{};
+    });
+    if (!counted) {
+        return tl::unexpected(counted.error());
+    }
+    std::vector<std::uint64_t> first(chunks, 0);
+    std::uint64_t total = 0;
+    for (std::size_t c = 0; c < chunks; ++c) {
+        first[c] = total;
+        total += counts[c];
+    }
+    if (total > std::numeric_limits<std::uint32_t>::max()) {
+        // Only an absurd toolpath (billions of chords); the serial build makes it coarse.
+        return buildBackplotLimited(tp, modelFromWcs, chordTol, machine, std::numeric_limits<std::uint32_t>::max(),
+                                    nullptr);
+    }
+    // 2. Write each chunk's vertices into its own range of the array.
+    Backplot out;
+    out.moveFirstVertex.resize(n + 1);
+    out.lineVertices.resize(static_cast<std::size_t>(total));
+    std::vector<Box3> bounds(chunks);
+    Status written = jobs.parallelChunks(n, kBackplotChunkMoves, ctx, [&](std::size_t c, std::size_t b, std::size_t e) {
+        Walker<true> walker(tp, machine, modelFromWcs, tol, false, arcs[c], &out, b, e, starts[c], first[c]);
+        walker.run();
+        bounds[c] = walker.bounds();
+        return Status{};
+    });
+    if (!written) {
+        return tl::unexpected(written.error());
+    }
+    // The bounds of floats are exact whatever the order they are merged in.
+    out.bounds = bounds[0];
+    for (std::size_t c = 1; c < chunks; ++c) {
+        out.bounds.min.x = std::min(out.bounds.min.x, bounds[c].min.x);
+        out.bounds.min.y = std::min(out.bounds.min.y, bounds[c].min.y);
+        out.bounds.min.z = std::min(out.bounds.min.z, bounds[c].min.z);
+        out.bounds.max.x = std::max(out.bounds.max.x, bounds[c].max.x);
+        out.bounds.max.y = std::max(out.bounds.max.y, bounds[c].max.y);
+        out.bounds.max.z = std::max(out.bounds.max.z, bounds[c].max.z);
+    }
     return out;
 }
 

@@ -510,24 +510,30 @@ class Pass:
 
     def backplot(self):
         def once(affinity, tag):
-            vals, runs = [], []
+            vals, single, runs = [], [], []
             for i in range(3):
                 r = self.bench("ray_sim_tests", "1 M mixed moves build in under 150 ms",
                                f"backplot 1M {tag} {i + 1}/3".strip(), affinity=affinity)
                 runs.append(r)
-                m = re.search(r"\(tier High, budget [\d.]+ ms on its reference machine\): ([\d.]+) ms", r.output)
+                # Since T-100 the application builds backplots in chunks on the job system (the same bytes): that
+                # build is the row's; the one-pass buildBackplot is kept in extra.
+                m = re.search(r"\(tier High\), in chunks on \d+ workers: ([\d.]+) ms", r.output)
                 if m:
                     vals.append(float(m.group(1)))
-            return runs, summary(vals)
+                m = re.search(r"\(tier High, budget [\d.]+ ms on its reference machine\): ([\d.]+) ms", r.output)
+                if m:
+                    single.append(float(m.group(1)))
+            return runs, summary(vals), summary(single)
 
-        runs, s = once(0, "")
+        runs, s, single = once(0, "")
         proxy = None
         if self.proxy_affinity():
-            pruns, proxy = once(self.proxy_affinity(), "E-cores")
+            pruns, proxy, _ = once(self.proxy_affinity(), "E-cores")
             runs += pruns
         self.set_row("backplot", s and s["median"], "ray_sim_tests \"1 M mixed moves build in under 150 ms\" (in ctest "
-                     "ray_sim_tests_wallclock): the High tier's tolerance (0.01 mm), run 3 times, each the best of 3",
-                     runs, stats=s, proxy=proxy)
+                     "ray_sim_tests_wallclock): the High tier's tolerance (0.01 mm), the chunked build the application "
+                     "uses (sim::detail::buildBackplotChunked, 8 workers), run 3 times, each the best of 3; the "
+                     "one-pass buildBackplot in extra", runs, stats=s, proxy=proxy, extra={"one_pass": single})
 
     def sim(self):
         def once(affinity, tag):

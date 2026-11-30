@@ -3,6 +3,7 @@
 #include "json.h"
 
 #include <ray_api/cam_operation.h>
+#include <ray_sim/backplot_chunked.h>
 
 #include <algorithm>
 #include <exception>
@@ -244,9 +245,12 @@ Result<std::vector<Hole>> holesOf(const doc::DocStatePtr& state, const doc::Buil
     }
 }
 
-Result<std::shared_ptr<const sim::Backplot>> backplot(const doc::DocStatePtr& state, const doc::BuildResultPtr& build,
-                                                      const SetupId& setup, const cam::Toolpath& toolpath,
-                                                      JobContext& ctx)
+namespace {
+
+// The backplot of `toolpath` in setup `setup`'s model frame; in chunks on `jobs` when it is given.
+Result<std::shared_ptr<const sim::Backplot>> backplotOn(const doc::DocStatePtr& state, const doc::BuildResultPtr& build,
+                                                        const SetupId& setup, const cam::Toolpath& toolpath,
+                                                        IJobSystem* jobs, JobContext& ctx)
 {
     try {
         auto frame = frameOf(state, build, setup, ctx);
@@ -261,11 +265,35 @@ Result<std::shared_ptr<const sim::Backplot>> backplot(const doc::DocStatePtr& st
         if (auto st = ctx.cancel.check(); !st) {
             return tl::unexpected(st.error());
         }
+        if (jobs != nullptr) {
+            Result<sim::Backplot> bp =
+                sim::detail::buildBackplotChunked(toolpath, frame->resolved.modelFromWcs, 0.01, machine, *jobs, ctx);
+            if (!bp) {
+                return tl::unexpected(bp.error());
+            }
+            return std::make_shared<const sim::Backplot>(std::move(*bp));
+        }
         return std::make_shared<const sim::Backplot>(
             sim::buildBackplot(toolpath, frame->resolved.modelFromWcs, 0.01, machine));
     } catch (const std::bad_alloc&) {
         return failWith(ErrorCode::Internal, "Out of memory");
     }
+}
+
+} // namespace
+
+Result<std::shared_ptr<const sim::Backplot>> backplot(const doc::DocStatePtr& state, const doc::BuildResultPtr& build,
+                                                      const SetupId& setup, const cam::Toolpath& toolpath,
+                                                      JobContext& ctx)
+{
+    return backplotOn(state, build, setup, toolpath, nullptr, ctx);
+}
+
+Result<std::shared_ptr<const sim::Backplot>> backplot(const doc::DocStatePtr& state, const doc::BuildResultPtr& build,
+                                                      const SetupId& setup, const cam::Toolpath& toolpath,
+                                                      IJobSystem& jobs, JobContext& ctx)
+{
+    return backplotOn(state, build, setup, toolpath, &jobs, ctx);
 }
 
 } // namespace ray::api::cam_operation
