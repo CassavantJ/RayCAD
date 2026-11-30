@@ -6,6 +6,7 @@ add_executable(ray_kernel_tests
     query_test.cpp
     mesh_test.cpp
     io_test.cpp
+    heal_parallel_test.cpp # healing on the thread pool equals healing one body after another (T-100)
     sweep_test.cpp
     boolean_test.cpp
     blend_test.cpp

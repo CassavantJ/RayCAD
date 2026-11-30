@@ -31,6 +31,11 @@
 #include <BRepLib.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Builder.hxx>
+#include <BRep_CurveRepresentation.hxx>
+#include <BRep_PointRepresentation.hxx>
+#include <BRep_TEdge.hxx>
+#include <BRep_TFace.hxx>
+#include <BRep_TVertex.hxx>
 #include <BRep_Tool.hxx>
 #include <DESTEP_Parameters.hxx>
 #include <IFSelect_ReturnStatus.hxx>
@@ -43,6 +48,7 @@
 #include <Interface_ReportEntity.hxx>
 #include <NCollection_DataMap.hxx>
 #include <NCollection_Sequence.hxx>
+#include <OSD_ThreadPool.hxx>
 #include <Poly_Triangulation.hxx>
 #include <Quantity_Color.hxx>
 #include <Quantity_ColorRGBA.hxx>
@@ -75,6 +81,7 @@
 #include <XCAFDoc_ShapeTool.hxx>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -86,6 +93,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -275,6 +283,137 @@ int countFaces(const TopoDS_Shape& shape)
     detail::ShapeIndex faces;
     TopExp::MapShapes(shape, TopAbs_FACE, faces);
     return faces.Extent();
+}
+
+// ---------- Healing in parallel ----------
+// HEALING IN PARALLEL (T-100). Step 4 heals (Heal::Full) and checks one body per task on OCCT's default thread pool
+// when an import has several bodies, instead of one after another on the I/O thread. What runs concurrently, per body:
+// ShapeFix_Shape on that body's shape, BRepCheck (detail::checkedValid) and a read-only walk of its faces. Why that is
+// safe: (1) every task reads and writes only its own body: ShapeFix writes into the TShapes it fixes (tolerances,
+// pcurves, flags) and may edit geometry in place, so the pool path is taken only when no two bodies share a TShape
+// or a piece of geometry (surface, curve, curve on surface, point representation, triangulation): bodiesShareState
+// checks that, and a file whose bodies share anything is healed one body after another as before; (2) healing never
+// ran under the data exchange lock (io_internal.h): it already runs beside other imports' healing, other threads'
+// booleans, checks and meshing on other shapes (the T-080 pool stress test), so OCCT's process-wide state it touches
+// was already shared between threads; (3) the default pool is never resized (mesh.cpp THE DEFAULT POOL), and a
+// launcher only try-locks free pool threads, so a mesh call holding some of them (MeshTeamScope) just leaves fewer.
+// Determinism: each body's result depends on its own shape only, results are written by body index, warnings and
+// invalid flags are made afterwards in body order on the I/O thread, and a failure is reported for the lowest body
+// index that failed, with the message the sequential path gives. setHealWorkers(1) forces the sequential path (the
+// oracle of tests/unit/kernel/heal_parallel_test.cpp). Progress: per body, in order of completion, under a lock (so it
+// stays monotonic); cancel: every task's ShapeFix polls the task's stop request, and no task starts after it.
+std::atomic<int> gHealWorkers{0};
+std::atomic<int> gLastHealThreads{0};
+std::atomic<bool> gLastHealShared{false};
+std::atomic<int> gLastHealBodies{0};
+
+// Every TShape and every geometry object reachable from `shape`'s sub-shapes, as addresses.
+void ownedState(const TopoDS_Shape& shape, std::vector<const void*>& out)
+{
+    detail::ShapeIndex subs;
+    TopExp::MapShapes(shape, subs);
+    const auto add = [&out](const void* p) {
+        if (p != nullptr)
+            out.push_back(p);
+    };
+    for (int i = 1; i <= subs.Extent(); ++i) {
+        const TopoDS_Shape& s = subs(i);
+        add(s.TShape().get());
+        if (s.ShapeType() == TopAbs_FACE) {
+            const auto face = occ::down_cast<BRep_TFace>(s.TShape());
+            if (!face.IsNull()) {
+                add(face->Surface().get());
+                add(face->Triangulation().get());
+            }
+        } else if (s.ShapeType() == TopAbs_EDGE) {
+            const auto edge = occ::down_cast<BRep_TEdge>(s.TShape());
+            if (edge.IsNull())
+                continue;
+            for (const occ::handle<BRep_CurveRepresentation>& rep : edge->Curves()) {
+                add(rep.get());
+                if (rep->IsCurve3D())
+                    add(rep->Curve3D().get());
+                if (rep->IsCurveOnSurface()) {
+                    add(rep->PCurve().get());
+                    add(rep->Surface().get());
+                    if (rep->IsCurveOnClosedSurface())
+                        add(rep->PCurve2().get());
+                }
+                if (rep->IsPolygon3D())
+                    add(rep->Polygon3D().get());
+                if (rep->IsPolygonOnTriangulation()) {
+                    add(rep->PolygonOnTriangulation().get());
+                    add(rep->Triangulation().get());
+                }
+            }
+        } else if (s.ShapeType() == TopAbs_VERTEX) {
+            const auto vertex = occ::down_cast<BRep_TVertex>(s.TShape());
+            if (vertex.IsNull())
+                continue;
+            for (const occ::handle<BRep_PointRepresentation>& rep : vertex->Points()) {
+                add(rep.get());
+                if (rep->IsPointOnCurve())
+                    add(rep->Curve().get());
+                if (rep->IsPointOnCurveOnSurface()) {
+                    add(rep->PCurve().get());
+                    add(rep->Surface().get());
+                }
+                if (rep->IsPointOnSurface())
+                    add(rep->Surface().get());
+            }
+        }
+    }
+}
+
+// True when two of the bodies share a TShape or a geometry object (see HEALING IN PARALLEL). May throw.
+bool bodiesShareState(const std::vector<PartBody*>& bodies)
+{
+    std::unordered_map<const void*, std::size_t> owner;
+    std::vector<const void*> state;
+    for (std::size_t b = 0; b < bodies.size(); ++b) {
+        state.clear();
+        ownedState(bodies[b]->shape, state);
+        for (const void* p : state) {
+            const auto [it, added] = owner.emplace(p, b);
+            if (!added && it->second != b)
+                return true;
+        }
+    }
+    return false;
+}
+
+// The threads for healing `bodies` bodies (1: the sequential path). May throw.
+int healThreadsFor(std::size_t bodies)
+{
+    if (bodies < 2)
+        return 1;
+    int workers = gHealWorkers.load(std::memory_order_relaxed);
+    if (workers <= 0)
+        workers = std::max(1, OSD_ThreadPool::DefaultPool()->NbThreads());
+    return static_cast<int>(std::min<std::size_t>(static_cast<std::size_t>(workers), bodies));
+}
+
+// Answers OCCT's cancel polls without reporting progress (the pool path reports per body).
+class BreakIndicator final : public Message_ProgressIndicator {
+public:
+    explicit BreakIndicator(IoTask& task) : task_(task) {}
+    bool UserBreak() override { return task_.stopRequested(); }
+    void Show(const Message_ProgressScope&, const bool) override {}
+
+private:
+    IoTask& task_;
+};
+
+// Faces with triangles and no surface (AP242 tessellated geometry). May throw.
+bool hasTessellatedFaces(const TopoDS_Shape& shape)
+{
+    for (TopExp_Explorer face(shape, TopAbs_FACE); face.More(); face.Next()) {
+        TopLoc_Location location;
+        const TopoDS_Face& f = TopoDS::Face(face.Current());
+        if (BRep_Tool::Surface(f, location).IsNull() && !BRep_Tool::Triangulation(f, location).IsNull())
+            return true;
+    }
+    return false;
 }
 
 // A closed shell as a solid with its faces pointing out; the shell itself if that fails.
@@ -918,8 +1057,67 @@ Result<ImportResult> runImport(Transferred transferred, std::vector<std::string>
             body.faceCount = countFaces(body.shape);
             totalFaces += std::max(body.faceCount, 1);
         }
+    std::vector<PartBody*> allBodies;
+    for (Part& part : parts)
+        for (PartBody& body : part.bodies)
+            allBodies.push_back(&body);
+    int healThreads = healThreadsFor(allBodies.size());
+    const bool shared = healThreads > 1 && bodiesShareState(allBodies);
+    if (shared)
+        healThreads = 1;
+    gLastHealThreads.store(healThreads, std::memory_order_relaxed);
+    gLastHealShared.store(shared, std::memory_order_relaxed);
+    gLastHealBodies.store(static_cast<int>(allBodies.size()), std::memory_order_relaxed);
     double doneFaces = 0.0;
+    if (healThreads > 1) {
+        // HEALING IN PARALLEL: one task per body on OCCT's default pool.
+        const bool heal = options.heal == Heal::Full;
+        const std::string_view stage = heal ? kStageHeal : kStageCheck;
+        std::vector<std::string> failures(allBodies.size());
+        std::vector<char> failed(allBodies.size(), 0);
+        std::mutex progress;
+        const auto healOne = [&](int /*thread*/, int index) {
+            PartBody& body = *allBodies[static_cast<std::size_t>(index)];
+            if (task.stopRequested())
+                return;
+            auto run = [&]() {
+                if (heal) {
+                    ShapeFix_Shape fix;
+                    fix.Init(body.shape);
+                    occ::handle<BreakIndicator> indicator = new BreakIndicator(task);
+                    fix.Perform(indicator->Start());
+                    if (task.stopRequested())
+                        return;
+                    const TopoDS_Shape fixedShape = fix.Shape();
+                    if (!fixedShape.IsNull())
+                        body.shape = fixedShape;
+                }
+                body.valid = detail::checkedValid(body.shape);
+                body.tessellated = hasTessellatedFaces(body.shape);
+            };
+            std::string message;
+            if (!detail::runGuarded([](void* context) { (*static_cast<decltype(run)*>(context))(); }, &run, message)) {
+                failed[static_cast<std::size_t>(index)] = 1;
+                failures[static_cast<std::size_t>(index)] = std::move(message);
+            }
+            const std::lock_guard<std::mutex> lock(progress);
+            doneFaces += std::max(body.faceCount, 1);
+            task.report(kSewEnd + (kCheckEnd - kSewEnd) * doneFaces / totalFaces, stage);
+        };
+        {
+            OSD_ThreadPool::Launcher launcher(*OSD_ThreadPool::DefaultPool(), healThreads);
+            launcher.Perform(0, static_cast<int>(allBodies.size()), healOne);
+        }
+        if (task.stopRequested())
+            return tl::unexpected(failure(ErrorCode::Cancelled, "Cancelled.", where));
+        for (std::size_t i = 0; i < allBodies.size(); ++i)
+            if (failed[i])
+                return tl::unexpected(
+                    detail::makeError(ErrorCode::KernelFailure, "The geometry kernel failed: " + failures[i], where));
+    }
     for (Part& part : parts) {
+        if (healThreads > 1)
+            break; // healed and checked above
         for (std::size_t b = 0; b < part.bodies.size(); ++b) {
             PartBody& body = part.bodies[b];
             if (task.stopRequested())
@@ -1100,6 +1298,22 @@ Result<ImportResult> importFile(Format format, const std::string& path, const Im
 }
 
 } // namespace
+
+void detail::setHealWorkers(int workers) noexcept
+{
+    gHealWorkers.store(std::max(0, workers), std::memory_order_relaxed);
+}
+
+int detail::healWorkers() noexcept
+{
+    return gHealWorkers.load(std::memory_order_relaxed);
+}
+
+detail::HealRun detail::lastHealRun() noexcept
+{
+    return {gLastHealThreads.load(std::memory_order_relaxed), gLastHealShared.load(std::memory_order_relaxed),
+            gLastHealBodies.load(std::memory_order_relaxed)};
+}
 
 void detail::initializeDataExchange()
 {
