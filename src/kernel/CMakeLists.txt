@@ -14,7 +14,7 @@ add_library(ray_kernel STATIC
     shape_impl.h shape.cpp shape_guard.cpp shape_check.cpp shape_serialize.cpp
     shape_testing.h shape_testing.cpp shape_testing_naming.cpp shape_testing_io.cpp
     query.cpp
-    mesh.cpp mesh_testing.h
+    mesh.cpp mesh_testing.h include/ray_kernel/mesh_batch.h
     io_internal.h io_occt.h io_worker.cpp io_import.cpp io_export.cpp
     boolean_internal.h boolean_history.cpp boolean.cpp
     sweep_internal.h sweep_profile.cpp sweep.cpp
@@ -25,6 +25,8 @@ add_library(ray_kernel STATIC
 ray_module(ray_kernel DETERMINISTIC)
 target_link_libraries(ray_kernel PRIVATE ray_core ${RAY_OCCT_TOOLKITS})
 target_include_directories(ray_kernel SYSTEM PRIVATE ${OpenCASCADE_INCLUDE_DIR})
+# Seam headers for other modules of src/ (not contracts, which are in include/ray): ray_kernel/mesh_batch.h (T-100).
+target_include_directories(ray_kernel PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 list(JOIN RAY_OCCT_TOOLKITS "," _ray_occt_toolkits_csv)
 target_compile_definitions(ray_kernel PRIVATE RAY_OCCT_TOOLKITS="${_ray_occt_toolkits_csv}")
 

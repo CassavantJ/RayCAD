@@ -65,6 +65,11 @@ constexpr double kCoarseChordMm = 0.2;
 constexpr double kCoarseAngleDeg = 20.0;
 // Meshes one body for display. Angles in degrees.
 Result<kernel::Mesh> meshBody(const kernel::Shape&, double chordMm, double angleDeg, JobContext&);
+// Meshes several bodies in one kernel call (kernel::tessellateMany, T-100): slot i holds what meshBody gives body i,
+// computed faster for an import of many bodies. The whole call fails for a bad tolerance, a null shape, a failed
+// mesh call or a cancel. For the first view only: it holds the kernel's mesh lock throughout.
+Result<std::vector<Result<kernel::Mesh>>> meshBodies(std::span<const kernel::Shape>, double chordMm, double angleDeg,
+                                                     JobContext&);
 
 // ---------- Selection ----------
 // The kernel vertex a renderer vertex hit names: of the two ends of edge `edgeIndex`, the one at `point` (within

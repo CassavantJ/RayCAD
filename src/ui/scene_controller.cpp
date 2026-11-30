@@ -461,6 +461,27 @@ void SceneController::startCoarse()
         [snap, todo, meshed = meshed_](JobContext& ctx) -> Result<Meshes> {
             auto out = std::make_shared<SceneMeshBatch>();
             const std::size_t n = todo.size();
+            // T-100: every body in one mesh call (api::viewer::meshBodies), each mesh the one meshBody gives it, so
+            // one body's slow face no longer idles the mesh team; one body at a time if that call fails.
+            if (n > 1) {
+                std::vector<kernel::Shape> shapes;
+                shapes.reserve(n);
+                for (std::size_t i : todo)
+                    shapes.push_back(snap->bodies[i].shape);
+                Result<std::vector<Result<kernel::Mesh>>> all =
+                    api::viewer::meshBodies(shapes, api::viewer::kCoarseChordMm, api::viewer::kCoarseAngleDeg, ctx);
+                if (!all && all.error().code == ErrorCode::Cancelled)
+                    return tl::unexpected(all.error());
+                if (all) {
+                    for (std::size_t k = 0; k < n; ++k) {
+                        ++*meshed;
+                        Result<kernel::Mesh>& mesh = (*all)[k];
+                        out->indices.push_back(todo[k]);
+                        out->meshes.push_back(mesh ? std::make_shared<const kernel::Mesh>(std::move(*mesh)) : nullptr);
+                    }
+                    return Meshes(std::move(out));
+                }
+            }
             for (std::size_t i : todo) {
                 if (auto ok = ctx.cancel.check(); !ok)
                     return tl::unexpected(ok.error());

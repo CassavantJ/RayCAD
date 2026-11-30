@@ -5,6 +5,7 @@ add_executable(ray_kernel_tests
     shape_test.cpp
     query_test.cpp
     mesh_test.cpp
+    mesh_batch_test.cpp # tessellateMany equals tessellate body by body (T-100)
     io_test.cpp
     heal_parallel_test.cpp # healing on the thread pool equals healing one body after another (T-100)
     sweep_test.cpp
