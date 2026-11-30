@@ -2176,8 +2176,8 @@ void OperationToolModel::onPreviewBuilt(doc::DocStatePtr state, doc::BuildResult
             const std::shared_ptr<const cam::Toolpath> path = *r;
             self->backplotJob_ = jobs->submit<std::shared_ptr<const sim::Backplot>>(
                 JobInfo{"Toolpath preview display", JobPriority::Interactive, false},
-                [state, build, setup, path](JobContext& ctx) -> Result<std::shared_ptr<const sim::Backplot>> {
-                    return api::cam_operation::backplot(state, build, setup, *path, ctx);
+                [state, build, setup, path, jobs](JobContext& ctx) -> Result<std::shared_ptr<const sim::Backplot>> {
+                    return api::cam_operation::backplot(state, build, setup, *path, *jobs, ctx);
                 });
             self->backplotJob_.then([self, serial](Result<std::shared_ptr<const sim::Backplot>> b) {
                 if (!self || serial != self->previewSerial_ || !self->active())

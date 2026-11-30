@@ -204,6 +204,21 @@ std::mutex& dataExchangeMutex();
 // task was stopped first (the lock is then not held).
 bool lockPolling(std::unique_lock<std::mutex>& lock, IoTask& task);
 
+// ---------- Healing (io_import.cpp, HEALING IN PARALLEL) ----------
+// How many threads heal and check the bodies of one import (Heal::Full): 0 (the default) = as many as OCCT's default
+// pool has, 1 = one body after another on the I/O thread (the sequential path the tests compare against), n = at
+// most n. Process-wide; tests set it while no import runs.
+void setHealWorkers(int workers) noexcept;
+int healWorkers() noexcept;
+// What the last import's healing did, process-wide (tests): the threads it ran on (1: the sequential path), and
+// whether it fell back to the sequential path because two bodies share a sub-shape or a piece of geometry.
+struct HealRun {
+    int threads = 0;
+    bool shared = false;
+    int bodies = 0;
+};
+HealRun lastHealRun() noexcept;
+
 // The thread team for one BRepMesh call at `chordTol` (mesh.cpp MEMORY CAP). OCCT's default pool is NEVER resized
 // (mesh.cpp THE DEFAULT POOL: other kernel calls read its size at any time); while the scope lives it holds the pool
 // threads beyond the team, so BRepMesh's launchers find only team() - 1 of them free. Construct it after taking the

@@ -196,12 +196,12 @@ void ToolpathDisplay::update()
         const std::uint64_t serial = ++serial_;
         job_ = jobs->submit<std::shared_ptr<const Built>>(
             JobInfo{"Toolpath display", JobPriority::Interactive, false},
-            [state, build, missing](JobContext& ctx) -> Result<std::shared_ptr<const Built>> {
+            [state, build, missing, jobs](JobContext& ctx) -> Result<std::shared_ptr<const Built>> {
                 auto out = std::make_shared<Built>();
                 for (const auto& [setup, toolpath] : missing) {
                     if (auto st = ctx.cancel.check(); !st)
                         return tl::unexpected(st.error());
-                    auto bp = api::cam_operation::backplot(state, build, setup, *toolpath, ctx);
+                    auto bp = api::cam_operation::backplot(state, build, setup, *toolpath, *jobs, ctx);
                     if (bp)
                         out->emplace_back(toolpath.get(), std::move(*bp));
                     else if (bp.error().code == ErrorCode::Cancelled)

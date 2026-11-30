@@ -36,13 +36,18 @@
 #include "mesh_testing.h"
 #include "shape_impl.h"
 
+#include <ray_kernel/mesh_batch.h>
+
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GCPnts_TangentialDeflection.hxx>
 #include <IMeshTools_Parameters.hxx>
+#include <Message_ProgressIndicator.hxx>
+#include <Message_ProgressScope.hxx>
 #include <OSD_Parallel.hxx>
 #include <OSD_ThreadPool.hxx>
 #include <Poly_Polygon3D.hxx>
@@ -52,6 +57,7 @@
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <gp_Trsf.hxx>
@@ -65,6 +71,7 @@
 #include <memory>
 #include <mutex>
 #include <numeric>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -185,6 +192,18 @@ Result<std::shared_ptr<BRepBuilderAPI_Copy>> meshedCopy(const TopoDS_Shape& orig
         return tl::unexpected(meshed.error());
     return copier;
 }
+
+// Answers BRepMesh's cancel polls from a CancelToken (tessellateMany: one call over many bodies is long). It reports
+// no progress; BRepMesh calls UserBreak from its worker threads, and CancelToken::cancelled() is an atomic read.
+class CancelIndicator final : public Message_ProgressIndicator {
+public:
+    explicit CancelIndicator(CancelToken token) : token_(std::move(token)) {}
+    bool UserBreak() override { return token_.cancelled(); }
+    void Show(const Message_ProgressScope&, const bool) override {}
+
+private:
+    CancelToken token_;
+};
 
 // The copy of one of the caller's sub-shapes.
 template <class T>
@@ -533,6 +552,75 @@ Result<Mesh> tessellate(const Shape& shape, const MeshOptions& options, JobConte
         return tl::unexpected(ok.error());
     ctx.progress.set(0.9, "Preparing the display mesh");
     return detail::guarded(where, [&]() -> Result<Mesh> { return buildDisplayMesh(shape, **copier, options); });
+}
+
+// BATCH (T-100, ray_kernel/mesh_batch.h). Each shape is copied on its own, exactly as tessellate() copies it; the
+// copies go into one compound, which ONE BRepMesh call meshes under the mesh lock and team (same parameters as
+// tessellate()); then each shape's mesh is extracted from its own copy, as tessellate() extracts it. BRepMesh meshes
+// every edge and face of a compound independently of the others (the copies share no sub-shape, so no edge is
+// discretised for two shapes), so each mesh is the one tessellate() gives for that shape alone:
+// tests/unit/kernel/mesh_batch_test.cpp compares them field by field. What changes is the scheduling: InParallel
+// spreads the faces of all the shapes over the team, so a shape with one slow face no longer leaves the other threads
+// idle while it finishes, as the shapes one at a time did.
+Result<std::vector<Result<Mesh>>> tessellateMany(std::span<const Shape> shapes, const MeshOptions& options,
+                                                 JobContext& ctx)
+{
+    constexpr std::string_view where = "kernel::tessellateMany";
+    if (auto ok = checkTolerances(options.chordTol, options.angleTol, where); !ok)
+        return tl::unexpected(ok.error());
+    for (const Shape& shape : shapes)
+        if (auto ok = detail::requireShape(shape, where); !ok)
+            return tl::unexpected(ok.error());
+    if (auto ok = ctx.cancel.check(); !ok)
+        return tl::unexpected(ok.error());
+
+    using Copier = std::shared_ptr<BRepBuilderAPI_Copy>;
+    std::vector<Copier> copiers;
+    copiers.reserve(shapes.size());
+    TopoDS_Compound all;
+    // Outside the lock, as in meshedCopy(): copying only reads the caller's shapes.
+    Status copied = detail::guarded(where, [&]() -> Status {
+        BRep_Builder builder;
+        builder.MakeCompound(all);
+        for (const Shape& shape : shapes) {
+            auto made = std::make_shared<BRepBuilderAPI_Copy>(detail::occt(shape), /*copyGeom=*/false,
+                                                              /*copyMesh=*/false);
+            if (!made->IsDone() || made->Shape().IsNull())
+                return tl::unexpected(
+                    detail::makeError(ErrorCode::KernelFailure, "The shape could not be prepared for meshing.", where));
+            builder.Add(all, made->Shape());
+            copiers.push_back(std::move(made));
+        }
+        return std::monostate{};
+    });
+    if (!copied)
+        return tl::unexpected(copied.error());
+    {
+        const std::lock_guard<std::mutex> lock(meshMutex());
+        const detail::MeshTeamScope team(options.chordTol);
+        Status meshed = detail::guarded(where, [&]() -> Status {
+            IMeshTools_Parameters parameters;
+            parameters.MeshAlgo = IMeshTools_MeshAlgoType_Watson;
+            parameters.Deflection = options.chordTol;
+            parameters.Angle = options.angleTol;
+            parameters.Relative = false;
+            parameters.InParallel = gInParallel.load(std::memory_order_relaxed) && team.team() >= 2;
+            occ::handle<CancelIndicator> indicator = new CancelIndicator(ctx.cancel);
+            BRepMesh_IncrementalMesh mesher(all, parameters, indicator->Start());
+            return std::monostate{};
+        });
+        if (!meshed)
+            return tl::unexpected(meshed.error());
+    }
+    if (auto ok = ctx.cancel.check(); !ok)
+        return tl::unexpected(ok.error());
+    ctx.progress.set(0.9, "Preparing the display mesh");
+    std::vector<Result<Mesh>> out;
+    out.reserve(shapes.size());
+    for (std::size_t i = 0; i < shapes.size(); ++i)
+        out.push_back(detail::guarded(
+            where, [&]() -> Result<Mesh> { return buildDisplayMesh(shapes[i], *copiers[i], options); }));
+    return out;
 }
 
 Result<TriSoup> triangulateExact(const Shape& shape, double chordTol, JobContext& ctx)

@@ -19,13 +19,16 @@ around it is not, and quotes the measurements it relies on with the load they we
   went on DISPLAY1 (`RAY_TEST_SCREEN`), a 2560 x 1440 monitor at 150 % scaling and 144 Hz.
 - **Load.** The machine was shared with other work for the whole of this task. `tools/perf_pass.py` samples the
   overall CPU use for one second before and one second after every measurement and marks a row "not quiet
-  (provisional)" when a sample is over 15 %. In the table committed with this report every row is provisional: the
-  machine ran at 30 to 60 % from other work. The few figures below taken at about 4 % load say so; they were sampled
+  (provisional)" when a sample is over 15 %. In the table committed with this report nearly every row is provisional:
+  the machine ran at 30 to 71 % from other work. Quiet figures (6 to 12 %) for the rows whose verdict depends on load
+  are in "Round 2: what changed", "Quiet measurements". The few figures below taken at about 4 % load say so; they were sampled
   with `Get-Counter` between runs, not by the script. **The verdicts are to be taken again on a quiet machine** with
   the command below; the rows whose verdict depends on load are named in "Rows not met".
-- **No product code was changed** (nothing under `src/`, nothing under `include/ray`), so no golden file can have
-  changed. The fixes considered are written up as proposals: none was contained enough to make inside this pass (see
-  each row).
+- **Round 2 (after review) changed product code** for three proposals, each byte-identical to what it replaces
+  (tests compare them) and with nothing under `include/ray` changed: healing in parallel (P1), the first view meshed
+  in one call (P2) and backplots built in chunks (B1). No golden file changed. A per-tier mesh memory budget (P3) was
+  tried, measured, gave no gain and was not kept. See "Round 2: what changed" below; the rest of the report was
+  written in round 1 and its figures are round 1's unless it says otherwise.
 
 ## How to run it
 
@@ -34,7 +37,7 @@ python tools/perf_pass.py
 ```
 
 from the repository root after a Release build (`tools\verify.cmd` makes one), on a machine nobody else is using. It
-takes about 15 minutes (14.5 min here at 55 % load), opens windows on the screen `RAY_TEST_SCREEN` names (it sets
+takes about 15 minutes (15.1 min in the last run), opens windows on the screen `RAY_TEST_SCREEN` names (it sets
 DISPLAY1 itself when the variable is unset; never the primary screen), needs no network, and rewrites
 `docs/reports/performance.json` and the table below. Options: `--no-proxy` (skip the E-core and second-GPU runs, about
 a third of the time), `--only <step,...>` (re-measure some rows and keep the others), `--step50 <file>` (the 50 MB STEP
@@ -65,27 +68,27 @@ rule changed: `tools/lint_includes.py` lets `tests/benchmarks/ui/` include Qt he
 <!-- perf-table:begin (tools/perf_pass.py writes this table) -->
 | Row | Target (Low / Medium / High) | Measured: best / median / worst (N) | Value judged (High) | Verdict | Load before / after (%) | E-core or 2nd-GPU proxy |
 |-|-|-|-|-|-|-|
-| Warm start to interactive start screen | 2.5 s / 1.5 s / 1.0 s | 742 ms / 767 ms / 846 ms (N=10) | 767 ms | met, not quiet (provisional) | 61/57, 57/58, 59/56, 57/54 ... | 757 ms median |
+| Warm start to interactive start screen | 2.5 s / 1.5 s / 1.0 s | 648 ms / 673 ms / 1.61 s (N=10) | 673 ms | met, not quiet (provisional) | 11/7, 5/6, 6/8, 6/7 ... | 1.24 s median |
 | Cold start (first launch after boot) | 3.0 s / 2.0 s / 1.5 s | - | - | not measured | - | - |
-| Open 50 MB STEP to first shaded view | 40 s / 15 s / 10 s | 32.25 s / 32.25 s / 32.25 s (N=1) | 32.25 s | not met, not quiet (provisional) | 57/56, 56/58 | - |
-| Background refinement of that file to the tier tolerance | n/a / 10 s / 15 s | 71.47 s / 71.47 s / 71.47 s (N=1) | 71.47 s | not met, not quiet (provisional) | 57/56 | - |
-| Import peak memory, 50 MB STEP | 3 GB / 4 GB / 6 GB | 2.48 GB / 2.48 GB / 2.48 GB (N=1) | 2.48 GB | met, not quiet (provisional) | 57/56 | - |
-| Open a saved .raycad (typical part, CAM program) | 1.0 s / 0.7 s / 0.5 s | 288 ms / 293 ms / 304 ms (N=3) | 293 ms | met, not quiet (provisional) | 55/60, 56/56 | - |
-| Viewport, 500k triangles, orbit (95th percentile frame) | 30 / 60 / 60 FPS at 4K | 0.4 ms / 0.5 ms / 0.6 ms (N=120) | 0.5 ms | met, not quiet (provisional) | 55/58, 58/52 | Intel(R) UHD Graphics 770: p95 9.30 ms |
-| Same with glass panels on | 30 / 60 / 60 FPS | 0.5 ms / 0.5 ms / 0.7 ms (N=120) | 0.6 ms | met, not quiet (provisional) | 55/58, 58/52 | Intel(R) UHD Graphics 770: p95 10.17 ms |
-| Idle GPU use (frames over 5 s idle) | 0 / 0 / 0 frames/s | 0 frames / 0 frames / 0 frames (N=1) | 0 frames | met, not quiet (provisional) | 57/54 | - |
-| Incremental rebuild, 100-feature part, edit feature 50 | 1.0 s / 0.7 s / 0.5 s | 1.08 s / 1.11 s / 1.17 s (N=5) | 1.11 s | not met, not quiet (provisional) | 52/37, 40/37 | 1.03 s median |
-| Sketch drag step, one coupled group of up to 200 curves | 33 / 16 / 16 ms | 0.0 ms / 0.1 ms / 1.5 ms (N=24) | 1.5 ms | met, not quiet (provisional) | 38/32, 35/60 | 0.1 ms median |
-| Sketch full solve with diagnosis, 200 curves | 2 s / 1 s / 1 s | 35.2 ms / 37.2 ms / 39.7 ms (N=7) | 37.2 ms | met, not quiet (provisional) | 60/62, 58/58 | 40.9 ms median |
-| 2D adaptive, BP2 circular pocket | 2 s / 1 s / 0.5 s | 164 ms / 165 ms / 172 ms (N=3) | 165 ms | met, not quiet (provisional) | 58/58, 60/58, 59/58, 58/58 ... | 173 ms median |
-| 2D adaptive, 90 x 60 mm pocket with two islands | 12 s / 6 s / 3 s | 4.53 s / 4.56 s / 4.57 s (N=3) | 4.56 s | not met, not quiet (provisional) | 58/58, 60/58, 59/58, 58/58 ... | 4.59 s median |
-| Backplot build, 1 M moves | 150 / 100 / 60 ms | 94.3 ms / 94.4 ms / 96.3 ms (N=3) | 94.4 ms | not met, not quiet (provisional) | 40/42, 41/38, 34/32, 37/32 ... | 94.2 ms median |
-| Material-removal sim, 100k moves at tier resolution | 20 s / 15 s / 15 s on 4 threads, 10 s on 8 | 4.35 s / 4.35 s / 4.35 s (N=1) | 4.35 s | met, not quiet (provisional) | 55/60, 57/59, 59/57, 57/61 | 4 workers 6.01 s, 8 workers 4.37 s |
-| Timeline seek | 250 / 150 / 100 ms | - / 8.3 ms / 74.1 ms | 74.1 ms | met, not quiet (provisional) | 55/60, 57/59, 59/57, 57/61 | 78 ms |
-| Post 1 M moves | 5 s / 3 s / 2 s | 1.96 s / 2.31 s / 2.65 s (N=9) | 2.31 s | not met, not quiet (provisional) | 62/63, 58/59, 55/58, 60/58 ... | 2.23 s median |
-| Memory, typical part with full CAM program | 1.5 GB / 2.5 GB / 4 GB | 111 MB / 136 MB / 149 MB (N=3) | 149 MB | met, not quiet (provisional) | 59/59, 64/58, 54/54 | - |
-| UI-thread stall | 50 / 50 / 33 ms | 1.9 ms / 9.7 ms / 34.9 ms (N=14) | 34.9 ms | not met, not quiet (provisional) | 53/58, 57/59, 58/58, 56/58 ... | - |
-| Installer size | under 300 MB | 150 MB / 150 MB / 150 MB (N=1) | 150 MB | met, not quiet (provisional) | 59/56 | - |
+| Open 50 MB STEP to first shaded view | 40 s / 15 s / 10 s | 15.06 s / 15.06 s / 15.06 s (N=1) | 15.06 s | not met, not quiet (provisional) | 67/71, 70/40 | - |
+| Background refinement of that file to the tier tolerance | n/a / 10 s / 15 s | 90.33 s / 90.33 s / 90.33 s (N=1) | 90.33 s | not met, not quiet (provisional) | 67/71 | - |
+| Import peak memory, 50 MB STEP | 3 GB / 4 GB / 6 GB | 2.82 GB / 2.82 GB / 2.82 GB (N=1) | 2.82 GB | met, not quiet (provisional) | 67/71 | - |
+| Open a saved .raycad (typical part, CAM program) | 1.0 s / 0.7 s / 0.5 s | 259 ms / 261 ms / 284 ms (N=3) | 261 ms | met, not quiet (provisional) | 41/67, 65/63 | - |
+| Viewport, 500k triangles, orbit (95th percentile frame) | 30 / 60 / 60 FPS at 4K | 0.4 ms / 0.5 ms / 0.7 ms (N=120) | 0.5 ms | met, not quiet (provisional) | 63/68, 68/66 | Intel(R) UHD Graphics 770: p95 9.51 ms |
+| Same with glass panels on | 30 / 60 / 60 FPS | 0.5 ms / 0.5 ms / 0.8 ms (N=120) | 0.6 ms | met, not quiet (provisional) | 63/68, 68/66 | Intel(R) UHD Graphics 770: p95 10.32 ms |
+| Idle GPU use (frames over 5 s idle) | 0 / 0 / 0 frames/s | 0 frames / 0 frames / 0 frames (N=1) | 0 frames | met, not quiet (provisional) | 71/68 | - |
+| Incremental rebuild, 100-feature part, edit feature 50 | 1.0 s / 0.7 s / 0.5 s | 1.33 s / 1.34 s / 1.37 s (N=5) | 1.34 s | not met, not quiet (provisional) | 67/71, 70/62 | 1.63 s median |
+| Sketch drag step, one coupled group of up to 200 curves | 33 / 16 / 16 ms | 0.0 ms / 0.1 ms / 2.4 ms (N=24) | 2.4 ms | met, not quiet (provisional) | 60/61, 65/61 | 0.2 ms median |
+| Sketch full solve with diagnosis, 200 curves | 2 s / 1 s / 1 s | 37.6 ms / 38.7 ms / 44.0 ms (N=7) | 38.7 ms | met, not quiet (provisional) | 63/58, 61/70 | 55.9 ms median |
+| 2D adaptive, BP2 circular pocket | 2 s / 1 s / 0.5 s | 163 ms / 167 ms / 187 ms (N=3) | 167 ms | met, not quiet (provisional) | 66/56, 53/60, 58/44, 47/39 ... | 274 ms median |
+| 2D adaptive, 90 x 60 mm pocket with two islands | 12 s / 6 s / 3 s | 2.98 s / 3.17 s / 3.38 s (N=3) | 3.17 s | not met, not quiet (provisional) | 66/56, 53/60, 58/44, 47/39 ... | 4.68 s median |
+| Backplot build, 1 M moves | 150 / 100 / 60 ms | 50.3 ms / 52.9 ms / 55.5 ms (N=3) | 52.9 ms | met, not quiet (provisional) | 43/42, 39/38, 38/59, 60/64 ... | 66.6 ms median |
+| Material-removal sim, 100k moves at tier resolution | 20 s / 15 s / 15 s on 4 threads, 10 s on 8 | 4.43 s / 4.43 s / 4.43 s (N=1) | 4.43 s | met, not quiet (provisional) | 60/60, 68/35, 31/36, 35/36 | 4 workers 7.74 s, 8 workers 4.60 s |
+| Timeline seek | 250 / 150 / 100 ms | - / 8.1 ms / 69.3 ms | 69.3 ms | met, not quiet (provisional) | 60/60, 68/35, 31/36, 35/36 | 80 ms |
+| Post 1 M moves | 5 s / 3 s / 2 s | 1.76 s / 1.88 s / 1.94 s (N=9) | 1.88 s | met, not quiet (provisional) | 35/33, 32/42, 37/34, 38/34 ... | 2.92 s median |
+| Memory, typical part with full CAM program | 1.5 GB / 2.5 GB / 4 GB | 119 MB / 137 MB / 145 MB (N=3) | 145 MB | met, not quiet (provisional) | 35/33, 31/35, 31/33 | - |
+| UI-thread stall | 50 / 50 / 33 ms | 2.4 ms / 11.4 ms / 510 ms (N=13) | 510 ms | not met, not quiet (provisional) | 34/35, 33/43, 45/47, 40/57 ... | - |
+| Installer size | under 300 MB | 150 MB / 150 MB / 150 MB (N=1) | 150 MB | met, not quiet (provisional) | 54/37 | - |
 
 How each row was measured (binary, test case, workload):
 
@@ -103,7 +106,7 @@ How each row was measured (binary, test case, workload):
 - **Sketch full solve with diagnosis, 200 curves**: ray_bench_perf [solve-200]: makePlaneGcsSolver()->solve() (diagnosis included) on S7's 200-curve grid, nearly / fully constrained and redundant, 7 runs after 1 discarded; the slowest variant.
 - **2D adaptive, BP2 circular pocket**: ray_cam_adaptive_tests "Run time of PLAN.md section 9..." (ctest ray_cam_adaptive_tests_wallclock), RAY_BENCH_ABSOLUTE=1, run 3 times, each the best of 3; process on the P-cores; case p2.
 - **2D adaptive, 90 x 60 mm pocket with two islands**: ray_cam_adaptive_tests "Run time of PLAN.md section 9..." (ctest ray_cam_adaptive_tests_wallclock), RAY_BENCH_ABSOLUTE=1, run 3 times, each the best of 3; process on the P-cores; case p3.
-- **Backplot build, 1 M moves**: ray_sim_tests "1 M mixed moves build in under 150 ms" (in ctest ray_sim_tests_wallclock): the High tier's tolerance (0.01 mm), run 3 times, each the best of 3.
+- **Backplot build, 1 M moves**: ray_sim_tests "1 M mixed moves build in under 150 ms" (in ctest ray_sim_tests_wallclock): the High tier's tolerance (0.01 mm), the chunked build the application uses (sim::detail::buildBackplotChunked, 8 workers), run 3 times, each the best of 3; the one-pass buildBackplot in extra.
 - **Material-removal sim, 100k moves at tier resolution**: ray_sim_tests [bench-high] (in ctest ray_sim_tests_wallclock): the stock model at 0.05 mm on the benchmark workload (about 112k moves), seconds per 100k moves on 4 and on 8 workers (target 15 s on 4, 10 s on 8; the value is the 8-worker one, one run each); the full simulator (removal and gouge test) in extra.
 - **Timeline seek**: ray_sim_tests "Simulator benchmark: run and seek at every tier's resolution" (ctest ray_sim_simulator_bench): High (0.05 mm, 8 workers): the slowest of the random seeks and of the worst-case seeks (a whole interval); median and p95 of the random seeks in extra.
 - **Post 1 M moves**: ray_post_tests "post 1,000,000 moves" (ctest ray_post_tests_wallclock): iso-test.post.js, 3 processes of 3 runs each (stats over the 9).
@@ -115,16 +118,166 @@ Hover pick to highlighted frame (not a section 9 row; ray_bench_ui [hover-latenc
 
 | Glass | Waiting loop | Refresh | API | Answer median | Shown best / median / p95 / worst | Swaps |
 |-|-|-|-|-|-|-|
-| off | app | 144 Hz | d3d11 | 3.40 ms | 4.33 / 5.86 / 8.01 / 8.73 ms | 3 |
-| on | app | 144 Hz | d3d11 | 3.42 ms | 4.33 / 6.29 / 8.31 / 8.81 ms | 3 |
-| off | qtest | 144 Hz | d3d11 | 21.01 ms | 30.94 / 31.86 / 32.99 / 33.34 ms | 3 |
+| off | app | 144 Hz | d3d11 | 3.39 ms | 4.30 / 6.05 / 8.27 / 8.81 ms | 3 |
+| on | app | 144 Hz | d3d11 | 3.48 ms | 4.50 / 6.32 / 8.13 / 8.49 ms | 3 |
+| off | qtest | 144 Hz | d3d11 | 20.95 ms | 31.20 / 31.89 / 32.70 / 33.87 ms | 3 |
 
-Measured 2026-11-30 04:10 on 13th Gen Intel(R) Core(TM) i9-13900K, 63.7 GB RAM, GPUs: Intel(R) UHD Graphics 770 (driver 32.0.101.7088); NVIDIA GeForce RTX 3090 (driver 32.0.16.1692); Windows-11-10.0.26200-SP0. Commit 48ae58b. Total 14.5 min.
+Measured 2026-11-30 05:58 on 13th Gen Intel(R) Core(TM) i9-13900K, 63.7 GB RAM, GPUs: Intel(R) UHD Graphics 770 (driver 32.0.101.7088); NVIDIA GeForce RTX 3090 (driver 32.0.16.1692); Windows-11-10.0.26200-SP0. Commit c48d50f. Total 15.1 min.
 <!-- perf-table:end -->
+
+## Round 2: what changed
+
+Each a commit of its own, with `tools/perf_pass.py --only <row>` before and after. The load was not under my
+control: it is given with each figure; "before" is the committed round-1 table unless stated. The final table above
+was taken at 30 to 71 % load (other agents' work came back during it); the quiet figures are in "Quiet measurements"
+below.
+
+| Change | Commit | Row | Before | After | Load (before / after) |
+|-|-|-|-|-|-|
+| P1: heal and check the bodies of an import on OCCT's thread pool | 7dc3634 | 50 MB STEP to first view | 32.3 s | 21.0 s | 55-58 % / 44-53 % |
+| P2: the first view's coarse meshes of all bodies in one BRepMesh call | fa0922f | 50 MB STEP to first view | 21.0 s | **13.1 s** | 44-53 % / 3-29 % |
+| B1: backplots built in chunks on the job system | c48d50f | Backplot, 1 M moves, High | 95.4 ms (one pass, same run) | **49.9 ms** (met) | 30-39 % |
+| P3: per-tier mesh memory budget (not kept) | none | STEP refinement | 67.8 s | 63.5 s, no real gain | 3-29 % / 8-30 % |
+
+**P1, healing in parallel** (src/kernel/io_import.cpp, "HEALING IN PARALLEL"). Step 4 of the import heals
+(`ShapeFix_Shape`), checks (`BRepCheck` through `detail::checkedValid`) and scans the faces of each body as one task
+on OCCT's default thread pool (`OSD_ThreadPool::Launcher`), when there are two bodies or more.
+- *What runs concurrently and why it is safe:* each task touches only its own body. `ShapeFix_Shape` writes into the
+  TShapes it fixes (tolerances, pcurves, flags) and may edit geometry in place, so the pool path is taken only when no
+  two bodies share a TShape or a geometry object: `bodiesShareState` collects, per body, every sub-shape's TShape and
+  every surface, 3D curve, curve on surface, point representation, polygon and triangulation their TShapes reference,
+  and any address seen in two bodies sends the whole import down the sequential path. Healing never ran under the data
+  exchange lock: it already runs beside other imports' healing and beside booleans, checks and meshing on other
+  shapes (the T-080 pool stress test), so the process-wide OCCT state it touches was already shared between threads.
+  The default pool is never resized, and a launcher only try-locks free threads, so a mesh call holding some of them
+  just leaves fewer.
+- *Determinism:* results are stored by body index; names, warnings and the invalid flags are made afterwards on the
+  I/O thread in body order, as before; a failure is reported for the lowest failing body index with the message the
+  sequential path gives. `detail::setHealWorkers(1)` forces the old sequential loop, which is kept unchanged as the
+  oracle.
+- *Tests:* `tests/unit/kernel/heal_parallel_test.cpp` (quick tier). It imports a 14-body file built from corpus
+  geometry and the assembly test files sequentially and then on 2, 4 and all pool threads, twice. It compares every
+  body's canonical serialisation byte for byte (hence the topology and the SubIds the names are built from), the content
+  hashes, names, colours, units and warnings, all equal; progress stays monotonic; a cancel during healing returns
+  Cancelled. Run by hand with `RAY_PERF_STEP` on S3's 24-body 47 MB file, also equal. The kernel's cancel-latency
+  test still passes.
+- *Memory:* import peak working set 359 MB for the 47 MB file and 700 MB for S3's 100 MB 46-body file (S3's
+  sequential: 356 and 697 MB). Healing adds nothing measurable; the mesh memory cap is not involved.
+- *Speed:* healing stage 10.4 s (quiet) / 15.2 s (55 % load) before, 4.0 s at 57 % load after (`ray_kernel_io_probe`);
+  the import 20.4 s to 8.8 s in the test, same run, about 55 % load.
+
+**P2, the first view in one mesh call** (`kernel::tessellateMany` in the seam header
+src/kernel/include/ray_kernel/mesh_batch.h, not a contract header; `api::viewer::meshBodies`; `SceneController`'s
+coarse job). Each body is copied exactly as `tessellate()` copies it. The compound of the copies is meshed by ONE
+`BRepMesh_IncrementalMesh` call with the same parameters, under the same lock and team, and each body's mesh is
+extracted from its own copy. The copies share no sub-shape, so BRepMesh meshes each edge and face as it would alone.
+- *Tests:* `tests/unit/kernel/mesh_batch_test.cpp` compares every field bit for bit (positions, normals, indices,
+  face and edge ranges, edge polylines, failed faces) with `tessellate()` body by body, at 0.2 mm / 20 deg and
+  0.05 mm / 12 deg, on corpus bodies: all equal. By hand on the 47 MB file: equal. No display mesh changes.
+- *What it costs:* the call holds the mesh lock for its whole length (3.4 s here), and BRepMesh is given a cancel
+  poll between faces (CancelIndicator) so a cancelled open does not keep it. The refinement stays one body per call,
+  so a CAM mesh request never waits a minute behind it.
+- *Speed:* coarse meshing of the 24 bodies 8.9 s one by one, 3.4 s in one call (headless, 3 to 6 % load).
+- *Memory:* the window process peaked at 2.77 GB (6 GB High row; under the Low row's 3 GB as well).
+
+**B1, backplots in chunks** (`sim::detail::buildBackplotChunked` in the seam header
+src/sim/include/ray_sim/backplot_chunked.h). The moves are split into chunks of 65,536 by `IJobSystem::parallelChunks`:
+- Each chunk starts where the moves before it left the tool: a move's end point, a cycle's return level above its
+  hole, and for a dwell wherever the tool already was.
+- Each chunk counts its vertices and plans its arcs, then writes them into its own range of the vertex array, which
+  is sized once.
+- The bounds are merged per chunk; floats compare exactly, so the order of the merge cannot matter.
+
+The CAM workspace's preview and toolpath display and the simulation's display backplots use it. The one-pass
+`buildBackplot` is unchanged, and so are the backplot goldens.
+- *Tests:* `ray_sim_tests "[chunked]"` compares it with `buildBackplot` byte for byte (vertices, move index, bounds)
+  on 1, 3 and 8 workers, at 0.2 and 0.01 mm. The toolpath spans three chunks of mixed moves, with a peck cycle
+  returning to its initial level on a chunk boundary followed by dwells. A one-chunk toolpath and a cancel are also
+  checked. The 1 M-move benchmark checks the same equality at every tolerance and prints the chunked time (not judged;
+  no budget changed).
+- *Speed:* 1 M moves at 0.01 mm, 95.4 ms one pass, 49.9 ms in chunks on 8 workers (30 to 39 % load). What remains is
+  mostly the one serial step: sizing the 182 MB vertex array, which zero-fills it (the vector's own value
+  initialisation, fixed by `std::vector<BackplotVertex>` in include/ray/sim.h).
+
+**P3, a per-tier mesh memory budget: tried, not kept.** A process-wide budget (6 GB less 0.5 GB on High: 10 faces at
+0.01 mm instead of 4) was set by the scene from its tier. Measured on the 47 MB file:
+- The refinement took 63.5 s (window, 8 to 30 % load) against 67.8 s before.
+- The headless High meshing took 56.0 s against 57.1 s.
+- The window's peak rose from 2.77 to 2.93 GB.
+
+There is no gain, because each body's refinement is bound by its one slow face: the plate with about 260 holes at
+0.01 mm. More faces in flight do not shorten one face. The code was reverted. **The refinement row stays "not met"**:
+63 to 71 s against 15 s.
+- What would shorten it: meshing the slow faces of all bodies at once (one call, as P2), or a coarser High display
+  tolerance (a product decision for PLAN.md 6.2).
+- Why one call was not done for the refinement: it would hold the mesh lock for about a minute, blocking every other
+  mesh call (CAM's exact meshes, another file's first view) behind a background job.
+- The 6 GB import memory target stays, as you decided.
+
+**A bug in round 1's proxies, fixed.** `tools/perf_pass.py` set the process affinity through ctypes without
+argument types, so `GetProcessAffinityMask` / `SetProcessAffinityMask` failed silently. Every "E-core proxy" figure
+of round 1 and of the earlier round-2 runs was in fact unpinned, and so was the adaptive check that was meant to run
+on the P-cores. The function now declares its argument types and raises when Windows refuses. Verified: E-core mask
+0xffff0000 set and read back. The table below is the first with working proxies: they now differ from the main
+figures, e.g. warm start 1.24 s on the E-cores and the islands pocket 4.68 s.
+
+**Quiet measurements (6 to 12 % load, taken between other agents' work), item 5:**
+
+| Row | Quiet value | Verdict | Notes |
+|-|-|-|-|
+| Islands pocket | 2.92 s median (2.87 to 2.92 s), on the P-cores | met | E-core proxy 4.92 s |
+| BP2 circular pocket | 0.162 s | met | |
+| Incremental rebuild | 0.874 s median (0.863 to 0.879 s) | **not met, real** | E-core proxy 1.81 s |
+| Open 50 MB STEP to first view | 13.3 s and 12.6 s | **not met, real** | A/B below |
+| UI-thread stall | 34.5 ms (BP2's document opening), 26.6 / 22.4 ms (open-step) | **not met, marginal** | budget 33 ms |
+| Post | 1.69 s median (1.67 to 1.71 s) | met | earlier pass, 3 to 14 % load |
+
+*Rebuild, profiled at about 6 % load* (timing added by hand to the cut feature and to `kernel::boolean`'s attempt,
+measured, then removed; nothing of it is committed). The middle edit rebuilds 31 features in 0.876 s:
+- **kernel::boolean 508 ms over 21 cuts.** OCCT's `Build` 247 ms, `SimplifyResult` (UnifySameDomain on the whole
+  result) 82 ms, the validation (incremental BRepCheck of the changed faces, closedness and the volume of the whole
+  body) 133 ms, the private copies with geometry 37 ms, wrapping and history 4 ms.
+- **Naming the results (naming::propagate) 145 ms.**
+- **Sweeping the profiles 14 ms.**
+- **The 9 fillets, the chamfer and the document's bookkeeping about 210 ms.**
+
+Each boolean grows from 16 to 28 ms as the plate gains pockets. No single part reaches the 0.38 s that must go, and
+every part guards a correctness rule of the kernel (immutable inputs, validity, unification) or naming determinism.
+**Not fixed; proposals, each needing its own review:**
+- Restrict UnifySameDomain to the faces the boolean touched (up to about −80 ms).
+- Compute the volume check from the tool's box only, as LOCAL VOLUME CHANGE already does for small changes (part of
+  the 133 ms).
+- Run OCCT's boolean with `SetRunParallel(true)` once it is shown to give identical bytes (up to about −120 ms;
+  determinism unproven).
+- Skip rebuilding the fillets the edit cannot reach (document-level dependency pruning, about −200 ms).
+
+*UI-thread stall.* It stays within 2 ms either side of 33 ms when quiet. The causes are BP2's document opening (about
+300 small events filling the trees, round 1) and, at the first view of the 47 MB file, a single blocked wait in one
+timer event (37.3 ms in one quiet run). Not fixed; proposal as round 1.
+
+*Did P2 change the first view's stall or memory?* A/B on the same build at 4 to 11 % load, with the scene's one-call
+meshing switched off by a temporary environment check (removed afterwards):
+
+| | First view | Worst UI stall | Peak working set |
+|-|-|-|-|
+| one call (P2), run 1 | 13.3 s | 26.6 ms | 2.88 GB |
+| one call (P2), run 2 | 12.6 s | 22.4 ms | 2.99 GB |
+| one body at a time, run 1 | 19.3 s | 23.6 ms | 2.54 GB |
+| one body at a time, run 2 | 21.4 s | 21.7 ms | 2.54 GB |
+
+- **Stall:** unchanged within noise. The 39.7 ms (30 % load) and 510 ms (67 to 71 % load, the committed table)
+  outliers are load: the UI thread was seen blocked, not working.
+- **Peak working set:** P2 adds about 0.4 GB. The faces of all bodies are in flight at once, up to the kernel's
+  memory model (30 faces at 0.2 mm, 2.56 GB); one body at a time rarely filled the team. That is within the 6 GB High
+  row. On this 32-thread machine it is also near the Low row's 3 GB. A Low machine (a laptop with 8 threads) caps
+  the team at 8, so it stays far lower: estimated, not measured.
 
 ## Rows not met
 
 ### Open 50 MB STEP to the first shaded view (10 s), and its refinement (15 s)
+
+*Round 2: P1 and P2 below are done ("Round 2: what changed"): the first view went from 32.3 s to 13.1 s, still
+over 10 s; P3 was tried and gave nothing; the refinement is unchanged (63 to 71 s). The text below is round 1's.*
 
 Measured at about 4 % load, one run each, on S3's synthetic 46.9 MiB file (24 solids, 13,245 faces, 6,294 holes; no
 real file of that size is in the corpus, as PLAN.md already notes): **28.7 s** to the first frame showing every body,
@@ -208,6 +361,9 @@ met with 4 % to spare on a quiet machine**; no proposal beyond the re-run. (The 
 the test itself keeps it on a core without a sibling, which on this CPU is an E-core, about 1.57 times slower.)
 
 ### Backplot build, 1 M moves (60 ms on High)
+
+*Round 2: B1 below is done: 49.9 ms in chunks on 8 workers at 30 to 39 % load, met (provisional). The text below is
+round 1's.*
 
 The High tier draws backplots at its display tolerance, 0.01 mm: 7.42 M vertices, 182 MB. Measured 94 to 120 ms at
 32 to 60 % load (best of 3 per run; 94.4 ms median of 3 runs in the committed table, 109 ms in the earlier pass); the Low level (0.2 mm, 2.52 M vertices,
@@ -308,7 +464,20 @@ Two smaller things seen on the way, not fixed (no measurable latency):
 
 ## Files changed
 
-Nothing under `src/` and nothing under `include/ray`.
+Nothing under `include/ray`. Under `src/` (round 2):
+
+- `src/kernel/io_import.cpp`, `src/kernel/io_internal.h` (P1): healing and checking on the pool, the shared-state
+  check, the `setHealWorkers` / `lastHealRun` test hooks.
+- `src/kernel/mesh.cpp`, `src/kernel/include/ray_kernel/mesh_batch.h` (new), `src/kernel/CMakeLists.txt` (P2):
+  `tessellateMany`; the seam folder is a PUBLIC include directory of ray_kernel.
+- `src/api/viewer.cpp`, `src/api/include/ray_api/viewer.h` (P2): `meshBodies`.
+- `src/ui/scene_controller.cpp` (P2): the coarse job meshes all bodies in one call, one by one if that fails.
+- `src/sim/backplot.cpp`, `src/sim/include/ray_sim/backplot_chunked.h` (new), `src/sim/CMakeLists.txt` (B1): the
+  chunked build; Walker gains a chunk mode; the seam folder is a PUBLIC include directory of ray_sim.
+- `src/api/cam_operation.cpp`, `src/api/include/ray_api/cam_operation.h`, `src/api/cam_sim_session.cpp`,
+  `src/ui/cam/operation_tool.cpp`, `src/ui/cam/operation_view.cpp` (B1): the display backplots use the chunked build.
+
+Tests and tools:
 
 - `tools/perf_pass.py` (new): the pass.
 - `tests/benchmarks/perf/` (new): `ray_bench_perf`, the measurements without a window.
@@ -316,4 +485,7 @@ Nothing under `src/` and nothing under `include/ray`.
 - `tests/CMakeLists.txt`: the two folders added; `ray_bench_ui` gets the listeners the window tests have (the screen
   of `RAY_TEST_SCREEN`, the driver threads, foreign input) and the UI-thread watchdog.
 - `tools/lint_includes.py`: `tests/benchmarks/ui/` may include Qt headers.
+- Round 2: `tests/unit/kernel/heal_parallel_test.cpp` and `mesh_batch_test.cpp` (new, in `ray_kernel_tests`), the
+  `[chunked]` case and the chunked timing in `tests/unit/sim/backplot_bench_test.cpp`, the one-call coarse timing in
+  `ray_bench_perf [step-stages]` (`coarse_mesh_one_call_ms`), and perf_pass's backplot row reading the chunked build.
 - `docs/reports/performance.md` (this file) and `docs/reports/performance.json`.

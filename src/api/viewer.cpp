@@ -3,6 +3,7 @@
 
 #include <ray/kernel.h>
 #include <ray/naming.h>
+#include <ray_kernel/mesh_batch.h>
 
 // naming.h declares IResolver but no factory; src/naming keeps it in a private header until the document rebuilder
 // (T-010) needs it public. Reported in the T-020 hand-off: the factory belongs in naming.h.
@@ -143,6 +144,12 @@ std::vector<FeatureRow> featuresOf(const doc::DocState& state, const doc::BuildR
 Result<kernel::Mesh> meshBody(const kernel::Shape& shape, double chordMm, double angleDeg, JobContext& ctx)
 {
     return kernel::tessellate(shape, kernel::MeshOptions{chordMm, angleDeg * kDegToRad}, ctx);
+}
+
+Result<std::vector<Result<kernel::Mesh>>> meshBodies(std::span<const kernel::Shape> shapes, double chordMm,
+                                                     double angleDeg, JobContext& ctx)
+{
+    return kernel::tessellateMany(shapes, kernel::MeshOptions{chordMm, angleDeg * kDegToRad}, ctx);
 }
 
 std::optional<kernel::SubId> vertexOfEdgeEnd(const kernel::Shape& shape, std::uint32_t edgeIndex, Vec3 point)

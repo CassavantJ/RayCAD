@@ -331,11 +331,24 @@ TEST_CASE("a large STEP file's open, stage by stage, headless", "[perf][step-sta
     };
     std::size_t coarseTris = 0, fineTris = 0;
     const double coarseMs = meshAll(api::viewer::kCoarseChordMm, api::viewer::kCoarseAngleDeg, &coarseTris);
+    // The first view as the scene meshes it since T-100: every body in one call (api::viewer::meshBodies).
+    double batchMs = 0;
+    {
+        std::vector<kernel::Shape> shapes;
+        for (const api::viewer::Body& b : bodies)
+            shapes.push_back(b.shape);
+        JobContext ctx;
+        const auto m0 = Clock::now();
+        auto all = api::viewer::meshBodies(shapes, api::viewer::kCoarseChordMm, api::viewer::kCoarseAngleDeg, ctx);
+        batchMs = msSince(m0);
+        REQUIRE(all.has_value());
+    }
     const render::TierPreset high = render::presetFor(render::Tier::High);
     const double fineMs = meshAll(high.meshChordTolMm, high.meshAngleTolDeg, &fineTris);
     std::printf("[perf] row=step-stages bodies=%zu open_ms=%.0f open_and_build_ms=%.0f coarse_mesh_ms=%.0f "
-                "coarse_triangles=%zu high_mesh_ms=%.0f high_triangles=%zu peak_ws_mb=%.0f\n",
-                bodies.size(), openMs, builtMs, coarseMs, coarseTris, fineMs, fineTris, peakWorkingSetMb());
+                "coarse_mesh_one_call_ms=%.0f coarse_triangles=%zu high_mesh_ms=%.0f high_triangles=%zu "
+                "peak_ws_mb=%.0f\n",
+                bodies.size(), openMs, builtMs, coarseMs, batchMs, coarseTris, fineMs, fineTris, peakWorkingSetMb());
     std::fflush(stdout);
 }
 
