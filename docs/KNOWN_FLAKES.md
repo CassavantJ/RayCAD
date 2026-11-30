@@ -91,3 +91,9 @@ Release only, and print the worst; the job-system check also measures its own pa
 Waits shorter than their CTest entry's timeout (300 s unless set): `kWait` of the api, CAM engine, fixture and template
 tests 120 s; the benchmark parts' `kWait`, the CAM document, fixture, sim session and BP1 waits and the direct-edit
 test's settle 240 s.
+### Open
+
+| Test | What happened | Seen | Status |
+|---|---|---|---|
+| `ray_doc_s4_revolve` | access violation 9 s into a run that takes 51 s alone | once, in a quick tier on a quiet machine (the tier after naming round 15 was merged; that merge changes no product code) | not reproduced in 5 reruns alone; not traced. The development machine is known to misexecute now and then, so one crash is not evidence either way; a second one is |
+| `ray_ui_cam_sim_tests_wallclock` | scrub stall of 97 to 160 ms against 50 ms on the 0.1 mm pocket case; the UI thread is blocked, not starved | 2 of 3 runs alone on a quiet machine | a real fault, being traced; the earlier 1.38 s stall put down to load may be the same thing |
