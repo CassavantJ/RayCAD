@@ -173,8 +173,8 @@ void buildBp2(Part& p)
     p.useShippedTool(10, "5/16 in HSS-Co jobber drill", "CAT40 keyless drill chuck 0-1/2 in, 100 mm gauge");
     p.useShippedTool(11, "6 mm single-profile 60 deg carbide thread mill", "CAT40 ER16 collet chuck, 70 mm gauge");
     p.embedLibrary({kMazak}, {kAl});
-    p.note("The outside is contoured in both setups (one roughing pass and a finish pass at every level): adaptive "
-           "roughing takes a floor face, and the block's outside has none (docs/proving/parts.md, gaps).");
+    p.note("The outside is roughed adaptively in both setups, the area bounded by the block's bottom edges (it has no "
+           "floor face), and finished by a contour at full depth.");
     p.note("The 0.500 hole is drilled 31/64 to 1.15 in and reamed 1.00 in deep. The 31/64 drill and the 1/2 in "
            "reamer are not in the shipped library: they are defined in this document (Tools below).");
     p.note("The shipped Mazak definition does not list rigid tapping: the M6 taps need a floating (tension and "
@@ -197,14 +197,23 @@ void buildBp2(Part& p)
              R"({"stepdown":)" + num(in(0.1)) + "}");
     }
     {
-        const std::string n = "Outside rough and finish, 1.25 deep";
-        // 1.30 in from the stock top in four levels of 0.325 (0.43 D); 0.115 radial for the roughing.
+        const std::string n = "Rough outside, 1.25 deep";
+        // The area outside the block's bottom outline (area bounded by edges), its floor 0.75 in above those edges:
+        // 1.30 in from the stock top in three levels of 0.433 (0.58 D); 0.01 in left on the wall.
+        p.op(s1, n, "adaptive2d", 2,
+             p.feeds(s1, n, 2, "adaptive2d", "rough", in(0.75) * 0.15, in(1.3) / 3,
+                     "load 15 % of D, three levels of 0.58 D, entered from outside the stock"),
+             mh, p.refs(kernel::SubKind::Edge, outline),
+             R"({"area":"outside","bottomOffset":)" + num(H - kOutside1) + R"(,"stepover":15,"stepdown":)" +
+                 num(in(0.45)) + R"(,"stockToLeaveWall":)" + num(in(0.01)) + "}");
+    }
+    {
+        const std::string n = "Finish outside, 1.25 deep";
         p.op(s1, n, "contour2d", 2,
-             p.feeds(s1, n, 2, "contour2d", "rough", in(0.115), in(1.3) / 4,
-                     "0.115 in radial (the 0.125 margin less the finish allowance), four levels of 0.43 D"),
+             p.feeds(s1, n, 2, "contour2d", "finish", in(0.05), in(1.3),
+                     "finish preset; cuts 0.01 in at full depth, fed as for 0.05 (0.07 D) to keep chip thinning low"),
              contourHeights(H - kOutside1), p.refs(kernel::SubKind::Edge, outline),
-             R"({"side":"outside","direction":"climb","compensation":"computer","maxStepdown":)" + num(in(0.4)) +
-                 R"(,"roughPasses":1,"finishPass":true,"finishAllowance":)" + num(in(0.01)) + R"(,"leadType":"arc"})");
+             R"({"side":"outside","direction":"climb","compensation":"computer","leadType":"arc"})");
     }
     {
         const std::string n = "Open step";
@@ -284,13 +293,23 @@ void buildBp2(Part& p)
              R"({"stepdown":)" + num(in(0.1)) + "}");
     }
     {
-        const std::string n = "Outside rough and finish, remaining 0.75";
+        const std::string n = "Rough outside, remaining 0.75";
+        // The same edges, now on top: the floor 0.77 in below them (0.02 into setup 1's wall); with the stock carried
+        // from setup 1 only the ring it left is cut. 0.82 in from the stock top in two levels of 0.41 (0.55 D).
+        p.op(s2, n, "adaptive2d", 2,
+             p.feeds(s2, n, 2, "adaptive2d", "rough", in(0.75) * 0.15, in(0.82) / 2,
+                     "load 15 % of D, two levels of 0.55 D, entered from outside the stock"),
+             mh, p.refs(kernel::SubKind::Edge, outline),
+             R"({"area":"outside","bottomOffset":)" + num(-kOutside2) + R"(,"stepover":15,"stepdown":)" +
+                 num(in(0.42)) + R"(,"stockToLeaveWall":)" + num(in(0.01)) + "}");
+    }
+    {
+        const std::string n = "Finish outside, remaining 0.75";
         p.op(s2, n, "contour2d", 2,
-             p.feeds(s2, n, 2, "contour2d", "rough", in(0.115), in(0.82) / 3,
-                     "0.115 in radial, three levels of 0.36 D; 0.02 into setup 1's wall"),
+             p.feeds(s2, n, 2, "contour2d", "finish", in(0.05), in(0.82),
+                     "finish preset; cuts 0.01 in at full depth, fed as for 0.05 (0.07 D) to keep chip thinning low"),
              contourHeights(-kOutside2), p.refs(kernel::SubKind::Edge, outline),
-             R"({"side":"outside","direction":"climb","compensation":"computer","maxStepdown":)" + num(in(0.3)) +
-                 R"(,"roughPasses":1,"finishPass":true,"finishAllowance":)" + num(in(0.01)) + R"(,"leadType":"arc"})");
+             R"({"side":"outside","direction":"climb","compensation":"computer","leadType":"arc"})");
     }
     {
         const std::string n = "Spot 3/8-16";

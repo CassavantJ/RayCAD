@@ -184,6 +184,7 @@ private:
     void refresh();
     void afterGate(doc::DocStatePtr state, doc::BuildResultPtr build,
                    std::shared_ptr<const std::map<OperationId, cam::OpState>> statuses);
+    void afterCarried(doc::DocStatePtr state, doc::BuildResultPtr build);
     void takePictures(std::vector<api::cam_setupsheet::View> views, std::uint64_t serial);
     void nextPicture(std::uint64_t serial);
     void endPictures();
@@ -242,6 +243,10 @@ private:
     doc::DocStatePtr madeState_;
     doc::BuildResultPtr madeBuild_;
     std::shared_ptr<const std::map<OperationId, cam::OpState>> madeStatuses_;
+    // The stock of each chosen setup carried from an earlier one (T-104, gap G8): asked of the engine after the gate,
+    // for the pictures (cs::views) and the sheet (cs::Inputs::carried).
+    std::vector<JobHandle<std::shared_ptr<const cam::CarriedStock>>> carriedJobs_;
+    api::cam_setupsheet::CarriedStocks madeCarried_;
 
     // The pictures: the views still to take, the camera to turn back to, the lines drawn for the one being taken.
     std::map<SetupId, std::vector<std::byte>> pictures_;

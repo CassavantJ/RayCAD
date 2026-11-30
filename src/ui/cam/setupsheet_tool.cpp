@@ -199,6 +199,9 @@ SetupSheetModel::~SetupSheetModel()
     statusJob_.cancel();
     setupJob_.cancel();
     viewsJob_.cancel();
+    for (auto& job : carriedJobs_)
+        job.cancel();
+    carriedJobs_.clear();
     makeJob_.cancel();
     layoutJob_.cancel();
     writeJob_.cancel();
@@ -438,6 +441,9 @@ void SetupSheetModel::close()
     statusJob_.cancel();
     setupJob_.cancel();
     viewsJob_.cancel();
+    for (auto& job : carriedJobs_)
+        job.cancel();
+    carriedJobs_.clear();
     makeJob_.cancel();
     layoutJob_.cancel();
     writeJob_.cancel();
@@ -683,6 +689,9 @@ void SetupSheetModel::refresh()
     statusJob_.cancel();
     setupJob_.cancel();
     viewsJob_.cancel();
+    for (auto& job : carriedJobs_)
+        job.cancel();
+    carriedJobs_.clear();
     makeJob_.cancel();
     layoutJob_.cancel();
     endPictures();
@@ -738,6 +747,49 @@ void SetupSheetModel::afterGate(doc::DocStatePtr state, doc::BuildResultPtr buil
     madeState_ = state;
     madeBuild_ = build;
     madeStatuses_ = std::move(statuses);
+    // A setup whose stock comes from an earlier setup resolves only with the stock that one leaves: ask the engine
+    // for it (the gate has passed, so its operations are generated and the stock is usually cached).
+    madeCarried_.clear();
+    for (auto& job : carriedJobs_)
+        job.cancel();
+    carriedJobs_.clear();
+    cam::ICamEngine* engine = app() ? app()->cam() : nullptr;
+    std::vector<SetupId> need;
+    if (state && state->cam && engine != nullptr) {
+        for (const SetupId& id : chosenSetups()) {
+            for (const cam::Setup& setup : state->cam->setups) {
+                if (setup.id == id && std::holds_alternative<cam::FromSetupStock>(setup.stock))
+                    need.push_back(id);
+            }
+        }
+    }
+    if (need.empty()) {
+        afterCarried(state, build);
+        return;
+    }
+    setState(QStringLiteral("checking"), trs("Getting the stock the earlier setups leave…"));
+    const std::uint64_t serial = serial_;
+    auto left = std::make_shared<std::size_t>(need.size());
+    QPointer<SetupSheetModel> self(this);
+    for (const SetupId& id : need) {
+        carriedJobs_.push_back(engine->carriedStock(state, build, id));
+        carriedJobs_.back().then(
+            [self, serial, id, left, state, build](Result<std::shared_ptr<const cam::CarriedStock>> r) {
+                if (!self || serial != self->serial_)
+                    return;
+                if (!r) {
+                    self->fail(r.error(), trs("The setup sheet could not be made"));
+                    return;
+                }
+                self->madeCarried_[id] = *r;
+                if (--*left == 0)
+                    self->afterCarried(state, build);
+            });
+    }
+}
+
+void SetupSheetModel::afterCarried(doc::DocStatePtr state, doc::BuildResultPtr build)
+{
     const std::vector<SetupId> setups = chosenSetups();
     bool missing = false;
     for (const SetupId& id : setups)
@@ -751,11 +803,11 @@ void SetupSheetModel::afterGate(doc::DocStatePtr state, doc::BuildResultPtr buil
     wantPictures_ = false;
     setState(QStringLiteral("picturing"), trs("Taking the pictures…"));
     const std::uint64_t serial = serial_;
-    viewsJob_ =
-        jobs->submit<std::vector<cs::View>>(JobInfo{"Setup sheet pictures", JobPriority::Interactive, false},
-                                            [state, build, setups](JobContext& ctx) -> Result<std::vector<cs::View>> {
-                                                return cs::views(state, build, setups, ctx);
-                                            });
+    viewsJob_ = jobs->submit<std::vector<cs::View>>(
+        JobInfo{"Setup sheet pictures", JobPriority::Interactive, false},
+        [state, build, setups, carried = madeCarried_](JobContext& ctx) -> Result<std::vector<cs::View>> {
+            return cs::views(state, build, setups, ctx, &carried);
+        });
     QPointer<SetupSheetModel> self(this);
     viewsJob_.then([self, serial](Result<std::vector<cs::View>> r) {
         if (!self || serial != self->serial_)
@@ -876,6 +928,7 @@ void SetupSheetModel::make(std::uint64_t serial)
     in.shippedRoots = libraryRoots(true);
     in.documentName = ss(documentName());
     in.userDataDir = a->userDataDir();
+    in.carried = madeCarried_;
     for (const SetupId& id : in.setups) {
         if (const auto it = pictures_.find(id); it != pictures_.end())
             in.pictures[id] = it->second;

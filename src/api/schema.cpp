@@ -333,6 +333,10 @@ void fillDefaults(const json::Value& schema, json::Value& instance)
         if (instance.find(key)) {
             continue;
         }
+        if (const json::Value* keep = propertySchema.find("x-storeDefault");
+            keep && keep->isBool() && !keep->asBool()) {
+            continue; // schema.h: not stored when left out
+        }
         if (const json::Value* d = propertySchema.find("default")) {
             instance.set(key, *d);
         }

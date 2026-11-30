@@ -1,6 +1,6 @@
 // RayCAD interface contract: native file format and history
 // Module: src/store   Depends on: core, doc, SQLite (private), zstd (private)
-// Status: PLAN DRAFT. On-disk schema is in PLAN.md section 4.
+// Status: implemented in src/store. On-disk schema is in PLAN.md section 4.
 #pragma once
 #include "core.h"
 #include "document.h"

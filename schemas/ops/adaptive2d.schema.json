@@ -7,11 +7,32 @@
   "additionalProperties": false,
   "x-heightsUsed": { "clearance": "stockTop", "retract": "stockTop", "feedPlane": "stockTop", "top": "stockTop" },
   "x-cuttingUsed": ["rpm", "clockwise", "feedCut", "feedPlunge", "feedRamp", "coolant"],
-  "x-geometry": { "kind": "face", "count": "oneOrMore", "description": "Click the floor of each area to rough out." },
+  "x-geometry": { "kind": ["face", "edge"], "count": "oneOrMore", "description": "Click the floor of each area to rough out, or, with the area bounded by edges, every edge of each closed outline." },
   "x-toolTypes": ["flatEndMill", "bullEndMill"],
-  "x-propertyOrder": ["stepover", "stepdown", "reducedFeed", "stockToLeaveWall", "stockToLeaveFloor", "entry",
+  "x-propertyOrder": ["area", "bottomOffset", "stepover", "stepdown", "reducedFeed", "stockToLeaveWall", "stockToLeaveFloor", "entry",
                       "helixDiameter", "helixMinDiameter", "rampAngle", "preDrillPoints", "preDrillDiameter"],
   "properties": {
+    "area": {
+      "title": "Area",
+      "description": "What bounds each area. Floor faces: the empty area above each picked floor face. Bounded by edges: for a part's outside or a feature through it, which have no floor face to pick (added after T-104): each closed chain of picked edges bounds one area, down to the edges' height plus 'Floor from the edges'. With the part inside the chain the area runs from the chain out past the stock (the part's outside, entered from outside the stock); with the part outside it, the area is the chain's inside (a hole or slot through the part). With stock carried from an earlier setup only the material left is cut.",
+      "type": "string",
+      "enum": ["floors", "outside"],
+      "x-enumTitles": ["Floor faces", "Bounded by edges"],
+      "x-enumDescriptions": ["Pick the floor face of each area", "Pick the edges of a closed outline: the part's outside, or a hole or slot through it"],
+      "default": "floors",
+      "x-storeDefault": false
+    },
+    "bottomOffset": {
+      "title": "Floor from the edges",
+      "description": "Where each area's floor is, from the lowest point of its chain of picked edges: positive above the edges, negative below them (the part's bottom edges and 0 cut down to the part's bottom).",
+      "type": "number",
+      "minimum": -1000,
+      "maximum": 1000,
+      "default": 0,
+      "x-unit": "length",
+      "x-relevantWhen": { "area": ["outside"] },
+      "x-storeDefault": false
+    },
     "stepover": {
       "title": "Load (stepover)",
       "description": "The radial depth of cut the passes hold, in percent of the tool diameter (10 % is an engagement of about 37 degrees). The default of 10 % is the light radial cut that published high-efficiency milling guidance starts from for a deep axial cut; raise it with care, and lower the stepdown when you do.",

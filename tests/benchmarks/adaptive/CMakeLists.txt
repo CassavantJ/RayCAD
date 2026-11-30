@@ -23,3 +23,8 @@ set_tests_properties(ray_bench_adaptive_review PROPERTIES TIMEOUT 1800)
 # quick (tests/tiers.cmake).
 add_test(NAME ray_bench_adaptive_review_depths COMMAND ray_bench_adaptive_review "[depths]")
 ray_test_runtime_path(ray_bench_adaptive_review_depths)
+# Gap G1 (after T-104): the outside and through features roughed with the area bounded by picked edges on the plain
+# parts (no floor face), against T-063's acceptance with the same sweep checker (tests/tiers.cmake says its tier).
+add_test(NAME ray_bench_adaptive_outside COMMAND ray_bench_adaptive_review "[outside]")
+ray_test_runtime_path(ray_bench_adaptive_outside)
+set_tests_properties(ray_bench_adaptive_outside PROPERTIES TIMEOUT 1800)

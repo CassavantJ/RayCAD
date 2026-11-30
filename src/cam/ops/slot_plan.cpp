@@ -1,6 +1,7 @@
 // The slot operation's plan (slot.h, task T-055): parameters, checks, slot recognition and its proof, depths and the
 // passes linking joins. Every rule is stated in slot.h; this file follows them in its order. Deterministic: integer
 // nanometres from the face boundary on, geom2d for every offset, sweep and boolean, dmath for trigonometry.
+#include "edge_areas.h"
 #include "op_params.h"
 #include "plunge_entry.h"
 #include "slot.h"
@@ -97,16 +98,23 @@ Result<SlotShape> recognizeSlot(const kernel::Shape& shape, kernel::SubId face, 
         return invalid("The face is not a flat face square to the setup's Z axis, so it cannot be a slot floor: pick "
                        "the floor of the slot");
     }
-    const g::Region& floor = fb->region;
-    const g::Bounds bb = g::bounds(floor);
-    const Pt centreOfBox{(bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2};
-    const std::string here = floorWords(centreOfBox, fb->z);
     if (!fb->facesUp) {
+        const g::Bounds bb = g::bounds(fb->region);
+        const Pt centreOfBox{(bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2};
         return invalid("The face at " + mill::atXYZ(centreOfBox, fb->z) +
                        " looks down the setup's Z axis: pick the floor of a slot, which looks up");
     }
+    return recognizeSlotOutline(shape, fb->region, fb->z, frame, ctx);
+}
+
+Result<SlotShape> recognizeSlotOutline(const kernel::Shape& shape, const g::Region& floor, Coord z, const Xform& frame,
+                                       JobContext& ctx)
+{
+    const g::Bounds bb = g::bounds(floor);
+    const Pt centreOfBox{(bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2};
+    const std::string here = floorWords(centreOfBox, z);
     if (!floor.holes.empty()) {
-        return failure(ErrorCode::ToolpathFailed, "The floor at " + mill::atXYZ(centreOfBox, fb->z) +
+        return failure(ErrorCode::ToolpathFailed, "The floor at " + mill::atXYZ(centreOfBox, z) +
                                                       " has an island in it, so it is not a slot: machine it as a 2D "
                                                       "pocket (pocket2d)");
     }
@@ -115,7 +123,7 @@ Result<SlotShape> recognizeSlot(const kernel::Shape& shape, kernel::SubId face, 
         return failure(ErrorCode::ToolpathFailed,
                        "The outline of " + here + " is not a slot (a round floor is a hole or a round pocket)");
     }
-    auto slice = g::sliceRegions(shape, frame, fb->z, ctx);
+    auto slice = g::sliceRegions(shape, frame, z, ctx);
     if (!slice) {
         return tl::unexpected(slice.error());
     }
@@ -249,7 +257,7 @@ Result<SlotShape> recognizeSlot(const kernel::Shape& shape, kernel::SubId face, 
     SlotShape out;
     out.width = std::max(w0, w1);
     out.floor = floor;
-    out.floorZ = fb->z;
+    out.floorZ = z;
     const Coord r = g::roundNm(static_cast<double>(out.width) / 2);
     const Pt c0 = e0.wall ? e0.centre : midpoint(e0.a, e0.b);
     const Pt c1 = e1.wall ? e1.centre : midpoint(e1.a, e1.b);
@@ -280,7 +288,7 @@ Result<SlotShape> recognizeSlot(const kernel::Shape& shape, kernel::SubId face, 
         }
     }
     if (centre.spans.empty() || g::length(centre) < 1000) {
-        return failure(ErrorCode::ToolpathFailed, "The slot at " + mill::atXYZ(c0, fb->z) +
+        return failure(ErrorCode::ToolpathFailed, "The slot at " + mill::atXYZ(c0, z) +
                                                       " has no length (a round floor is a hole or a round pocket)");
     }
     out.centre = centre;
@@ -332,6 +340,8 @@ namespace {
 // ---------- Parameters ----------
 
 struct Params {
+    bool fromEdges = false;  // slotFrom "edges": the slot's outline, down to a height (edge_areas.h)
+    double bottomOffset = 0; // mm, from the edges
     double stepDown = 1, floorStock = 0, rampAngle = 3, minRampRun = 0, widthTolerance = 0.05;
 };
 
@@ -355,6 +365,8 @@ Result<Params> readParams(std::string_view paramsJson)
         return tl::unexpected(p.error());
     }
     Params out;
+    out.fromEdges = p->text("slotFrom") == "edges";
+    out.bottomOffset = p->number("bottomOffset");
     out.stepDown = p->number("stepDown");
     out.floorStock = p->number("floorStock");
     out.rampAngle = p->number("rampAngle");
@@ -456,26 +468,12 @@ private:
         const Nm z0 = top + toNm(in_.op.heights.top);
         const Nm step = toNm(p_.stepDown);
         const mill::ToolShape shape = mill::toolShape(tool());
-        std::set<std::pair<std::size_t, kernel::SubId>> taken;
-        for (std::size_t i = 0; i < geo.selected.size(); ++i) {
-            RAY_SLOT_TRY(ctx_.cancel.check());
-            const kernel::SubId sub = geo.selected[i];
-            const int partIndex = geo.selectedShapeIndex[i];
-            if (partIndex < 0 || static_cast<std::size_t>(partIndex) >= geo.partShapes.size()) {
-                return failure(ErrorCode::Internal, "A selection lies on no part body");
-            }
-            const std::size_t part = static_cast<std::size_t>(partIndex);
-            if (sub.kind != kernel::SubKind::Face) {
-                return invalid(selectedWords(i) + " is not a face: pick the floor face of each slot");
-            }
-            if (!taken.insert({part, sub}).second) {
-                continue;
-            }
-            auto slot = recognizeSlot(geo.partShapes[part], sub, geo.wcsFromModel, ctx_);
+        // One slot, recognised from a floor face or an outline: checked against the tool, its depths, the part.
+        const auto add = [&](std::size_t part, Result<SlotShape> slot, const std::string& who) -> Status {
             if (!slot) {
                 Error e = slot.error();
                 if (e.code != ErrorCode::Cancelled && e.code != ErrorCode::KernelFailure) {
-                    e.message = selectedWords(i) + ": " + e.message;
+                    e.message = who + ": " + e.message;
                 }
                 return tl::unexpected(std::move(e));
             }
@@ -546,6 +544,47 @@ private:
             // (2) The tool clears the part at every height it passes.
             RAY_SLOT_TRY(clears(ps, z0, toolR));
             plan_.slots.push_back(std::move(ps));
+            return {};
+        };
+        if (p_.fromEdges) {
+            // slotFrom "edges" (edge_areas.h): each closed chain of picked edges is a slot's outline, its floor at the
+            // edges' height plus the bottom offset; the part must lie outside the outline.
+            auto areas = edgeAreas(geo, toNm(p_.bottomOffset), 0, ctx_);
+            if (!areas) {
+                return tl::unexpected(areas.error());
+            }
+            for (const EdgeArea& e : *areas) {
+                RAY_SLOT_TRY(ctx_.cancel.check());
+                if (e.outside) {
+                    return failure(
+                        ErrorCode::ToolpathFailed,
+                        "The part lies inside " + e.where.substr(17) +
+                            ", so they are an outline of the part, not of a slot: pick the edges of the "
+                            "slot, or rough the outside with a 2D pocket or adaptive roughing (Area: bounded "
+                            "by edges)");
+                }
+                RAY_SLOT_TRY(add(e.part,
+                                 recognizeSlotOutline(geo.partShapes[e.part], e.loop, e.floor, geo.wcsFromModel, ctx_),
+                                 selectedWords(e.selection)));
+            }
+            return {};
+        }
+        std::set<std::pair<std::size_t, kernel::SubId>> taken;
+        for (std::size_t i = 0; i < geo.selected.size(); ++i) {
+            RAY_SLOT_TRY(ctx_.cancel.check());
+            const kernel::SubId sub = geo.selected[i];
+            const int partIndex = geo.selectedShapeIndex[i];
+            if (partIndex < 0 || static_cast<std::size_t>(partIndex) >= geo.partShapes.size()) {
+                return failure(ErrorCode::Internal, "A selection lies on no part body");
+            }
+            const std::size_t part = static_cast<std::size_t>(partIndex);
+            if (sub.kind != kernel::SubKind::Face) {
+                return invalid(selectedWords(i) + " is not a face: pick the floor face of each slot");
+            }
+            if (!taken.insert({part, sub}).second) {
+                continue;
+            }
+            RAY_SLOT_TRY(add(part, recognizeSlot(geo.partShapes[part], sub, geo.wcsFromModel, ctx_), selectedWords(i)));
         }
         return {};
     }

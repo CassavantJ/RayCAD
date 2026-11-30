@@ -3,8 +3,11 @@
 // Parameters: schemas/ops/slot.schema.json. docs/operation_types.md describes the pattern of an operation type.
 //
 // GEOMETRY. Each selected element is the floor face of a slot: a planar face looking up the setup's Z (faceBoundary)
-// with one boundary loop. A slot is a centre line (lines and arcs) swept by a disc of the slot's width w: its floor's
-// boundary is two rails (the centre line offset by w / 2 each side) joined at each end by
+// with one boundary loop. With "slotFrom": "edges" (after T-104) each closed chain of picked edges is a slot's outline
+// instead, its floor at the chain's height plus "bottomOffset" (edge_areas.h; the part must lie outside the outline),
+// recognised and proved as a floor would be (recognizeSlotOutline). A slot is a centre line (lines and arcs) swept by a
+// disc of the slot's width w: its floor's boundary is two rails (the centre line offset by w / 2 each side) joined at
+// each end by
 //   a closed end: a half circle of radius w / 2 (a wall rises from it), or
 //   an open end: a straight side of length w square to the rails with no wall above it (the slot runs out of the
 //   part there: the material just above the floor, sliceRegions at the floor's height, does not touch it).
@@ -84,6 +87,10 @@ struct SlotShape {
 // The slot whose floor face is `face` of `shape` (frame: ResolvedGeometry::wcsFromModel); the material slice at the
 // floor's height decides walls from open ends. An error naming what is not a slot.
 Result<SlotShape> recognizeSlot(const kernel::Shape& shape, kernel::SubId face, const Xform& frame, JobContext& ctx);
+// The same for a slot given by its outline (slotFrom "edges", after T-104): `floor` is the outline's interior at
+// height `z` (the edges' height plus the bottom offset), its walls probed in the part's slice just above `z`.
+Result<SlotShape> recognizeSlotOutline(const kernel::Shape& shape, const geom2d::Region& floor, geom2d::Coord z,
+                                       const Xform& frame, JobContext& ctx);
 // The centre line extended straight past each open end by `runOut`.
 geom2d::Path extendOpenEnds(const SlotShape& slot, geom2d::Coord runOut);
 // The pass depths from the slot top z0 down to the floor level f (f < z0), at most stepDown apart (LEVELS above).

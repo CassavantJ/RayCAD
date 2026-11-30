@@ -15,12 +15,27 @@ Nine types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin
 | `drill` | T-035 | holes | Spot drilling, drilling, peck drilling, chip breaking, tapping, boring and reaming as canned cycles |
 | `face` | T-052 | none | Faces the whole top of the stock flat with parallel strokes, zigzag or one way, at one or more depths |
 | `contour2d` | T-053 | edges and faces | Runs beside a chain of edges at one or more depths, with leads, roughing, finish and spring passes, tabs and cutter compensation |
-| `pocket2d` | T-054 | faces (floors) | Clears the area above each floor with offset rings, islands left standing, helix, ramp or pre-drilled entry |
-| `adaptive2d` | T-061 | faces (floors) | Roughs the area above each floor with constant-engagement passes (the engine of `src/cam/ops/adaptive2d`), helix, ramp, pre-drilled or open-edge entry, reduced feed where the load rises |
-| `slot` | T-055 | faces (floors) | Cuts each slot along its centre line with an end mill as wide as the slot, ramping into each depth |
+| `pocket2d` | T-054 | faces (floors), or edges (an area's outline) | Clears the area above each floor with offset rings, islands left standing, helix, ramp or pre-drilled entry |
+| `adaptive2d` | T-061 | faces (floors), or edges (an area's outline) | Roughs the area above each floor with constant-engagement passes (the engine of `src/cam/ops/adaptive2d`), helix, ramp, pre-drilled or open-edge entry, reduced feed where the load rises |
+| `slot` | T-055 | faces (floors), or edges (a slot's outline) | Cuts each slot along its centre line with an end mill as wide as the slot, ramping into each depth |
 | `chamfer2d` | T-055 | edges | Chamfers or deburrs the top edges of walls with the flank of a chamfer mill or a spot drill |
 | `engrave` | T-056 | edges (or none) | Engraves along edges projected onto a plane and text of one or more lines in the RayCAD Single Line font |
 | `threadmill` | T-056 | faces | Mills internal and external threads with a helix, single-form or multi-form tool, in one or more radial passes |
+
+Areas bounded by picked edges (added after T-104, gaps G1 and G2 of `docs/proving/parts.md`): a part's outside cut
+down to its bottom, a hole or slot through it, or the rest of a flipped part's outside has no floor face to pick.
+`adaptive2d` and `pocket2d` with `area` "outside" ("Bounded by edges"), and `slot` with `slotFrom` "edges", take
+instead every edge of a closed outline: each closed chain bounds one area, its floor at the edges' lowest point plus
+`bottomOffset` ("Floor from the edges"). With the part inside the chain the area runs from it out past the stock (an
+open area, entered from outside the stock); with the part outside it, the area is the chain's inside. Where the
+outline is open above the floor (a step down to below it), the roughing area runs on across the chain, as an open
+pocket's does past its open edges, so no skin of wall stock is left standing across the opening. The rule, the
+side test and the refusals are in `src/cam/ops/edge_areas.h`; the depths and the area at each depth are then the
+floors' (`area_depths.h`), and with stock carried from an earlier setup only the material left is cut. The default is
+"floors" ("floor"), and both new parameters carry `"x-storeDefault": false` (below), so operations made before them
+keep their params, state hashes and toolpaths byte for byte. The benchmark documents (`docs/proving/parts.md`) rough
+their outsides and BP3's through slot this way; that page has the times and the sweep checker's figures before and
+after.
 
 Known limits of the types as they are: `pocket2d` takes the walls as vertical (the footprint at the floor);
 `chamfer2d` and `engrave` take edges only (their generators refuse faces); geometry is picked on model faces and
@@ -128,6 +143,10 @@ without a `default` cannot be reset (OpSchema refuses such a schema anyway).
   value not in its enum, is a schema problem the form reports. A property that is not relevant is hidden and not
   validated by the form; its value stays as it was (or its default) and is stored, so the type must give it no
   meaning in that case. (The validators of the repository have no `if`/`then`, so this is an annotation.)
+- `x-storeDefault` (added after T-104): `false` on a property keeps its default out of the stored params when an
+  operation is added or edited without it (`api::schema::fillDefaults`; every other property's default is written into
+  the document). For a parameter added to a type after documents exist: operations that do not set it keep their
+  params, state hashes and toolpath input hashes; every reader (`OpSchema`, the form) takes its default.
 
 ### Top-level annotations
 

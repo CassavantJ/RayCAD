@@ -10,6 +10,20 @@
 #include <sstream>
 #include <system_error>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 namespace ray::api::detail {
 
 std::filesystem::path toFsPath(std::string_view utf8)
@@ -69,6 +83,57 @@ bool fileExists(const std::string& utf8)
 {
     std::error_code ec;
     return std::filesystem::exists(toFsPath(utf8), ec) && !ec;
+}
+
+Status replaceFile(const std::string& from, const std::string& to)
+{
+    const auto failed = [&](const std::string& what, unsigned long code) {
+        return tl::unexpected(
+            Error{ErrorCode::IoError,
+                  "Cannot replace '" + fileName(to) + "': " + what + " (error " + std::to_string(code) + ")",
+                  {to}});
+    };
+#ifdef _WIN32
+    const std::wstring wideFrom = toFsPath(from).wstring();
+    const std::wstring wideTo = toFsPath(to).wstring();
+    // The contents first: a rename alone, even with MOVEFILE_WRITE_THROUGH, does not flush the file's data.
+    HANDLE file = CreateFileW(wideFrom.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return failed("opening the new file", GetLastError());
+    }
+    const BOOL flushed = FlushFileBuffers(file);
+    const DWORD flushError = flushed ? 0 : GetLastError();
+    CloseHandle(file);
+    if (!flushed) {
+        return failed("flushing the new file", flushError);
+    }
+    if (!MoveFileExW(wideFrom.c_str(), wideTo.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        return failed("moving the new file into place", GetLastError());
+    }
+    return std::monostate{};
+#else
+    const std::string native = toFsPath(from).string();
+    const int fd = ::open(native.c_str(), O_RDONLY);
+    if (fd < 0 || ::fsync(fd) != 0) {
+        const int e = errno;
+        if (fd >= 0) {
+            ::close(fd);
+        }
+        return failed("flushing the new file", static_cast<unsigned long>(e));
+    }
+    ::close(fd);
+    if (::rename(native.c_str(), toFsPath(to).string().c_str()) != 0) {
+        return failed("moving the new file into place", static_cast<unsigned long>(errno));
+    }
+    const std::string folder = toFsPath(to).parent_path().string();
+    const int dir = ::open(folder.empty() ? "." : folder.c_str(), O_RDONLY);
+    if (dir >= 0) {
+        (void)::fsync(dir); // the rename itself; a folder that cannot be flushed still holds the complete file
+        ::close(dir);
+    }
+    return std::monostate{};
+#endif
 }
 
 namespace {

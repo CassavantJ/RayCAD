@@ -68,30 +68,32 @@ td.sign { height: 28pt; }
 <thead><tr><th>Tool</th><th>Description</th><th>Diameter</th><th>Flutes</th><th>Stick-out</th><th>Holder</th><th>Offsets</th><th>Used by</th></tr></thead>
 <tbody>
 <tr><td><b>T1</b></td><td><b>1/2 in 4FL carbide flat end mill</b><br>Flat end mill</td><td>0.5 in</td><td>4</td><td>1 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H1 D1</td><td>1. Face top<br>2. Rough profile</td></tr>
-<tr><td><b>T2</b></td><td><b>1/2 in 4FL carbide flat end mill</b><br>Flat end mill</td><td>0.5 in</td><td>4</td><td>1 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H2 D2</td><td>4. Finish profile, G41 with spring pass</td></tr>
-<tr><td><b>T3</b></td><td><b>1/4 in 3FL carbide flat end mill</b><br>Flat end mill</td><td>0.25 in</td><td>3</td><td>0.75 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H3 D3</td><td>3. Slot from the top</td></tr>
-<tr><td><b>T4</b></td><td><b>1/4 in 90 deg carbide spot drill</b><br>Spot drill, 90&#176; point</td><td>0.25 in</td><td>2</td><td>0.3125 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H4 D4</td><td>5. Spot drill</td></tr>
-<tr><td><b>T5</b></td><td><b>#21 (0.159 in) HSS-Co jobber drill</b><br>Drill, 135&#176; point</td><td>0.159 in</td><td>2</td><td>2 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H5 D5</td><td>6. Peck drill #21</td></tr>
-<tr><td><b>T6</b></td><td><b>#10-32 UNF HSS-E spiral point tap</b><br>Tap #10-32 UNF</td><td>0.19 in</td><td>3</td><td>0.875 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H6 D6</td><td>7. Tap #10-32</td></tr>
-<tr><td><b>T7</b></td><td><b>1/4 in 90 deg carbide chamfer mill</b><br>Chamfer mill, 90&#176; included</td><td>0.25 in</td><td>4</td><td>0.75 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H7 D7</td><td>8. Chamfer top edges</td></tr>
+<tr><td><b>T2</b></td><td><b>1/2 in 4FL carbide flat end mill</b><br>Flat end mill</td><td>0.5 in</td><td>4</td><td>1 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H2 D2</td><td>5. Finish profile, G41 with spring pass</td></tr>
+<tr><td><b>T3</b></td><td><b>1/4 in 3FL carbide flat end mill</b><br>Flat end mill</td><td>0.25 in</td><td>3</td><td>0.75 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H3 D3</td><td>3. Rough slot from the top<br>4. Finish slot from the top</td></tr>
+<tr><td><b>T4</b></td><td><b>1/4 in 90 deg carbide spot drill</b><br>Spot drill, 90&#176; point</td><td>0.25 in</td><td>2</td><td>0.3125 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H4 D4</td><td>6. Spot drill</td></tr>
+<tr><td><b>T5</b></td><td><b>#21 (0.159 in) HSS-Co jobber drill</b><br>Drill, 135&#176; point</td><td>0.159 in</td><td>2</td><td>2 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H5 D5</td><td>7. Peck drill #21</td></tr>
+<tr><td><b>T6</b></td><td><b>#10-32 UNF HSS-E spiral point tap</b><br>Tap #10-32 UNF</td><td>0.19 in</td><td>3</td><td>0.875 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H6 D6</td><td>8. Tap #10-32</td></tr>
+<tr><td><b>T7</b></td><td><b>1/4 in 90 deg carbide chamfer mill</b><br>Chamfer mill, 90&#176; included</td><td>0.25 in</td><td>4</td><td>0.75 in</td><td>BT30 ER20 collet chuck, 60 mm gauge</td><td>H7 D7</td><td>9. Chamfer top edges</td></tr>
 </tbody></table>
 <h2>Operations</h2>
 <table class="grid" width="100%" border="1" cellspacing="0" cellpadding="2">
 <thead><tr><th>#</th><th>Operation</th><th>Tool</th><th>Deepest Z</th><th>Spindle</th><th>Feed</th><th>Stock to leave</th><th>Est. time</th></tr></thead>
 <tbody>
 <tr><td>1</td><td><b>Face top</b><br>Facing</td><td><b>T1</b><br>&#216;0.5</td><td>Z -0.03<br>stepdown 0.05</td><td>1754 rpm CW<br>Flood coolant</td><td>cut 14 in/min<br>plunge 7 in/min<br>0.002 in per tooth</td><td>&#8212;</td><td>0:02:38</td></tr>
-<tr><td>2</td><td><b>Rough profile</b><br>Contour</td><td><b>T1</b><br>&#216;0.5</td><td>Z -0.905</td><td>1754 rpm CW<br>Flood coolant</td><td>cut 15.3 in/min<br>plunge 7.7 in/min<br>0.0022 in per tooth</td><td>walls 0.01<br>floor 0</td><td>0:24:25</td></tr>
-<tr><td>3</td><td><b>Slot from the top</b><br>Contour</td><td><b>T3</b><br>&#216;0.25</td><td>Z -0.51</td><td>2807 rpm CW<br>Flood coolant</td><td>cut 6.7 in/min<br>plunge 3.4 in/min<br>0.0008 in per tooth</td><td>walls 0<br>floor 0</td><td>0:14:58</td></tr>
-<tr><td>4</td><td><b>Finish profile, G41 with spring pass</b><br>Contour</td><td><b>T2</b><br>&#216;0.5</td><td>Z -0.905</td><td>2105 rpm CW<br>Flood coolant</td><td>cut 22.4 in/min<br>plunge 11.2 in/min<br>0.0027 in per tooth</td><td>walls 0<br>floor 0</td><td>0:01:35</td></tr>
-<tr><td>5</td><td><b>Spot drill</b><br>Spot drilling, 2 holes</td><td><b>T4</b><br>&#216;0.25</td><td>Z -0.135<br>peck 0.0787</td><td>1403 rpm CW<br>Flood coolant</td><td>cut 1.8 in/min<br>plunge 0.9 in/min</td><td>&#8212;</td><td>0:00:16</td></tr>
-<tr><td>6</td><td><b>Peck drill #21</b><br>Peck drilling (full retract), 2 holes</td><td><b>T5</b><br>&#216;0.159</td><td>Z -1.0757<br>peck 0.08</td><td>945 rpm CW<br>Flood coolant</td><td>cut 1.5 in/min<br>plunge 0.8 in/min</td><td>&#8212;</td><td>0:02:09</td></tr>
-<tr><td>7</td><td><b>Tap #10-32</b><br>Tapping, 2 holes</td><td><b>T6</b><br>&#216;0.19</td><td>Z -0.5925<br>peck 0.0787</td><td>328 rpm CW<br>Flood coolant</td><td>cut 10.2 in/min<br>plunge 5.1 in/min</td><td>&#8212;</td><td>0:00:17</td></tr>
+<tr><td>2</td><td><b>Rough profile</b><br>Adaptive roughing</td><td><b>T1</b><br>&#216;0.5</td><td>Z -0.905<br>stepdown 0.46</td><td>1754 rpm CW<br>Flood coolant</td><td>cut 25.9 in/min<br>plunge 12.9 in/min<br>0.0037 in per tooth</td><td>walls 0.01<br>floor 0</td><td>0:09:02</td></tr>
+<tr><td>3</td><td><b>Rough slot from the top</b><br>Adaptive roughing</td><td><b>T3</b><br>&#216;0.25</td><td>Z -0.51<br>stepdown 0.25</td><td>3508 rpm CW<br>Flood coolant</td><td>cut 19.4 in/min<br>plunge 9.7 in/min<br>0.0018 in per tooth</td><td>walls 0.005<br>floor 0</td><td>0:04:04</td></tr>
+<tr><td></td><td class="warning" colspan="7">Warning: At Z-4.318, Z-8.636 and Z-12.954: the area around X34.924 Y28.575 is entered by a ramp: a helix of 4.762 mm does not fit</td></tr>
+<tr><td>4</td><td><b>Finish slot from the top</b><br>Contour</td><td><b>T3</b><br>&#216;0.25</td><td>Z -0.51</td><td>4210 rpm CW<br>Flood coolant</td><td>cut 16.8 in/min<br>plunge 8.4 in/min<br>0.0013 in per tooth</td><td>walls 0<br>floor 0</td><td>0:01:25</td></tr>
+<tr><td>5</td><td><b>Finish profile, G41 with spring pass</b><br>Contour</td><td><b>T2</b><br>&#216;0.5</td><td>Z -0.905</td><td>2105 rpm CW<br>Flood coolant</td><td>cut 22.4 in/min<br>plunge 11.2 in/min<br>0.0027 in per tooth</td><td>walls 0<br>floor 0</td><td>0:01:35</td></tr>
+<tr><td>6</td><td><b>Spot drill</b><br>Spot drilling, 2 holes</td><td><b>T4</b><br>&#216;0.25</td><td>Z -0.135<br>peck 0.0787</td><td>1403 rpm CW<br>Flood coolant</td><td>cut 1.8 in/min<br>plunge 0.9 in/min</td><td>&#8212;</td><td>0:00:16</td></tr>
+<tr><td>7</td><td><b>Peck drill #21</b><br>Peck drilling (full retract), 2 holes</td><td><b>T5</b><br>&#216;0.159</td><td>Z -1.0757<br>peck 0.08</td><td>945 rpm CW<br>Flood coolant</td><td>cut 1.5 in/min<br>plunge 0.8 in/min</td><td>&#8212;</td><td>0:02:09</td></tr>
+<tr><td>8</td><td><b>Tap #10-32</b><br>Tapping, 2 holes</td><td><b>T6</b><br>&#216;0.19</td><td>Z -0.5925<br>peck 0.0787</td><td>328 rpm CW<br>Flood coolant</td><td>cut 10.2 in/min<br>plunge 5.1 in/min</td><td>&#8212;</td><td>0:00:17</td></tr>
 <tr><td></td><td class="warning" colspan="7">Warning: The machine is not set up for rigid tapping: use a floating (tension and compression) tap holder; the post decides how the tapping cycle is written</td></tr>
-<tr><td>8</td><td><b>Chamfer top edges</b><br>Chamfer</td><td><b>T7</b><br>&#216;0.25</td><td>Z -0.0679</td><td>9264 rpm CW<br>Flood coolant</td><td>cut 26.8 in/min<br>plunge 13.4 in/min<br>0.0007 in per tooth</td><td>&#8212;</td><td>0:00:38</td></tr>
+<tr><td>9</td><td><b>Chamfer top edges</b><br>Chamfer</td><td><b>T7</b><br>&#216;0.25</td><td>Z -0.0679</td><td>9264 rpm CW<br>Flood coolant</td><td>cut 26.8 in/min<br>plunge 13.4 in/min<br>0.0007 in per tooth</td><td>&#8212;</td><td>0:00:38</td></tr>
 </tbody></table>
 <h2>Cycle time</h2>
-<p class="total">Estimated cycle time 0:46:56</p>
-<p>Cutting 0:46:13, rapids 0:00:37, 7 tool changes 0:00:06.</p>
+<p class="total">Estimated cycle time 0:22:05</p>
+<p>Cutting 0:21:33, rapids 0:00:26, 7 tool changes 0:00:06.</p>
 <p>An estimate from the toolpaths and the machine definition: the real time depends on the control's acceleration and look-ahead and on the feed and rapid overrides. Time the first part.</p>
 <p class="small">The machine&#39;s axis accelerations are not known: 1000 mm/s^2 was assumed.</p>
 <h2>Sign-off</h2>

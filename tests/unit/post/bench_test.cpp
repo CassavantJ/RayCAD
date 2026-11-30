@@ -125,8 +125,10 @@ TEST_CASE("post 1,000,000 moves", "[post][bench][wallclock]")
         }
         CHECK(out->hash() == hash);
         if (!other) {
-            // The same bytes on every OS: this hash was produced by MSVC on Windows and GCC on Linux alike.
-            CHECK(out->hash().hex() == "25553abe844f6ba51b8542db1b450b0b55d6ff9c5b41bbcf2b96032646aa09dc");
+            // The same bytes on every OS: the hash before the T-104 follow-up was produced by MSVC on Windows and GCC
+            // on Linux alike. This one, after the arc centre offsets changed (engine_program.cpp, ARC CENTRE OFFSETS;
+            // only I, J and K words differ), has been produced on Windows only so far.
+            CHECK(out->hash().hex() == "f0d2677b83a0a64d6b0f5ef5b21b2cf926ae7393465fef686449e43fa2d333f3");
         }
         CHECK(engine.lastRun().heapAfterFreeBytes == 0);
         std::fprintf(stderr, "post bench run %d: %.3f s wall, %.3f s CPU, %llu interrupt polls\n", run + 1, seconds,

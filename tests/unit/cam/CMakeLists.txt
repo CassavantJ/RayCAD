@@ -275,6 +275,7 @@ ray_test_runtime_path(ray_cam_pocket2d_tests)
 # invariant checker (invariants/).
 add_executable(ray_cam_adaptive2d_tests
     adaptive2d_document_test.cpp
+    edge_areas_test.cpp
     adaptive2d_golden_test.cpp
     adaptive2d_test.cpp
     adaptive2d_test_util.h

@@ -13,19 +13,24 @@
 // T-042: the dialect names list the two Mazak posts, mazak-smooth and mazak-matrix (one per control generation), in
 // place of mazak-eia. No other change.
 // M3 closeout: the optional verifiedOn list (PostInfo::verifiedOn), read by the post dialog only. No other change.
+// 2026-11-29, brought in line with the host (src/post/engine_host.cpp) and nothing else changed: vendor, properties
+// and every handler marked optional as the host reads them; capabilities.toolLengthProbe declared (the host has
+// always read it); capabilities.rigidTap removed: the host never acted on it (a post that still declares it is
+// accepted, and the value is only reported in PostInfo::caps); the comments of Section.clearanceZ, CycleMove.first,
+// ProgramContext.date, Writer.comment, Writer.axis and FormatSpec corrected.
 
 declare function definePost(post: PostDefinition): void;
 
 interface PostDefinition {
   title: string;
-  vendor: string;
+  vendor?: string;                // default ""
   dialect: "haas-ngc" | "haas-classic" | "fanuc" | "mazak-smooth" | "mazak-matrix" | "generic-iso" | string;
   fileExtension: string;
   apiVersion: 1;
   // The real controls a program from this post has been run on, one string each naming the control model and its
   // software version, as recorded in the post's file in docs/post_review ("<machine and control>, software <version>").
-  // Absent or empty (the default): the post has not been proven on any machine, and when it is one of the posts
-  // shipped with RayCAD the post dialog says so. Posts in a user's own library are not labelled either way. It changes
+  // Absent or empty (the default): the post has not been proven on any machine, and the post dialog says so. Only this
+  // file's own list counts: a copy in a user's library inherits nothing from the post it was copied from. It changes
   // nothing in the program the post writes.
   verifiedOn?: string[];
   capabilities: {
@@ -33,26 +38,30 @@ interface PostDefinition {
     helical: boolean;
     maxArcDegrees: number;          // 360 allows full circles; 180 or 90 makes the host split arcs
     cannedCycles: CycleKind[];      // cycles not listed are expanded by the host into rapid/linear moves
-    rigidTap: boolean;
     cutterComp: boolean;
+    toolLengthProbe?: boolean;      // default false; reported with the post (PostInfo::caps), changes nothing posted
     arcPlanes?: ("XY" | "XZ" | "YZ")[];       // planes the control cuts arcs in (default all three); arcs in
                                                // other planes reach onLinear as lines within 1 um
     helicalPlanes?: ("XY" | "XZ" | "YZ")[];   // planes it cuts helical arcs in (default all three)
   };
-  properties: Record<string, PropertySpec>;      // the host also reads lineEnding ("crlf" | "lf", default "crlf")
+  properties?: Record<string, PropertySpec>;     // default {}; the host also reads lineEnding ("crlf" | "lf", default "crlf")
                                                  // and includeDate (bool, default false), and declares them if the
                                                  // post does not
 
-  onProgramStart(ctx: ProgramContext, out: Writer): void;
-  onSectionStart(section: Section, ctx: ProgramContext, out: Writer): void;   // tool change, WCS, spindle, coolant
-  onRapid(m: MoveXYZ, out: Writer): void;
-  onLinear(m: MoveXYZ & { feed: number; role: MoveRole; comp: 0 | 1 | 2 }, out: Writer): void;
-  onArc(m: ArcMove, out: Writer): void;
-  onCycle(c: CycleMove, out: Writer): void;          // called once per hole; host tracks modal state via out.modal
-  onCycleEnd(out: Writer): void;
-  onDwell(seconds: number, out: Writer): void;
-  onSectionEnd(section: Section, ctx: ProgramContext, out: Writer): void;
-  onProgramEnd(ctx: ProgramContext, out: Writer): void;
+  // Every handler is optional; one that is given must be a function. Without onProgramStart, onSectionStart,
+  // onSectionEnd, onProgramEnd or onCycleEnd nothing is written at that point. Without onRapid, onLinear, onArc,
+  // onCycle or onDwell the host refuses a program that has such a move (an arc the post does not take as declared in
+  // capabilities, or a cycle it does not list, reaches onLinear or onRapid instead).
+  onProgramStart?(ctx: ProgramContext, out: Writer): void;
+  onSectionStart?(section: Section, ctx: ProgramContext, out: Writer): void;  // tool change, WCS, spindle, coolant
+  onRapid?(m: MoveXYZ, out: Writer): void;
+  onLinear?(m: MoveXYZ & { feed: number; role: MoveRole; comp: 0 | 1 | 2 }, out: Writer): void;
+  onArc?(m: ArcMove, out: Writer): void;
+  onCycle?(c: CycleMove, out: Writer): void;         // called once per hole; host tracks modal state via out.modal
+  onCycleEnd?(out: Writer): void;
+  onDwell?(seconds: number, out: Writer): void;
+  onSectionEnd?(section: Section, ctx: ProgramContext, out: Writer): void;
+  onProgramEnd?(ctx: ProgramContext, out: Writer): void;
 }
 
 type PropertySpec =
@@ -82,7 +91,8 @@ interface CycleMove {
   // re-entry / G73 back-off, 0 = the control's own parameter (emit nothing). leftHand: tapping with G74 instead of G84.
   // dwellSeconds: at the bottom; G82 and G89 take it, other cycles only where the control's cycle has a P word (warn or
   // fail otherwise). Tap feed is pitch times rpm, per minute; rigid or floating tapping is the post's choice.
-  // first: the run's first hole, or one whose cycle parameters (all of the above but returnLevel) changed.
+  // first: the run's first hole, or one whose cycle parameters changed: kind, bottom, top, retract, clearance, peck,
+  // peckClearance, dwellSeconds, pitch, feed or leftHand (not x, y or returnLevel).
   // At a run's first hole the tool's Z is `clearance` (when it was higher, the host has already emitted rapids over
   // the hole and down to it), so the control's initial level is `clearance`. After each hole the tool is at
   // (x, y, return level).
@@ -97,13 +107,15 @@ interface Section {
   index: number; name: string; opType: string;
   tool: ToolInfo; toolChanged: boolean; nextTool: ToolInfo | null;
   rpm: number; clockwise: boolean; coolant: "off" | "flood" | "mist" | "through" | "air";
-  start: MoveXYZ; clearanceZ: number; minZ: number; maxZ: number;
+  start: MoveXYZ; clearanceZ: number; minZ: number; maxZ: number;   // clearanceZ: the operation's clearance plane, a
+                                                                   // Z in work coordinates (where the toolpath starts)
   cutDistance: number; estimatedSeconds: number;
 }
 interface ProgramContext {
   programNumber: number; programComment: string; documentName: string; setupName: string; userName: string;
   units: "inch" | "mm"; workOffset: number;                 // 1 => G54
-  date: string | null;                                      // null unless includeDate is on
+  date: string | null;                                      // null when includeDate is off, and also when the run was
+                                                            // given no date (the app gives none today: a host warning)
   machine: { name: string; model: string; maxRpm: number; rigidTapping: boolean; hasToolSetter: boolean;
              travel: Record<string, [number, number]>;
              controlDialect: string; maxBlockNumber: number; maxProgramNameLength: number };   // 0 = not known
@@ -114,11 +126,14 @@ interface ProgramContext {
 
 interface Writer {
   block(...words: (string | null | undefined)[]): void;     // joins non-empty words; adds N-number if enabled; one line
-  comment(text: string): void;                              // host sanitises to the dialect's legal comment characters
+  comment(text: string): void;                              // host replaces characters no control takes in a comment
+                                                            // (one set for every dialect) and upper-cases the text
+                                                            // except for the haas-ngc and haas-classic dialects
   raw(line: string): void;
   // Modal words: return the word only when the value changed since last output (or after reset).
   modal(group: string, word: string): string | null;        // e.g. out.modal("motion", "G1")
-  axis(letter: string, value: number): string | null;       // formatted with the dialect's coordinate format; null if unchanged
+  axis(letter: string, value: number): string | null;       // formatted with the output format (setFormat:
+                                                            // axisDecimals for the output units); null if unchanged
   word(letter: string, value: number, fmt?: FormatSpec): string;   // always emitted
   feed(value: number, decimals?: number): string | null;    // decimals: this word only (0..6), e.g. a tapping feed
   resetModal(...groups: string[]): void;                    // no args resets all, e.g. after a tool change;
@@ -130,6 +145,9 @@ interface Writer {
   warn(message: string): void;                              // surfaces in the UI; does not stop posting
   fail(message: string): never;                             // stops posting with an error
 }
+// FormatSpec for out.word: decimals (0..6) is required; a field left out takes the coordinate format's value
+// (setFormat): trimZeros true unless trailingZeros is "one" or "all", forceDecimalPoint true, leadingZero true, scale 1.
+// So out.word("P", 1500, { decimals: 0 }) writes "P1500." ; add forceDecimalPoint: false for "P1500".
 interface FormatSpec { decimals: number; trimZeros?: boolean; forceDecimalPoint?: boolean; leadingZero?: boolean; scale?: number; }
 // Output format (T-040). Defaults: axisDecimals 3 (mm) or 4 (inch), feedDecimals 1 (mm) or 2 (inch), trailingZeros
 // "trim". trailingZeros: "trim" X12. X12.5, "one" X12.0 X12.5, "all" X12.000 X12.500; a decimal point is always

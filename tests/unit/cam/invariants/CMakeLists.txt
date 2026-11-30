@@ -12,6 +12,7 @@ add_library(ray_cam_invariants STATIC
     part_model.h
     property.cpp
     property.h
+    edge_area_property.h # after T-104: the area bounded by picked edges (gap G1)
     reference_paths.cpp
     reference_paths.h
     stock_grid.cpp

@@ -57,7 +57,9 @@ for every shipped post today. When someone who runs a control has reviewed a pos
 adds that control to `verifiedOn` and records the result here under the post's "Review record" with the same text;
 `tests/unit/post/shipped_posts_test.cpp` checks that every entry of `verifiedOn` is recorded in the post's document.
 No code changes: the post dialog reads `verifiedOn` and stops calling a shipped post unproven once it names a control.
-It does not change the program the post writes. Posts in a user's own library are not labelled either way.
+It does not change the program the post writes. A post in a user's own library is judged by its own `verifiedOn` the
+same way: unproven until its file names a control, whatever post it was copied from; one that has the name of a shipped
+post replaces it, and the dialog's notice says so by name (since 2026-11-29; before, such posts were not labelled).
 
 ## How the goldens are made
 
@@ -78,6 +80,12 @@ ray_post_tests "[shipped][golden]"
 python tools/update_golden.py --produced M:\some\folder\fanuc --suite gcode/fanuc          (and so on per post)
 python tools/update_golden.py --produced M:\some\folder\fanuc --suite gcode/fanuc --write  (after reading the diff)
 ```
+
+Arc centres (changed after T-104): the host gives every post `I`, `J`, `K` measured from the arc's start point as the
+program writes it, with the centre on the output's grid, so the start and end radii a control reads agree within
+about one least count (RS274/NGC refuses more than 0.0002 in / 0.002 mm; before the change they could differ by more
+than two least counts). `src/post/engine_program.cpp`, "ARC CENTRE OFFSETS", says how; 24 inch goldens changed by one
+least count in one `I`, `J` or `K` word on 396 lines, and no other word.
 
 The same test file also checks, for every golden, that the line map covers every line with an axis word, and, for a
 pairwise set of property combinations, that the realistic program passes the structural checks (safe start first,
