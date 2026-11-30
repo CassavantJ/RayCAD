@@ -2884,6 +2884,136 @@ TEST_CASE("Identity refusal pins (round 10, ruling A): on the pick's own surface
     }
 }
 
+TEST_CASE("Edge ground pin (round 13, ruling A): an edge found by the samples that holds the moved pick only near "
+          "its own end is not Exact",
+          "[naming][directedit-replays]")
+{
+    // Revolve block 1 (seed 0x2D8F5B1E7A930000) 18:24 edge 20 (pinned_scripts.txt "revolve1 18:24", 827-9999-905;
+    // review round 11, section 2a): boss R1 moves by its width along its wall s3 to where the stationary revolved
+    // groove R2 now removes the picked stretch of the s3/cap c1 crossing. Identity is refused (the answer lies on the
+    // pick's surfaces: the samples decide); the samples lead to edge 22, the stretch on the other side of the groove,
+    // and the one mapped sample on it lies 0.0046 mm past its end, none inside it. The architect's ruling A
+    // (docs/naming/POLICY.md): an edge answer found by samples is Exact only if some sample lands in its interior,
+    // beyond the tolerance from both of its ends (postcondition.cpp Checker::coversInterior), so the resolver answers
+    // Repaired {22}, a suggestion; Exact on edge 22 is WRONG (the oracle: gone). The mutation check: with the check off
+    // (naming::testing::setEdgeGroundEnabled) the resolver answers Exact {22}, WRONG.
+    const auto [baseline, edited] = pinnedScripts("revolve1 18:24");
+    const Vec3 at{-0.7138, -1.3970, 3.6050};
+    const double measure = 0.1472;
+    const std::vector<Probe> wrong{{Answer::Exact, {}, -1, {Vec3{-0.3097, -2.3458, 3.6050}}}};
+    const std::vector<Looked> looked =
+        replayScriptedAndLook(18, baseline, edited, SubKind::Edge, at, measure, wrong, false);
+    REQUIRE(looked.size() == 1);
+    INFO("resolver " << looked[0].signature << ", " << verdictName(looked[0].judgement.verdict));
+    CHECK(looked[0].answer == Answer::Repaired);
+    REQUIRE(looked[0].probes.size() == 1);
+    INFO("probe: " << verdictName(looked[0].probes[0].verdict) << "; " << looked[0].probed[0]);
+    CHECK(looked[0].probed[0].rfind("asked;", 0) != 0);
+    CHECK(isWrong(looked[0].probes[0].verdict));
+    naming::testing::setEdgeGroundEnabled(false);
+    const std::vector<Looked> off = replayScriptedAndLook(18, baseline, edited, SubKind::Edge, at, measure, {}, false);
+    naming::testing::setEdgeGroundEnabled(true);
+    REQUIRE(off.size() == 1);
+    INFO("edge ground check off: " << off[0].signature << ", " << verdictName(off[0].judgement.verdict));
+    CHECK(off[0].answer == Answer::Exact);
+    CHECK(off[0].elements == looked[0].elements);
+    CHECK(isWrong(off[0].judgement.verdict));
+}
+
+TEST_CASE("Identity pin (round 13): SLID END's third-edge test does not count an edge tangent to the pick at its end",
+          "[naming][directedit-replays]")
+{
+    // Revolve block 1 (seed 0x2D8F5B1E7A930000) 17:8 (pinned_scripts.txt "revolve1 17:8"; review round 11, ruled the
+    // oracle's by POLICY line 10): fillet R4 (I/i3 with wall R1/s7) resized 0.741 -> 1.320. Edge 48, the torus I/i4
+    // with the wall, keeps its slider end and its other end on the fillet's corner, which slid down the same curve:
+    // edge 48 now (1.599 mm) contains the pick (0.770 mm), Exact {48} is right. SLID END stopped at its third-edge
+    // test: edge 46, the fillet's arc on the torus, meets the pick at the old corner and is tangent to the curve there,
+    // so the lengthened edge runs within the curve tolerance of it near that vertex only (within 0.11 mm of it), off
+    // the wall. Not that edge's ground (oracle.cpp slidEndEdge). With RAYCAD_ORACLE_MUTATE=slid-end-tangent this fails
+    // (WRONG unflagged merge). Negatives, forgeries on the same replay of a pick-time edge lying where the answer now
+    // lies (Exact on the same edge stays WRONG; with RAYCAD_ORACLE_MUTATE=slid-end-ground, the third-edge test off,
+    // each is judged correct, so each reaches that test):
+    //  (a) without faces or vertices (the round 12 pin's (b));
+    //  (b) meeting the pick at its old corner, its faces not known: not shown to lie on another surface;
+    //  (c) on another surface (the faces of an edge at the old corner other than the pick's own), not meeting the pick:
+    //      not the tangent edge at its end.
+    const auto [baseline, edited] = pinnedScripts("revolve1 17:8");
+    const Part part = loadPart(kParts[17]);
+    REQUIRE(part.base != nullptr);
+    const Script s0 = scriptFromText(baseline, part.base);
+    const Script s1 = scriptFromText(edited, part.base);
+    SequenceOptions opt;
+    opt.keyPrefix = "scripted ";
+    opt.script = &s0;
+    opt.edited = &s1;
+    struct Seen {
+        int found = 0;
+        Answer answer = Answer::Broken;
+        Verdict verdict = Verdict::Unjudged, bare = Verdict::Correct, atCorner = Verdict::Correct,
+                elsewhere = Verdict::Correct;
+        bool slid = false, forgedCorner = false, forgedElsewhere = false;
+    } seen;
+    const Vec3 at{-22.5366, -17.5233, 0.0543};
+    setInspector([&](const std::string&, const Ref& ref, const naming::Resolved& res, const RefResult& rr,
+                     const Owners& now, const Samples& samples) {
+        const naming::Fingerprint& h = ref.ref.hint;
+        const Vec3 c{h.qCx * 1e-4, h.qCy * 1e-4, h.qCz * 1e-4};
+        if (ref.ref.kind != SubKind::Edge || norm(sub(c, at)) > 1e-3 || std::abs(h.qArea * 1e-4 - 0.7702) > 1e-3)
+            return;
+        ++seen.found;
+        seen.answer = rr.answer;
+        seen.verdict = rr.judgement.verdict;
+        seen.slid = expect(ref.record, now, samples).slidEnd;
+        if (res.elements.size() != 1)
+            return;
+        const std::uint32_t got = res.elements.front().index;
+        const Samples& B = *ref.record.baseline;
+        const std::uint32_t p = ref.record.base.index;
+        // The pick's old corner (its vertex on three faces or more) and the faces of another edge there.
+        std::vector<std::uint32_t> corner, otherFaces;
+        for (const std::uint32_t v : B.verticesOf[p])
+            if (std::set<std::uint32_t>(B.facesOf[0][v].begin(), B.facesOf[0][v].end()).size() >= 3)
+                corner = {v};
+        for (std::uint32_t e = 0; !corner.empty() && otherFaces.empty() && e < B.verticesOf.size(); ++e)
+            if (e != p &&
+                std::find(B.verticesOf[e].begin(), B.verticesOf[e].end(), corner[0]) != B.verticesOf[e].end() &&
+                std::set<std::uint32_t>(B.facesOf[1][e].begin(), B.facesOf[1][e].end()) !=
+                    std::set<std::uint32_t>(B.facesOf[1][p].begin(), B.facesOf[1][p].end()))
+                otherFaces = B.facesOf[1][e];
+        seen.forgedCorner = !corner.empty();
+        seen.forgedElsewhere = !otherFaces.empty();
+        auto forged = [&](const std::vector<std::uint32_t>& vertices, const std::vector<std::uint32_t>& faces) {
+            auto third = std::make_shared<Samples>(B);
+            third->e[static_cast<std::size_t>(SubKind::Edge)].push_back(samples.of(SubKind::Edge)[got]);
+            third->facesOf[1].push_back(faces);
+            third->verticesOf.push_back(vertices);
+            PickRecord record = ref.record;
+            record.baseline = third;
+            record.builder = nullptr; // it describes the baseline it was built on
+            return judgeAnswer(expect(record, now, samples), record, now, samples, Answer::Exact, {got}).verdict;
+        };
+        seen.bare = forged({}, {});
+        seen.atCorner = forged(corner, {});
+        seen.elsewhere = forged({}, otherFaces);
+    });
+    const SequenceResult r = runSequence(part, 17, 0, opt);
+    setInspector({});
+    INFO("revolve1 17:8 scripted: " << r.edit << "; edge 48: " << verdictName(seen.verdict) << "; forged: bare "
+                                    << verdictName(seen.bare) << ", at the old corner " << verdictName(seen.atCorner)
+                                    << ", on another surface " << verdictName(seen.elsewhere));
+    CHECK_FALSE(r.skipped);
+    CHECK(r.tally.wrong() == 0);
+    REQUIRE(seen.found == 1);
+    CHECK(seen.answer == Answer::Exact);
+    CHECK(seen.verdict == Verdict::Correct);
+    CHECK(seen.slid);
+    CHECK(seen.forgedCorner);
+    CHECK(seen.forgedElsewhere);
+    CHECK(isWrong(seen.bare));
+    CHECK(isWrong(seen.atCorner));
+    CHECK(isWrong(seen.elsewhere));
+}
+
 TEST_CASE("Settle pin (round 11, ruling J): a corner on tangent surfaces, carried along its crossing by a known face "
           "move, is not settled further",
           "[naming][directedit-replays]")

@@ -55,6 +55,13 @@ bool historyIdentityEnabled(HistoryIdentity which) noexcept;
 void setSettleShortcutEnabled(bool on) noexcept;
 bool settleShortcutEnabled() noexcept;
 
+// T-081b round 13 (ruling A, docs/naming/POLICY.md), the same kind of switch, on by default: an Exact edge answer found
+// by the samples (postcondition.cpp, Checker::coversInterior) must hold a mapped sample inside it, farther than the
+// tolerance from both of its end vertices, else it is a suggestion (Repaired). Identity is not affected. Off, the check
+// is not made, as before.
+void setEdgeGroundEnabled(bool on) noexcept;
+bool edgeGroundEnabled() noexcept;
+
 // M6: called at every check of a cancel token by a resolve on the calling thread (naming_internal.h pollCancel), just
 // before the check, so that a test can cancel the token at the n-th check. Empty: none. Applies to the calling thread
 // only.
