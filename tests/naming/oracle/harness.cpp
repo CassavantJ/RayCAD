@@ -1064,6 +1064,10 @@ RefResult judgeReference(const PickRecord& pick, const Owners& now, const Sample
     out.expected = x.expected.elems;
     out.merged = x.expected.merged;
     out.noAnchor = x.noAnchor;
+    out.ownerGone = x.ownerGone;
+    for (const Constraint& c : pick.truth.cons)
+        for (const std::string& alt : c.alts)
+            out.generator = out.generator || (pick.owners && pick.owners->generatorIx.count(alt) != 0);
     out.crossing = x.crossing;
     out.congruent = x.congruentIndex;
     // Congruence cross-check: an element lies exactly where the picked one was, and the oracle expects something
@@ -1410,9 +1414,16 @@ void account(const std::string& id, const RefResult& rr, const naming::Resolved&
         if (std::getenv("RAYCAD_NAMING_VERBOSE") != nullptr && log.wrongs.size() < log.maxWrongs)
             log.wrongs.push_back(verbose());
     }
+    // (RAYCAD_NAMING_VERDICTS_MUTANTS: with the mutants made for the reference, whether its description is weak and
+    // whether it names a generator element, to tell where a block's mutant count changed: T-081b round 15.)
     if (std::getenv("RAYCAD_NAMING_VERDICTS") != nullptr)
         log.trace.push_back(id + " " + answer + " " + verdictName(v) + " E" + list(rr.expected) +
-                            (rr.crossing.empty() ? "" : " [crossing " + rr.crossing + "]") + " | " + res.reason);
+                            (rr.crossing.empty() ? "" : " [crossing " + rr.crossing + "]") +
+                            (std::getenv("RAYCAD_NAMING_VERDICTS_MUTANTS") == nullptr
+                                 ? std::string()
+                                 : " [mutants " + std::to_string(rr.mutants.size()) + (weak ? " weak" : "") +
+                                       (rr.generator ? " generator" : "") + "]") +
+                            " | " + res.reason);
 }
 
 } // namespace
@@ -1440,6 +1451,24 @@ void judgeAll(const std::vector<Ref>& refs, const Builder& replay, const Owners&
         const naming::Resolved res = resolver->resolve(r.ref);
         const RefResult rr = judgeReference(r.record, owners, samples, res, "");
         const std::string id = key + "|" + kindName(r.record.base.kind) + " " + std::to_string(r.record.base.index);
+        // RAYCAD_ORACLE_DEBUG_OWNER_GONE (T-081b round 15, measuring the architect's ruling P2): every answer OWNER
+        // GONE judged (the fallback "the picked element's owner is gone, but ..." withheld from a generator element's
+        // pick), and every answer judged by that fallback, judged as without it.
+        if (std::getenv("RAYCAD_ORACLE_DEBUG_OWNER_GONE") != nullptr && !rr.ownerGone.empty())
+            std::printf("OWNER GONE GENERATOR %s: %s %s E%s (generator %s)\n", id.c_str(), answerText(rr.answer),
+                        verdictName(rr.judgement.verdict), list(rr.expected).c_str(), rr.ownerGone.c_str());
+        if (std::getenv("RAYCAD_ORACLE_DEBUG_OWNER_GONE") != nullptr &&
+            rr.noAnchor.rfind("the picked element's owner is gone", 0) == 0) {
+            const Expectation x = expectOwnerGoneEverywhere(r.record, owners, samples);
+            std::vector<std::uint32_t> X;
+            for (const SubId& e : res.elements)
+                X.push_back(e.index);
+            const Judgement j = judgeAnswer(x, r.record, owners, samples, rr.answer, X);
+            std::printf("OWNER GONE EVERYWHERE %s: %s %s, %s E%s -> %s E%s%s\n", id.c_str(), answerText(rr.answer),
+                        list(X).c_str(), verdictName(rr.judgement.verdict), list(rr.expected).c_str(),
+                        verdictName(j.verdict), list(x.expected.elems).c_str(),
+                        x.noAnchor.empty() ? "" : (" (no anchor: " + x.noAnchor + ")").c_str());
+        }
         if (res.state == naming::ResolveState::Exact && res.elements.size() == 1)
             exactOn[res.elements.front()].push_back(id);
         if (inspector)

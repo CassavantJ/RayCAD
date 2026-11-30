@@ -273,6 +273,10 @@ struct EditSpec {
     // takes in their ground: that was another element's at pick time (round 3, the reviewer's two-hole case: a hole
     // opened up over a smaller one at the same depth, the floors joined, is a merge, not the floor widening).
     std::map<std::string, std::vector<std::shared_ptr<const FaceMesh>>> held;
+    // Offset, Resize (measured; T-081b round 15): the start faces (Owners::generators, "<feature>/c0/<loop>+") of the
+    // cuts whose walls the edit moves or resizes. Each follows its walls over the fill as a grown owner does (and keeps
+    // off the ground in `held` under its key).
+    std::vector<std::string> grownCaps;
 };
 
 // A revolve (FType::Revolve, T-081b after review block 6; kernel::revolve, the document's revolve feature): each loop
@@ -358,6 +362,17 @@ struct Owners {
     // `v` has it as ground the bordering owner grew). Only a reference's description names them; get() finds them.
     std::vector<Owner> generators;
     std::map<std::string, int> generatorIx;
+    // Per rise strip of `generators` (T-081b round 15): the faces its offset moved (an edge or vertex on one of them
+    // follows that face, identityDescription) and the sweep they are faces of, whose move carries the strip
+    // (mapElement; empty when they are not one sweep's).
+    struct Strip {
+        std::vector<std::string> moved;
+        std::string parent;
+    };
+    std::map<std::string, Strip> strips;
+    // Every sweep of the script as scripted, by id, also those a direct edit took out of `sweeps` (a rise strip's
+    // parent, mapElement).
+    std::map<std::string, Feature> scripted;
     const Owner* get(const std::string& key) const
     {
         if (const auto it = ix.find(key); it != ix.end())
@@ -596,12 +611,19 @@ struct Expectation {
     // vertex that slid along the curve).
     bool wholeGenerator = false;
     bool slidEnd = false;
+    // OWNER GONE (expectCore, T-081b round 15): the generator element of the description the edited script does not
+    // build, where an element still holds all of the pick's ground (the pick is gone all the same); empty otherwise.
+    std::string ownerGone;
     bool inLogical(std::uint32_t e) const;
     bool isAnchored(std::uint32_t e) const;
     bool isClaimed(std::uint32_t e) const;
     int componentOf(std::uint32_t e) const; // -1 if not in `logical`
 };
 Expectation expect(const PickRecord& pick, const Owners& now, const Samples& samples);
+// For measuring only (RAYCAD_ORACLE_DEBUG_OWNER_GONE, harness judgeAll; T-081b round 15): expect() as if OWNER GONE
+// (oracle.cpp expectCore) applied to every description, not only to one naming a generator element: the expectation
+// without the fallback "the picked element's owner is gone, but an element holds all of its ground".
+Expectation expectOwnerGoneEverywhere(const PickRecord& pick, const Owners& now, const Samples& samples);
 
 struct Judgement {
     Verdict verdict = Verdict::Correct;

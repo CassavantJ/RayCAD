@@ -1712,6 +1712,7 @@ struct Looked {
     double pickMeasure = 0;          // the picked element's area (face) or length (edge) by its samples' weights
     std::string signature;           // the resolver's answer (answerSignature)
     std::vector<std::string> probeSignatures; // each probe's answer (answerSignature)
+    std::vector<std::uint32_t> expected;      // the oracle's E for the reference (RefResult::expected)
 };
 
 // In a probe's elements, kAnswer + k stands for the k-th element of the resolver's own answer (sorted): a negative that
@@ -1841,6 +1842,7 @@ Looked lookAt(const std::string& id, const Ref& ref, const naming::Resolved& res
             l.pickMeasure += w;
         l.answer = rr.answer;
         l.signature = rr.signature;
+        l.expected = rr.expected;
         for (const SubId& s : res.elements)
             l.elements.push_back(s.index);
         l.judgement = rr.judgement;
@@ -2959,7 +2961,14 @@ TEST_CASE("Generator element pins (round 13): a pick that is a generator's eleme
          Answer::Repaired,
          "R3's rise strip on the end",
          {{Answer::Exact, {}, -1, {Vec3{-4.981203, 24.0, 12.0}}}}},
-        {"revolve1 4:37", 4, SubKind::Edge, {-4.9812, 30.8333, 30.2813}, 12.3878, Answer::Repaired, "R5's rim on it", {}},
+        {"revolve1 4:37",
+         4,
+         SubKind::Edge,
+         {-4.9812, 30.8333, 30.2813},
+         12.3878,
+         Answer::Repaired,
+         "R5's rim on it",
+         {}},
     };
     for (const Pin& p : pins) {
         const auto [baseline, edited] = pinnedScripts(p.script);
@@ -2976,6 +2985,151 @@ TEST_CASE("Generator element pins (round 13): a pick that is a generator's eleme
             INFO("probe " << i << ": " << verdictName(looked[0].probes[i].verdict) << "; " << looked[0].probed[i]);
             CHECK(looked[0].probed[i].rfind("asked;", 0) != 0);
             CHECK(isWrong(looked[0].probes[i].verdict));
+        }
+    }
+}
+
+TEST_CASE("Generator element pins (round 15): a cut's start face follows its walls, a rise strip its sweep; what a "
+          "strip shares with the moved face follows that face; a generator not built is gone",
+          "[naming][directedit-replays]")
+{
+    // The GENERATOR ELEMENT rules as review round 14 and the architect's rulings P1 and P2 left them (POLICY.md), on
+    // fixed scripts of the sequences the review ruled on (pinned_scripts.txt):
+    //  - "sorted 13:31" (generator-cap-wall): D1 pushes wall s2 of slot R5 by -3.506, widening it. Vertex 55, the
+    //    corner of R5's start face (the plate's y-0 face at the slot's bottom) with s2 and s3, is vertex 44 moved by
+    //    the push along s3: Exact {44} is right (the review measured it). Edge 81, the start face's edge with s2, is
+    //    edge 60 moved so: Broken is a miss, Exact {60} right.
+    //  - "holdout1 17:37" (strip-carried): R1 moved by its width. Edge 4, where R2's rise strip on R1's start face
+    //  meets
+    //    the torus I/i5, carried with R1 lies off the torus; edge 23, the strip's inner crossing with the torus, holds
+    //    none of it: E is not {23} (where the pick went cannot be told: Broken a miss, Exact {23} not judged).
+    //  - "review6 9:27" (strip-shared): R3, a push of slot R2's floor, fails on replay. Edge 63, between R3's rise
+    //  strip
+    //    on wall s1 and the floor it moved, follows the floor: edge 59 now (Broken a miss, Exact {59} right). Edge 36,
+    //    between the strip and R1's wall s2 (the strip's only), is gone: Exact on edge 35 there WRONG.
+    //  - "review2 14:25" (owner-gone): R2 moved; the cut R3 through it then fails on replay. Face 37, a patch of R3's
+    //    start face (a cut started inside material), is gone with R3, though the rib top face 7 now holds its ground:
+    //    Broken is right, Exact on face 7 a ghost. Edge 67, its edge with I/i27, the same (Exact on edge 29 WRONG).
+    // Each fails with its switch (RAYCAD_ORACLE_MUTATE=<script's switch> above): ghost, E {23} judged right, gone,
+    // missed. The resolver's answer is Broken for all but 13:31 vertex 55; Exact on another element is WRONG (or, for
+    // 17:37 edge 4, not judged).
+    struct Pin {
+        const char* script;
+        int part;
+        SubKind kind;
+        Vec3 at;
+        double measure;
+        Answer answer;
+        Verdict verdict;
+        const char* about;
+        std::vector<Probe> right; // must be judged correct
+        std::vector<Probe> wrong; // must be judged WRONG (or, with `unjudged`, not judged)
+        bool unjudged = false;
+    };
+    const std::vector<Pin> pins{
+        {"sorted 13:31",
+         13,
+         SubKind::Vertex,
+         {42.1681, 0.0, 1.3926},
+         0.0,
+         Answer::Exact,
+         Verdict::Correct,
+         "R5's start-face corner, its wall pushed",
+         {},
+         {}},
+        {"sorted 13:31",
+         13,
+         SubKind::Edge,
+         {41.9133, 0.0, 1.6960},
+         0.7923,
+         Answer::Broken,
+         Verdict::Missed,
+         "R5's start-face edge with the pushed wall",
+         {{Answer::Exact, {}, -1, {Vec3{44.5772, 0.0, 3.9762}}}},
+         {}},
+        {"holdout1 17:37",
+         17,
+         SubKind::Edge,
+         {-18.9022, -1.0595, 0.4250},
+         1.0014,
+         Answer::Broken,
+         Verdict::Missed,
+         "R2's strip on R1's start face, with the torus",
+         {},
+         {{Answer::Exact, {}, -1, {Vec3{-0x1.d92a69ce97ab4p+3, 0x1.916109df16869p+2, 0x1.b333340000000p-2}}}},
+         true},
+        {"review6 9:27",
+         9,
+         SubKind::Edge,
+         {52.0314, 31.6762, 14.6435},
+         1.4935,
+         Answer::Broken,
+         Verdict::Missed,
+         "the strip's edge with the floor it moved",
+         {{Answer::Exact, {}, -1, {Vec3{47.2316, 31.6762, 14.6435}}}},
+         {}},
+        {"review6 9:27",
+         9,
+         SubKind::Edge,
+         {49.6315, 31.4561, 13.9300},
+         4.7998,
+         Answer::Broken,
+         Verdict::BrokenGone,
+         "the strip's edge with R1's wall",
+         {},
+         {{Answer::Exact, {}, -1, {Vec3{0x1.3118eaf1c71c7p+5, 0x1.f74c100000000p+4, 0x1.bdc2980000000p+3}}}}},
+        {"review2 14:25",
+         14,
+         SubKind::Face,
+         {100.6616, 40.7089, 12.9900},
+         0.0387,
+         Answer::Broken,
+         Verdict::BrokenGone,
+         "a patch of R3's start face",
+         {},
+         {{Answer::Exact, {}, -1, {Vec3{0x1.adf14e5555555p+6, 0x1.40414d1c71c72p+5, 0x1.9fae140000000p+3}}}}},
+        {"review2 14:25",
+         14,
+         SubKind::Edge,
+         {100.6520, 40.7500, 12.9900},
+         0.5385,
+         Answer::Broken,
+         Verdict::BrokenGone,
+         "its edge with I/i27",
+         {},
+         {{Answer::Exact, {}, -1, {Vec3{0x1.9b80000000000p+6, 0x1.4600000000000p+5, 0x1.9fae140000000p+3}}}}},
+    };
+    for (const Pin& p : pins) {
+        const auto [baseline, edited] = pinnedScripts(p.script);
+        std::vector<Probe> probes = p.right;
+        probes.insert(probes.end(), p.wrong.begin(), p.wrong.end());
+        const std::vector<Looked> looked =
+            replayScriptedAndLook(p.part, baseline, edited, p.kind, p.at, p.measure, probes);
+        INFO(p.script << ": " << p.about);
+        REQUIRE(looked.size() == 1);
+        const Looked& l = looked[0];
+        std::string e;
+        for (const std::uint32_t x : l.expected)
+            e += " " + std::to_string(x);
+        INFO("resolver " << l.signature << ", " << verdictName(l.judgement.verdict) << "; E {" << e << " }");
+        CHECK(l.answer == p.answer);
+        CHECK(l.judgement.verdict == p.verdict);
+        if (p.unjudged) {
+            CHECK(l.expected.empty());
+            CHECK(l.other.verdict == Verdict::Unjudged);
+        } else {
+            CHECK(isWrong(l.other.verdict));
+        }
+        REQUIRE(l.probes.size() == probes.size());
+        for (std::size_t i = 0; i < probes.size(); ++i) {
+            INFO("probe " << i << ": " << verdictName(l.probes[i].verdict) << "; " << l.probed[i]);
+            CHECK(l.probed[i].rfind("asked;", 0) != 0);
+            if (i < p.right.size())
+                CHECK(l.probes[i].verdict == Verdict::Correct);
+            else if (p.unjudged)
+                CHECK(l.probes[i].verdict == Verdict::Unjudged);
+            else
+                CHECK(isWrong(l.probes[i].verdict));
         }
     }
 }
