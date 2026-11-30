@@ -41,10 +41,13 @@ The oracle (`tests/naming/oracle/oracle.cpp`, `expect`) keeps its own model of i
   it holds part of the pick and neither edge lies on another pick-time edge's ground. This rule has not been attacked
   independently: the reviewer could not construct a case that exercises it (review round 10: a chamfer deleted by
   delete_fillet left the rim edges whole, with no two-face vertex); its only checks are its author's negatives.
+  (Round 13, review round 11 revolve block 1 17:8 edge 48: a pick-time edge that meets the pick at a vertex and lies
+  on another surface, tangent to the pick's curve there, is not that ground where it lies within the curve tolerance
+  of the answer near that vertex.)
 
 Every other element is judged as before. Each rule has a mutation switch (`RAYCAD_ORACLE_MUTATE=whole-generator`,
-`slid-end`, and the negatives' `whole-generator-once`, `slid-end-ends`, `slid-end-ground`) and pins in
-`random_directedit_test.cpp` and `acceptance_test.cpp`.
+`slid-end`, and the negatives' `whole-generator-once`, `slid-end-ends`, `slid-end-ground`, `slid-end-tangent`) and
+pins in `random_directedit_test.cpp` and `acceptance_test.cpp`.
 
 Rulings this supersedes for whole generator faces of an edited generator (their pins now say so): round 4,
 fillet_block_1 #29 face 17 (a moved boss's start-cap window, the class of 14:23); round 10 ruling A, review block 4

@@ -45,8 +45,10 @@ constexpr std::size_t kVertex = 0, kEdge = 1, kFace = 2;
 // negatives' check: every loop taken as clockwise); after review block 6: revolve-side (a revolve's walls with their
 // material side the other way round: the revolve pin's negatives), revolve-volume (a revolve's volume not counted
 // as material that stayed, mapElement, nor as beyond the pick's boundary, beyondPickBoundary) and revolve-owners (no
-// owner for a revolve's faces: whether a verdict is the revolve model's at all). For checking the pins and measuring
-// only; never set in a gate run.
+// owner for a revolve's faces: whether a verdict is the revolve model's at all); round 13 (after review round 11 on
+// revolve block 1): slid-end-tangent (SLID END's third-edge test checks an edge that meets the pick at a vertex and
+// lies on another surface, tangent to the pick's curve there, too). For checking the pins and measuring only; never
+// set in a gate run.
 
 // How near a point must be to a face held before an edit to lie on its ground (Owner::heldByOther), mm.
 constexpr double kHeldTolerance = 1e-3;
@@ -3794,12 +3796,63 @@ std::optional<std::uint32_t> slidEndEdge(const PickRecord& pick, const Owners& n
         return no("10");
     if (!mutated("slid-end-ground")) {
         const auto& E0 = B.of(SubKind::Edge);
+        // (Not a pick-time edge that meets the pick at one of its vertices and lies on a surface other than the
+        // pick's own: none of its faces on an owner of one of the pick's constraints. It leaves the pick's curve
+        // there, tangent to it at that vertex where its own surface is tangent to the pick's, and lies within the
+        // curve tolerance of the answer near the vertex only, through which the answer now runs on: revolve block 1
+        // 17:8 edge 48, fillet R4's arc on the torus I/i4, tangent at the fillet's old corner to the torus-wall curve
+        // that the resized fillet lengthened. A tolerance effect, not that edge's ground. Mutation "slid-end-tangent":
+        // every such edge checked, as before.)
+        const std::vector<std::uint32_t> pickVertices =
+            P < B.verticesOf.size() ? sortedUnique(B.verticesOf[P]) : std::vector<std::uint32_t>{};
+        auto offCurveAtEnd = [&](std::uint32_t i) {
+            if (mutated("slid-end-tangent") || i >= B.verticesOf.size())
+                return false;
+            bool meets = false;
+            for (const std::uint32_t v : B.verticesOf[i])
+                meets = meets || std::binary_search(pickVertices.begin(), pickVertices.end(), v);
+            const std::vector<std::uint32_t> faces = facesOfEdge(B, i);
+            if (!meets || faces.empty())
+                return false;
+            for (const Constraint& c : pick.truth.cons) {
+                bool on = false;
+                for (const std::uint32_t f : faces) {
+                    const std::set<std::string> k = ownersOfFace(B.of(SubKind::Face)[f], *pick.owners);
+                    for (const std::string& alt : c.alts)
+                        on = on || k.count(alt) != 0;
+                }
+                if (!on)
+                    return true;
+            }
+            return false;
+        };
         for (const std::uint32_t c : {*cp, *cq})
             for (std::uint32_t i = 0; i < E0.size(); ++i) {
                 if (i == P || i == Q || E0[i].pts.empty() || boxesApart(N[c], E0[i]))
                     continue;
-                if (interiorShare(N[c], E0[i], SubKind::Edge, onCurve) >= 0.02 ||
-                    interiorShare(E0[i], N[c], SubKind::Edge, onCurve) >= 0.02)
+                if (interiorShare(N[c], E0[i], SubKind::Edge, onCurve) < 0.02 &&
+                    interiorShare(E0[i], N[c], SubKind::Edge, onCurve) < 0.02)
+                    continue;
+                const bool tangent = offCurveAtEnd(i);
+                if (std::getenv("RAYCAD_ORACLE_DEBUG_IDENTITY") != nullptr) {
+                    // (How far from the pick's vertices its samples near the answer lie.)
+                    double far = 0;
+                    for (const Vec3& p : E0[i].pts) {
+                        if (!nearElement(p, N[c], SubKind::Edge, onCurve))
+                            continue;
+                        double d = 1e300;
+                        for (const std::uint32_t v : pickVertices)
+                            d = std::min(d, norm(sub(p, B.of(SubKind::Vertex)[v].nodes.front())));
+                        far = std::max(far, d);
+                    }
+                    std::printf(
+                        "slid-end: pick edge %u, edge %u near pick-time edge %u: shares %.4f / %.4f (tolerance "
+                        "%.4f), its type %d, %zu samples, those near the answer within %.4f of a pick vertex%s\n",
+                        P, c, i, interiorShare(N[c], E0[i], SubKind::Edge, onCurve),
+                        interiorShare(E0[i], N[c], SubKind::Edge, onCurve), onCurve, E0[i].type, E0[i].pts.size(), far,
+                        tangent ? "; off the pick's curve at its end: not its ground" : "");
+                }
+                if (!tangent)
                     return no("11");
             }
     }
