@@ -1,7 +1,7 @@
 {
- "date": "2026-11-30 05:58",
- "commit": "c48d50f",
- "seconds": 907.9369683999103,
+ "date": "2026-11-30 13:46",
+ "commit": "e7fb095",
+ "seconds": 852.2329317000695,
  "machine": {
   "cpu": "13th Gen Intel(R) Core(TM) i9-13900K",
   "logical_processors": 32,
@@ -17,11 +17,11 @@
  "quiet_limit_percent": 15.0,
  "rows": {
   "warm-start": {
-   "value": 672.8499999999999,
+   "value": 657.2,
    "stats": {
-    "best": 648.5,
-    "median": 672.8499999999999,
-    "worst": 1611.9,
+    "best": 626.5,
+    "median": 657.2,
+    "worst": 696.5,
     "n": 10
    },
    "how": "raycad.exe --bench-start (process creation to first frame swapped), via tests/support/run_with_driver_priority.py; median of 10 after 2 discarded",
@@ -36,9 +36,9 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 1.0,
-     "load_before": 11.0,
-     "load_after": 6.5,
+     "seconds": 0.9,
+     "load_before": 9.7,
+     "load_after": 3.8,
      "quiet": true
     },
     {
@@ -52,8 +52,8 @@
      ],
      "exit": 0,
      "seconds": 0.8,
-     "load_before": 5.4,
-     "load_after": 6.5,
+     "load_before": 2.7,
+     "load_after": 5.4,
      "quiet": true
     },
     {
@@ -66,9 +66,9 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 0.9,
-     "load_before": 6.2,
-     "load_after": 8.1,
+     "seconds": 0.8,
+     "load_before": 3.6,
+     "load_after": 4.5,
      "quiet": true
     },
     {
@@ -81,9 +81,9 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 0.9,
-     "load_before": 5.7,
-     "load_after": 6.8,
+     "seconds": 0.8,
+     "load_before": 4.4,
+     "load_after": 5.1,
      "quiet": true
     },
     {
@@ -97,8 +97,8 @@
      ],
      "exit": 0,
      "seconds": 0.9,
-     "load_before": 5.3,
-     "load_after": 7.0,
+     "load_before": 6.2,
+     "load_after": 3.4,
      "quiet": true
     },
     {
@@ -111,9 +111,9 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 1.0,
-     "load_before": 5.8,
-     "load_after": 7.6,
+     "seconds": 0.9,
+     "load_before": 4.3,
+     "load_after": 3.0,
      "quiet": true
     },
     {
@@ -127,8 +127,8 @@
      ],
      "exit": 0,
      "seconds": 0.9,
-     "load_before": 6.9,
-     "load_after": 6.0,
+     "load_before": 4.2,
+     "load_after": 3.4,
      "quiet": true
     },
     {
@@ -142,8 +142,8 @@
      ],
      "exit": 0,
      "seconds": 0.9,
-     "load_before": 6.5,
-     "load_after": 6.5,
+     "load_before": 3.8,
+     "load_after": 4.1,
      "quiet": true
     },
     {
@@ -157,9 +157,9 @@
      ],
      "exit": 0,
      "seconds": 0.9,
-     "load_before": 6.6,
-     "load_after": 18.4,
-     "quiet": false
+     "load_before": 3.7,
+     "load_after": 4.9,
+     "quiet": true
     },
     {
      "label": "warm start  10/12",
@@ -171,10 +171,10 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 2.8,
-     "load_before": 71.6,
-     "load_after": 59.7,
-     "quiet": false
+     "seconds": 0.9,
+     "load_before": 4.2,
+     "load_after": 4.8,
+     "quiet": true
     },
     {
      "label": "warm start  11/12",
@@ -186,10 +186,10 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 1.0,
-     "load_before": 36.5,
-     "load_after": 16.3,
-     "quiet": false
+     "seconds": 0.9,
+     "load_before": 3.2,
+     "load_after": 3.9,
+     "quiet": true
     },
     {
      "label": "warm start  12/12",
@@ -202,8 +202,8 @@
      ],
      "exit": 0,
      "seconds": 0.9,
-     "load_before": 4.7,
-     "load_after": 2.9,
+     "load_before": 5.3,
+     "load_after": 3.9,
      "quiet": true
     },
     {
@@ -216,9 +216,9 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 1.9,
-     "load_before": 3.0,
-     "load_after": 3.9,
+     "seconds": 2.3,
+     "load_before": 2.6,
+     "load_after": 4.4,
      "quiet": true
     },
     {
@@ -231,10 +231,10 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 1.7,
-     "load_before": 3.7,
-     "load_after": 60.5,
-     "quiet": false
+     "seconds": 2.0,
+     "load_before": 3.0,
+     "load_after": 9.1,
+     "quiet": true
     },
     {
      "label": "warm start E-cores 3/12",
@@ -246,10 +246,10 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 1.4,
-     "load_before": 74.5,
-     "load_after": 75.6,
-     "quiet": false
+     "seconds": 2.1,
+     "load_before": 5.9,
+     "load_after": 6.1,
+     "quiet": true
     },
     {
      "label": "warm start E-cores 4/12",
@@ -261,10 +261,10 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 1.6,
-     "load_before": 69.3,
-     "load_after": 70.2,
-     "quiet": false
+     "seconds": 2.1,
+     "load_before": 2.9,
+     "load_after": 4.0,
+     "quiet": true
     },
     {
      "label": "warm start E-cores 5/12",
@@ -276,10 +276,10 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 1.6,
-     "load_before": 71.2,
-     "load_after": 70.2,
-     "quiet": false
+     "seconds": 2.2,
+     "load_before": 2.6,
+     "load_after": 3.2,
+     "quiet": true
     },
     {
      "label": "warm start E-cores 6/12",
@@ -291,10 +291,10 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 1.6,
-     "load_before": 70.6,
-     "load_after": 73.5,
-     "quiet": false
+     "seconds": 2.2,
+     "load_before": 4.8,
+     "load_after": 3.7,
+     "quiet": true
     },
     {
      "label": "warm start E-cores 7/12",
@@ -306,10 +306,10 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 1.6,
-     "load_before": 68.4,
-     "load_after": 63.4,
-     "quiet": false
+     "seconds": 2.1,
+     "load_before": 3.6,
+     "load_after": 4.4,
+     "quiet": true
     },
     {
      "label": "warm start E-cores 8/12",
@@ -321,10 +321,10 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 1.7,
-     "load_before": 62.2,
-     "load_after": 60.3,
-     "quiet": false
+     "seconds": 2.1,
+     "load_before": 5.1,
+     "load_after": 4.2,
+     "quiet": true
     },
     {
      "label": "warm start E-cores 9/12",
@@ -336,10 +336,10 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 1.6,
-     "load_before": 62.5,
-     "load_after": 77.1,
-     "quiet": false
+     "seconds": 2.1,
+     "load_before": 4.0,
+     "load_after": 5.4,
+     "quiet": true
     },
     {
      "label": "warm start E-cores 10/12",
@@ -351,10 +351,10 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 1.8,
-     "load_before": 67.1,
-     "load_after": 70.6,
-     "quiet": false
+     "seconds": 2.0,
+     "load_before": 5.4,
+     "load_after": 5.2,
+     "quiet": true
     },
     {
      "label": "warm start E-cores 11/12",
@@ -366,10 +366,10 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 1.8,
-     "load_before": 70.5,
-     "load_after": 67.4,
-     "quiet": false
+     "seconds": 2.2,
+     "load_before": 3.6,
+     "load_after": 3.6,
+     "quiet": true
     },
     {
      "label": "warm start E-cores 12/12",
@@ -381,133 +381,133 @@
       "--bench-start"
      ],
      "exit": 0,
-     "seconds": 1.7,
-     "load_before": 70.3,
-     "load_after": 71.8,
-     "quiet": false
+     "seconds": 1.9,
+     "load_before": 3.9,
+     "load_after": 4.7,
+     "quiet": true
     }
    ],
    "extra": {
     "every_launch_ms": [
-     789.6,
-     637.4,
-     662.7,
-     676.8,
-     649.4,
-     743.3,
-     668.9,
-     648.5,
-     650.9,
-     1611.9,
-     679.3,
-     685.5
+     713.8,
+     628.8,
+     626.5,
+     643.3,
+     644.7,
+     655.2,
+     680.1,
+     672.5,
+     696.5,
+     659.2,
+     685.2,
+     647.1
     ]
    },
    "proxy": {
-    "best": 1033.7,
-    "median": 1244.1,
-    "worst": 1351.3,
+    "best": 1601.3,
+    "median": 1715.9,
+    "worst": 1888.8,
     "n": 10
    },
    "note": null,
    "status": "met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     11,
-     7
+     10,
+     4
     ],
     [
-     5,
-     6
+     3,
+     5
     ],
     [
-     6,
-     8
+     4,
+     5
     ],
     [
-     6,
-     7
-    ],
-    [
-     5,
-     7
+     4,
+     5
     ],
     [
      6,
-     8
-    ],
-    [
-     7,
-     6
-    ],
-    [
-     6,
-     6
-    ],
-    [
-     7,
-     18
-    ],
-    [
-     72,
-     60
-    ],
-    [
-     36,
-     16
-    ],
-    [
-     5,
      3
+    ],
+    [
+     4,
+     3
+    ],
+    [
+     4,
+     3
+    ],
+    [
+     4,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     4,
+     5
     ],
     [
      3,
      4
     ],
     [
+     5,
+     4
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     3,
+     9
+    ],
+    [
+     6,
+     6
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     5,
+     4
+    ],
+    [
      4,
-     61
+     4
     ],
     [
-     75,
-     76
+     5,
+     4
     ],
     [
-     69,
-     70
+     4,
+     5
     ],
     [
-     71,
-     70
+     5,
+     5
     ],
     [
-     71,
-     73
+     4,
+     4
     ],
     [
-     68,
-     63
-    ],
-    [
-     62,
-     60
-    ],
-    [
-     63,
-     77
-    ],
-    [
-     67,
-     71
-    ],
-    [
-     71,
-     67
-    ],
-    [
-     70,
-     72
+     4,
+     5
     ]
    ]
   },
@@ -524,11 +524,11 @@
    "load": []
   },
   "step-first-view": {
-   "value": 15060.1,
+   "value": 12898.7,
    "stats": {
-    "best": 15060.1,
-    "median": 15060.1,
-    "worst": 15060.1,
+    "best": 12898.7,
+    "median": 12898.7,
+    "worst": 12898.7,
     "n": 1
    },
    "how": "ray_bench_ui [open-step] on f4_asm_24body.step (46.9 MiB, S3's synthetic F4), High preset, one run; the stage breakdown from ray_bench_perf [step-stages] in the json",
@@ -542,10 +542,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 108.1,
-     "load_before": 66.6,
-     "load_after": 70.7,
-     "quiet": false
+     "seconds": 79.5,
+     "load_before": 5.4,
+     "load_after": 5.1,
+     "quiet": true
     },
     {
      "label": "50 MB STEP stages (headless)",
@@ -556,41 +556,40 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 122.0,
-     "load_before": 69.7,
-     "load_after": 40.0,
-     "quiet": false
+     "seconds": 87.3,
+     "load_before": 4.3,
+     "load_after": 1.9,
+     "quiet": true
     }
    ],
    "extra": {
     "file": "f4_asm_24body.step",
-    "bodies_ms": 10560.0,
-    "worst_stall_ms": 510.3,
+    "bodies_ms": 9181.3,
+    "worst_stall_ms": 30.6,
     "breakdown": {
      "import": [
       {
        "bodies": "24",
-       "import_model_ms": "15383",
-       "stage_0": "Reading file:934",
-       "stage_1": "Loading model:1732",
-       "stage_2": "Transferring:1680",
-       "stage_3": "Healing:4281",
-       "stage_4": "Placing bodies:310",
-       "stage_5": "Done:274",
-       "stage_6": "Naming:6163"
+       "import_model_ms": "10635",
+       "stage_0": "Reading file:691",
+       "stage_1": "Loading model:1227",
+       "stage_2": "Transferring:907",
+       "stage_3": "Healing:3558",
+       "stage_4": "Placing bodies:326",
+       "stage_5": "Naming:3916"
       }
      ],
      "stages": [
       {
        "bodies": "24",
-       "open_ms": "10680",
-       "open_and_build_ms": "11222",
-       "coarse_mesh_ms": "12805",
-       "coarse_mesh_one_call_ms": "4463",
+       "open_ms": "7274",
+       "open_and_build_ms": "7630",
+       "coarse_mesh_ms": "9025",
+       "coarse_mesh_one_call_ms": "3355",
        "coarse_triangles": "1425770",
-       "high_mesh_ms": "77719",
+       "high_mesh_ms": "56496",
        "high_triangles": "5423890",
-       "peak_ws_mb": "2774"
+       "peak_ws_mb": "2770"
       }
      ]
     }
@@ -598,24 +597,24 @@
    "proxy": null,
    "note": null,
    "status": "not met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     67,
-     71
+     5,
+     5
     ],
     [
-     70,
-     40
+     4,
+     2
     ]
    ]
   },
   "step-refine": {
-   "value": 90329.8,
+   "value": 64627.6,
    "stats": {
-    "best": 90329.8,
-    "median": 90329.8,
-    "worst": 90329.8,
+    "best": 64627.6,
+    "median": 64627.6,
+    "worst": 64627.6,
     "n": 1
    },
    "how": "ray_bench_ui [open-step] on f4_asm_24body.step (46.9 MiB, S3's synthetic F4), High preset, one run; the stage breakdown from ray_bench_perf [step-stages] in the json; settled minus first view",
@@ -629,30 +628,30 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 108.1,
-     "load_before": 66.6,
-     "load_after": 70.7,
-     "quiet": false
+     "seconds": 79.5,
+     "load_before": 5.4,
+     "load_after": 5.1,
+     "quiet": true
     }
    ],
    "extra": {},
    "proxy": null,
    "note": null,
    "status": "not met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     67,
-     71
+     5,
+     5
     ]
    ]
   },
   "step-memory": {
-   "value": 2887.0,
+   "value": 2900.0,
    "stats": {
-    "best": 2887.0,
-    "median": 2887.0,
-    "worst": 2887.0,
+    "best": 2900.0,
+    "median": 2900.0,
+    "worst": 2900.0,
     "n": 1
    },
    "how": "ray_bench_ui [open-step] on f4_asm_24body.step (46.9 MiB, S3's synthetic F4), High preset, one run; the stage breakdown from ray_bench_perf [step-stages] in the json; peak working set of the process",
@@ -666,30 +665,30 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 108.1,
-     "load_before": 66.6,
-     "load_after": 70.7,
-     "quiet": false
+     "seconds": 79.5,
+     "load_before": 5.4,
+     "load_after": 5.1,
+     "quiet": true
     }
    ],
    "extra": {},
    "proxy": null,
    "note": null,
    "status": "met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     67,
-     71
+     5,
+     5
     ]
    ]
   },
   "open-raycad": {
-   "value": 260.9,
+   "value": 274.4,
    "stats": {
-    "best": 259.3,
-    "median": 260.9,
-    "worst": 284.1,
+    "best": 271.5,
+    "median": 274.4,
+    "worst": 308.8,
     "n": 3
    },
    "how": "ray_bench_ui [open-raycad]: BP1, BP2, BP3 in a fresh window each, to settled (shown at the tier tolerance); the slowest part (BP1); 3 runs after 1 discarded",
@@ -703,10 +702,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 16.1,
-     "load_before": 41.4,
-     "load_after": 66.7,
-     "quiet": false
+     "seconds": 15.7,
+     "load_before": 4.4,
+     "load_after": 5.0,
+     "quiet": true
     },
     {
      "label": "open .raycad (headless)",
@@ -717,10 +716,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 2.7,
-     "load_before": 65.1,
-     "load_after": 62.9,
-     "quiet": false
+     "seconds": 2.4,
+     "load_before": 6.0,
+     "load_after": 2.3,
+     "quiet": true
     }
    ],
    "extra": {
@@ -728,83 +727,83 @@
      {
       "part": "BP1",
       "n": "3",
-      "first_shown_best_ms": "234.1",
-      "first_shown_median_ms": "239.9",
-      "first_shown_worst_ms": "255.0",
-      "settled_best_ms": "259.3",
-      "settled_median_ms": "260.9",
-      "settled_worst_ms": "284.1",
-      "worst_stall_ms": "23.9"
+      "first_shown_best_ms": "273.3",
+      "first_shown_median_ms": "275.3",
+      "first_shown_worst_ms": "309.5",
+      "settled_best_ms": "271.5",
+      "settled_median_ms": "274.4",
+      "settled_worst_ms": "308.8",
+      "worst_stall_ms": "32.2"
      },
      {
       "part": "BP2",
       "n": "3",
-      "first_shown_best_ms": "142.9",
-      "first_shown_median_ms": "146.2",
-      "first_shown_worst_ms": "158.3",
-      "settled_best_ms": "164.7",
-      "settled_median_ms": "167.4",
-      "settled_worst_ms": "179.5",
-      "worst_stall_ms": "34.3"
+      "first_shown_best_ms": "203.0",
+      "first_shown_median_ms": "203.6",
+      "first_shown_worst_ms": "212.9",
+      "settled_best_ms": "202.2",
+      "settled_median_ms": "202.4",
+      "settled_worst_ms": "211.8",
+      "worst_stall_ms": "29.1"
      },
      {
       "part": "BP3",
       "n": "3",
-      "first_shown_best_ms": "150.3",
-      "first_shown_median_ms": "152.7",
-      "first_shown_worst_ms": "159.3",
-      "settled_best_ms": "160.1",
-      "settled_median_ms": "161.3",
-      "settled_worst_ms": "168.8",
-      "worst_stall_ms": "34.2"
+      "first_shown_best_ms": "199.0",
+      "first_shown_median_ms": "199.5",
+      "first_shown_worst_ms": "203.1",
+      "settled_best_ms": "197.8",
+      "settled_median_ms": "198.7",
+      "settled_worst_ms": "202.0",
+      "worst_stall_ms": "28.1"
      }
     ],
     "headless": [
      {
       "part": "BP1",
       "n": "5",
-      "best_ms": "155.8",
-      "median_ms": "166.4",
-      "worst_ms": "184.2"
+      "best_ms": "148.9",
+      "median_ms": "150.0",
+      "worst_ms": "154.6"
      },
      {
       "part": "BP2",
       "n": "5",
-      "best_ms": "84.8",
-      "median_ms": "88.1",
-      "worst_ms": "107.2"
+      "best_ms": "81.8",
+      "median_ms": "82.4",
+      "worst_ms": "85.0"
      },
      {
       "part": "BP3",
       "n": "5",
-      "best_ms": "86.1",
-      "median_ms": "94.0",
-      "worst_ms": "99.1"
+      "best_ms": "75.5",
+      "median_ms": "78.2",
+      "worst_ms": "80.9"
      }
     ]
    },
    "proxy": null,
    "note": null,
    "status": "met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     41,
-     67
+     4,
+     5
     ],
     [
-     65,
-     63
+     6,
+     2
     ]
    ]
   },
   "orbit": {
-   "value": 0.51,
+   "value": 0.46,
    "stats": {
-    "best": 0.42,
-    "median": 0.48,
-    "worst": 0.67,
-    "p95": 0.51,
+    "best": 0.37,
+    "median": 0.42,
+    "worst": 0.63,
+    "p95": 0.46,
     "n": 120
    },
    "how": "ray_bench_perf [orbit]: offscreen viewport (no window), 3840x2160, High preset, 628924 triangles, 120 frames each drawn and waited for; value is the 95th percentile frame; NVIDIA GeForce RTX 3090",
@@ -818,10 +817,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 35.4,
-     "load_before": 62.5,
-     "load_after": 67.6,
-     "quiet": false
+     "seconds": 24.9,
+     "load_before": 2.9,
+     "load_after": 5.2,
+     "quiet": true
     },
     {
      "label": "orbit 500k (offscreen, second adapter)",
@@ -832,10 +831,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 37.2,
-     "load_before": 67.6,
-     "load_after": 65.9,
-     "quiet": false
+     "seconds": 29.1,
+     "load_before": 5.2,
+     "load_after": 2.9,
+     "quiet": true
     }
    ],
    "extra": {
@@ -848,13 +847,13 @@
       "triangles": "628924",
       "msaa": "4",
       "n": "120",
-      "frame_best_ms": "0.42",
-      "frame_median_ms": "0.48",
-      "frame_p95_ms": "0.51",
-      "frame_worst_ms": "0.67",
-      "fps_at_p95": "1958.1",
-      "gpu_median_ms": "0.34",
-      "gpu_p95_ms": "0.35",
+      "frame_best_ms": "0.37",
+      "frame_median_ms": "0.42",
+      "frame_p95_ms": "0.46",
+      "frame_worst_ms": "0.63",
+      "fps_at_p95": "2185.3",
+      "gpu_median_ms": "0.35",
+      "gpu_p95_ms": "0.36",
       "backend": "D3D11",
       "device": "NVIDIA GeForce RTX 3090"
      },
@@ -866,11 +865,11 @@
       "triangles": "628924",
       "msaa": "4",
       "n": "120",
-      "frame_best_ms": "0.29",
-      "frame_median_ms": "0.32",
-      "frame_p95_ms": "0.35",
-      "frame_worst_ms": "0.52",
-      "fps_at_p95": "2836.9",
+      "frame_best_ms": "0.25",
+      "frame_median_ms": "0.27",
+      "frame_p95_ms": "0.33",
+      "frame_worst_ms": "0.41",
+      "fps_at_p95": "3058.1",
       "gpu_median_ms": "0.20",
       "gpu_p95_ms": "0.20",
       "backend": "D3D11",
@@ -884,11 +883,11 @@
       "triangles": "628924",
       "msaa": "1",
       "n": "120",
-      "frame_best_ms": "0.20",
-      "frame_median_ms": "0.23",
-      "frame_p95_ms": "0.25",
-      "frame_worst_ms": "0.53",
-      "fps_at_p95": "3968.3",
+      "frame_best_ms": "0.19",
+      "frame_median_ms": "0.20",
+      "frame_p95_ms": "0.24",
+      "frame_worst_ms": "0.31",
+      "fps_at_p95": "4214.1",
       "gpu_median_ms": "0.14",
       "gpu_p95_ms": "0.14",
       "backend": "D3D11",
@@ -905,13 +904,13 @@
      "triangles": "628924",
      "msaa": "4",
      "n": "120",
-     "frame_best_ms": "8.26",
-     "frame_median_ms": "9.16",
-     "frame_p95_ms": "9.51",
-     "frame_worst_ms": "9.60",
-     "fps_at_p95": "105.2",
-     "gpu_median_ms": "8.88",
-     "gpu_p95_ms": "9.21",
+     "frame_best_ms": "8.07",
+     "frame_median_ms": "8.97",
+     "frame_p95_ms": "9.21",
+     "frame_worst_ms": "9.62",
+     "fps_at_p95": "108.5",
+     "gpu_median_ms": "8.77",
+     "gpu_p95_ms": "8.99",
      "backend": "D3D11",
      "device": "Intel(R) UHD Graphics 770"
     },
@@ -923,13 +922,13 @@
      "triangles": "628924",
      "msaa": "4",
      "n": "120",
-     "frame_best_ms": "3.72",
-     "frame_median_ms": "4.11",
-     "frame_p95_ms": "4.22",
-     "frame_worst_ms": "4.78",
-     "fps_at_p95": "236.7",
-     "gpu_median_ms": "3.87",
-     "gpu_p95_ms": "3.94",
+     "frame_best_ms": "3.50",
+     "frame_median_ms": "3.97",
+     "frame_p95_ms": "4.09",
+     "frame_worst_ms": "4.17",
+     "fps_at_p95": "244.3",
+     "gpu_median_ms": "3.81",
+     "gpu_p95_ms": "3.88",
      "backend": "D3D11",
      "device": "Intel(R) UHD Graphics 770"
     },
@@ -941,38 +940,38 @@
      "triangles": "628924",
      "msaa": "1",
      "n": "120",
-     "frame_best_ms": "2.41",
-     "frame_median_ms": "2.54",
-     "frame_p95_ms": "2.66",
-     "frame_worst_ms": "2.70",
-     "fps_at_p95": "375.7",
-     "gpu_median_ms": "2.31",
-     "gpu_p95_ms": "2.34",
+     "frame_best_ms": "2.37",
+     "frame_median_ms": "2.47",
+     "frame_p95_ms": "2.59",
+     "frame_worst_ms": "2.92",
+     "fps_at_p95": "385.4",
+     "gpu_median_ms": "2.30",
+     "gpu_p95_ms": "2.33",
      "backend": "D3D11",
      "device": "Intel(R) UHD Graphics 770"
     }
    ],
    "note": null,
    "status": "met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     63,
-     68
+     3,
+     5
     ],
     [
-     68,
-     66
+     5,
+     3
     ]
    ]
   },
   "orbit-glass": {
-   "value": 0.59,
+   "value": 0.51,
    "stats": {
-    "best": 0.45,
-    "median": 0.54,
-    "worst": 0.77,
-    "p95": 0.59,
+    "best": 0.42,
+    "median": 0.46,
+    "worst": 0.71,
+    "p95": 0.51,
     "n": 120
    },
    "how": "ray_bench_perf [orbit]: offscreen viewport (no window), 3840x2160, High preset, 628924 triangles, 120 frames each drawn and waited for; value is the 95th percentile frame; NVIDIA GeForce RTX 3090",
@@ -986,10 +985,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 35.4,
-     "load_before": 62.5,
-     "load_after": 67.6,
-     "quiet": false
+     "seconds": 24.9,
+     "load_before": 2.9,
+     "load_after": 5.2,
+     "quiet": true
     },
     {
      "label": "orbit 500k (offscreen, second adapter)",
@@ -1000,10 +999,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 37.2,
-     "load_before": 67.6,
-     "load_after": 65.9,
-     "quiet": false
+     "seconds": 29.1,
+     "load_before": 5.2,
+     "load_after": 2.9,
+     "quiet": true
     }
    ],
    "extra": {
@@ -1016,13 +1015,13 @@
       "triangles": "628924",
       "msaa": "4",
       "n": "120",
-      "frame_best_ms": "0.45",
-      "frame_median_ms": "0.54",
-      "frame_p95_ms": "0.59",
-      "frame_worst_ms": "0.77",
-      "fps_at_p95": "1694.3",
-      "gpu_median_ms": "0.38",
-      "gpu_p95_ms": "0.39",
+      "frame_best_ms": "0.42",
+      "frame_median_ms": "0.46",
+      "frame_p95_ms": "0.51",
+      "frame_worst_ms": "0.71",
+      "fps_at_p95": "1962.3",
+      "gpu_median_ms": "0.37",
+      "gpu_p95_ms": "0.40",
       "backend": "D3D11",
       "device": "NVIDIA GeForce RTX 3090"
      },
@@ -1034,11 +1033,11 @@
       "triangles": "628924",
       "msaa": "4",
       "n": "120",
-      "frame_best_ms": "0.30",
-      "frame_median_ms": "0.38",
-      "frame_p95_ms": "0.51",
-      "frame_worst_ms": "1.44",
-      "fps_at_p95": "1961.9",
+      "frame_best_ms": "0.28",
+      "frame_median_ms": "0.30",
+      "frame_p95_ms": "0.36",
+      "frame_worst_ms": "0.61",
+      "fps_at_p95": "2748.0",
       "gpu_median_ms": "0.22",
       "gpu_p95_ms": "0.22",
       "backend": "D3D11",
@@ -1052,11 +1051,11 @@
       "triangles": "628924",
       "msaa": "1",
       "n": "120",
-      "frame_best_ms": "0.23",
-      "frame_median_ms": "0.28",
-      "frame_p95_ms": "0.44",
-      "frame_worst_ms": "1.38",
-      "fps_at_p95": "2281.0",
+      "frame_best_ms": "0.21",
+      "frame_median_ms": "0.22",
+      "frame_p95_ms": "0.28",
+      "frame_worst_ms": "0.47",
+      "fps_at_p95": "3601.0",
       "gpu_median_ms": "0.15",
       "gpu_p95_ms": "0.16",
       "backend": "D3D11",
@@ -1073,13 +1072,13 @@
      "triangles": "628924",
      "msaa": "4",
      "n": "120",
-     "frame_best_ms": "9.06",
-     "frame_median_ms": "10.01",
-     "frame_p95_ms": "10.32",
-     "frame_worst_ms": "10.84",
-     "fps_at_p95": "96.9",
-     "gpu_median_ms": "9.70",
-     "gpu_p95_ms": "9.94",
+     "frame_best_ms": "8.87",
+     "frame_median_ms": "9.73",
+     "frame_p95_ms": "9.98",
+     "frame_worst_ms": "10.24",
+     "fps_at_p95": "100.2",
+     "gpu_median_ms": "9.50",
+     "gpu_p95_ms": "9.72",
      "backend": "D3D11",
      "device": "Intel(R) UHD Graphics 770"
     },
@@ -1091,13 +1090,13 @@
      "triangles": "628924",
      "msaa": "4",
      "n": "120",
-     "frame_best_ms": "3.88",
-     "frame_median_ms": "4.31",
-     "frame_p95_ms": "4.43",
-     "frame_worst_ms": "4.94",
-     "fps_at_p95": "225.7",
-     "gpu_median_ms": "4.03",
-     "gpu_p95_ms": "4.10",
+     "frame_best_ms": "3.76",
+     "frame_median_ms": "4.18",
+     "frame_p95_ms": "4.30",
+     "frame_worst_ms": "4.39",
+     "fps_at_p95": "232.6",
+     "gpu_median_ms": "4.00",
+     "gpu_p95_ms": "4.07",
      "backend": "D3D11",
      "device": "Intel(R) UHD Graphics 770"
     },
@@ -1109,28 +1108,28 @@
      "triangles": "628924",
      "msaa": "1",
      "n": "120",
-     "frame_best_ms": "2.66",
-     "frame_median_ms": "2.80",
-     "frame_p95_ms": "2.88",
+     "frame_best_ms": "2.55",
+     "frame_median_ms": "2.70",
+     "frame_p95_ms": "2.77",
      "frame_worst_ms": "2.93",
-     "fps_at_p95": "347.5",
-     "gpu_median_ms": "2.53",
-     "gpu_p95_ms": "2.55",
+     "fps_at_p95": "360.6",
+     "gpu_median_ms": "2.51",
+     "gpu_p95_ms": "2.54",
      "backend": "D3D11",
      "device": "Intel(R) UHD Graphics 770"
     }
    ],
    "note": null,
    "status": "met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     63,
-     68
+     3,
+     5
     ],
     [
-     68,
-     66
+     5,
+     3
     ]
    ]
   },
@@ -1153,10 +1152,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 8.2,
-     "load_before": 70.7,
-     "load_after": 67.8,
-     "quiet": false
+     "seconds": 7.6,
+     "load_before": 7.0,
+     "load_after": 4.8,
+     "quiet": true
     }
    ],
    "extra": {
@@ -1168,20 +1167,20 @@
    "proxy": null,
    "note": null,
    "status": "met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     71,
-     68
+     7,
+     5
     ]
    ]
   },
   "rebuild": {
-   "value": 1345.0,
+   "value": 878.0,
    "stats": {
-    "best": 1333.0,
-    "median": 1345.0,
-    "worst": 1370.0,
+    "best": 872.0,
+    "median": 878.0,
+    "worst": 883.0,
     "n": 5
    },
    "how": "ray_doc_s4_tests [rebuild-bench] (ctest ray_doc_rebuild_bench): the middle edit (feature 50, 31 features rebuilt), 5 runs, 4 workers",
@@ -1195,10 +1194,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 20.4,
-     "load_before": 66.9,
-     "load_after": 71.1,
-     "quiet": false
+     "seconds": 13.6,
+     "load_before": 2.9,
+     "load_after": 3.0,
+     "quiet": true
     },
     {
      "label": "rebuild bench E-cores",
@@ -1209,42 +1208,42 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 25.1,
-     "load_before": 70.1,
-     "load_after": 61.8,
-     "quiet": false
+     "seconds": 28.1,
+     "load_before": 4.4,
+     "load_after": 2.8,
+     "quiet": true
     }
    ],
    "extra": {},
    "proxy": {
-    "best": 1602.0,
-    "median": 1627.0,
-    "worst": 1651.0,
+    "best": 1726.0,
+    "median": 1832.0,
+    "worst": 1847.0,
     "n": 5
    },
    "note": null,
    "status": "not met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     67,
-     71
+     3,
+     3
     ],
     [
-     70,
-     62
+     4,
+     3
     ]
    ]
   },
   "sketch-drag": {
-   "value": 2.412,
+   "value": 1.494,
    "stats": {
     "best": 0.011,
-    "median": 0.137,
-    "worst": 2.412,
+    "median": 0.093,
+    "worst": 1.494,
     "n": 24,
-    "worst_p95": 3.021,
-    "worst_step": 10.728
+    "worst_p95": 1.688,
+    "worst_step": 1.88
    },
    "how": "ray_sketch_tests [bench] (ctest ray_sketch_drag_bench): S7 sketches at 50 to 200 curves, 6 drag cases, 200 steps each; value is the worst case's median step (stats over the cases' medians)",
    "runs": [
@@ -1257,10 +1256,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 14.0,
-     "load_before": 60.5,
-     "load_after": 60.7,
-     "quiet": false
+     "seconds": 9.1,
+     "load_before": 2.8,
+     "load_after": 2.5,
+     "quiet": true
     },
     {
      "label": "sketch drag bench E-cores",
@@ -1271,41 +1270,41 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 18.4,
-     "load_before": 65.5,
-     "load_after": 60.9,
-     "quiet": false
+     "seconds": 22.6,
+     "load_before": 2.9,
+     "load_after": 3.9,
+     "quiet": true
     }
    ],
    "extra": {},
    "proxy": {
     "best": 0.021,
-    "median": 0.1825,
-    "worst": 2.764,
+    "median": 0.17149999999999999,
+    "worst": 2.697,
     "n": 24,
-    "worst_p95": 3.182,
-    "worst_step": 3.279
+    "worst_p95": 3.878,
+    "worst_step": 50.862
    },
    "note": null,
    "status": "met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     60,
-     61
+     3,
+     3
     ],
     [
-     65,
-     61
+     3,
+     4
     ]
    ]
   },
   "sketch-solve": {
-   "value": 38.7,
+   "value": 35.9,
    "stats": {
-    "best": 37.6,
-    "median": 38.7,
-    "worst": 44.0,
+    "best": 33.5,
+    "median": 35.9,
+    "worst": 36.9,
     "n": 7,
     "variant": "redundant"
    },
@@ -1320,10 +1319,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 0.8,
-     "load_before": 63.2,
-     "load_after": 58.3,
-     "quiet": false
+     "seconds": 0.7,
+     "load_before": 3.0,
+     "load_after": 2.8,
+     "quiet": true
     },
     {
      "label": "full solve 200 curves E-cores",
@@ -1334,40 +1333,40 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 1.2,
-     "load_before": 61.1,
-     "load_after": 70.1,
-     "quiet": false
+     "seconds": 1.4,
+     "load_before": 4.9,
+     "load_after": 2.0,
+     "quiet": true
     }
    ],
    "extra": {},
    "proxy": {
-    "best": 55.2,
-    "median": 55.9,
-    "worst": 57.0,
+    "best": 54.7,
+    "median": 87.2,
+    "worst": 118.4,
     "n": 7,
     "variant": "redundant"
    },
    "note": null,
    "status": "met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     63,
-     58
+     3,
+     3
     ],
     [
-     61,
-     70
+     5,
+     2
     ]
    ]
   },
   "adaptive-bp2": {
-   "value": 166.7,
+   "value": 159.9,
    "stats": {
-    "best": 163.3,
-    "median": 166.7,
-    "worst": 187.4,
+    "best": 158.1,
+    "median": 159.9,
+    "worst": 161.0,
     "n": 3
    },
    "how": "ray_cam_adaptive_tests \"Run time of PLAN.md section 9...\" (ctest ray_cam_adaptive_tests_wallclock), RAY_BENCH_ABSOLUTE=1, run 3 times, each the best of 3; process on the P-cores; case p2",
@@ -1380,11 +1379,11 @@
       "--colour-mode",
       "none"
      ],
-     "exit": 42,
-     "seconds": 11.5,
-     "load_before": 66.0,
-     "load_after": 56.3,
-     "quiet": false
+     "exit": 0,
+     "seconds": 9.2,
+     "load_before": 5.6,
+     "load_after": 3.4,
+     "quiet": true
     },
     {
      "label": "adaptive engine P-cores 2/3",
@@ -1394,11 +1393,11 @@
       "--colour-mode",
       "none"
      ],
-     "exit": 42,
-     "seconds": 12.7,
-     "load_before": 52.8,
-     "load_after": 60.1,
-     "quiet": false
+     "exit": 0,
+     "seconds": 9.3,
+     "load_before": 3.6,
+     "load_after": 4.2,
+     "quiet": true
     },
     {
      "label": "adaptive engine P-cores 3/3",
@@ -1409,10 +1408,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 10.0,
-     "load_before": 57.9,
-     "load_after": 44.5,
-     "quiet": false
+     "seconds": 9.3,
+     "load_before": 3.8,
+     "load_after": 3.5,
+     "quiet": true
     },
     {
      "label": "adaptive engine E-cores 1/3",
@@ -1423,10 +1422,10 @@
       "none"
      ],
      "exit": 42,
-     "seconds": 15.5,
-     "load_before": 47.2,
-     "load_after": 38.8,
-     "quiet": false
+     "seconds": 20.7,
+     "load_before": 3.7,
+     "load_after": 3.3,
+     "quiet": true
     },
     {
      "label": "adaptive engine E-cores 2/3",
@@ -1437,10 +1436,10 @@
       "none"
      ],
      "exit": 42,
-     "seconds": 15.4,
-     "load_before": 38.0,
-     "load_after": 60.6,
-     "quiet": false
+     "seconds": 20.7,
+     "load_before": 2.9,
+     "load_after": 2.7,
+     "quiet": true
     },
     {
      "label": "adaptive engine E-cores 3/3",
@@ -1451,55 +1450,55 @@
       "none"
      ],
      "exit": 42,
-     "seconds": 15.4,
-     "load_before": 57.4,
-     "load_after": 40.0,
-     "quiet": false
+     "seconds": 21.3,
+     "load_before": 1.9,
+     "load_after": 4.9,
+     "quiet": true
     }
    ],
    "extra": {},
    "proxy": {
-    "best": 272.0,
-    "median": 274.0,
-    "worst": 277.5,
+    "best": 286.5,
+    "median": 293.0,
+    "worst": 317.0,
     "n": 3
    },
    "note": null,
    "status": "met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     66,
-     56
+     6,
+     3
     ],
     [
-     53,
-     60
+     4,
+     4
     ],
     [
-     58,
-     44
+     4,
+     3
     ],
     [
-     47,
-     39
+     4,
+     3
     ],
     [
-     38,
-     61
+     3,
+     3
     ],
     [
-     57,
-     40
+     2,
+     5
     ]
    ]
   },
   "adaptive-islands": {
-   "value": 3174.4,
+   "value": 2807.8,
    "stats": {
-    "best": 2984.7,
-    "median": 3174.4,
-    "worst": 3375.0,
+    "best": 2800.2,
+    "median": 2807.8,
+    "worst": 2833.2,
     "n": 3
    },
    "how": "ray_cam_adaptive_tests \"Run time of PLAN.md section 9...\" (ctest ray_cam_adaptive_tests_wallclock), RAY_BENCH_ABSOLUTE=1, run 3 times, each the best of 3; process on the P-cores; case p3",
@@ -1512,11 +1511,11 @@
       "--colour-mode",
       "none"
      ],
-     "exit": 42,
-     "seconds": 11.5,
-     "load_before": 66.0,
-     "load_after": 56.3,
-     "quiet": false
+     "exit": 0,
+     "seconds": 9.2,
+     "load_before": 5.6,
+     "load_after": 3.4,
+     "quiet": true
     },
     {
      "label": "adaptive engine P-cores 2/3",
@@ -1526,11 +1525,11 @@
       "--colour-mode",
       "none"
      ],
-     "exit": 42,
-     "seconds": 12.7,
-     "load_before": 52.8,
-     "load_after": 60.1,
-     "quiet": false
+     "exit": 0,
+     "seconds": 9.3,
+     "load_before": 3.6,
+     "load_after": 4.2,
+     "quiet": true
     },
     {
      "label": "adaptive engine P-cores 3/3",
@@ -1541,10 +1540,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 10.0,
-     "load_before": 57.9,
-     "load_after": 44.5,
-     "quiet": false
+     "seconds": 9.3,
+     "load_before": 3.8,
+     "load_after": 3.5,
+     "quiet": true
     },
     {
      "label": "adaptive engine E-cores 1/3",
@@ -1555,10 +1554,10 @@
       "none"
      ],
      "exit": 42,
-     "seconds": 15.5,
-     "load_before": 47.2,
-     "load_after": 38.8,
-     "quiet": false
+     "seconds": 20.7,
+     "load_before": 3.7,
+     "load_after": 3.3,
+     "quiet": true
     },
     {
      "label": "adaptive engine E-cores 2/3",
@@ -1569,10 +1568,10 @@
       "none"
      ],
      "exit": 42,
-     "seconds": 15.4,
-     "load_before": 38.0,
-     "load_after": 60.6,
-     "quiet": false
+     "seconds": 20.7,
+     "load_before": 2.9,
+     "load_after": 2.7,
+     "quiet": true
     },
     {
      "label": "adaptive engine E-cores 3/3",
@@ -1583,55 +1582,55 @@
       "none"
      ],
      "exit": 42,
-     "seconds": 15.4,
-     "load_before": 57.4,
-     "load_after": 40.0,
-     "quiet": false
+     "seconds": 21.3,
+     "load_before": 1.9,
+     "load_after": 4.9,
+     "quiet": true
     }
    ],
    "extra": {},
    "proxy": {
-    "best": 4622.8,
-    "median": 4680.0,
-    "worst": 4693.6,
+    "best": 5780.3,
+    "median": 6025.0,
+    "worst": 6140.3,
     "n": 3
    },
    "note": null,
-   "status": "not met",
-   "quiet": false,
+   "status": "met",
+   "quiet": true,
    "load": [
     [
-     66,
-     56
+     6,
+     3
     ],
     [
-     53,
-     60
+     4,
+     4
     ],
     [
-     58,
-     44
+     4,
+     3
     ],
     [
-     47,
-     39
+     4,
+     3
     ],
     [
-     38,
-     61
+     3,
+     3
     ],
     [
-     57,
-     40
+     2,
+     5
     ]
    ]
   },
   "backplot": {
-   "value": 52.8716,
+   "value": 49.9071,
    "stats": {
-    "best": 50.3311,
-    "median": 52.8716,
-    "worst": 55.5075,
+    "best": 49.7522,
+    "median": 49.9071,
+    "worst": 51.0736,
     "n": 3
    },
    "how": "ray_sim_tests \"1 M mixed moves build in under 150 ms\" (in ctest ray_sim_tests_wallclock): the High tier's tolerance (0.01 mm), the chunked build the application uses (sim::detail::buildBackplotChunked, 8 workers), run 3 times, each the best of 3; the one-pass buildBackplot in extra",
@@ -1645,10 +1644,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 4.4,
-     "load_before": 42.9,
-     "load_after": 42.2,
-     "quiet": false
+     "seconds": 3.8,
+     "load_before": 3.1,
+     "load_after": 3.5,
+     "quiet": true
     },
     {
      "label": "backplot 1M  2/3",
@@ -1659,10 +1658,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 4.7,
-     "load_before": 38.6,
-     "load_after": 38.2,
-     "quiet": false
+     "seconds": 3.8,
+     "load_before": 3.1,
+     "load_after": 5.3,
+     "quiet": true
     },
     {
      "label": "backplot 1M  3/3",
@@ -1673,10 +1672,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 4.3,
-     "load_before": 37.8,
-     "load_after": 58.9,
-     "quiet": false
+     "seconds": 3.8,
+     "load_before": 2.0,
+     "load_after": 2.9,
+     "quiet": true
     },
     {
      "label": "backplot 1M E-cores 1/3",
@@ -1687,10 +1686,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 5.8,
-     "load_before": 59.8,
-     "load_after": 63.5,
-     "quiet": false
+     "seconds": 7.3,
+     "load_before": 5.4,
+     "load_after": 2.6,
+     "quiet": true
     },
     {
      "label": "backplot 1M E-cores 2/3",
@@ -1701,10 +1700,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 5.8,
-     "load_before": 63.3,
-     "load_after": 59.6,
-     "quiet": false
+     "seconds": 6.9,
+     "load_before": 3.5,
+     "load_after": 2.8,
+     "quiet": true
     },
     {
      "label": "backplot 1M E-cores 3/3",
@@ -1715,62 +1714,62 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 5.9,
-     "load_before": 68.3,
-     "load_after": 60.4,
-     "quiet": false
+     "seconds": 7.2,
+     "load_before": 3.4,
+     "load_after": 2.6,
+     "quiet": true
     }
    ],
    "extra": {
     "one_pass": {
-     "best": 95.3983,
-     "median": 98.7057,
-     "worst": 102.88,
+     "best": 95.5669,
+     "median": 96.9763,
+     "worst": 97.563,
      "n": 3
     }
    },
    "proxy": {
-    "best": 65.7728,
-    "median": 66.5672,
-    "worst": 69.3009,
+    "best": 67.9412,
+    "median": 70.4314,
+    "worst": 70.4611,
     "n": 3
    },
    "note": null,
    "status": "met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     43,
-     42
+     3,
+     3
     ],
     [
-     39,
-     38
+     3,
+     5
     ],
     [
-     38,
-     59
+     2,
+     3
     ],
     [
-     60,
-     64
+     5,
+     3
     ],
     [
-     63,
-     60
+     4,
+     3
     ],
     [
-     68,
-     60
+     3,
+     3
     ]
    ]
   },
   "sim": {
-   "value": 4.43,
+   "value": 2.96,
    "stats": {
-    "best": 4.43,
-    "median": 4.43,
-    "worst": 4.43,
+    "best": 2.96,
+    "median": 2.96,
+    "worst": 2.96,
     "n": 1
    },
    "how": "ray_sim_tests [bench-high] (in ctest ray_sim_tests_wallclock): the stock model at 0.05 mm on the benchmark workload (about 112k moves), seconds per 100k moves on 4 and on 8 workers (target 15 s on 4, 10 s on 8; the value is the 8-worker one, one run each); the full simulator (removal and gouge test) in extra",
@@ -1784,10 +1783,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 14.0,
-     "load_before": 59.8,
-     "load_after": 60.4,
-     "quiet": false
+     "seconds": 9.4,
+     "load_before": 2.9,
+     "load_after": 4.6,
+     "quiet": true
     },
     {
      "label": "simulator bench",
@@ -1798,10 +1797,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 24.6,
-     "load_before": 68.0,
-     "load_after": 35.0,
-     "quiet": false
+     "seconds": 16.2,
+     "load_before": 3.2,
+     "load_after": 3.6,
+     "quiet": true
     },
     {
      "label": "stock model High E-cores",
@@ -1812,10 +1811,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 16.2,
-     "load_before": 30.9,
-     "load_after": 36.4,
-     "quiet": false
+     "seconds": 18.3,
+     "load_before": 4.2,
+     "load_after": 6.9,
+     "quiet": true
     },
     {
      "label": "simulator bench E-cores",
@@ -1825,106 +1824,106 @@
       "--colour-mode",
       "none"
      ],
-     "exit": 0,
-     "seconds": 26.8,
-     "load_before": 35.0,
-     "load_after": 36.4,
-     "quiet": false
+     "exit": 42,
+     "seconds": 36.5,
+     "load_before": 3.3,
+     "load_after": 3.4,
+     "quiet": true
     }
    ],
    "extra": {
     "per_100k_by_workers": {
-     "4": 6.25,
-     "8": 4.43
+     "4": 4.28,
+     "8": 2.96
     },
     "simulator": {
      "Low": {
       "workers": 4,
-      "s_per_100k": 0.76,
-      "seek_median_ms": 10.2,
-      "seek_p95_ms": 58.8,
-      "seek_max_ms": 61.3,
-      "worst_case_max_ms": 75.2
+      "s_per_100k": 0.57,
+      "seek_median_ms": 5.6,
+      "seek_p95_ms": 35.0,
+      "seek_max_ms": 37.1,
+      "worst_case_max_ms": 45.3
      },
      "Medium": {
       "workers": 4,
-      "s_per_100k": 2.62,
-      "seek_median_ms": 11.6,
-      "seek_p95_ms": 75.2,
-      "seek_max_ms": 96.8,
-      "worst_case_max_ms": 86.0
+      "s_per_100k": 1.53,
+      "seek_median_ms": 7.5,
+      "seek_p95_ms": 46.9,
+      "seek_max_ms": 55.8,
+      "worst_case_max_ms": 59.1
      },
      "High": {
       "workers": 8,
-      "s_per_100k": 4.79,
-      "seek_median_ms": 8.1,
-      "seek_p95_ms": 19.3,
-      "seek_max_ms": 68.9,
-      "worst_case_max_ms": 69.3
+      "s_per_100k": 3.15,
+      "seek_median_ms": 5.1,
+      "seek_p95_ms": 13.4,
+      "seek_max_ms": 48.6,
+      "worst_case_max_ms": 42.6
      }
     }
    },
    "proxy": {
     "per_100k_by_workers": {
-     "4": 7.74,
-     "8": 4.6
+     "4": 8.79,
+     "8": 5.16
     },
     "simulator": {
      "Low": {
       "workers": 4,
-      "s_per_100k": 1.02,
-      "seek_median_ms": 10.4,
-      "seek_p95_ms": 59.4,
-      "seek_max_ms": 62.8,
-      "worst_case_max_ms": 77.8
+      "s_per_100k": 1.25,
+      "seek_median_ms": 17.2,
+      "seek_p95_ms": 73.7,
+      "seek_max_ms": 83.2,
+      "worst_case_max_ms": 104.5
      },
      "Medium": {
       "workers": 4,
-      "s_per_100k": 2.77,
-      "seek_median_ms": 13.1,
-      "seek_p95_ms": 77.9,
-      "seek_max_ms": 93.3,
-      "worst_case_max_ms": 101.7
+      "s_per_100k": 4.1,
+      "seek_median_ms": 19.0,
+      "seek_p95_ms": 98.7,
+      "seek_max_ms": 123.0,
+      "worst_case_max_ms": 134.7
      },
      "High": {
       "workers": 8,
-      "s_per_100k": 5.15,
-      "seek_median_ms": 8.4,
-      "seek_p95_ms": 21.0,
-      "seek_max_ms": 80.4,
-      "worst_case_max_ms": 73.0
+      "s_per_100k": 6.06,
+      "seek_median_ms": 12.1,
+      "seek_p95_ms": 32.1,
+      "seek_max_ms": 87.7,
+      "worst_case_max_ms": 115.0
      }
     }
    },
    "note": null,
    "status": "met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     60,
-     60
+     3,
+     5
     ],
     [
-     68,
-     35
+     3,
+     4
     ],
     [
-     31,
-     36
+     4,
+     7
     ],
     [
-     35,
-     36
+     3,
+     3
     ]
    ]
   },
   "seek": {
-   "value": 69.3,
+   "value": 48.6,
    "stats": {
     "best": null,
-    "median": 8.1,
-    "worst": 69.3,
-    "p95": 19.3,
+    "median": 5.1,
+    "worst": 48.6,
+    "p95": 13.4,
     "n": null
    },
    "how": "ray_sim_tests \"Simulator benchmark: run and seek at every tier's resolution\" (ctest ray_sim_simulator_bench): High (0.05 mm, 8 workers): the slowest of the random seeks and of the worst-case seeks (a whole interval); median and p95 of the random seeks in extra",
@@ -1938,10 +1937,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 14.0,
-     "load_before": 59.8,
-     "load_after": 60.4,
-     "quiet": false
+     "seconds": 9.4,
+     "load_before": 2.9,
+     "load_after": 4.6,
+     "quiet": true
     },
     {
      "label": "simulator bench",
@@ -1952,10 +1951,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 24.6,
-     "load_before": 68.0,
-     "load_after": 35.0,
-     "quiet": false
+     "seconds": 16.2,
+     "load_before": 3.2,
+     "load_after": 3.6,
+     "quiet": true
     },
     {
      "label": "stock model High E-cores",
@@ -1966,10 +1965,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 16.2,
-     "load_before": 30.9,
-     "load_after": 36.4,
-     "quiet": false
+     "seconds": 18.3,
+     "load_before": 4.2,
+     "load_after": 6.9,
+     "quiet": true
     },
     {
      "label": "simulator bench E-cores",
@@ -1979,57 +1978,57 @@
       "--colour-mode",
       "none"
      ],
-     "exit": 0,
-     "seconds": 26.8,
-     "load_before": 35.0,
-     "load_after": 36.4,
-     "quiet": false
+     "exit": 42,
+     "seconds": 36.5,
+     "load_before": 3.3,
+     "load_after": 3.4,
+     "quiet": true
     }
    ],
    "extra": {
     "workers": 8,
-    "s_per_100k": 4.79,
-    "seek_median_ms": 8.1,
-    "seek_p95_ms": 19.3,
-    "seek_max_ms": 68.9,
-    "worst_case_max_ms": 69.3
+    "s_per_100k": 3.15,
+    "seek_median_ms": 5.1,
+    "seek_p95_ms": 13.4,
+    "seek_max_ms": 48.6,
+    "worst_case_max_ms": 42.6
    },
    "proxy": {
     "workers": 8,
-    "s_per_100k": 5.15,
-    "seek_median_ms": 8.4,
-    "seek_p95_ms": 21.0,
-    "seek_max_ms": 80.4,
-    "worst_case_max_ms": 73.0
+    "s_per_100k": 6.06,
+    "seek_median_ms": 12.1,
+    "seek_p95_ms": 32.1,
+    "seek_max_ms": 87.7,
+    "worst_case_max_ms": 115.0
    },
    "note": null,
    "status": "met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     60,
-     60
+     3,
+     5
     ],
     [
-     68,
-     35
+     3,
+     4
     ],
     [
-     31,
-     36
+     4,
+     7
     ],
     [
-     35,
-     36
+     3,
+     3
     ]
    ]
   },
   "post": {
-   "value": 1876.0,
+   "value": 1737.0,
    "stats": {
-    "best": 1765.0,
-    "median": 1876.0,
-    "worst": 1943.0,
+    "best": 1714.0,
+    "median": 1737.0,
+    "worst": 1770.0,
     "n": 9
    },
    "how": "ray_post_tests \"post 1,000,000 moves\" (ctest ray_post_tests_wallclock): iso-test.post.js, 3 processes of 3 runs each (stats over the 9)",
@@ -2043,10 +2042,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 6.0,
-     "load_before": 34.6,
-     "load_after": 33.4,
-     "quiet": false
+     "seconds": 5.6,
+     "load_before": 3.4,
+     "load_after": 3.0,
+     "quiet": true
     },
     {
      "label": "post 1M  2/3",
@@ -2057,10 +2056,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 6.0,
-     "load_before": 31.9,
-     "load_after": 42.0,
-     "quiet": false
+     "seconds": 5.6,
+     "load_before": 2.8,
+     "load_after": 3.3,
+     "quiet": true
     },
     {
      "label": "post 1M  3/3",
@@ -2071,10 +2070,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 5.9,
-     "load_before": 37.2,
-     "load_after": 34.5,
-     "quiet": false
+     "seconds": 5.6,
+     "load_before": 3.9,
+     "load_after": 3.3,
+     "quiet": true
     },
     {
      "label": "post 1M E-cores 1/3",
@@ -2085,10 +2084,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 9.3,
-     "load_before": 37.6,
-     "load_after": 34.3,
-     "quiet": false
+     "seconds": 11.5,
+     "load_before": 3.8,
+     "load_after": 3.0,
+     "quiet": true
     },
     {
      "label": "post 1M E-cores 2/3",
@@ -2099,10 +2098,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 9.4,
-     "load_before": 34.8,
-     "load_after": 32.6,
-     "quiet": false
+     "seconds": 11.3,
+     "load_before": 2.5,
+     "load_after": 4.0,
+     "quiet": true
     },
     {
      "label": "post 1M E-cores 3/3",
@@ -2113,55 +2112,55 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 9.4,
-     "load_before": 32.6,
-     "load_after": 33.0,
-     "quiet": false
+     "seconds": 11.5,
+     "load_before": 3.4,
+     "load_after": 2.9,
+     "quiet": true
     }
    ],
    "extra": {},
    "proxy": {
-    "best": 2887.0,
-    "median": 2917.0,
-    "worst": 2928.0,
+    "best": 3283.0,
+    "median": 3555.0,
+    "worst": 3587.0,
     "n": 9
    },
    "note": null,
    "status": "met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     35,
-     33
+     3,
+     3
     ],
     [
-     32,
-     42
+     3,
+     3
     ],
     [
-     37,
-     34
+     4,
+     3
     ],
     [
-     38,
-     34
+     4,
+     3
     ],
     [
-     35,
-     33
+     3,
+     4
     ],
     [
-     33,
-     33
+     3,
+     3
     ]
    ]
   },
   "cam-memory": {
-   "value": 145.0,
+   "value": 146.0,
    "stats": {
-    "best": 119.0,
-    "median": 137.0,
-    "worst": 145.0,
+    "best": 118.0,
+    "median": 142.0,
+    "worst": 146.0,
     "n": 3
    },
    "how": "ray_bench_perf [cam-memory-BPn]: headless app, the part opened, rebuilt and every operation generated, one process per part; peak working set (the largest of the three parts)",
@@ -2176,9 +2175,9 @@
      ],
      "exit": 0,
      "seconds": 1.7,
-     "load_before": 34.6,
-     "load_after": 32.8,
-     "quiet": false
+     "load_before": 2.3,
+     "load_after": 5.2,
+     "quiet": true
     },
     {
      "label": "CAM program memory BP2",
@@ -2190,9 +2189,9 @@
      ],
      "exit": 0,
      "seconds": 0.7,
-     "load_before": 31.4,
-     "load_after": 35.0,
-     "quiet": false
+     "load_before": 2.6,
+     "load_after": 3.5,
+     "quiet": true
     },
     {
      "label": "CAM program memory BP3",
@@ -2204,9 +2203,9 @@
      ],
      "exit": 0,
      "seconds": 1.5,
-     "load_before": 30.7,
-     "load_after": 33.0,
-     "quiet": false
+     "load_before": 3.0,
+     "load_after": 2.9,
+     "quiet": true
     }
    ],
    "extra": {
@@ -2215,57 +2214,57 @@
       "part": "BP1",
       "operations": "13",
       "moves": "5350",
-      "open_ms": "169",
-      "generate_ms": "1491",
-      "peak_ws_after_open_mb": "32",
-      "peak_ws_mb": "145"
+      "open_ms": "161",
+      "generate_ms": "1468",
+      "peak_ws_after_open_mb": "31",
+      "peak_ws_mb": "146"
      },
      {
       "part": "BP2",
       "operations": "18",
       "moves": "2033",
       "open_ms": "93",
-      "generate_ms": "599",
-      "peak_ws_after_open_mb": "32",
-      "peak_ws_mb": "137"
+      "generate_ms": "567",
+      "peak_ws_after_open_mb": "31",
+      "peak_ws_mb": "142"
      },
      {
       "part": "BP3",
       "operations": "14",
       "moves": "3462",
-      "open_ms": "91",
-      "generate_ms": "1288",
+      "open_ms": "89",
+      "generate_ms": "1217",
       "peak_ws_after_open_mb": "31",
-      "peak_ws_mb": "119"
+      "peak_ws_mb": "118"
      }
     ]
    },
    "proxy": null,
    "note": null,
    "status": "met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     35,
-     33
+     2,
+     5
     ],
     [
-     31,
-     35
+     3,
+     4
     ],
     [
-     31,
-     33
+     3,
+     3
     ]
    ]
   },
   "ui-stall": {
-   "value": 510.3,
+   "value": 74.4,
    "stats": {
-    "best": 2.4,
-    "median": 11.4,
-    "worst": 510.3,
-    "n": 13
+    "best": 1.6,
+    "median": 29.75,
+    "worst": 74.4,
+    "n": 14
    },
    "how": "tests/ui/ui_watchdog.h (time the UI thread was busy or blocked in its worst gap): the [stall] cases of the viewport, start, measure, CAM and CAM operation window tests, the model test's by-hand part [e2e], and the opens of ray_bench_ui; the worst of all",
    "runs": [
@@ -2278,10 +2277,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 5.2,
-     "load_before": 33.5,
-     "load_after": 35.0,
-     "quiet": false
+     "seconds": 4.9,
+     "load_before": 3.1,
+     "load_after": 4.1,
+     "quiet": true
     },
     {
      "label": "stall ray_ui_start_tests",
@@ -2292,10 +2291,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 2.9,
-     "load_before": 33.5,
-     "load_after": 42.8,
-     "quiet": false
+     "seconds": 2.7,
+     "load_before": 2.4,
+     "load_after": 5.1,
+     "quiet": true
     },
     {
      "label": "stall ray_ui_measure_tests",
@@ -2306,10 +2305,10 @@
       "none"
      ],
      "exit": 0,
-     "seconds": 4.1,
-     "load_before": 45.3,
-     "load_after": 47.4,
-     "quiet": false
+     "seconds": 3.5,
+     "load_before": 3.7,
+     "load_after": 4.5,
+     "quiet": true
     },
     {
      "label": "stall ray_ui_cam_tests",
@@ -2321,9 +2320,9 @@
      ],
      "exit": 0,
      "seconds": 4.4,
-     "load_before": 39.9,
-     "load_after": 56.9,
-     "quiet": false
+     "load_before": 2.7,
+     "load_after": 6.9,
+     "quiet": true
     },
     {
      "label": "stall ray_ui_cam_operation_tests",
@@ -2333,11 +2332,11 @@
       "--colour-mode",
       "none"
      ],
-     "exit": 0,
-     "seconds": 3.2,
-     "load_before": 55.9,
-     "load_after": 51.3,
-     "quiet": false
+     "exit": 42,
+     "seconds": 4.8,
+     "load_before": 4.3,
+     "load_after": 4.9,
+     "quiet": true
     },
     {
      "label": "stall ray_ui_model_tests",
@@ -2347,97 +2346,101 @@
       "--colour-mode",
       "none"
      ],
-     "exit": 0,
-     "seconds": 25.8,
-     "load_before": 48.1,
-     "load_after": 53.7,
-     "quiet": false
+     "exit": 42,
+     "seconds": 31.9,
+     "load_before": 2.6,
+     "load_after": 6.0,
+     "quiet": true
     }
    ],
    "extra": {
     "by_case": [
      [
       "ray_ui_viewport_tests",
-      10.8
+      29.9
      ],
      [
       "ray_ui_viewport_tests",
-      10.8
+      27.1
      ],
      [
       "ray_ui_start_tests",
-      11.4
+      25.6
      ],
      [
       "ray_ui_measure_tests",
-      2.4
+      28.0
      ],
      [
       "ray_ui_cam_tests",
-      19.9
+      29.6
      ],
      [
       "ray_ui_cam_tests",
-      19.9
+      1.6
      ],
      [
       "ray_ui_cam_operation_tests",
-      9.3
+      63.2
      ],
      [
       "ray_ui_cam_operation_tests",
-      4.6
+      53.9
      ],
      [
       "ray_ui_model_tests",
-      7.3
+      74.4
+     ],
+     [
+      "ray_ui_model_tests",
+      74.4
      ],
      [
       "ray_bench_ui [open-step]",
-      510.3
+      30.6
      ],
      [
       "ray_bench_ui [open-raycad] BP1",
-      23.9
+      32.2
      ],
      [
       "ray_bench_ui [open-raycad] BP2",
-      34.3
+      29.1
      ],
      [
       "ray_bench_ui [open-raycad] BP3",
-      34.2
+      28.1
      ]
     ]
    },
    "proxy": null,
    "note": null,
    "status": "not met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     34,
-     35
+     3,
+     4
     ],
     [
-     33,
-     43
+     2,
+     5
     ],
     [
-     45,
-     47
+     4,
+     4
     ],
     [
-     40,
-     57
+     3,
+     7
     ],
     [
-     56,
-     51
+     4,
+     5
     ],
     [
-     48,
-     54
+     3,
+     6
     ]
    ]
   },
@@ -2475,23 +2478,23 @@
       "manifest.json"
      ],
      "exit": 0,
-     "seconds": 14.3,
-     "load_before": 54.4,
-     "load_after": 37.4,
-     "quiet": false
+     "seconds": 19.1,
+     "load_before": 3.7,
+     "load_after": 3.6,
+     "quiet": true
     }
    ],
    "extra": {
-    "zip_mb": 58.023461
+    "zip_mb": 58.02354
    },
    "proxy": null,
    "note": null,
    "status": "met",
-   "quiet": false,
+   "quiet": true,
    "load": [
     [
-     54,
-     37
+     4,
+     4
     ]
    ]
   }
@@ -2504,11 +2507,11 @@
    "refresh_hz": "144",
    "api": "d3d11",
    "n": "40",
-   "answered_median_ms": "3.39",
-   "shown_best_ms": "4.30",
-   "shown_median_ms": "6.05",
-   "shown_p95_ms": "8.27",
-   "shown_worst_ms": "8.81",
+   "answered_median_ms": "3.02",
+   "shown_best_ms": "17.27",
+   "shown_median_ms": "18.49",
+   "shown_p95_ms": "18.99",
+   "shown_worst_ms": "20.76",
    "swaps_median": "3",
    "swaps_worst": "3"
   },
@@ -2519,11 +2522,11 @@
    "refresh_hz": "144",
    "api": "d3d11",
    "n": "40",
-   "answered_median_ms": "3.48",
-   "shown_best_ms": "4.50",
-   "shown_median_ms": "6.32",
-   "shown_p95_ms": "8.13",
-   "shown_worst_ms": "8.49",
+   "answered_median_ms": "3.12",
+   "shown_best_ms": "5.41",
+   "shown_median_ms": "18.60",
+   "shown_p95_ms": "19.05",
+   "shown_worst_ms": "136.54",
    "swaps_median": "3",
    "swaps_worst": "3"
   },
@@ -2534,11 +2537,11 @@
    "refresh_hz": "144",
    "api": "d3d11",
    "n": "40",
-   "answered_median_ms": "20.95",
-   "shown_best_ms": "31.20",
-   "shown_median_ms": "31.89",
-   "shown_p95_ms": "32.70",
-   "shown_worst_ms": "33.87",
+   "answered_median_ms": "20.85",
+   "shown_best_ms": "30.92",
+   "shown_median_ms": "43.06",
+   "shown_p95_ms": "43.65",
+   "shown_worst_ms": "44.07",
    "swaps_median": "3",
    "swaps_worst": "3"
   }
@@ -2552,9 +2555,9 @@
    "none"
   ],
   "exit": 0,
-  "seconds": 22.1,
-  "load_before": 38.5,
-  "load_after": 44.6,
-  "quiet": false
+  "seconds": 24.0,
+  "load_before": 4.7,
+  "load_after": 3.6,
+  "quiet": true
  }
 }

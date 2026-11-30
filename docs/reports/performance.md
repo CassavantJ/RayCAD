@@ -68,27 +68,27 @@ rule changed: `tools/lint_includes.py` lets `tests/benchmarks/ui/` include Qt he
 <!-- perf-table:begin (tools/perf_pass.py writes this table) -->
 | Row | Target (Low / Medium / High) | Measured: best / median / worst (N) | Value judged (High) | Verdict | Load before / after (%) | E-core or 2nd-GPU proxy |
 |-|-|-|-|-|-|-|
-| Warm start to interactive start screen | 2.5 s / 1.5 s / 1.0 s | 648 ms / 673 ms / 1.61 s (N=10) | 673 ms | met, not quiet (provisional) | 11/7, 5/6, 6/8, 6/7 ... | 1.24 s median |
+| Warm start to interactive start screen | 2.5 s / 1.5 s / 1.0 s | 626 ms / 657 ms / 696 ms (N=10) | 657 ms | met | 10/4, 3/5, 4/5, 4/5 ... | 1.72 s median |
 | Cold start (first launch after boot) | 3.0 s / 2.0 s / 1.5 s | - | - | not measured | - | - |
-| Open 50 MB STEP to first shaded view | 40 s / 15 s / 10 s | 15.06 s / 15.06 s / 15.06 s (N=1) | 15.06 s | not met, not quiet (provisional) | 67/71, 70/40 | - |
-| Background refinement of that file to the tier tolerance | n/a / 10 s / 15 s | 90.33 s / 90.33 s / 90.33 s (N=1) | 90.33 s | not met, not quiet (provisional) | 67/71 | - |
-| Import peak memory, 50 MB STEP | 3 GB / 4 GB / 6 GB | 2.82 GB / 2.82 GB / 2.82 GB (N=1) | 2.82 GB | met, not quiet (provisional) | 67/71 | - |
-| Open a saved .raycad (typical part, CAM program) | 1.0 s / 0.7 s / 0.5 s | 259 ms / 261 ms / 284 ms (N=3) | 261 ms | met, not quiet (provisional) | 41/67, 65/63 | - |
-| Viewport, 500k triangles, orbit (95th percentile frame) | 30 / 60 / 60 FPS at 4K | 0.4 ms / 0.5 ms / 0.7 ms (N=120) | 0.5 ms | met, not quiet (provisional) | 63/68, 68/66 | Intel(R) UHD Graphics 770: p95 9.51 ms |
-| Same with glass panels on | 30 / 60 / 60 FPS | 0.5 ms / 0.5 ms / 0.8 ms (N=120) | 0.6 ms | met, not quiet (provisional) | 63/68, 68/66 | Intel(R) UHD Graphics 770: p95 10.32 ms |
-| Idle GPU use (frames over 5 s idle) | 0 / 0 / 0 frames/s | 0 frames / 0 frames / 0 frames (N=1) | 0 frames | met, not quiet (provisional) | 71/68 | - |
-| Incremental rebuild, 100-feature part, edit feature 50 | 1.0 s / 0.7 s / 0.5 s | 1.33 s / 1.34 s / 1.37 s (N=5) | 1.34 s | not met, not quiet (provisional) | 67/71, 70/62 | 1.63 s median |
-| Sketch drag step, one coupled group of up to 200 curves | 33 / 16 / 16 ms | 0.0 ms / 0.1 ms / 2.4 ms (N=24) | 2.4 ms | met, not quiet (provisional) | 60/61, 65/61 | 0.2 ms median |
-| Sketch full solve with diagnosis, 200 curves | 2 s / 1 s / 1 s | 37.6 ms / 38.7 ms / 44.0 ms (N=7) | 38.7 ms | met, not quiet (provisional) | 63/58, 61/70 | 55.9 ms median |
-| 2D adaptive, BP2 circular pocket | 2 s / 1 s / 0.5 s | 163 ms / 167 ms / 187 ms (N=3) | 167 ms | met, not quiet (provisional) | 66/56, 53/60, 58/44, 47/39 ... | 274 ms median |
-| 2D adaptive, 90 x 60 mm pocket with two islands | 12 s / 6 s / 3 s | 2.98 s / 3.17 s / 3.38 s (N=3) | 3.17 s | not met, not quiet (provisional) | 66/56, 53/60, 58/44, 47/39 ... | 4.68 s median |
-| Backplot build, 1 M moves | 150 / 100 / 60 ms | 50.3 ms / 52.9 ms / 55.5 ms (N=3) | 52.9 ms | met, not quiet (provisional) | 43/42, 39/38, 38/59, 60/64 ... | 66.6 ms median |
-| Material-removal sim, 100k moves at tier resolution | 20 s / 15 s / 15 s on 4 threads, 10 s on 8 | 4.43 s / 4.43 s / 4.43 s (N=1) | 4.43 s | met, not quiet (provisional) | 60/60, 68/35, 31/36, 35/36 | 4 workers 7.74 s, 8 workers 4.60 s |
-| Timeline seek | 250 / 150 / 100 ms | - / 8.1 ms / 69.3 ms | 69.3 ms | met, not quiet (provisional) | 60/60, 68/35, 31/36, 35/36 | 80 ms |
-| Post 1 M moves | 5 s / 3 s / 2 s | 1.76 s / 1.88 s / 1.94 s (N=9) | 1.88 s | met, not quiet (provisional) | 35/33, 32/42, 37/34, 38/34 ... | 2.92 s median |
-| Memory, typical part with full CAM program | 1.5 GB / 2.5 GB / 4 GB | 119 MB / 137 MB / 145 MB (N=3) | 145 MB | met, not quiet (provisional) | 35/33, 31/35, 31/33 | - |
-| UI-thread stall | 50 / 50 / 33 ms | 2.4 ms / 11.4 ms / 510 ms (N=13) | 510 ms | not met, not quiet (provisional) | 34/35, 33/43, 45/47, 40/57 ... | - |
-| Installer size | under 300 MB | 150 MB / 150 MB / 150 MB (N=1) | 150 MB | met, not quiet (provisional) | 54/37 | - |
+| Open 50 MB STEP to first shaded view | 40 s / 15 s / 10 s | 12.90 s / 12.90 s / 12.90 s (N=1) | 12.90 s | not met | 5/5, 4/2 | - |
+| Background refinement of that file to the tier tolerance | n/a / 10 s / 15 s | 64.63 s / 64.63 s / 64.63 s (N=1) | 64.63 s | not met | 5/5 | - |
+| Import peak memory, 50 MB STEP | 3 GB / 4 GB / 6 GB | 2.83 GB / 2.83 GB / 2.83 GB (N=1) | 2.83 GB | met | 5/5 | - |
+| Open a saved .raycad (typical part, CAM program) | 1.0 s / 0.7 s / 0.5 s | 272 ms / 274 ms / 309 ms (N=3) | 274 ms | met | 4/5, 6/2 | - |
+| Viewport, 500k triangles, orbit (95th percentile frame) | 30 / 60 / 60 FPS at 4K | 0.4 ms / 0.4 ms / 0.6 ms (N=120) | 0.5 ms | met | 3/5, 5/3 | Intel(R) UHD Graphics 770: p95 9.21 ms |
+| Same with glass panels on | 30 / 60 / 60 FPS | 0.4 ms / 0.5 ms / 0.7 ms (N=120) | 0.5 ms | met | 3/5, 5/3 | Intel(R) UHD Graphics 770: p95 9.98 ms |
+| Idle GPU use (frames over 5 s idle) | 0 / 0 / 0 frames/s | 0 frames / 0 frames / 0 frames (N=1) | 0 frames | met | 7/5 | - |
+| Incremental rebuild, 100-feature part, edit feature 50 | 1.0 s / 0.7 s / 0.5 s | 872 ms / 878 ms / 883 ms (N=5) | 878 ms | not met | 3/3, 4/3 | 1.83 s median |
+| Sketch drag step, one coupled group of up to 200 curves | 33 / 16 / 16 ms | 0.0 ms / 0.1 ms / 1.5 ms (N=24) | 1.5 ms | met | 3/3, 3/4 | 0.2 ms median |
+| Sketch full solve with diagnosis, 200 curves | 2 s / 1 s / 1 s | 33.5 ms / 35.9 ms / 36.9 ms (N=7) | 35.9 ms | met | 3/3, 5/2 | 87.2 ms median |
+| 2D adaptive, BP2 circular pocket | 2 s / 1 s / 0.5 s | 158 ms / 160 ms / 161 ms (N=3) | 160 ms | met | 6/3, 4/4, 4/3, 4/3 ... | 293 ms median |
+| 2D adaptive, 90 x 60 mm pocket with two islands | 12 s / 6 s / 3 s | 2.80 s / 2.81 s / 2.83 s (N=3) | 2.81 s | met | 6/3, 4/4, 4/3, 4/3 ... | 6.03 s median |
+| Backplot build, 1 M moves | 150 / 100 / 60 ms | 49.8 ms / 49.9 ms / 51.1 ms (N=3) | 49.9 ms | met | 3/3, 3/5, 2/3, 5/3 ... | 70.4 ms median |
+| Material-removal sim, 100k moves at tier resolution | 20 s / 15 s / 15 s on 4 threads, 10 s on 8 | 2.96 s / 2.96 s / 2.96 s (N=1) | 2.96 s | met | 3/5, 3/4, 4/7, 3/3 | 4 workers 8.79 s, 8 workers 5.16 s |
+| Timeline seek | 250 / 150 / 100 ms | - / 5.1 ms / 48.6 ms | 48.6 ms | met | 3/5, 3/4, 4/7, 3/3 | 115 ms |
+| Post 1 M moves | 5 s / 3 s / 2 s | 1.71 s / 1.74 s / 1.77 s (N=9) | 1.74 s | met | 3/3, 3/3, 4/3, 4/3 ... | 3.56 s median |
+| Memory, typical part with full CAM program | 1.5 GB / 2.5 GB / 4 GB | 118 MB / 142 MB / 146 MB (N=3) | 146 MB | met | 2/5, 3/4, 3/3 | - |
+| UI-thread stall | 50 / 50 / 33 ms | 1.6 ms / 29.8 ms / 74.4 ms (N=14) | 74.4 ms | not met | 3/4, 2/5, 4/4, 3/7 ... | - |
+| Installer size | under 300 MB | 150 MB / 150 MB / 150 MB (N=1) | 150 MB | met | 4/4 | - |
 
 How each row was measured (binary, test case, workload):
 
@@ -118,11 +118,11 @@ Hover pick to highlighted frame (not a section 9 row; ray_bench_ui [hover-latenc
 
 | Glass | Waiting loop | Refresh | API | Answer median | Shown best / median / p95 / worst | Swaps |
 |-|-|-|-|-|-|-|
-| off | app | 144 Hz | d3d11 | 3.39 ms | 4.30 / 6.05 / 8.27 / 8.81 ms | 3 |
-| on | app | 144 Hz | d3d11 | 3.48 ms | 4.50 / 6.32 / 8.13 / 8.49 ms | 3 |
-| off | qtest | 144 Hz | d3d11 | 20.95 ms | 31.20 / 31.89 / 32.70 / 33.87 ms | 3 |
+| off | app | 144 Hz | d3d11 | 3.02 ms | 17.27 / 18.49 / 18.99 / 20.76 ms | 3 |
+| on | app | 144 Hz | d3d11 | 3.12 ms | 5.41 / 18.60 / 19.05 / 136.54 ms | 3 |
+| off | qtest | 144 Hz | d3d11 | 20.85 ms | 30.92 / 43.06 / 43.65 / 44.07 ms | 3 |
 
-Measured 2026-11-30 05:58 on 13th Gen Intel(R) Core(TM) i9-13900K, 63.7 GB RAM, GPUs: Intel(R) UHD Graphics 770 (driver 32.0.101.7088); NVIDIA GeForce RTX 3090 (driver 32.0.16.1692); Windows-11-10.0.26200-SP0. Commit c48d50f. Total 15.1 min.
+Measured 2026-11-30 13:46 on 13th Gen Intel(R) Core(TM) i9-13900K, 63.7 GB RAM, GPUs: Intel(R) UHD Graphics 770 (driver 32.0.101.7088); NVIDIA GeForce RTX 3090 (driver 32.0.16.1692); Windows-11-10.0.26200-SP0. Commit e7fb095. Total 14.2 min.
 <!-- perf-table:end -->
 
 ## Round 2: what changed
