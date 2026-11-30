@@ -2,7 +2,8 @@
 """Include rules (PLAN.md section 0.4 rule 1 and section 1.1).
 
   1. Only src/kernel includes OCCT headers.
-  2. Only src/ui and src/render include Qt headers (tests/ui may, for Qt Quick Test).
+  2. Only src/ui and src/render include Qt headers (tests/ui may, for Qt Quick Test, and tests/benchmarks/ui, the
+     window measurements of the performance pass).
   3. A file in src/<module>/ includes <ray/X.h> only if X belongs to the module or to a module it may
      depend on (section 1.1). The same holds for the public headers in include/ray/ themselves.
 
@@ -16,7 +17,7 @@ import tempfile
 import ray_modules as rm
 
 SCAN_DIRS = ["src", "include", "apps", "tests"]
-QT_ALLOWED_PREFIXES = ("src/ui/", "src/render/", "tests/ui/")
+QT_ALLOWED_PREFIXES = ("src/ui/", "src/render/", "tests/ui/", "tests/benchmarks/ui/")
 OCCT_ALLOWED_PREFIXES = ("src/kernel/",)
 
 INCLUDE = re.compile(r'^[ \t]*#[ \t]*(?:include|import)[ \t]*([<"])([^>"\n]+)[>"]', re.M)
