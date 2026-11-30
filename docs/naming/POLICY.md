@@ -8,6 +8,9 @@ The architect's policy (T-081b round 12, after review round 9 on the frozen bloc
   moved.
 - A whole end cap of a moved rib or slot is the same cap, even where its visible patch now lies elsewhere.
 - An edge is the stretch between the same end elements: a slid end vertex does not make it another edge.
+- An edge answer found by samples is Exact only if some sample lands in its interior, beyond tolerance from both of its
+  ends; an answer that only touches the moved pick at an end is Repaired. (T-081b round 13, ruling A: revolve block 1
+  18:24 edge 20, below. An edge answer by identity is unchanged.)
 
 Geometry in place (where the picked ground went) is the test only for answers **without** identity.
 
@@ -20,6 +23,7 @@ Geometry in place (where the picked ground went) is the test only for answers **
 | block 5, no placements, 6:13 face 4 and 11:14 face 16 | Exact | the moved wall's visible part (R2's arc wall, R1's wall s4): right |
 | mirror and move of a profile (harness i2b, document S5) | Exact on the far wall | the wall of the same sketch line: right |
 | block 5 11:18 edges 18 and 19 (chamfer R2 resized, deleted by R4) | Exact {18}, Exact {19} | the stretches between the same ends; the vertex the deleted chamfer left slid along the curve: right |
+| revolve block 1 18:24 edge 20 (boss R1 moved by its width under the stationary groove R2; review round 11) | Repaired {22} | the stretch of the same cap/wall crossing on the other side of the groove, found by the samples; the one sample on it lies 0.0046 mm past its end, none inside it: it only touches the moved pick at an end, not Exact (Exact on it is wrong) |
 
 Known miss: a pure mirror of a profile (no move) answers Broken although identity would hold (`KNOWN_MISSES.md`).
 

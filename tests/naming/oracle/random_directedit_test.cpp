@@ -2884,6 +2884,42 @@ TEST_CASE("Identity refusal pins (round 10, ruling A): on the pick's own surface
     }
 }
 
+TEST_CASE("Edge ground pin (round 13, ruling A): an edge found by the samples that holds the moved pick only near "
+          "its own end is not Exact",
+          "[naming][directedit-replays]")
+{
+    // Revolve block 1 (seed 0x2D8F5B1E7A930000) 18:24 edge 20 (pinned_scripts.txt "revolve1 18:24", 827-9999-905;
+    // review round 11, section 2a): boss R1 moves by its width along its wall s3 to where the stationary revolved
+    // groove R2 now removes the picked stretch of the s3/cap c1 crossing. Identity is refused (the answer lies on the
+    // pick's surfaces: the samples decide); the samples lead to edge 22, the stretch on the other side of the groove,
+    // and the one mapped sample on it lies 0.0046 mm past its end, none inside it. The architect's ruling A
+    // (docs/naming/POLICY.md): an edge answer found by samples is Exact only if some sample lands in its interior,
+    // beyond the tolerance from both of its ends (postcondition.cpp Checker::coversInterior), so the resolver answers
+    // Repaired {22}, a suggestion; Exact on edge 22 is WRONG (the oracle: gone). The mutation check: with the check off
+    // (naming::testing::setEdgeGroundEnabled) the resolver answers Exact {22}, WRONG.
+    const auto [baseline, edited] = pinnedScripts("revolve1 18:24");
+    const Vec3 at{-0.7138, -1.3970, 3.6050};
+    const double measure = 0.1472;
+    const std::vector<Probe> wrong{{Answer::Exact, {}, -1, {Vec3{-0.3097, -2.3458, 3.6050}}}};
+    const std::vector<Looked> looked =
+        replayScriptedAndLook(18, baseline, edited, SubKind::Edge, at, measure, wrong, false);
+    REQUIRE(looked.size() == 1);
+    INFO("resolver " << looked[0].signature << ", " << verdictName(looked[0].judgement.verdict));
+    CHECK(looked[0].answer == Answer::Repaired);
+    REQUIRE(looked[0].probes.size() == 1);
+    INFO("probe: " << verdictName(looked[0].probes[0].verdict) << "; " << looked[0].probed[0]);
+    CHECK(looked[0].probed[0].rfind("asked;", 0) != 0);
+    CHECK(isWrong(looked[0].probes[0].verdict));
+    naming::testing::setEdgeGroundEnabled(false);
+    const std::vector<Looked> off = replayScriptedAndLook(18, baseline, edited, SubKind::Edge, at, measure, {}, false);
+    naming::testing::setEdgeGroundEnabled(true);
+    REQUIRE(off.size() == 1);
+    INFO("edge ground check off: " << off[0].signature << ", " << verdictName(off[0].judgement.verdict));
+    CHECK(off[0].answer == Answer::Exact);
+    CHECK(off[0].elements == looked[0].elements);
+    CHECK(isWrong(off[0].judgement.verdict));
+}
+
 TEST_CASE("Settle pin (round 11, ruling J): a corner on tangent surfaces, carried along its crossing by a known face "
           "move, is not settled further",
           "[naming][directedit-replays]")

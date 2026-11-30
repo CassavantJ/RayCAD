@@ -125,6 +125,17 @@ bool settleShortcutEnabled() noexcept
 {
     return g_settleShortcut.load();
 }
+namespace {
+std::atomic<bool> g_edgeGround{true};
+} // namespace
+void setEdgeGroundEnabled(bool on) noexcept
+{
+    g_edgeGround.store(on);
+}
+bool edgeGroundEnabled() noexcept
+{
+    return g_edgeGround.load();
+}
 } // namespace testing
 
 namespace detail {
@@ -192,6 +203,10 @@ Resolved suggestion(Resolved r, std::string reason)
     r.identity = false;
     return r;
 }
+// Checker::coversInterior (T-081b round 13, ruling A): why such an Exact edge answer is a suggestion.
+constexpr const char* kEdgeAtEnd =
+    "The edge the picked edge's name leads to holds the picked edge, as its features moved it, only near one of its "
+    "own ends, nowhere inside it; it is suggested as it: confirm it.";
 
 // ---------------------------------------------------------------- placements as moves
 struct Rigid {
@@ -1171,6 +1186,27 @@ public:
         return on > 0;
     }
 
+    // T-081b round 13 (the architect's ruling A after review round 11, docs/naming/POLICY.md): does edge e hold a
+    // mapped sample of the pick inside it, farther than the tolerance from both of its end vertices? An Exact edge
+    // answer found by the samples stands only so; one that holds the moved pick only near one of its own ends touches
+    // it at that end (revolve1 18:24 edge 20: the stretch on the other side of a groove that now removes the moved
+    // pick, one sample of it 0.0046 mm past the answer's end). An edge without two distinct end vertices (a closed
+    // one): it does.
+    bool coversInterior(SubId e) const
+    {
+        const std::optional<kernel::CurveInfo>& c = t_.curve(e);
+        std::vector<Vec3> ends;
+        for (const SubId& v : t_.adjacent(e, SubKind::Vertex))
+            if (const auto p = kernel::vertexPoint(t_.shape(), v))
+                ends.push_back(*p);
+        if ((c && c->closed) || ends.size() != 2 || norm(sub(ends[0], ends[1])) <= tol_)
+            return true;
+        for (const Sample& s : mapped_)
+            if (holds(e, s) && norm(sub(s.p, ends[0])) > tol_ && norm(sub(s.p, ends[1])) > tol_)
+                return true;
+        return false;
+    }
+
     Resolved decide(Resolved r) const;
 
 private:
@@ -2135,6 +2171,14 @@ Resolved Checker::decide(Resolved r) const
         if (kind == SubKind::Vertex)
             return brokenBecause("The picked vertex now lies where another vertex was when it was picked.");
         return Resolved{ResolveState::Merged, std::move(r.elements), {}};
+    }
+    // An Exact edge found by the samples that holds the moved pick only near one of its own ends, nowhere inside it
+    // (coversInterior; T-081b round 13, ruling A: revolve1 18:24 edge 20): a suggestion. (Not in place nor at the
+    // nearest crossing: those answers are suggestions already. Not identity: postcondition() decides that before.)
+    if (r.state == ResolveState::Exact && kind == SubKind::Edge && answer.size() == 1 && !inPlace_ && !noSlide_ &&
+        ref_.samples.known() && testing::edgeGroundEnabled() && !coversInterior(answer.front())) {
+        trace("P1", answer, onAnswer, 0, "an edge holding the pick only near its end");
+        return suggestion(std::move(r), kEdgeAtEnd);
     }
     trace("ok", answer, onAnswer, 0, r.state == ResolveState::Exact ? "exact" : "flagged");
     return r;
