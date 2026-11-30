@@ -39,7 +39,13 @@ The checks are therefore of two kinds.
   E-core, so the ratio reads about 4% lower there than on a quiet P-core. **On a machine without such a core** the
   measurement stays on a hyper-threaded core, and p3 under heavy load can fail; only a change the references see
   (their two times more than 1.25 apart) makes it "too unsteady". There, `RAY_BENCH_ABSOLUTE=1` on a quiet machine
-  is the arbiter.- A sample whose two references disagree by more than 1.25 is taken again (6 tries). If none agrees, the check is still
+  is the arbiter.- **Known limit, multi-worker checks** (the stock model runs and the simulator's runs and seeks, on 4 or 8 workers):
+  their work is timed on the wall clock against a reference on as many threads, which follows a machine that is busy
+  but not one that is oversubscribed for longer than the reference runs. Beside a 29-thread burner the 4-worker High
+  stock model run read up to 1.28 times its allowance (2 of 10 runs); beside a 16-thread burner the simulator's
+  slowest random seek, the worst of 40 seeks of about 100 ms each, read up to 1.23 times its allowance (3 of 5 runs).
+  Pinned to eight E-cores (no siblings) they passed. Their 4- and 8-thread idle reference (18.0 ms, the one-thread
+  time) is provisional: measure it on a quiet machine.- A sample whose two references disagree by more than 1.25 is taken again (6 tries). If none agrees, the check is still
   judged when the verdict is the same against either reference; otherwise it is **not judged**: the output says
   `MACHINE TOO UNSTEADY` with the numbers, the test case is reported as skipped, and the test exits 4, which ctest
   shows as "Skipped". That is not a pass: rerun it alone.
@@ -68,7 +74,7 @@ Release only, and print the worst; the job-system check also measures its own pa
 | `ray_core_jobs_tests` "a cancelled job returns Cancelled within 100 ms" | 196 and 216 ms | the job polls with a 1 ms sleep, which waits for its thread to be run; the job system's own part measured 0.02 ms at worst | best of 50 asserted in Release; the job system's part measured and checked on its own |
 | `ray_core_jobs_tests` "progress of a job reaches the dispatcher thread" | `runUntil` timed out at 5 s | the job is 201 sleeps of 1 ms, each a whole timer tick or more on a loaded machine | waits 120 s; the progress count is checked against the job's own duration |
 | `ray_ui_start_tests` crash recovery | `bodyCount() == 1` was 0 | `settled()` also holds in the moment before the reopened body reaches the scene (presumed, not traced) | waits for the body |
-| `ray_ui_cam_operation_tests` tap and dwell | the status line did not yet start "Dwell:" | the line follows the panel's state a moment after OK turns off | waits for it |
+| `ray_ui_cam_operation_tests` tap and dwell | the status line did not yet start "Dwell:" (and once read "Generating the preview… 0%" where "Fix the error above first" was due) | the line follows the panel's state a moment after OK turns off | waits for both; prints the model's own line beside the window's. Twice in 20 runs at 90% load (round 10, before the second wait was added) the line stayed empty for the whole 60 s wait: not explained; if it comes back, the model's line in the message says whether the panel's line or the model is behind |
 | `ray_ui_cam_tools_tests_wallclock`, `ray_ui_cam_post_tests_wallclock` | gaps of 51 to 82 ms against 50 ms | their own wall-clock watchdogs counted time the UI thread waited for a processor | `ui_watchdog.h` |
 | `ray_cam_adaptive_tests_wallclock`, `ray_cam_adaptive2d_tests_wallclock` | p3 3.27 to 4.41 s against 3 s; the operation's addition 0.448 s against 0.25 s | load (no regression: see above) | ratio mode |
 

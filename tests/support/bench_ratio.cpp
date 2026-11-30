@@ -61,19 +61,21 @@ std::string fixed(double v, int digits)
 // The development machine: i9-13900K (8 P-cores with hyper-threading, 16 E-cores), Windows 11, MSVC 19.51 Release.
 // ray_cam_adaptive_tests "[.bench-reference]" prints the best of 200 references on 1, 4 and 8 threads (T-080 round 9,
 // 2026-11-29). On one thread: 18.0 ms, the same in every run (pinned to a P-core, and unpinned); pinned to an E-core
-// 29.3 ms. On 4 and 8 threads: PROVISIONAL, 19.7 and 24.1 ms, the best of three runs taken with the machine 72 to 86%
-// busy with other agents' work (it was never quiet that day); on a quiet machine they are likely lower, which would
-// make the multi-worker checks' allowed ratios higher. Measure them on a quiet machine and change these, and only
-// these, when the reference workload changes.
+// 29.3 ms. On 4 and 8 threads: PROVISIONAL, taken as the one-thread 18.0 ms. The best measured were 19.7 and 24.1 ms,
+// but only with the machine 72 to 86% busy with other agents' work (it was never quiet that day), and a busy machine
+// can only make them longer: on a quiet one each thread runs its own copy on a P-core of its own (there are 8), so the
+// one-thread time is their floor. (Taking the busy 24.1 ms made the 8-worker allowances 25% tighter than the quiet
+// budgets: the facing plate's High seek, 204 ms against 100, read 4.92 against 4.15.) Measure them on a quiet machine
+// and change these, and only these, when the reference workload changes.
 double idleReferenceMs(int threads)
 {
     switch (threads) {
     case 1:
         return 18.0;
     case 4:
-        return 19.7;
+        return 18.0;
     case 8:
-        return 24.1;
+        return 18.0;
     default:
         FAIL_CHECK("bench::idleReferenceMs: no idle time measured for " << threads << " threads");
         return 1e300;

@@ -1458,7 +1458,13 @@ TEST_CASE("validation: a parameter out of range and a tap that does not fit the 
     CHECK(w.shown(QStringLiteral("operationError.0"))->property("text").toString() == w.op()->errors().front());
     CHECK_FALSE(w.op()->canCommit());
     CHECK_FALSE(w.shown(QStringLiteral("operationOk"))->isEnabled());
-    CHECK(statusLine(w) == QStringLiteral("Fix the error above first"));
+    // The panel's status line (read from the window, as a user sees it) follows the model a moment later; the model's
+    // own line beside it tells a late line from a wrong one.
+    const bool fixFirst =
+        QTest::qWaitFor([&] { return statusLine(w) == QStringLiteral("Fix the error above first"); }, kTimeoutMs);
+    INFO("status line: '" << statusLine(w).toStdString() << "', the model's: '" << w.op()->statusLine().toStdString()
+                          << "'");
+    CHECK(fixFirst);
     // The blocking message is in the footer beside OK, in view whatever the scroll.
     {
         QQuickItem* error = w.shown(QStringLiteral("operationError.0"));
@@ -1516,7 +1522,8 @@ TEST_CASE("validation: a parameter out of range and a tap that does not fit the 
     // The status line names the parameter once the panel has taken the new state in (it can show the preview's own
     // state a moment longer than OK takes to turn off; on a loaded machine that moment is long).
     const bool named = QTest::qWaitFor([&] { return statusLine(w).startsWith(QStringLiteral("Dwell:")); }, kTimeoutMs);
-    INFO("status line: " << statusLine(w).toStdString());
+    INFO("status line: '" << statusLine(w).toStdString() << "', the model's: '" << w.op()->statusLine().toStdString()
+                          << "'");
     CHECK(named);
     w.click(QStringLiteral("schemaReset.dwell"));
     REQUIRE(QTest::qWaitFor([&] { return !w.find(QStringLiteral("schemaError.dwell"))->isVisible(); }, 5000));

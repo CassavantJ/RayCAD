@@ -213,7 +213,7 @@ void runTier(const TierRun& t)
     }
     if (optimisedBuild()) {
         // The allowed ratios keep the budgets on the development machine, quiet (bench::idleReferenceMs: 18.0 ms on
-        // one thread, 19.7 on 4 and 24.1 on 8, those two provisional): the run's budget is its row's seconds per 100k
+        // one thread, taken as the same on 4 and 8, provisionally): the run's budget is its row's seconds per 100k
         // moves times the moves.
         char what[128];
         std::snprintf(what, sizeof what, "stock model run, cell %.2f mm, %d workers (%.1f s per 100k moves)", t.cell,
