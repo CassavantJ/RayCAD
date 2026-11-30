@@ -64,6 +64,19 @@ The oracle (`tests/naming/oracle/oracle.cpp`, `expect`) keeps its own model of i
   elsewhere (revolve block 1 15:17, review block 2 14:25). The fallback "the picked element's owner is gone, but an
   element holds all of its ground" (a miss, or not judged) is left only for descriptions that do not name the pick's
   generator (directedit 17:20 face 13, review block 6 12:40): their removal awaits review.
+  Known limit (review round 15; not addressed, scoped as built by the architect). The rule is keyed on the pick's
+  description naming a generator element, which is narrower than "the feature that made the pick is gone". Holdout
+  block 1 4:21 edge 41 (suppress R3; the edge between R4's wall s1 and R3's wall s2) reads "missed, element 33 holds
+  all of its ground" although it is really gone: element 33 has the same ends and length, but its second face lies in
+  the same plane facing the opposite way (R4's own start face, exposed once R3 is gone), the convex-to-concave pattern
+  this rule calls gone; it is described by R3's wall, not a cap or a strip. Applying the rule to every description
+  would be too broad the other way: review block 6 12:40 face 29 and the 7 elements around it are R4's start cap,
+  described by R2's wall s3, which only coincided with it, and R2 failing does not remove R4's cap (8 right answers
+  would become ghosts). The reviewer's suggested direction: key the rule on whether the gone feature is the one whose
+  sweep or edit made the pick (known from the script), and give the generator element description to a cut's start
+  face that coincides with an earlier feature's face, not only with an import face or another cut's start cap; then
+  measure the rule everywhere again. Until then the cases like 4:21 differ only in wording (missed or gone) on Broken
+  answers, and the cases like 12:40 keep their verdicts; no gate count depends on it.
 
 Every other element is judged as before. Each rule has a mutation switch (`RAYCAD_ORACLE_MUTATE=whole-generator`,
 `slid-end`, `generator-cap`, `rise-strip`, `generator-cap-wall`, `strip-carried`, `strip-shared`, `owner-gone`, and the
