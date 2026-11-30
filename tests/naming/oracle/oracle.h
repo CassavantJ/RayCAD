@@ -273,6 +273,10 @@ struct EditSpec {
     // takes in their ground: that was another element's at pick time (round 3, the reviewer's two-hole case: a hole
     // opened up over a smaller one at the same depth, the floors joined, is a merge, not the floor widening).
     std::map<std::string, std::vector<std::shared_ptr<const FaceMesh>>> held;
+    // Offset, Resize (measured; T-081b round 15): the start faces (Owners::generators, "<feature>/c0/<loop>+") of the
+    // cuts whose walls the edit moves or resizes. Each follows its walls over the fill as a grown owner does (and keeps
+    // off the ground in `held` under its key).
+    std::vector<std::string> grownCaps;
 };
 
 // A revolve (FType::Revolve, T-081b after review block 6; kernel::revolve, the document's revolve feature): each loop
@@ -350,10 +354,31 @@ struct Owners {
     // names of the built shape's elements (expect: IN PLACE BY NAME). Empty / null otherwise.
     std::set<std::string> dropped;
     std::shared_ptr<const ElementNames> names;
+    // Owners of generator elements that no face description built from `v` names (T-081b round 13, after review round
+    // 11; identityDescription): a cut's start cap on the side its own face has, material outside the cut and the face
+    // facing along the cut ("<feature>/c0/<loop>+"; the cap in `v` faces the other way, the side of what the cut
+    // starts on, which is never the cut's own face), and the strip an offset's push adds to a plane that borders the
+    // moved face ("<offset>/r/<owner>", on that plane as it was when the offset ran, over the slab the push swept;
+    // `v` has it as ground the bordering owner grew). Only a reference's description names them; get() finds them.
+    std::vector<Owner> generators;
+    std::map<std::string, int> generatorIx;
+    // Per rise strip of `generators` (T-081b round 15): the faces its offset moved (an edge or vertex on one of them
+    // follows that face, identityDescription) and the sweep they are faces of, whose move carries the strip
+    // (mapElement; empty when they are not one sweep's).
+    struct Strip {
+        std::vector<std::string> moved;
+        std::string parent;
+    };
+    std::map<std::string, Strip> strips;
+    // Every sweep of the script as scripted, by id, also those a direct edit took out of `sweeps` (a rise strip's
+    // parent, mapElement).
+    std::map<std::string, Feature> scripted;
     const Owner* get(const std::string& key) const
     {
-        const auto it = ix.find(key);
-        return it == ix.end() ? nullptr : &v[static_cast<std::size_t>(it->second)];
+        if (const auto it = ix.find(key); it != ix.end())
+            return &v[static_cast<std::size_t>(it->second)];
+        const auto g = generatorIx.find(key);
+        return g == generatorIx.end() ? nullptr : &generators[static_cast<std::size_t>(g->second)];
     }
 };
 Owners buildOwners(const Script& script);
@@ -451,6 +476,13 @@ private:
 // coincident edges along a zero-height wall, or back-to-back faces of the same material side. Such an element is not
 // a reference (TruthBuilder::describe says why), as a pick the oracle cannot vouch for is not.
 bool coincidesWithAnother(const TruthDesc& d, SubId s, const Owners& owners, const Samples& samples);
+
+// A reference's description by the generator element it is (T-081b round 13, after review round 11; oracle.cpp): `d`
+// (TruthBuilder::describe of element `s`) with each face of it that is wholly a generator's element described by that
+// element (Owners::generators) instead of the owners it only coincides with when it was picked. `d` as it is when no
+// face is such an element. Only for what a reference records (harness recordReferences); never for the choices of the
+// generator, which use TruthBuilder's descriptions.
+TruthDesc identityDescription(const TruthDesc& d, SubId s, const Owners& owners, const Samples& samples);
 
 // The edges of the shape on the logical edge `target`, each with its own description.
 std::vector<std::pair<std::uint32_t, TruthDesc>> pickTarget(const Target& target, const Owners& owners,
@@ -579,12 +611,19 @@ struct Expectation {
     // vertex that slid along the curve).
     bool wholeGenerator = false;
     bool slidEnd = false;
+    // OWNER GONE (expectCore, T-081b round 15): the generator element of the description the edited script does not
+    // build, where an element still holds all of the pick's ground (the pick is gone all the same); empty otherwise.
+    std::string ownerGone;
     bool inLogical(std::uint32_t e) const;
     bool isAnchored(std::uint32_t e) const;
     bool isClaimed(std::uint32_t e) const;
     int componentOf(std::uint32_t e) const; // -1 if not in `logical`
 };
 Expectation expect(const PickRecord& pick, const Owners& now, const Samples& samples);
+// For measuring only (RAYCAD_ORACLE_DEBUG_OWNER_GONE, harness judgeAll; T-081b round 15): expect() as if OWNER GONE
+// (oracle.cpp expectCore) applied to every description, not only to one naming a generator element: the expectation
+// without the fallback "the picked element's owner is gone, but an element holds all of its ground".
+Expectation expectOwnerGoneEverywhere(const PickRecord& pick, const Owners& now, const Samples& samples);
 
 struct Judgement {
     Verdict verdict = Verdict::Correct;

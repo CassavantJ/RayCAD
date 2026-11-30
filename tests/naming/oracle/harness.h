@@ -57,12 +57,15 @@ struct RefResult {
     std::vector<std::uint32_t> expected; // E
     bool merged = false;
     std::string noAnchor;
-    std::string crossing;  // E was told by the sliding-crossing rule (oracle.h Expectation::crossing), and how
-    long congruent = -1;   // the one element congruent in place with the pick, or -1
-    int conflict = 0;      // the one element congruent in place is not E, nothing moved, and: 1 the answer was judged
-                           // correct, 2 it was not (Broken, or judged wrong); 3: the same after a move
-    std::string selfCheck; // non-empty: the oracle's own expected answer was not judged correct (why)
-    std::string signature; // the resolver's answer, answerSignature (matched against the reviewed lists)
+    std::string ownerGone;  // Expectation::ownerGone (RAYCAD_ORACLE_DEBUG_OWNER_GONE prints it)
+    bool generator = false; // the reference is described by a generator element (Owners::generators; the trace's
+                            // RAYCAD_NAMING_VERDICTS_MUTANTS annotation)
+    std::string crossing;   // E was told by the sliding-crossing rule (oracle.h Expectation::crossing), and how
+    long congruent = -1;    // the one element congruent in place with the pick, or -1
+    int conflict = 0;       // the one element congruent in place is not E, nothing moved, and: 1 the answer was judged
+                            // correct, 2 it was not (Broken, or judged wrong); 3: the same after a move
+    std::string selfCheck;  // non-empty: the oracle's own expected answer was not judged correct (why)
+    std::string signature;  // the resolver's answer, answerSignature (matched against the reviewed lists)
     bool ambiguous =
         false; // an element of the answer has a near twin in the shape (signatureAmbiguous): never reviewed
     struct Mutant {

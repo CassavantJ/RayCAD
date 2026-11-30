@@ -44,10 +44,31 @@ The oracle (`tests/naming/oracle/oracle.cpp`, `expect`) keeps its own model of i
   (Round 13, review round 11 revolve block 1 17:8 edge 48: a pick-time edge that meets the pick at a vertex and lies
   on another surface, tangent to the pick's curve there, is not that ground where it lies within the curve tolerance
   of the answer near that vertex.)
+- **GENERATOR ELEMENT** (round 13, review round 11 on revolve block 1). A reference records the pick by the generator
+  element it is, where the owners its face lies on only coincide with it at pick time: a face on a cut's start cap
+  where the cut starts inside material (the cap's own side, wholly inside the cut's profile), otherwise described by
+  imported faces or cuts' start caps (6:33 face 17, the floor of slot R4 on the hub's top); and an offset's strip on
+  a plane bordering the moved face, otherwise described by that plane as the push grew it (4:37 face 7, R3's rise on
+  the end I/i0). Its edges and vertices are described by that element too, except as follows. Edges and vertices a
+  rise strip shares with the face it moved follow that face; they do not die with the strip. Only strip-only elements
+  (the strip face, strip-to-strip corner edges, strip-only edges) are gone when the strip is suppressed or not built.
+  (Round 15, the architect's ruling P1 after review round 14: review block 6 9:27, the floor's outline follows the
+  floor.) The element then moves with its generator: a cut's start cap follows the cut's walls where a direct edit
+  moves or resizes them (round 15, review round 14 on sorted 13:31: the corner of a slot's floor, the slot widened by a
+  push of its wall), and a rise strip is carried by the move of the sweep whose face its offset moved (holdout1 17:37:
+  the strip's crossing with a torus that stayed does not slide along it). The generator's own choices keep the
+  descriptions they had.
+- **OWNER GONE** (round 15, the architect's ruling P2 after review round 14). When the generator element a pick is
+  recorded by is suppressed or not built, the pick is really gone (Broken is right, any other answer a ghost), whatever
+  geometry now sits in place; never a miss. The same geometry gets the same verdict whether or not the cut still builds
+  elsewhere (revolve block 1 15:17, review block 2 14:25). The fallback "the picked element's owner is gone, but an
+  element holds all of its ground" (a miss, or not judged) is left only for descriptions that do not name the pick's
+  generator (directedit 17:20 face 13, review block 6 12:40): their removal awaits review.
 
 Every other element is judged as before. Each rule has a mutation switch (`RAYCAD_ORACLE_MUTATE=whole-generator`,
-`slid-end`, and the negatives' `whole-generator-once`, `slid-end-ends`, `slid-end-ground`, `slid-end-tangent`) and
-pins in `random_directedit_test.cpp` and `acceptance_test.cpp`.
+`slid-end`, `generator-cap`, `rise-strip`, `generator-cap-wall`, `strip-carried`, `strip-shared`, `owner-gone`, and the
+negatives' `whole-generator-once`, `slid-end-ends`, `slid-end-ground`, `slid-end-tangent`) and pins in
+`random_directedit_test.cpp` and `acceptance_test.cpp`.
 
 Rulings this supersedes for whole generator faces of an edited generator (their pins now say so): round 4,
 fillet_block_1 #29 face 17 (a moved boss's start-cap window, the class of 14:23); round 10 ruling A, review block 4

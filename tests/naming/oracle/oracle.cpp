@@ -46,9 +46,16 @@ constexpr std::size_t kVertex = 0, kEdge = 1, kFace = 2;
 // material side the other way round: the revolve pin's negatives), revolve-volume (a revolve's volume not counted
 // as material that stayed, mapElement, nor as beyond the pick's boundary, beyondPickBoundary) and revolve-owners (no
 // owner for a revolve's faces: whether a verdict is the revolve model's at all); round 13 (after review round 11 on
-// revolve block 1): slid-end-tangent (SLID END's third-edge test checks an edge that meets the pick at a vertex and
-// lies on another surface, tangent to the pick's curve there, too). For checking the pins and measuring only; never
-// set in a gate run.
+// revolve block 1; identityDescription): generator-cap (a face on a cut's start cap where the cut starts inside
+// material is described by that cap, not by an imported face it only coincides with) and rise-strip (an offset's strip
+// on a bordering plane is described by the strip, not by the plane whose extent the push grew) and slid-end-tangent
+// (SLID END's third-edge test checks an edge that meets the pick at a vertex and lies on another surface, tangent to
+// the pick's curve there, too); round 15 (after review round 14 on those two rules): generator-cap-wall (a cut's start
+// face does not follow a direct edit that moves or resizes the cut's walls), strip-carried (a pick on a rise strip is
+// not carried by the move of the sweep whose face the offset moved), strip-shared (an edge or vertex a rise strip
+// shares with the face its offset moved is described by the strip, not by the plane) and owner-gone (a pick whose
+// generator element the edited script does not build gets the fallback "the owner is gone, but an element holds all
+// of its ground"). For checking the pins and measuring only; never set in a gate run.
 
 // How near a point must be to a face held before an edit to lie on its ground (Owner::heldByOther), mm.
 constexpr double kHeldTolerance = 1e-3;
@@ -1002,6 +1009,36 @@ void applyEdit(Owners& O, const Feature& f)
                 continue;
             O.grownByEdit.insert(o.key);
             const auto old = o.in;
+            // The strip the push adds to a plane bordering the moved face (Owners::generators; identityDescription,
+            // T-081b round 13): on that plane as it is now, over the slab the push swept and not on the plane's ground
+            // before it. It is the offset's, not the plane's: a later edit of that plane does not carry it.
+            if (e.kind == EKind::Offset && o.c.k == Carrier::K::Plane && o.c.oriented) {
+                Owner g;
+                g.key = f.id + "/r/" + o.key;
+                g.c = o.c;
+                g.cat = "offset strip";
+                g.in = [old, fill, reach](const Vec3& p, double m) {
+                    if (old(p, 0.0))
+                        return false;
+                    for (std::size_t i = 0; i < fill.size() && i < reach.size(); ++i)
+                        if (const double limit = reach[i] + m; fill[i] && fill[i]->distanceWithin(p, limit) <= limit)
+                            return true;
+                    return false;
+                };
+                // (The faces it moved, and the one sweep they are faces of: Owners::strips.)
+                Owners::Strip& st = O.strips[g.key];
+                st.moved = e.targets;
+                for (std::size_t i = 0; i < e.targets.size(); ++i) {
+                    const std::string parent = e.targets[i].substr(0, e.targets[i].find('/'));
+                    if (O.scripted.count(parent) == 0 || (i > 0 && parent != st.parent)) {
+                        st.parent.clear();
+                        break;
+                    }
+                    st.parent = parent;
+                }
+                O.generatorIx[g.key] = static_cast<int>(O.generators.size());
+                O.generators.push_back(std::move(g));
+            }
             const auto heldIt = mutated("held") ? e.held.end() : e.held.find(o.key);
             const std::vector<std::shared_ptr<const FaceMesh>> held =
                 heldIt == e.held.end() ? std::vector<std::shared_ptr<const FaceMesh>>{} : heldIt->second;
@@ -1027,6 +1064,32 @@ void applyEdit(Owners& O, const Feature& f)
                 return false;
             };
         }
+        // A cut's start face (Owners::generators) follows the cut's walls a direct edit moved or resized, over the
+        // ground they swept, as a grown owner does (T-081b round 15, review round 14 on sorted 13:31: the corner of a
+        // slot's start face, the slot widened by a push of its wall, is that corner moved). Mutation
+        // "generator-cap-wall".
+        if (!mutated("generator-cap-wall"))
+            for (Owner& g : O.generators) {
+                if (std::find(e.grownCaps.begin(), e.grownCaps.end(), g.key) == e.grownCaps.end())
+                    continue;
+                const auto heldIt = mutated("held") ? e.held.end() : e.held.find(g.key);
+                const std::vector<std::shared_ptr<const FaceMesh>> held =
+                    heldIt == e.held.end() ? std::vector<std::shared_ptr<const FaceMesh>>{} : heldIt->second;
+                const auto old = g.in;
+                g.in = [old, fill, reach, held](const Vec3& p, double m) {
+                    if (old(p, m))
+                        return true;
+                    for (const auto& h : held)
+                        if (h && h->distanceWithin(p, m) <= m)
+                            return false;
+                    for (std::size_t i = 0; i < fill.size() && i < reach.size(); ++i) {
+                        const double limit = reach[i] + m;
+                        if (fill[i] && fill[i]->distanceWithin(p, limit) <= limit)
+                            return true;
+                    }
+                    return false;
+                };
+            }
     }
     // A sweep with an edited face is no longer the sweep the script describes: its volume is not what it moved or
     // kept (mapElement).
@@ -1046,6 +1109,10 @@ Owners buildOwners(const Script& script)
     auto addOwner = [&](Owner o) {
         O.ix[o.key] = static_cast<int>(O.v.size());
         O.v.push_back(std::move(o));
+    };
+    auto addGenerator = [&](Owner o) {
+        O.generatorIx[o.key] = static_cast<int>(O.generators.size());
+        O.generators.push_back(std::move(o));
     };
     for (const Feature& f : script) {
         if (f.suppressed)
@@ -1076,6 +1143,7 @@ Owners buildOwners(const Script& script)
             }
         } else if (f.type == FType::Sweep) {
             O.sweeps[f.id] = f;
+            O.scripted[f.id] = f;
             const Frame fr = f.frame;
             const double sg = f.op == BOp::Cut ? -1.0 : 1.0, D = f.dist;
             const bool cut = f.op == BOp::Cut, hole = f.role == "hole";
@@ -1146,6 +1214,16 @@ Owners buildOwners(const Script& script)
                         local(p, u, v, h);
                         return insideLoop(lp, u, v) || distLoop(lp, u, v) <= m;
                     };
+                    // A cut's start cap where the cut starts inside material (on a face that material lies beyond, an
+                    // overhang's underside): its own face, the material outside the cut, faces along the cut
+                    // (Owners::generators; identityDescription, T-081b round 13).
+                    if (cut && cap == 0) {
+                        Owner g = o;
+                        g.key += "+";
+                        g.c.a = mul(g.c.a, -1.0);
+                        g.cat = "cut start face";
+                        addGenerator(std::move(g));
+                    }
                     addOwner(std::move(o));
                 }
             }
@@ -1892,6 +1970,145 @@ std::vector<std::uint32_t> facesOn(const std::string& key, const Owners& ow, con
     return evalTruth(d, ow, smp).elems;
 }
 
+namespace {
+
+// GENERATOR ELEMENT (T-081b round 13, after review round 11 on revolve block 1: 6:33 and 4:37; docs/naming/POLICY.md, a
+// reference follows the thing that made it). describe() gives a face the owners whose carrier it lies on; where those
+// only coincide with it when it is picked, a reference described by them follows the wrong thing, and its moves are
+// judged by an owner that does not make it. The generator element whose carrier, type and side the face has, with 98 %
+// of it (by weight) in its extent, takes over (Owners::generators), when the description's owners are only coincident:
+//  - generator-cap: a cut's start cap where the cut starts inside material (its own face, facing along the cut), the
+//    owners imported faces or cuts' start caps as `v` has them (facing the other way, the side of what a cut starts
+//    on: never a face of the cut's own): 6:33 face 17, the floor of slot R4 on the hub's top I/i9;
+//  - rise-strip: an offset's strip on a plane bordering the moved face, the one owner that plane (whose extent the push
+//    grew over the strip): 4:37 face 7, R3's rise of the top on the end I/i0 as R2 had pushed it.
+// Exactly one such element, not one a direct edit touched, removed or grew; else none. Mutations "generator-cap" and
+// "rise-strip" (each rule off).
+std::optional<std::string> generatorOf(std::uint32_t f, const std::vector<std::string>& alts, const Owners& ow,
+                                       const Samples& smp)
+{
+    if (f >= smp.of(SubKind::Face).size() || alts.empty())
+        return std::nullopt;
+    const ElemSamples& es = smp.of(SubKind::Face)[f];
+    double all = 0;
+    for (const double w : es.w)
+        all += w;
+    if (es.nodes.empty() || es.pts.empty() || !(all > 0))
+        return std::nullopt;
+    bool coincident = true; // every owner an imported face or a cut's start cap
+    for (const std::string& alt : alts) {
+        const Owner* o = ow.get(alt);
+        const auto sweep = ow.sweeps.find(alt.substr(0, alt.find('/')));
+        const bool cutStart =
+            alt.find("/c0/") != std::string::npos && sweep != ow.sweeps.end() && sweep->second.op == BOp::Cut;
+        coincident = coincident && o != nullptr && (o->cat == "imported face" || cutStart);
+    }
+    std::optional<std::string> found;
+    int n = 0;
+    for (const Owner& g : ow.generators) {
+        const bool cap = g.cat == "cut start face";
+        std::string base;
+        if (cap) {
+            if (!coincident || mutated("generator-cap"))
+                continue;
+            base = g.key.substr(0, g.key.size() - 1);
+        } else {
+            const std::size_t r = g.key.find("/r/");
+            if (r == std::string::npos || mutated("rise-strip") || alts.size() != 1 || alts[0] != g.key.substr(r + 3))
+                continue;
+            base = alts[0];
+        }
+        if (!cap && ow.removedByEdit.count(base) != 0)
+            continue;
+        if (cap &&
+            (ow.touchedByEdit.count(base) != 0 || ow.removedByEdit.count(base) != 0 || ow.grownByEdit.count(base) != 0))
+            continue;
+        if (!typeMatches(g.c, es) || !nodesOn(g.c, es.nodes, tolFor(SubKind::Face).node))
+            continue;
+        double in = 0;
+        for (std::size_t j = 0; j < es.pts.size(); ++j)
+            if (g.in(es.pts[j], 1e-4))
+                in += es.w[j];
+        if (in / all < 0.98)
+            continue;
+        found = g.key;
+        ++n;
+    }
+    if (n != 1)
+        return std::nullopt;
+    return found;
+}
+
+} // namespace
+
+TruthDesc identityDescription(const TruthDesc& d, SubId s, const Owners& ow, const Samples& smp)
+{
+    if (!d.ok || d.kind != s.kind)
+        return d;
+    TruthDesc out = d;
+    bool changed = false;
+    if (s.kind == SubKind::Face) {
+        if (d.cons.size() != 1)
+            return d;
+        if (const auto g = generatorOf(s.index, d.cons[0].alts, ow, smp)) {
+            out.cons[0] = Constraint{{*g}, {}};
+            out.cat = ow.get(*g)->cat;
+            out.weak = false;
+            if (!findSeps(out, s.index, out.cons[0].seps, ow, smp))
+                return d;
+            changed = true;
+        }
+    } else {
+        const auto& fs = smp.facesOf[s.kind == SubKind::Edge ? 1 : 0][s.index];
+        if (fs.size() != d.cons.size())
+            return d;
+        std::vector<std::optional<std::string>> gens(fs.size());
+        for (std::size_t i = 0; i < fs.size(); ++i)
+            gens[i] = generatorOf(fs[i], d.cons[i].alts, ow, smp);
+        // An edge or vertex a rise strip shares with the face its offset moved follows that face: the strip's face of
+        // it keeps the plane's description (T-081b round 15, the architect's ruling P1 after review round 14 on review6
+        // 9:27: the floor's outline follows the floor, the strip's corner edges go with the strip; POLICY.md). Mutation
+        // "strip-shared".
+        for (std::size_t i = 0; i < fs.size() && !mutated("strip-shared"); ++i) {
+            const auto st = gens[i] ? ow.strips.find(*gens[i]) : ow.strips.end();
+            if (st == ow.strips.end())
+                continue;
+            for (std::size_t j = 0; j < fs.size() && gens[i]; ++j)
+                for (const std::string& alt : d.cons[j].alts)
+                    if (j != i &&
+                        std::find(st->second.moved.begin(), st->second.moved.end(), alt) != st->second.moved.end())
+                        gens[i].reset();
+        }
+        for (std::size_t i = 0; i < fs.size(); ++i)
+            if (gens[i]) {
+                out.cons[i] = Constraint{{*gens[i]}, {}};
+                changed = true;
+            }
+        if (!changed)
+            return d;
+        out.seps.clear();
+        out.weak = false;
+        out.cat = s.kind == SubKind::Edge ? "edge" : "vertex";
+        if (!findSeps(out, s.index, out.seps, ow, smp))
+            return d;
+        if (s.kind == SubKind::Vertex && fs.size() < 3) {
+            // (As describe: a vertex on only two faces is just "some point of that curve".)
+            out.weak = true;
+            out.cat += " (weak oracle)";
+        }
+    }
+    if (!changed)
+        return d;
+    const TruthEval ev = evalTruth(out, ow, smp);
+    if (ev.merged || std::find(ev.elems.begin(), ev.elems.end(), s.index) == ev.elems.end())
+        return d;
+    out.ok = true;
+    if (std::getenv("RAYCAD_ORACLE_DEBUG_IDENTITY") != nullptr)
+        std::printf("generator element: %s %u described by %s, not %s\n", s.kind == SubKind::Face ? "face" : "element",
+                    s.index, explain(out, ow, smp, s.index).c_str(), explain(d, ow, smp, s.index).c_str());
+    return out;
+}
+
 std::string measureEdit(Feature& f, const Script& built, const Samples& before, const Samples& after)
 {
     EditSpec& e = f.edit;
@@ -1907,7 +2124,9 @@ std::string measureEdit(Feature& f, const Script& built, const Samples& before, 
     auto measureHeld = [&](const std::set<std::uint32_t>& skip) {
         e.held.clear();
         const auto& B = before.of(SubKind::Face);
-        for (const std::string& key : e.grown) {
+        std::vector<std::string> keys = e.grown;
+        keys.insert(keys.end(), e.grownCaps.begin(), e.grownCaps.end());
+        for (const std::string& key : keys) {
             const Owner* o = O0.get(key);
             if (o == nullptr || !o->c.analytic())
                 continue;
@@ -1944,6 +2163,21 @@ std::string measureEdit(Feature& f, const Script& built, const Samples& before, 
         }
         return out;
     };
+    // The start faces of the cuts one of whose walls is among `walls` (EditSpec::grownCaps).
+    auto capsOf = [&](const std::vector<std::string>& walls) {
+        std::vector<std::string> out;
+        for (const std::string& w : walls) {
+            const std::string f = w.substr(0, w.find('/'));
+            if (w.compare(f.size(), 2, "/s") != 0)
+                continue;
+            for (const Owner& g : O0.generators)
+                if (g.cat == "cut start face" && g.key.compare(0, f.size() + 1, f + "/") == 0 &&
+                    std::find(out.begin(), out.end(), g.key) == out.end())
+                    out.push_back(g.key);
+        }
+        return out;
+    };
+    e.grownCaps.clear();
     switch (e.kind) {
     case EKind::Delete: {
         e.removed.clear();
@@ -2060,6 +2294,7 @@ std::string measureEdit(Feature& f, const Script& built, const Samples& before, 
                     e.fillReach.push_back(std::abs(e.amount) + 0.1);
                 }
         e.grown = bordering(moved, e.targets);
+        e.grownCaps = capsOf(e.targets);
         measureHeld(moved);
         const Owners O1 = withEdit();
         for (const std::string& t : e.targets) {
@@ -2125,6 +2360,7 @@ std::string measureEdit(Feature& f, const Script& built, const Samples& before, 
                     }
             e.grown = ends;
         }
+        e.grownCaps = capsOf(e.resized);
         {
             std::set<std::uint32_t> boreFaces;
             for (const std::string& r : e.resized)
@@ -2825,6 +3061,32 @@ bool coincidesWithAnother(const TruthDesc& d, SubId s, const Owners& owners, con
     return false;
 }
 
+// A rise strip (Owners::strips) of description `d` whose parent sweep (the one whose face its offset moved) only moved
+// between the two scripts: the strip, the slab that face's push swept, is carried by that move, and so is every point
+// of an element on it. The move, else nullopt (T-081b round 15, review round 14 on holdout1 17:37 edge 4: R1 moved by
+// its width, the crossing of the strip on R1's start face with a torus that stayed). Mutation "strip-carried".
+namespace {
+std::optional<Vec3> stripCarry(const TruthDesc& d, const Owners& before, const Owners& after)
+{
+    std::optional<Vec3> out;
+    if (mutated("strip-carried"))
+        return out;
+    for (const Constraint& c : d.cons)
+        for (const std::string& alt : c.alts) {
+            const auto st = before.strips.find(alt);
+            if (st == before.strips.end() || st->second.parent.empty())
+                continue;
+            const auto a = before.scripted.find(st->second.parent);
+            const auto b = after.scripted.find(st->second.parent);
+            if (a == before.scripted.end() || b == after.scripted.end())
+                continue;
+            if (const auto t = pureMove(a->second, b->second))
+                out = *t;
+        }
+    return out;
+}
+} // namespace
+
 ElemSamples mapElement(const Samples& baseline, SubId element, const TruthDesc& d, const Owners& before,
                        const Owners& after, bool& moved)
 {
@@ -2921,6 +3183,10 @@ ElemSamples mapElement(const Samples& baseline, SubId element, const TruthDesc& 
         else if (f.op != BOp::Cut && sameSweep(f, it->second))
             keptMaterial.push_back(&f);
     }
+    // A pick on a rise strip carried by its parent's move (stripCarry): every point moves with it, and lies on the
+    // description's other carriers only where they moved alike (a crossing with a surface that stayed does not slide
+    // along it).
+    const std::optional<Vec3> stripMove = stripCarry(d, before, after);
     // (A revolve never moves: the scripts do not edit one. Joined as it was, its material stays; insideSweep turns.)
     for (const auto& [id, f] : before.revolves)
         if (const auto it = after.revolves.find(id);
@@ -3072,6 +3338,15 @@ ElemSamples mapElement(const Samples& baseline, SubId element, const TruthDesc& 
                 }
                 onto.push_back(&o1->c);
             }
+        }
+        if (stripMove) {
+            moved = true;
+            ++shiftedPoints;
+            q = add(p, *stripMove);
+            double off = 0;
+            for (const Carrier* c : onto)
+                off = std::max(off, std::abs(c->dist(q)));
+            return off <= 0.2 * kAnchorTolerance;
         }
         if (withSweep != nullptr)
             moved = true;
@@ -3529,6 +3804,9 @@ bool structuralScope(const PickRecord& pick, const Owners& now, const Expectatio
 }
 
 Expectation expectCore(const PickRecord& pick, const Owners& now, const Samples& smp);
+
+// expectOwnerGoneEverywhere: OWNER GONE (expectCore) for every description, for measuring only.
+thread_local bool tOwnerGoneEverywhere = false;
 
 // THE STRUCTURAL CHECK's verdict on one element of an answer (judgeAnswer), shared with the expectation (expect) so
 // that the two agree by construction (T-081b round 6: the reviewer's macOS [random] 2:2 edge 58, an oracle self-check
@@ -4141,6 +4419,14 @@ Expectation expect(const PickRecord& pick, const Owners& now, const Samples& smp
     return x;
 }
 
+Expectation expectOwnerGoneEverywhere(const PickRecord& pick, const Owners& now, const Samples& smp)
+{
+    tOwnerGoneEverywhere = true;
+    Expectation x = expect(pick, now, smp);
+    tOwnerGoneEverywhere = false;
+    return x;
+}
+
 namespace {
 
 Expectation expectCore(const PickRecord& pick, const Owners& now, const Samples& smp)
@@ -4226,25 +4512,36 @@ Expectation expectCore(const PickRecord& pick, const Owners& now, const Samples&
     // The logical element is gone with its owner (a feature suppressed, a face a direct edit removed), yet an element
     // of the shape still holds all the ground the picked one held: whose element that is now cannot be told (the
     // description named one of two coincident owners: T-081b directedit 17:20, a cut's start cap on the plane of a
-    // boss's start cap, the boss suppressed). Only an answer that is not Broken is affected (not judged instead of a
-    // ghost).
+    // boss's start cap, the boss suppressed). A Broken answer is a miss, any other not judged (instead of a ghost).
+    // OWNER GONE (T-081b round 15, the architect's ruling P2 after review round 14; POLICY.md): not for a pick recorded
+    // by its generator element (identityDescription) when the edited script does not build that generator (suppressed,
+    // or failed on replay): the pick is really gone, whatever lies where it was. Mutation "owner-gone".
+    // (RAYCAD_ORACLE_DEBUG_OWNER_GONE measures the fallback's removal for every description:
+    // expectOwnerGoneEverywhere.)
     if (x.logical.empty()) {
         bool ownerGone = false;
+        std::string generator; // a generator element of the description the edited script does not build
         for (const Constraint& c : d.cons) {
             bool any = false;
             for (const std::string& alt : c.alts)
                 any = any || now.get(alt) != nullptr;
             ownerGone = ownerGone || !any;
+            for (const std::string& alt : c.alts)
+                if (!any && generator.empty() && pick.owners->generatorIx.count(alt) != 0)
+                    generator = alt;
         }
-        if (ownerGone)
-            for (std::uint32_t e = 0; e < N.size(); ++e)
-                if (!N[e].pts.empty() && sameSheet(pick.picked(), N[e], x.kind) &&
-                    (x.kind == SubKind::Vertex || N[e].type == pick.picked().type) &&
-                    shareOn(pick.picked(), N[e], x.kind) >= 0.9) {
-                    x.noAnchor = "the picked element's owner is gone, but element " + std::to_string(e) +
-                                 " holds all of its ground";
-                    return x;
+        for (std::uint32_t e = 0; ownerGone && !tOwnerGoneEverywhere && e < N.size(); ++e)
+            if (!N[e].pts.empty() && sameSheet(pick.picked(), N[e], x.kind) &&
+                (x.kind == SubKind::Vertex || N[e].type == pick.picked().type) &&
+                shareOn(pick.picked(), N[e], x.kind) >= 0.9) {
+                if (!generator.empty() && !mutated("owner-gone")) {
+                    x.ownerGone = generator + " (element " + std::to_string(e) + " holds all of the pick's ground)";
+                    break;
                 }
+                x.noAnchor =
+                    "the picked element's owner is gone, but element " + std::to_string(e) + " holds all of its ground";
+                return x;
+            }
     }
     // A description using a degenerate blend surface that nothing of the edited shape fits: the kernel built another
     // surface, and where the blend went cannot be told (Owners::degenerate).
@@ -4462,6 +4759,15 @@ Expectation expectCore(const PickRecord& pick, const Owners& now, const Samples&
     }
     if (x.strict.elems.empty())
         return x;
+    // A pick on a rise strip carried by its parent's move (stripCarry), off the description's other surfaces where it
+    // is carried (the map fails): an element that fits the description elsewhere is another stretch of that crossing,
+    // which the description cannot tell from the pick's (T-081b round 15, review round 14 on holdout1 17:37 edge 4: the
+    // strip's inner crossing with the torus, 6 mm from the pick carried, holds none of it). Where the pick went cannot
+    // be told. Mutation "strip-carried".
+    if (x.mapped.pts.empty() && x.moved && stripCarry(d, *pick.owners, now)) {
+        x.noAnchor = "the picked element, carried by its rise strip's sweep, lies off the description's other surfaces";
+        return x;
+    }
     // Slivers are left out of the expectation (isSliver), unless nothing else is left.
     auto withoutSlivers = [&](TruthEval& te) {
         TruthEval kept;
