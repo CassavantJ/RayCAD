@@ -2920,6 +2920,66 @@ TEST_CASE("Edge ground pin (round 13, ruling A): an edge found by the samples th
     CHECK(isWrong(off[0].judgement.verdict));
 }
 
+TEST_CASE("Generator element pins (round 13): a pick that is a generator's element is described by it, not by an owner "
+          "it only coincided with",
+          "[naming][directedit-replays]")
+{
+    // The oracle's GENERATOR ELEMENT (oracle.cpp identityDescription, recorded by harness recordReferences), on revolve
+    // block 1 (seed 0x2D8F5B1E7A930000; review round 11, ruled the oracle's) as fixed scripts:
+    //  - "revolve1 6:33" (generator-cap): R2 suppressed, slot R4 (a cut from the underside of the joined revolve R1,
+    //    started inside material) moved by its width. Face 17 is R4's start cap, the slot's floor on the hub's top
+    //    I/i9, which describe() names; edge 67 is the cap's arc with wall s5, vertices 48 and 49 its ends. Described by
+    //    R4's cap they move with R4: Exact {30}, {82}, {53}, {54} (the rigid images) are right.
+    //  - "revolve1 4:37" (rise-strip): offsets R2 (the end I/i0) and R3 (the top I/i1) swapped. Face 7 is R3's rise
+    //    strip on the end as R2 had pushed it (x -4.981); after the swap it is face 1 at x 0, and edge 27, the rim of
+    //    hole R5 on it, is edge 7: the suggestions Repaired {1} and {7} are right, Exact on the end below (x -4.981,
+    //    z 0.68..25) WRONG.
+    // With RAYCAD_ORACLE_MUTATE=generator-cap the 6:33 checks fail (merged, gone: WRONG), with rise-strip the 4:37
+    // ones (not judged, WRONG ghost). Negatives: Exact on another element (Looked::other) WRONG; the probes.
+    struct Pin {
+        const char* script;
+        int part;
+        SubKind kind;
+        Vec3 at;
+        double measure;
+        Answer answer;
+        const char* about;
+        std::vector<Probe> wrong;
+    };
+    const std::vector<Pin> pins{
+        {"revolve1 6:33", 6, SubKind::Face, {24.1680, -2.6511, 23.9900}, 1.0848, Answer::Exact, "R4's floor", {}},
+        {"revolve1 6:33", 6, SubKind::Edge, {24.4664, -2.2753, 23.9900}, 0.5323, Answer::Exact, "R4's cap arc", {}},
+        {"revolve1 6:33", 6, SubKind::Vertex, {24.6642, -2.4107, 23.9900}, 0.0, Answer::Exact, "an end of it", {}},
+        {"revolve1 6:33", 6, SubKind::Vertex, {24.2687, -2.1400, 23.9900}, 0.0, Answer::Exact, "its other end", {}},
+        {"revolve1 4:37",
+         4,
+         SubKind::Face,
+         {-4.9812, 24.3527, 27.5676},
+         199.6589,
+         Answer::Repaired,
+         "R3's rise strip on the end",
+         {{Answer::Exact, {}, -1, {Vec3{-4.981203, 24.0, 12.0}}}}},
+        {"revolve1 4:37", 4, SubKind::Edge, {-4.9812, 30.8333, 30.2813}, 12.3878, Answer::Repaired, "R5's rim on it", {}},
+    };
+    for (const Pin& p : pins) {
+        const auto [baseline, edited] = pinnedScripts(p.script);
+        const std::vector<Looked> looked =
+            replayScriptedAndLook(p.part, baseline, edited, p.kind, p.at, p.measure, p.wrong);
+        INFO(p.script << ": " << p.about);
+        REQUIRE(looked.size() == 1);
+        INFO("resolver " << looked[0].signature << ", " << verdictName(looked[0].judgement.verdict));
+        CHECK(looked[0].answer == p.answer);
+        CHECK(looked[0].judgement.verdict == Verdict::Correct);
+        CHECK(isWrong(looked[0].other.verdict));
+        REQUIRE(looked[0].probes.size() == p.wrong.size());
+        for (std::size_t i = 0; i < p.wrong.size(); ++i) {
+            INFO("probe " << i << ": " << verdictName(looked[0].probes[i].verdict) << "; " << looked[0].probed[i]);
+            CHECK(looked[0].probed[i].rfind("asked;", 0) != 0);
+            CHECK(isWrong(looked[0].probes[i].verdict));
+        }
+    }
+}
+
 TEST_CASE("Identity pin (round 13): SLID END's third-edge test does not count an edge tangent to the pick at its end",
           "[naming][directedit-replays]")
 {

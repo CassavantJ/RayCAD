@@ -670,7 +670,10 @@ std::vector<Ref> recordReferences(const Builder& b, std::shared_ptr<const Owners
                     ++(*skipped)[std::string(kindName(kind)) + ": element has no name"];
                 continue;
             }
-            PickRecord record{s, d, samples, owners, builder};
+            // (What the reference records: the pick by the generator element it is, where it only coincided with the
+            // owners describe() found; T-081b round 13, oracle.h identityDescription. The filters above, and the
+            // generator's choices, keep describe()'s description.)
+            PickRecord record{s, identityDescription(d, s, *owners, *samples), samples, owners, builder};
             record.names = pickNames->names[static_cast<std::size_t>(kind)][i];
             record.around = pickNames->around[static_cast<std::size_t>(kind)][i];
             refs.push_back(

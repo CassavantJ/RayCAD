@@ -46,9 +46,11 @@ constexpr std::size_t kVertex = 0, kEdge = 1, kFace = 2;
 // material side the other way round: the revolve pin's negatives), revolve-volume (a revolve's volume not counted
 // as material that stayed, mapElement, nor as beyond the pick's boundary, beyondPickBoundary) and revolve-owners (no
 // owner for a revolve's faces: whether a verdict is the revolve model's at all); round 13 (after review round 11 on
-// revolve block 1): slid-end-tangent (SLID END's third-edge test checks an edge that meets the pick at a vertex and
-// lies on another surface, tangent to the pick's curve there, too). For checking the pins and measuring only; never
-// set in a gate run.
+// revolve block 1; identityDescription): generator-cap (a face on a cut's start cap where the cut starts inside
+// material is described by that cap, not by an imported face it only coincides with) and rise-strip (an offset's strip
+// on a bordering plane is described by the strip, not by the plane whose extent the push grew) and slid-end-tangent
+// (SLID END's third-edge test checks an edge that meets the pick at a vertex and lies on another surface, tangent to
+// the pick's curve there, too). For checking the pins and measuring only; never set in a gate run.
 
 // How near a point must be to a face held before an edit to lie on its ground (Owner::heldByOther), mm.
 constexpr double kHeldTolerance = 1e-3;
@@ -1002,6 +1004,25 @@ void applyEdit(Owners& O, const Feature& f)
                 continue;
             O.grownByEdit.insert(o.key);
             const auto old = o.in;
+            // The strip the push adds to a plane bordering the moved face (Owners::generators; identityDescription,
+            // T-081b round 13): on that plane as it is now, over the slab the push swept and not on the plane's ground
+            // before it. It is the offset's, not the plane's: a later edit of that plane does not carry it.
+            if (e.kind == EKind::Offset && o.c.k == Carrier::K::Plane && o.c.oriented) {
+                Owner g;
+                g.key = f.id + "/r/" + o.key;
+                g.c = o.c;
+                g.cat = "offset strip";
+                g.in = [old, fill, reach](const Vec3& p, double m) {
+                    if (old(p, 0.0))
+                        return false;
+                    for (std::size_t i = 0; i < fill.size() && i < reach.size(); ++i)
+                        if (const double limit = reach[i] + m; fill[i] && fill[i]->distanceWithin(p, limit) <= limit)
+                            return true;
+                    return false;
+                };
+                O.generatorIx[g.key] = static_cast<int>(O.generators.size());
+                O.generators.push_back(std::move(g));
+            }
             const auto heldIt = mutated("held") ? e.held.end() : e.held.find(o.key);
             const std::vector<std::shared_ptr<const FaceMesh>> held =
                 heldIt == e.held.end() ? std::vector<std::shared_ptr<const FaceMesh>>{} : heldIt->second;
@@ -1046,6 +1067,10 @@ Owners buildOwners(const Script& script)
     auto addOwner = [&](Owner o) {
         O.ix[o.key] = static_cast<int>(O.v.size());
         O.v.push_back(std::move(o));
+    };
+    auto addGenerator = [&](Owner o) {
+        O.generatorIx[o.key] = static_cast<int>(O.generators.size());
+        O.generators.push_back(std::move(o));
     };
     for (const Feature& f : script) {
         if (f.suppressed)
@@ -1146,6 +1171,16 @@ Owners buildOwners(const Script& script)
                         local(p, u, v, h);
                         return insideLoop(lp, u, v) || distLoop(lp, u, v) <= m;
                     };
+                    // A cut's start cap where the cut starts inside material (on a face that material lies beyond, an
+                    // overhang's underside): its own face, the material outside the cut, faces along the cut
+                    // (Owners::generators; identityDescription, T-081b round 13).
+                    if (cut && cap == 0) {
+                        Owner g = o;
+                        g.key += "+";
+                        g.c.a = mul(g.c.a, -1.0);
+                        g.cat = "cut start face";
+                        addGenerator(std::move(g));
+                    }
                     addOwner(std::move(o));
                 }
             }
@@ -1890,6 +1925,128 @@ std::vector<std::uint32_t> facesOn(const std::string& key, const Owners& ow, con
     d.cons.push_back(Constraint{{key}, {}});
     d.ok = true;
     return evalTruth(d, ow, smp).elems;
+}
+
+namespace {
+
+// GENERATOR ELEMENT (T-081b round 13, after review round 11 on revolve block 1: 6:33 and 4:37; docs/naming/POLICY.md, a
+// reference follows the thing that made it). describe() gives a face the owners whose carrier it lies on; where those
+// only coincide with it when it is picked, a reference described by them follows the wrong thing, and its moves are
+// judged by an owner that does not make it. The generator element whose carrier, type and side the face has, with 98 %
+// of it (by weight) in its extent, takes over (Owners::generators), when the description's owners are only coincident:
+//  - generator-cap: a cut's start cap where the cut starts inside material (its own face, facing along the cut), the
+//    owners imported faces or cuts' start caps as `v` has them (facing the other way, the side of what a cut starts
+//    on: never a face of the cut's own): 6:33 face 17, the floor of slot R4 on the hub's top I/i9;
+//  - rise-strip: an offset's strip on a plane bordering the moved face, the one owner that plane (whose extent the push
+//    grew over the strip): 4:37 face 7, R3's rise of the top on the end I/i0 as R2 had pushed it.
+// Exactly one such element, not one a direct edit touched, removed or grew; else none. Mutations "generator-cap" and
+// "rise-strip" (each rule off).
+std::optional<std::string> generatorOf(std::uint32_t f, const std::vector<std::string>& alts, const Owners& ow,
+                                       const Samples& smp)
+{
+    if (f >= smp.of(SubKind::Face).size() || alts.empty())
+        return std::nullopt;
+    const ElemSamples& es = smp.of(SubKind::Face)[f];
+    double all = 0;
+    for (const double w : es.w)
+        all += w;
+    if (es.nodes.empty() || es.pts.empty() || !(all > 0))
+        return std::nullopt;
+    bool coincident = true; // every owner an imported face or a cut's start cap
+    for (const std::string& alt : alts) {
+        const Owner* o = ow.get(alt);
+        const auto sweep = ow.sweeps.find(alt.substr(0, alt.find('/')));
+        const bool cutStart =
+            alt.find("/c0/") != std::string::npos && sweep != ow.sweeps.end() && sweep->second.op == BOp::Cut;
+        coincident = coincident && o != nullptr && (o->cat == "imported face" || cutStart);
+    }
+    std::optional<std::string> found;
+    int n = 0;
+    for (const Owner& g : ow.generators) {
+        const bool cap = g.cat == "cut start face";
+        std::string base;
+        if (cap) {
+            if (!coincident || mutated("generator-cap"))
+                continue;
+            base = g.key.substr(0, g.key.size() - 1);
+        } else {
+            const std::size_t r = g.key.find("/r/");
+            if (r == std::string::npos || mutated("rise-strip") || alts.size() != 1 || alts[0] != g.key.substr(r + 3))
+                continue;
+            base = alts[0];
+        }
+        if (!cap && ow.removedByEdit.count(base) != 0)
+            continue;
+        if (cap &&
+            (ow.touchedByEdit.count(base) != 0 || ow.removedByEdit.count(base) != 0 || ow.grownByEdit.count(base) != 0))
+            continue;
+        if (!typeMatches(g.c, es) || !nodesOn(g.c, es.nodes, tolFor(SubKind::Face).node))
+            continue;
+        double in = 0;
+        for (std::size_t j = 0; j < es.pts.size(); ++j)
+            if (g.in(es.pts[j], 1e-4))
+                in += es.w[j];
+        if (in / all < 0.98)
+            continue;
+        found = g.key;
+        ++n;
+    }
+    if (n != 1)
+        return std::nullopt;
+    return found;
+}
+
+} // namespace
+
+TruthDesc identityDescription(const TruthDesc& d, SubId s, const Owners& ow, const Samples& smp)
+{
+    if (!d.ok || d.kind != s.kind)
+        return d;
+    TruthDesc out = d;
+    bool changed = false;
+    if (s.kind == SubKind::Face) {
+        if (d.cons.size() != 1)
+            return d;
+        if (const auto g = generatorOf(s.index, d.cons[0].alts, ow, smp)) {
+            out.cons[0] = Constraint{{*g}, {}};
+            out.cat = ow.get(*g)->cat;
+            out.weak = false;
+            if (!findSeps(out, s.index, out.cons[0].seps, ow, smp))
+                return d;
+            changed = true;
+        }
+    } else {
+        const auto& fs = smp.facesOf[s.kind == SubKind::Edge ? 1 : 0][s.index];
+        if (fs.size() != d.cons.size())
+            return d;
+        for (std::size_t i = 0; i < fs.size(); ++i)
+            if (const auto g = generatorOf(fs[i], d.cons[i].alts, ow, smp)) {
+                out.cons[i] = Constraint{{*g}, {}};
+                changed = true;
+            }
+        if (!changed)
+            return d;
+        out.seps.clear();
+        out.weak = false;
+        out.cat = s.kind == SubKind::Edge ? "edge" : "vertex";
+        if (!findSeps(out, s.index, out.seps, ow, smp))
+            return d;
+        if (s.kind == SubKind::Vertex && fs.size() < 3) {
+            // (As describe: a vertex on only two faces is just "some point of that curve".)
+            out.weak = true;
+            out.cat += " (weak oracle)";
+        }
+    }
+    if (!changed)
+        return d;
+    const TruthEval ev = evalTruth(out, ow, smp);
+    if (ev.merged || std::find(ev.elems.begin(), ev.elems.end(), s.index) == ev.elems.end())
+        return d;
+    out.ok = true;
+    if (std::getenv("RAYCAD_ORACLE_DEBUG_IDENTITY") != nullptr)
+        std::printf("generator element: %s %u described by %s, not %s\n", s.kind == SubKind::Face ? "face" : "element",
+                    s.index, explain(out, ow, smp, s.index).c_str(), explain(d, ow, smp, s.index).c_str());
+    return out;
 }
 
 std::string measureEdit(Feature& f, const Script& built, const Samples& before, const Samples& after)

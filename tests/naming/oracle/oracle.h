@@ -350,10 +350,20 @@ struct Owners {
     // names of the built shape's elements (expect: IN PLACE BY NAME). Empty / null otherwise.
     std::set<std::string> dropped;
     std::shared_ptr<const ElementNames> names;
+    // Owners of generator elements that no face description built from `v` names (T-081b round 13, after review round
+    // 11; identityDescription): a cut's start cap on the side its own face has, material outside the cut and the face
+    // facing along the cut ("<feature>/c0/<loop>+"; the cap in `v` faces the other way, the side of what the cut
+    // starts on, which is never the cut's own face), and the strip an offset's push adds to a plane that borders the
+    // moved face ("<offset>/r/<owner>", on that plane as it was when the offset ran, over the slab the push swept;
+    // `v` has it as ground the bordering owner grew). Only a reference's description names them; get() finds them.
+    std::vector<Owner> generators;
+    std::map<std::string, int> generatorIx;
     const Owner* get(const std::string& key) const
     {
-        const auto it = ix.find(key);
-        return it == ix.end() ? nullptr : &v[static_cast<std::size_t>(it->second)];
+        if (const auto it = ix.find(key); it != ix.end())
+            return &v[static_cast<std::size_t>(it->second)];
+        const auto g = generatorIx.find(key);
+        return g == generatorIx.end() ? nullptr : &generators[static_cast<std::size_t>(g->second)];
     }
 };
 Owners buildOwners(const Script& script);
@@ -451,6 +461,13 @@ private:
 // coincident edges along a zero-height wall, or back-to-back faces of the same material side. Such an element is not
 // a reference (TruthBuilder::describe says why), as a pick the oracle cannot vouch for is not.
 bool coincidesWithAnother(const TruthDesc& d, SubId s, const Owners& owners, const Samples& samples);
+
+// A reference's description by the generator element it is (T-081b round 13, after review round 11; oracle.cpp): `d`
+// (TruthBuilder::describe of element `s`) with each face of it that is wholly a generator's element described by that
+// element (Owners::generators) instead of the owners it only coincides with when it was picked. `d` as it is when no
+// face is such an element. Only for what a reference records (harness recordReferences); never for the choices of the
+// generator, which use TruthBuilder's descriptions.
+TruthDesc identityDescription(const TruthDesc& d, SubId s, const Owners& owners, const Samples& samples);
 
 // The edges of the shape on the logical edge `target`, each with its own description.
 std::vector<std::pair<std::uint32_t, TruthDesc>> pickTarget(const Target& target, const Owners& owners,
