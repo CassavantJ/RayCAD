@@ -29,7 +29,9 @@ public:
     // Runs posted functions on the calling thread until done() is true or `timeout` has passed.
     // Returns done(). done() is only called on the calling thread.
     template <class Done>
-    bool runUntil(Done done, std::chrono::milliseconds timeout = std::chrono::milliseconds(5000))
+    // The default timeout is a wait for work to finish, not a budget: beside a fully busy machine a job can wait
+    // seconds for a worker to be run (5 s was too short beside a 29-thread burner, T-080 round 9).
+    bool runUntil(Done done, std::chrono::milliseconds timeout = std::chrono::milliseconds(120000))
     {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
         while (!done()) {

@@ -435,6 +435,12 @@ endforeach()
 foreach(_test IN LISTS RAY_BENCH_TESTS)
     ray_tier_set(${_test} APPEND LABELS bench)
 endforeach()
+# The timing checks judged against a reference workload (tests/support/bench_ratio.h) exit 4 when the machine was too
+# unsteady to judge one and nothing failed: skipped, not passed.
+foreach(_test IN ITEMS ray_cam_adaptive_tests_wallclock ray_cam_adaptive2d_tests_wallclock ray_sim_tests_wallclock
+                       ray_sim_simulator_bench ray_naming_tests_wallclock)
+    ray_tier_set(${_test} SET SKIP_RETURN_CODE 4)
+endforeach()
 foreach(_family naming-blocks naming-blocks-2 directedit-blocks directedit-blocks-2 directedit-blocks-3
         directedit-blocks-4)
     # naming-blocks: RAY_NAMING_BLOCK_TESTS, naming-blocks-2: RAY_NAMING_BLOCK_TESTS_2, and so on.

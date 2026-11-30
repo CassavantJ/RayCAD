@@ -22,6 +22,7 @@
 // Screenshots: with RAY_T046_SHOTS set to a folder, the manager is saved there in both themes (list, editor, conflict).
 #include "../scene_graph_probe.h"
 #include "../ui_budget.h"
+#include "../ui_watchdog.h"
 #include "../window_focus.h"
 #include "app_context.h"
 #include "app_host.h"
@@ -105,30 +106,6 @@ QString qs(const std::string& s)
     return QString::fromStdString(s);
 }
 
-// Measures the longest gap between UI-thread timer ticks while it runs.
-struct Watchdog {
-    QElapsedTimer clock;
-    QTimer tick;
-    qint64 last = 0, worst = 0;
-    Watchdog()
-    {
-        tick.setTimerType(Qt::PreciseTimer);
-        tick.setInterval(2);
-        QObject::connect(&tick, &QTimer::timeout, [this] {
-            const qint64 now = clock.elapsed();
-            worst = std::max(worst, now - last);
-            last = now;
-        });
-        clock.start();
-        tick.start();
-    }
-    void reset()
-    {
-        last = clock.elapsed();
-        worst = 0;
-    }
-};
-
 struct Window {
     QTemporaryDir cache;
     QTemporaryDir userData;
@@ -155,7 +132,7 @@ struct Window {
             host->viewport()->setAnimationsEnabled(false);
         // The tests type metric values; the display follows the unit system of new documents.
         REQUIRE(settings()->set("units.newDocument", "\"metric\""));
-        QTest::qWait(50);
+        ray::test::waitMs(50);
         grab();
     }
     ~Window()
@@ -192,7 +169,7 @@ struct Window {
     QQuickItem* shown(const QString& objectName) const
     {
         QQuickItem* item = nullptr;
-        const bool ok = QTest::qWaitFor([&] { return (item = find(objectName)) && item->isVisible(); }, 10000);
+        const bool ok = ray::test::waitFor([&] { return (item = find(objectName)) && item->isVisible(); }, 10000);
         INFO("item " << objectName.toStdString());
         REQUIRE(ok);
         return item;
@@ -296,7 +273,7 @@ struct Window {
     // Nothing running in the manager (saves, rescans, the catalog) and the window drawn.
     void idle() const
     {
-        REQUIRE(QTest::qWaitFor([&] { return !tools()->busy(); }, kTimeoutMs));
+        REQUIRE(ray::test::waitFor([&] { return !tools()->busy(); }, kTimeoutMs));
         QCoreApplication::processEvents();
         grab();
     }
@@ -306,7 +283,7 @@ struct Window {
         const QJsonArray folders{dir};
         REQUIRE(settings()->set("library.sharedFolders",
                                 QJsonDocument(folders).toJson(QJsonDocument::Compact).toStdString()));
-        const bool ok = QTest::qWaitFor(
+        const bool ok = ray::test::waitFor(
             [&] {
                 const auto roots = stack()->roots();
                 return roots.size() == 3 && roots[1].open && !roots[1].loading && roots[2].open;
@@ -318,7 +295,7 @@ struct Window {
     void toCam() const
     {
         click(shown(QStringLiteral("workspaceTab.%1").arg(ui::kCamWorkspace)));
-        REQUIRE(QTest::qWaitFor([&] { return host->context()->workspace() == ui::kCamWorkspace; }, 5000));
+        REQUIRE(ray::test::waitFor([&] { return host->context()->workspace() == ui::kCamWorkspace; }, 5000));
     }
     void openPlate() const
     {
@@ -329,7 +306,7 @@ struct Window {
             return od && od->document && !od->document->rebuildPending() && host->scene()->ready() &&
                    host->scene()->bodyCount() > 0 && !host->files()->busy();
         };
-        const bool ok = QTest::qWaitFor(ready, kTimeoutMs);
+        const bool ok = ray::test::waitFor(ready, kTimeoutMs);
         api::OpenDocument* od = host->app()->active();
         INFO("document " << (od != nullptr) << ", rebuild pending "
                          << (od && od->document && od->document->rebuildPending()) << ", scene ready "
@@ -346,7 +323,7 @@ struct Window {
     bool invoke(const std::string& action, const std::string& args) const
     {
         JobHandle<api::ActionResult> job = host->app()->actions().invoke(action, args, api::Caller::User);
-        REQUIRE(QTest::qWaitFor([&] { return job.done(); }, kTimeoutMs));
+        REQUIRE(ray::test::waitFor([&] { return job.done(); }, kTimeoutMs));
         auto r = job.wait();
         if (!r)
             UNSCOPED_INFO(action << ": " << r.error().message);
@@ -357,15 +334,15 @@ struct Window {
     {
         ToolListModel* l = list();
         int row = -1;
-        REQUIRE(QTest::qWaitFor([&] { return (row = l->rowOf(origin, id)) >= 0; }, 10000));
+        REQUIRE(ray::test::waitFor([&] { return (row = l->rowOf(origin, id)) >= 0; }, 10000));
         QQuickItem* view = shown(QStringLiteral("toolLibraryView"));
         QMetaObject::invokeMethod(view, "positionViewAtIndex", Q_ARG(int, row), Q_ARG(int, 1 /* ListView.Center */));
         QCoreApplication::processEvents();
         QQuickItem* item = nullptr;
-        REQUIRE(QTest::qWaitFor(
+        REQUIRE(ray::test::waitFor(
             [&] { return (item = find(QStringLiteral("toolRow.%1").arg(row))) && item->isVisible(); }, 10000));
         click(item);
-        REQUIRE(QTest::qWaitFor([&] { return tools()->selectedId() == id; }, 5000));
+        REQUIRE(ray::test::waitFor([&] { return tools()->selectedId() == id; }, 5000));
         idle();
     }
     QString field(const char* key) const { return tools()->values().value(QLatin1String(key)).toString(); }
@@ -377,7 +354,7 @@ struct Window {
             return;
         QDir().mkpath(dir);
         sendMouse(QEvent::MouseMove, QPointF(4, window()->height() - 4.0), Qt::NoButton, Qt::NoButton);
-        QTest::qWait(300);
+        ray::test::waitMs(300);
         grab().save(QDir(dir).filePath(QString::fromLatin1(name) + QStringLiteral(".png")), "PNG");
     }
     void shotsBothThemes(const char* name) const
@@ -481,7 +458,7 @@ QImage grabItem(QQuickItem* item)
     REQUIRE(result);
     bool ready = false;
     QObject::connect(result.data(), &QQuickItemGrabResult::ready, [&ready] { ready = true; });
-    REQUIRE(QTest::qWaitFor([&] { return ready; }, 10000));
+    REQUIRE(ray::test::waitFor([&] { return ready; }, 10000));
     return result->image();
 }
 
@@ -614,7 +591,7 @@ TEST_CASE("filters give exactly the matching tools in a stable order", "[cam][to
     // The same again after the stack is merged anew (and the catalog made again).
     const int builds = m->catalogBuilds();
     w.stack()->remerge();
-    REQUIRE(QTest::qWaitFor([&] { return m->catalogBuilds() > builds; }, 10000));
+    REQUIRE(ray::test::waitFor([&] { return m->catalogBuilds() > builds; }, 10000));
     w.idle();
     for (int row = 0; row < l->count(); ++row)
         CHECK(l->get(row).value(QStringLiteral("itemId")).toString() == first[static_cast<std::size_t>(row)]);
@@ -660,7 +637,7 @@ TEST_CASE("tools, holders and presets are made, copied, edited and deleted throu
     // Lengths as the display unit shows them (metric here).
     CHECK(w.field("diameter").endsWith(QStringLiteral(" mm")));
     w.click(dup);
-    REQUIRE(QTest::qWaitFor([&] { return m->selectedOrigin() == QStringLiteral("new"); }, 5000));
+    REQUIRE(ray::test::waitFor([&] { return m->selectedOrigin() == QStringLiteral("new"); }, 5000));
     CHECK_FALSE(m->readOnly());
     CHECK(m->whereText().contains(QStringLiteral("My library")));
     CHECK(w.field("name").endsWith(QStringLiteral("(copy)")));
@@ -751,7 +728,7 @@ TEST_CASE("tools, holders and presets are made, copied, edited and deleted throu
 
     // A holder: new, a segment edited, saved; then copied.
     w.click("toolLibraryTab.holders");
-    REQUIRE(QTest::qWaitFor([&] { return w.list()->kind() == QStringLiteral("holders"); }, 5000));
+    REQUIRE(ray::test::waitFor([&] { return w.list()->kind() == QStringLiteral("holders"); }, 5000));
     w.click("toolLibraryNew");
     REQUIRE(m->editorKind() == QStringLiteral("holder"));
     w.typeInto(QStringLiteral("toolInput.name"), QStringLiteral("ER32 short"));
@@ -795,7 +772,7 @@ TEST_CASE("the side view is to scale and is remade when and only when the geomet
     // To scale: the drawing's box has the tool's proportions (10 x 60 mm), whichever theme.
     for (const char* mode : {"dark", "light"}) {
         w.host->theme()->setProperty("mode", QString::fromLatin1(mode));
-        QTest::qWait(100);
+        ray::test::waitMs(100);
         const QRect box = drawnBox(grabItem(w.find(QStringLiteral("toolProfileShape"))));
         REQUIRE(box.isValid());
         INFO(mode << ": " << box.width() << " x " << box.height() << " px");
@@ -822,7 +799,7 @@ TEST_CASE("the side view is to scale and is remade when and only when the geomet
     // (Set whole, as a paste would: typed key by key, "3" is already a valid flute length.)
     m->setValue(QStringLiteral("fluteLength"), QStringLiteral("35 mm"));
     CHECK(m->profileRevision() == rev + 1);
-    QTest::qWait(50);
+    ray::test::waitMs(50);
     CHECK(grabItem(drawing) != before);
     CHECK(view->isVisible());
     // While a length does not read, the last drawing stays.
@@ -979,7 +956,7 @@ TEST_CASE("picking a library tool for an operation embeds it; the document's too
     }();
     // My library is read in the background (LibraryStack::setRootsInBackground): not open until that read is merged
     // (CI run 45646624932, macOS Release: it was null here).
-    REQUIRE(QTest::qWaitFor([&] { return w.stack()->library(1) != nullptr; }, 30000));
+    REQUIRE(ray::test::waitFor([&] { return w.stack()->library(1) != nullptr; }, 30000));
     REQUIRE(w.stack()->library(1)->save(mine));
     w.stack()->remerge();
     const QString body = qs(w.host->scene()->body(0)->id.value.toString());
@@ -997,7 +974,7 @@ TEST_CASE("picking a library tool for an operation embeds it; the document's too
     w.open();
     // The document's copy first, in its own group, read-only.
     ToolListModel* l = w.list();
-    REQUIRE(QTest::qWaitFor(
+    REQUIRE(ray::test::waitFor(
         [&] { return l->count() > 0 && l->get(0).value(QStringLiteral("origin")) == QStringLiteral("document"); },
         10000));
     CHECK(l->get(0).value(QStringLiteral("group")).toString() == QStringLiteral("In this document"));
@@ -1045,14 +1022,14 @@ TEST_CASE("picking a library tool for an operation embeds it; the document's too
     REQUIRE(library.value(QStringLiteral("tools")).toList().size() == 1);
     const std::size_t undo = w.host->app()->active()->document->undoCount();
     REQUIRE(m->assignTool(qs(ct::id('c', 1)), drillId));
-    REQUIRE(QTest::qWaitFor([&] { return w.host->app()->active()->document->undoCount() == undo + 1; }, kTimeoutMs));
+    REQUIRE(ray::test::waitFor([&] { return w.host->app()->active()->document->undoCount() == undo + 1; }, kTimeoutMs));
     w.idle();
     doc::DocStatePtr s = w.state();
     REQUIRE(s->cam->tools.count(drill.id) == 1);
     CHECK(s->cam->tools.at(drill.id).item.contentHash() == drill.contentHash());
     CHECK(s->cam->operations.at(ct::opId(1)).tool.tool == drill.id);
     CHECK(m->libraryArgsFor(drillId).isEmpty()); // embedded now
-    REQUIRE(QTest::qWaitFor([&] { return l->rowOf(QStringLiteral("document"), drillId) >= 0; }, 10000));
+    REQUIRE(ray::test::waitFor([&] { return l->rowOf(QStringLiteral("document"), drillId) >= 0; }, 10000));
 
     // The library's original of the document's tool changes shape: marked, and updated on request.
     lib::Tool changed = mine;
@@ -1069,7 +1046,7 @@ TEST_CASE("picking a library tool for an operation embeds it; the document's too
     QQuickItem* update = w.shown(QStringLiteral("toolUpdateFromLibrary"));
     CHECK(update->isEnabled());
     w.click(update);
-    REQUIRE(QTest::qWaitFor([&] { return w.state()->cam->tools.at(mine.id).item.diameter == 6.5; }, kTimeoutMs));
+    REQUIRE(ray::test::waitFor([&] { return w.state()->cam->tools.at(mine.id).item.diameter == 6.5; }, kTimeoutMs));
     w.idle();
     CHECK_FALSE(l->get(l->rowOf(QStringLiteral("document"), qs(ct::id('d', 1))))
                     .value(QStringLiteral("libraryChanged"))
@@ -1103,12 +1080,12 @@ TEST_CASE("the manager works from the keyboard alone, and with no document open"
     w.toCam();
     w.window()->contentItem()->forceActiveFocus();
     w.key(Qt::Key_T, Qt::ShiftModifier);
-    REQUIRE(QTest::qWaitFor([&] { return m->shown(); }, 5000));
+    REQUIRE(ray::test::waitFor([&] { return m->shown(); }, 5000));
     w.shown(QStringLiteral("toolLibraryBrowser"));
     w.idle();
     // The search field has the focus; the Tab order runs through the filters to the list.
     QQuickItem* search = w.shown(QStringLiteral("toolLibrarySearch"));
-    REQUIRE(QTest::qWaitFor([&] { return search->hasActiveFocus(); }, 5000));
+    REQUIRE(ray::test::waitFor([&] { return search->hasActiveFocus(); }, 5000));
     std::vector<QString> order;
     for (int i = 0; i < 6; ++i) {
         w.key(Qt::Key_Tab);
@@ -1130,8 +1107,8 @@ TEST_CASE("the manager works from the keyboard alone, and with no document open"
     ToolListModel* l = w.list();
     REQUIRE(l->count() >= 3);
     w.key(Qt::Key_Down);
-    REQUIRE(
-        QTest::qWaitFor([&] { return m->selectedId() == l->get(0).value(QStringLiteral("itemId")).toString(); }, 5000));
+    REQUIRE(ray::test::waitFor([&] { return m->selectedId() == l->get(0).value(QStringLiteral("itemId")).toString(); },
+                               5000));
     QQuickItem* focused = w.window()->activeFocusItem();
     INFO("focus after Down: " << (focused
                                       ? focused->objectName().toStdString() + " " + focused->metaObject()->className()
@@ -1147,7 +1124,7 @@ TEST_CASE("the manager works from the keyboard alone, and with no document open"
     w.key(Qt::Key_D, Qt::ControlModifier);
     REQUIRE(m->selectedOrigin() == QStringLiteral("new"));
     QQuickItem* name = w.shown(QStringLiteral("toolInput.name"));
-    REQUIRE(QTest::qWaitFor([&] { return name->hasActiveFocus(); }, 5000));
+    REQUIRE(ray::test::waitFor([&] { return name->hasActiveFocus(); }, 5000));
     QMetaObject::invokeMethod(name, "selectAll");
     w.type(QStringLiteral("Keyboard tool"));
     w.key(Qt::Key_S, Qt::ControlModifier);
@@ -1160,7 +1137,7 @@ TEST_CASE("the manager works from the keyboard alone, and with no document open"
     QQuickItem* view = w.shown(QStringLiteral("toolLibraryView"));
     view->forceActiveFocus();
     w.key(Qt::Key_Return);
-    REQUIRE(QTest::qWaitFor([&] { return name->hasActiveFocus(); }, 5000));
+    REQUIRE(ray::test::waitFor([&] { return name->hasActiveFocus(); }, 5000));
     w.type(QStringLiteral(" 2"));
     CHECK(m->dirty());
     w.key(Qt::Key_Escape);
@@ -1190,7 +1167,10 @@ TEST_CASE("5,000 tools: the list stays responsive and only visible rows exist", 
     auto shop = writeTools(share.path(), 5000, materials);
     w.shareFolder(share.path());
     ToolLibraryModel* m = w.tools();
-    Watchdog dog;
+    // The UI-thread watchdog (ui_watchdog.h): the worst time the UI thread was busy or blocked between two of its 2 ms
+    // ticks, not the time it waited for a processor on a loaded machine.
+    ray::test::UiWatchdog dog;
+    dog.start();
     // Opening: the catalog of 5,000 tools is made on the UI thread.
     QElapsedTimer open;
     open.start();
@@ -1200,7 +1180,7 @@ TEST_CASE("5,000 tools: the list stays responsive and only visible rows exist", 
     ToolListModel* l = w.list();
     REQUIRE(l->count() == static_cast<int>(w.stack()->tools().size()));
     REQUIRE(l->count() >= 5000);
-    const qint64 openGap = dog.worst;
+    const ray::test::UiWatchdog::Gap openGap = dog.worst();
     // Only the rows in view exist.
     QQuickItem* view = w.shown(QStringLiteral("toolLibraryView"));
     const auto rowItems = [&] {
@@ -1224,7 +1204,7 @@ TEST_CASE("5,000 tools: the list stays responsive and only visible rows exist", 
         QCoreApplication::processEvents();
         filterMs.push_back(l->lastFilterMs());
     }
-    const qint64 typeGap = dog.worst;
+    const ray::test::UiWatchdog::Gap typeGap = dog.worst();
     CHECK(l->count() > 0);
     CHECK(l->count() < 200);
     std::sort(filterMs.begin(), filterMs.end());
@@ -1235,14 +1215,15 @@ TEST_CASE("5,000 tools: the list stays responsive and only visible rows exist", 
     QElapsedTimer scroll;
     scroll.start();
     QMetaObject::invokeMethod(view, "positionViewAtEnd");
-    QTest::qWait(100);
+    ray::test::waitMs(100);
+    ray::test::injectedStall(); // RAY_TEST_UI_STALL_MS: a deliberate stall here, to show the check catches one
     QMetaObject::invokeMethod(view, "positionViewAtBeginning");
-    QTest::qWait(100);
+    ray::test::waitMs(100);
     view->forceActiveFocus();
     w.key(Qt::Key_End);
     w.key(Qt::Key_PageUp);
     w.key(Qt::Key_Home);
-    const qint64 scrollGap = dog.worst;
+    const ray::test::UiWatchdog::Gap scrollGap = dog.worst();
     CHECK(rowItems() < 80);
 
     // A rescan of the whole share after another program rewrote every file: read on a worker.
@@ -1261,7 +1242,7 @@ TEST_CASE("5,000 tools: the list stays responsive and only visible rows exist", 
     rescan.start();
     w.click("toolLibraryRefresh");
     CHECK(m->refreshing());
-    REQUIRE(QTest::qWaitFor(
+    REQUIRE(ray::test::waitFor(
         [&] {
             return !m->refreshing() && w.stack()->tool(shop[17].id) &&
                    w.stack()->tool(shop[17].id)->name == shop[17].name;
@@ -1269,27 +1250,30 @@ TEST_CASE("5,000 tools: the list stays responsive and only visible rows exist", 
         kTimeoutMs));
     const qint64 rescanMs = rescan.elapsed();
     w.idle();
-    const qint64 rescanGap = dog.worst;
+    const ray::test::UiWatchdog::Gap rescanGap = dog.worst();
+    dog.stop();
     CHECK(l->get(l->rowOf(QStringLiteral("library"), qs(shop[17].id.value.toString())))
               .value(QStringLiteral("name"))
               .toString() == qs(shop[17].name));
     const double catalogAfterMs = m->lastCatalogMs();
 
     WARN("5,000 tools in a shared folder ("
-         << l->count() << " rows): open " << openMs << " ms (catalog " << catalogMs << " ms, worst UI-thread gap "
-         << openGap << " ms); " << created << " row items exist; filter per keystroke median "
+         << l->count() << " rows): open " << openMs << " ms (catalog " << catalogMs << " ms, worst UI-thread stall "
+         << openGap.stallMs() << " ms); " << created << " row items exist; filter per keystroke median "
          << filterMs[filterMs.size() / 2] << " ms, worst " << filterMs.back()
-         << " ms (worst UI-thread gap while typing " << typeGap << " ms); scrolling worst gap " << scrollGap
-         << " ms; rescan of 5,000 rewritten files " << rescanMs << " ms on a worker, catalog " << catalogAfterMs
-         << " ms, worst UI-thread gap " << rescanGap << " ms");
+         << " ms (worst UI-thread stall while typing " << typeGap.stallMs() << " ms); scrolling worst stall "
+         << scrollGap.stallMs() << " ms; rescan of 5,000 rewritten files " << rescanMs << " ms on a worker, catalog "
+         << catalogAfterMs << " ms, worst UI-thread stall " << rescanGap.stallMs() << " ms. Worst gaps: open "
+         << openGap.describe() << "; typing " << typeGap.describe() << "; scrolling " << scrollGap.describe()
+         << "; rescan " << rescanGap.describe());
     // The budgets are for an optimised build (ui_budget.h). This case's UI-thread work is all standard containers and
     // strings (5,000 items copied, lower-cased and filtered), which an MSVC Debug build's checked iterators slow about
     // tenfold rather than the fourfold kDebugBudgetScale allows for: twice that there.
     const double scale = ray::test::kDebugBudgetScale > 1 ? 2.0 : 1.0;
-    CHECK(openGap < scale * ray::test::uiBudgetMs(50));
-    CHECK(typeGap < scale * ray::test::uiBudgetMs(50));
-    CHECK(scrollGap < scale * ray::test::uiBudgetMs(50));
-    CHECK(rescanGap < scale * ray::test::uiBudgetMs(50));
+    CHECK(openGap.stallMs() < scale * ray::test::uiBudgetMs(50));
+    CHECK(typeGap.stallMs() < scale * ray::test::uiBudgetMs(50));
+    CHECK(scrollGap.stallMs() < scale * ray::test::uiBudgetMs(50));
+    CHECK(rescanGap.stallMs() < scale * ray::test::uiBudgetMs(50));
     CHECK(filterMs.back() < scale * ray::test::uiBudgetMs(33)); // the High tier's stall budget (PLAN.md 9)
     w.checkNoWarnings();
 }
@@ -1325,7 +1309,7 @@ TEST_CASE("a tool's neck: shown, edited, drawn and saved", "[cam][tools][gaps]")
     const int rev = m->profileRevision();
     w.typeInto(QStringLiteral("toolInput.neckLength"), QStringLiteral("1 mm"));
     w.idle();
-    REQUIRE(QTest::qWaitFor([&] { return !w.problem(QStringLiteral("neckLength")).isEmpty(); }, 5000));
+    REQUIRE(ray::test::waitFor([&] { return !w.problem(QStringLiteral("neckLength")).isEmpty(); }, 5000));
     CHECK(w.problem(QStringLiteral("neckLength")).contains(QLatin1String("shorter than the flute length")));
     m->setValue(QStringLiteral("neckLength"), QStringLiteral("25 mm"));
     m->setValue(QStringLiteral("neckDiameter"), QStringLiteral("4 mm"));
@@ -1376,7 +1360,8 @@ TEST_CASE("a tool's centre cutting: shown, chosen and saved", "[cam][tools][gaps
     REQUIRE_FALSE(m->readOnly());
     QQuickItem* combo = w.shown(QStringLiteral("toolChoice.centreCutting"));
     CHECK(combo->property("count").toInt() == 3);
-    REQUIRE(QTest::qWaitFor([&] { return combo->property("currentText").toString() == QStringLiteral("Yes"); }, 5000));
+    REQUIRE(
+        ray::test::waitFor([&] { return combo->property("currentText").toString() == QStringLiteral("Yes"); }, 5000));
     combo->setProperty("currentIndex", 2);
     QMetaObject::invokeMethod(combo, "activated", Q_ARG(int, 2));
     w.idle();
@@ -1393,7 +1378,7 @@ TEST_CASE("a tool's centre cutting: shown, chosen and saved", "[cam][tools][gaps
     REQUIRE(m->newItem(QStringLiteral("faceMill")));
     w.idle();
     CHECK(w.field("centreCutting").isEmpty());
-    REQUIRE(QTest::qWaitFor(
+    REQUIRE(ray::test::waitFor(
         [&] {
             QQuickItem* c = w.find(QStringLiteral("toolChoice.centreCutting"));
             return c && c->property("currentText").toString() == QStringLiteral("Type default (no)");
@@ -1401,7 +1386,7 @@ TEST_CASE("a tool's centre cutting: shown, chosen and saved", "[cam][tools][gaps
         5000));
     m->setValue(QStringLiteral("type"), QStringLiteral("flatEndMill"));
     w.idle();
-    REQUIRE(QTest::qWaitFor(
+    REQUIRE(ray::test::waitFor(
         [&] {
             QQuickItem* c = w.find(QStringLiteral("toolChoice.centreCutting"));
             return c && c->property("currentText").toString() == QStringLiteral("Type default (yes)");

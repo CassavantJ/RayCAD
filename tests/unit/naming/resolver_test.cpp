@@ -3,6 +3,8 @@
 
 #include "naming_test_util.h"
 
+#include "../../support/bench_ratio.h"
+
 #include <import_naming.h>
 #include <naming_testing.h>
 #include <resolver.h>
@@ -604,26 +606,51 @@ TEST_CASE("Runtime of makeRef and resolve on a body with a few thousand faces", 
 {
     using Clock = std::chrono::steady_clock;
     const kernel::Shape star = take(kernel::testing::makeStarPrism(1500, 200.0, 180.0, 25.0));
-    const auto resolver = resolverFor(star);
     const auto elements = test::allElements(star);
     std::vector<TopoRef> refs;
     refs.reserve(elements.size());
-    const auto t0 = Clock::now();
-    for (const kernel::SubId sub : elements)
-        refs.push_back(resolver->makeRef(kBody, sub));
-    const auto t1 = Clock::now();
+    // The references made on a resolver of their own, then resolved on it, with the reference workload
+    // (tests/support/bench_ratio.h; the resolver works on the calling thread) before, between and after: the makeRef
+    // sample is bracketed by the first two, the resolve sample by the last two. Taken again, on a new resolver, while
+    // either pair disagrees. The allowed ratios keep the budgets on the development machine, quiet (reference 18.0 ms
+    // there): makeRef 4600 / 18.0 = 256, resolve 720 / 18.0 = 40.0. Each try's resolver has caches of its own (none
+    // shared with the resolvers before it), as the first resolver of a shape has.
+    const SharedTerritories own(false);
+    bench::Sample made, resolved;
     std::size_t exact = 0;
-    for (const TopoRef& ref : refs)
-        exact += resolver->resolve(ref).state == ResolveState::Exact ? 1 : 0;
-    const auto t2 = Clock::now();
-    CHECK(exact == elements.size());
-    auto ms = [](Clock::duration d) {
-        return std::chrono::duration<double, std::milli>(d).count();
-    };
-    std::printf("[naming perf] %zu references: makeRef %.1f ms, resolve %.1f ms\n", elements.size(), ms(t1 - t0),
-                ms(t2 - t1));
-    if (optimisedBuild()) {
-        CHECK(ms(t1 - t0) < 4600.0);
-        CHECK(ms(t2 - t1) < 720.0);
+    for (int attempt = 0; attempt < (bench::absoluteMode() ? 1 : bench::kMaxTries); ++attempt) {
+        const auto fresh = resolverFor(star);
+        refs.clear();
+        exact = 0;
+        const bench::PinToProcessor pin; // references and work on one core
+        const bench::Timed r0 = bench::reference();
+        made.refBeforeMs = r0.wallMs;
+        made.refBeforeThreadMs = r0.threadMs;
+        bench::Span making;
+        for (const kernel::SubId sub : elements)
+            refs.push_back(fresh->makeRef(kBody, sub));
+        making.stretch();
+        made.setWork(making.elapsed());
+        const bench::Timed r1 = bench::reference();
+        made.refAfterMs = resolved.refBeforeMs = r1.wallMs;
+        made.refAfterThreadMs = resolved.refBeforeThreadMs = r1.threadMs;
+        bench::Span resolving;
+        for (const TopoRef& ref : refs)
+            exact += fresh->resolve(ref).state == ResolveState::Exact ? 1 : 0;
+        resolving.stretch();
+        resolved.setWork(resolving.elapsed());
+        const bench::Timed r2 = bench::reference();
+        resolved.refAfterMs = r2.wallMs;
+        resolved.refAfterThreadMs = r2.threadMs;
+        if (made.steady() && resolved.steady())
+            break;
     }
+    CHECK(exact == elements.size());
+    std::printf("[naming perf] %zu references: makeRef %.1f ms, resolve %.1f ms\n", elements.size(), made.ms,
+                resolved.ms);
+    if (optimisedBuild()) {
+        bench::judge({"makeRef of every element", 4600.0}, made);
+        bench::judge({"resolve of every reference", 720.0}, resolved);
+    }
+    bench::finish();
 }

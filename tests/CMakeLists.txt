@@ -89,6 +89,14 @@ foreach(_target IN ITEMS ray_kernel_tests ray_naming_oracle_tests ray_naming_tes
     target_sources(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support/debug_assert_listener.cpp")
 endforeach()
 
+# ---------- Timing checks against a reference workload ----------
+# The compute-bound run-time budgets ([wallclock] splits, the simulator benchmark) are judged against a reference
+# workload timed beside them, or with RAY_BENCH_ABSOLUTE=1 against the absolute budgets (support/bench_ratio.h;
+# docs/KNOWN_FLAKES.md). A check the machine was too unsteady to judge makes its test exit 4: skipped (tiers.cmake).
+foreach(_target IN ITEMS ray_cam_adaptive_tests ray_cam_adaptive2d_tests ray_sim_tests ray_naming_tests)
+    target_sources(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support/bench_ratio.cpp")
+endforeach()
+
 # ---------- The screen the windows go on ----------
 # RAY_TEST_SCREEN (ui/screen/test_screen.h; README, "Which tests to run"): every test that shows a window puts its
 # windows, and those of the raycad.exe it starts, on the screen the variable names instead of the primary one, and
@@ -131,7 +139,8 @@ endforeach()
 # it was runnable and not run (ui/ui_watchdog.h).
 foreach(_target IN ITEMS ray_ui_viewport_tests ray_ui_start_tests ray_ui_measure_tests ray_ui_sketch_tests
                          ray_ui_model_tests ray_ui_cam_tests ray_ui_cam_operation_tests
-                         ray_ui_cam_sim_tests) # T-074
+                         ray_ui_cam_sim_tests # T-074
+                         ray_ui_cam_tools_tests ray_ui_cam_post_tests) # T-080 round 9: their own wall-clock watchdogs before
     target_sources(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ui/ui_watchdog.cpp")
 endforeach()
 

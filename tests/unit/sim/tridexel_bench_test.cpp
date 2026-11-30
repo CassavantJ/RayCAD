@@ -6,6 +6,8 @@
 // 0.05 mm) are the model's own accounting and are checked everywhere.
 #include "tridexel_test_util.h"
 
+#include "../../support/bench_ratio.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -87,40 +89,65 @@ void runTier(const TierRun& t)
     const std::size_t moves = w.moves();
     REQUIRE(moves > 100000);
     jobs().setWorkerCount(t.workers);
-    std::unique_ptr<IStockModel> m = makeTriDexelCpu(jobs());
-    m->reset({}, benchmarkStock(), StockResolution{t.cell});
-    const double fresh = static_cast<double>(sim::detail::triDexelInfo(*m).bytes) / (1024.0 * 1024.0);
+    // The run, between two references on as many threads as it has workers (tests/support/bench_ratio.h), taken again
+    // on a fresh model while they disagree.
+    std::unique_ptr<IStockModel> m;
+    double fresh = 0, removed = 0;
     // Run as the simulator will: inside a job, so the job's own worker is one of the `workers` threads (a thread
     // outside the pool calling cutBatch would add one more).
     const std::size_t batch = 512;
-    double run = 0;
-    const Result<double> done = jobs()
-                                    .submit<double>(JobInfo{"bench", JobPriority::Normal, false},
-                                                    [&](JobContext&) -> Result<double> {
-                                                        const auto t0 = std::chrono::steady_clock::now();
-                                                        const double v = runWorkload(*m, w, batch);
-                                                        run = seconds(t0);
-                                                        return v;
-                                                    })
-                                    .wait();
-    REQUIRE(done);
-    const double removed = *done;
+    const bench::Sample runSample = bench::steadySample(
+        [&]() -> double {
+            m = makeTriDexelCpu(jobs());
+            m->reset({}, benchmarkStock(), StockResolution{t.cell});
+            fresh = static_cast<double>(sim::detail::triDexelInfo(*m).bytes) / (1024.0 * 1024.0);
+            double ms = 0;
+            const Result<double> done = jobs()
+                                            .submit<double>(JobInfo{"bench", JobPriority::Normal, false},
+                                                            [&](JobContext&) -> Result<double> {
+                                                                const auto t0 = std::chrono::steady_clock::now();
+                                                                const double v = runWorkload(*m, w, batch);
+                                                                bench::stretchSince(t0);
+                                                                ms = seconds(t0) * 1e3;
+                                                                return v;
+                                                            })
+                                            .wait();
+            REQUIRE(done);
+            removed = *done;
+            return ms;
+        },
+        t.workers);
+    const double run = runSample.ms / 1e3;
     const sim::detail::TriDexelInfo in = sim::detail::triDexelInfo(*m);
     const double mb = static_cast<double>(in.bytes) / (1024.0 * 1024.0);
-    // Keyframes: take one, cut a further 1000 moves (which copy the strips they touch), restore, compare.
+    // Keyframes: take one, cut a further 1000 moves (which copy the strips they touch), restore, compare. The snapshot
+    // and the restore each between two references on one thread, once (they change the model).
     const std::uint64_t h0 = sim::detail::triDexelHash(*m);
-    const auto t1 = std::chrono::steady_clock::now();
-    std::shared_ptr<const IStockModel::Snapshot> snap = m->snapshot();
-    const double snapMs = seconds(t1) * 1e3;
+    bench::Sample snapSample, restoreSample;
+    const auto onThread = [](bench::Sample& s, auto&& step) {
+        const bench::PinToProcessor pin; // references and work on one core
+        const bench::Timed before = bench::reference();
+        s.refBeforeMs = before.wallMs;
+        s.refBeforeThreadMs = before.threadMs;
+        bench::Span span;
+        step();
+        span.stretch();
+        s.setWork(span.elapsed());
+        const bench::Timed after = bench::reference();
+        s.refAfterMs = after.wallMs;
+        s.refAfterThreadMs = after.threadMs;
+    };
+    std::shared_ptr<const IStockModel::Snapshot> snap;
+    onThread(snapSample, [&] { snap = m->snapshot(); });
+    const double snapMs = snapSample.ms;
     const Workload::Pass& pocket = w.passes[0];
     const auto t2 = std::chrono::steady_clock::now();
     std::vector<double> v(1000);
     m->cutBatch(benchmarkTool(0), std::span<const IStockModel::CutMove>(pocket.moves.data() + 200, 1000), v);
     const double afterMs = seconds(t2) * 1e3;
     const double privateMb = static_cast<double>(sim::detail::snapshotPrivateBytes(*m, *snap)) / (1024.0 * 1024.0);
-    const auto t3 = std::chrono::steady_clock::now();
-    m->restore(*snap);
-    const double restoreMs = seconds(t3) * 1e3;
+    onThread(restoreSample, [&] { m->restore(*snap); });
+    const double restoreMs = restoreSample.ms;
     const bool restored = sim::detail::triDexelHash(*m) == h0;
     const auto t4 = std::chrono::steady_clock::now();
     std::unique_ptr<IStockModel> copy = m->clone();
@@ -185,9 +212,15 @@ void runTier(const TierRun& t)
         CHECK(mb < t.memoryMb);
     }
     if (optimisedBuild()) {
-        CHECK(per100k <= t.budget100k);
-        CHECK(snapMs < 50.0);
-        CHECK(restoreMs < 50.0);
+        // The allowed ratios keep the budgets on the development machine, quiet (bench::idleReferenceMs: 18.0 ms on
+        // one thread, and taken as the same on 4 and 8): the run's budget is its row's seconds per 100k moves times the
+        // moves.
+        char what[128];
+        std::snprintf(what, sizeof what, "stock model run, cell %.2f mm, %d workers (%.1f s per 100k moves)", t.cell,
+                      t.workers, t.budget100k);
+        bench::judge({what, t.budget100k * static_cast<double>(moves) / 100000.0 * 1e3, t.workers}, runSample);
+        bench::judge({"snapshot", 50.0}, snapSample);
+        bench::judge({"restore", 50.0}, restoreSample);
     }
     jobs().setWorkerCount(8);
 }
@@ -197,12 +230,14 @@ void runTier(const TierRun& t)
 TEST_CASE("Benchmark at the Low tier resolution, 0.2 mm, 4 workers", "[sim][tridexel][bench][bench-low][wallclock]")
 {
     runTier({0.2, 4, 20.0, 20.0, true});
+    bench::finish();
 }
 
 TEST_CASE("Benchmark at the Medium tier resolution, 0.1 mm, 4 workers",
           "[sim][tridexel][bench][bench-medium][wallclock]")
 {
     runTier({0.1, 4, 15.0, 0.0, true});
+    bench::finish();
 }
 
 // Not run by default ([.]): the cutting kernels on one worker (no thread noise), best of three, on parts of the
@@ -255,4 +290,5 @@ TEST_CASE("Benchmark at the High tier resolution, 0.05 mm, 4 and 8 workers",
 {
     runTier({0.05, 4, 15.0, 300.0, true});
     runTier({0.05, 8, 10.0, 300.0, false});
+    bench::finish();
 }

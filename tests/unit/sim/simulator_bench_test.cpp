@@ -15,6 +15,8 @@
 // where it cannot (simulator.h, KEYFRAMES).
 #include "simulator_test_util.h"
 
+#include "../../support/bench_ratio.h"
+
 #include <ray/kernel.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -126,27 +128,37 @@ void runTier(const Tier& t, const SimProgram& sp, std::uint64_t moves, std::uint
              bool checkSeek = true)
 {
     jobs().setWorkerCount(t.workers);
-    auto sim = makeSimulator(jobs(), makeTriDexelCpu(jobs()));
-    sim::detail::SimTuning tuning;
-    tuning.keyframeBudgetBytes = budget;
-    sim::detail::setSimTuning(*sim, tuning);
     SimOptions o{};
     o.resolution = StockResolution{t.cell};
     o.safetyChecks = false; // timed on their own (tier-independent)
-    double runS = 0;
-    const Result<bool> done = jobs()
-                                  .submit<bool>(JobInfo{"bench", JobPriority::Normal, false},
-                                                [&](JobContext& ctx) -> Result<bool> {
-                                                    const auto t0 = std::chrono::steady_clock::now();
-                                                    const Status s = sim->run(sp, o, ctx);
-                                                    runS = seconds(t0);
-                                                    if (!s) {
-                                                        return tl::unexpected(s.error());
-                                                    }
-                                                    return true;
-                                                })
-                                  .wait();
-    REQUIRE(done);
+    // The run, between two references on as many threads as it has workers (tests/support/bench_ratio.h), taken again
+    // on a fresh simulator while they disagree.
+    std::unique_ptr<ISimulator> sim;
+    const bench::Sample runSample = bench::steadySample(
+        [&]() -> double {
+            sim = makeSimulator(jobs(), makeTriDexelCpu(jobs()));
+            sim::detail::SimTuning tuning;
+            tuning.keyframeBudgetBytes = budget;
+            sim::detail::setSimTuning(*sim, tuning);
+            double ms = 0;
+            const Result<bool> done = jobs()
+                                          .submit<bool>(JobInfo{"bench", JobPriority::Normal, false},
+                                                        [&](JobContext& ctx) -> Result<bool> {
+                                                            const auto t0 = std::chrono::steady_clock::now();
+                                                            const Status s = sim->run(sp, o, ctx);
+                                                            bench::stretchSince(t0);
+                                                            ms = seconds(t0) * 1e3;
+                                                            if (!s) {
+                                                                return tl::unexpected(s.error());
+                                                            }
+                                                            return true;
+                                                        })
+                                          .wait();
+            REQUIRE(done);
+            return ms;
+        },
+        t.workers);
+    const double runS = runSample.ms / 1e3;
     const sim::detail::SimRunInfo info = sim::detail::simRunInfo(*sim);
     CHECK(sim->events().empty());
     const double per100k = runS * 100000.0 / static_cast<double>(info.motions);
@@ -159,12 +171,22 @@ void runTier(const Tier& t, const SimProgram& sp, std::uint64_t moves, std::uint
                                                  [&](JobContext&) -> Result<bool> {
                                                      const auto t0 = std::chrono::steady_clock::now();
                                                      const Status s = sim->seek(p);
+                                                     bench::stretchSince(t0);
                                                      ms = seconds(t0) * 1e3;
                                                      return s ? Result<bool>(true) : tl::unexpected(s.error());
                                                  })
                                    .wait();
         REQUIRE(r);
         return ms;
+    };
+    // A seek from `from` to `to` between two references, taken again (from `from`) while they disagree.
+    const auto judgedSeek = [&](TimelinePosition from, TimelinePosition to) {
+        return bench::steadySample(
+            [&]() -> double {
+                timedSeek(from);
+                return timedSeek(to);
+            },
+            t.workers);
     };
     const auto at = [&](std::uint64_t motion, double t01) {
         motion = std::min<std::uint64_t>(motion, info.motions - 1);
@@ -175,9 +197,17 @@ void runTier(const Tier& t, const SimProgram& sp, std::uint64_t moves, std::uint
     // Fewer seeks where they are not checked (each can take seconds there).
     const int randomSeeks = checkSeek ? 40 : 12;
     const std::size_t worstSeeks = checkSeek ? 12 : 4;
+    // Each seek between two references (taken again from the position it started at while they disagree); the
+    // checks are on the worst of them.
     std::vector<double> random;
+    bench::Sample randomWorst, worstWorst;
+    TimelinePosition before = sim->position();
     for (int i = 0; i < randomSeeks; ++i) {
-        random.push_back(timedSeek(at(pick(rng), 0.5)));
+        const TimelinePosition to = at(pick(rng), 0.5);
+        const bench::Sample s = judgedSeek(before, to);
+        random.push_back(s.ms);
+        randomWorst = i == 0 ? s : bench::worse(randomWorst, s);
+        before = to;
     }
     // Worst case: just before a keyframe, coming from after it.
     std::vector<double> worst;
@@ -185,8 +215,9 @@ void runTier(const Tier& t, const SimProgram& sp, std::uint64_t moves, std::uint
     const std::size_t intervals = keys.size() > 1 ? keys.size() - 1 : 0;
     const std::size_t stride = std::max<std::size_t>(1, intervals / worstSeeks);
     for (std::size_t k = 0; k < intervals; k += stride) {
-        timedSeek(sim->runEnd());
-        worst.push_back(timedSeek(at(keys[k + 1] - 1, 0.9)));
+        const bench::Sample s = judgedSeek(sim->runEnd(), at(keys[k + 1] - 1, 0.9));
+        worstWorst = worst.empty() ? s : bench::worse(worstWorst, s);
+        worst.push_back(s.ms);
     }
     // Playback: one move forward at a time.
     timedSeek(at(info.motions / 2, 0.0));
@@ -226,12 +257,20 @@ void runTier(const Tier& t, const SimProgram& sp, std::uint64_t moves, std::uint
         solidMs, processPeakMb());
     std::cout << line << std::endl;
     CHECK(info.keyframeBytes <= info.keyframeBudgetBytes);
+    // The allowed ratios keep the budgets on the development machine, quiet (bench::idleReferenceMs: 18.0 ms, taken as
+    // the same on 4 and 8 threads): the run's budget is the row's seconds per 100k times the motions; a seek's is the
+    // row's.
     if (optimisedBuild() && checkRun) {
-        CHECK(per100k <= t.runBudget100k);
+        bench::judge({std::string(t.name) + ": the run (" + std::to_string(t.runBudget100k) + " s per 100k motions)",
+                      t.runBudget100k * static_cast<double>(info.motions) / 100000.0 * 1e3, t.workers},
+                     runSample);
     }
     if (optimisedBuild() && checkSeek) {
-        CHECK(randomMax <= t.seekBudgetMs);
-        CHECK(worstMax <= t.seekBudgetMs);
+        bench::judge({std::string(t.name) + ": the slowest random seek", t.seekBudgetMs, t.workers}, randomWorst);
+        if (!worst.empty()) {
+            bench::judge({std::string(t.name) + ": the slowest worst-case seek", t.seekBudgetMs, t.workers},
+                         worstWorst);
+        }
     }
     jobs().setWorkerCount(8);
 }
@@ -382,6 +421,7 @@ TEST_CASE("Simulator benchmark: run and seek at every tier's resolution", "[.][s
     runTier({"Low", 0.2, 4, 20.0, 250.0}, sp, moves);
     runTier({"Medium", 0.1, 4, 15.0, 150.0}, sp, moves);
     runTier({"High", 0.05, 8, 10.0, 100.0}, sp, moves);
+    bench::finish();
 }
 
 // Not run by default ([.]): what each keyframe costs against what actually changed in the stock between it and the
@@ -830,6 +870,7 @@ struct StressResult {
     int thinnings = 0;
     double pinnedMb = 0, budgetMb = 0, spacingM = 0;
     double worstMs = 0, medianMs = 0, p90Ms = 0;
+    bench::Sample worst; // the worst interval's seek, with the references around it (tests/support/bench_ratio.h)
     std::uint64_t worstFrom = 0, worstTo = 0;
     std::uint64_t endHash = 0, midHash = 0;
 };
@@ -905,13 +946,24 @@ StressResult stressTier(const char* program, const Tier& t, const SimProgram& sp
     std::vector<Interval> ivs;
     std::vector<double> seeks;
     for (std::size_t k = 0; k + 1 < keys.size(); ++k) {
-        // Best of two: this machine's speed wanders under other load.
-        timedSeek(sim->runEnd());
-        const std::uint64_t w0 = sim::detail::triDexelWrites(sim->stock());
-        double ms = timedSeek(at(keys[k + 1] - 1, 0.9));
-        const double writes = static_cast<double>(sim::detail::triDexelWrites(sim->stock()) - w0);
-        timedSeek(sim->runEnd());
-        ms = std::min(ms, timedSeek(at(keys[k + 1] - 1, 0.9)));
+        // Best of two, each between two references on the run's workers (again while they disagree), judged by its
+        // ratio to them: this machine's speed wanders under other load.
+        double writes = 0;
+        const auto once = [&] {
+            return bench::steadySample(
+                [&]() -> double {
+                    timedSeek(sim->runEnd());
+                    const std::uint64_t w0 = sim::detail::triDexelWrites(sim->stock());
+                    const double ms = timedSeek(at(keys[k + 1] - 1, 0.9));
+                    writes = static_cast<double>(sim::detail::triDexelWrites(sim->stock()) - w0);
+                    return ms;
+                },
+                t.workers);
+        };
+        const bench::Sample first = once();
+        const bench::Sample best = bench::better(first, once());
+        const double ms = best.ms;
+        res.worst = k == 0 ? best : bench::worse(res.worst, best);
         if (ms > res.worstMs) {
             res.worstMs = ms;
             res.worstFrom = keys[k];
@@ -987,9 +1039,12 @@ TEST_CASE("Simulator benchmark: a facing-heavy plate at every tier", "[.][sim][s
         const StressResult r = stressTier(p.name, t, p.f.sp, p.moves);
         CHECK(r.thinnings == 0);
         if (optimisedBuild()) {
-            CHECK(r.worstMs <= t.seekBudgetMs);
+            bench::judge({std::string("facing plate, ") + t.name + ": the slowest seek into an interval",
+                          t.seekBudgetMs, t.workers},
+                         r.worst);
         }
     }
+    bench::finish();
 }
 
 // Part of the section 9 benchmark (ray_sim_simulator_bench): the finishing program (a pocket roughed in twelve levels,
@@ -1007,6 +1062,7 @@ TEST_CASE("Simulator benchmark: the finishing program at High",
     }
     StressProgram p = finishProgram();
     runTier(kTiers[2], p.f.sp, p.moves, 0, true, false);
+    bench::finish();
 }
 
 // Not run by default ([.]): each stress program at every tier (the large one at High only), measured over every

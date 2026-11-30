@@ -45,6 +45,10 @@ namespace ray::test {
 bool waitFor(const std::function<bool()>& predicate, int timeoutMs);
 void waitMs(int ms);
 
+// RAY_TEST_UI_STALL_MS=<ms> (test-only): keeps the calling thread busy for that long, once per call: the stall tests
+// call it inside a measured stretch to show that a UI thread busy for that long fails them. Unset, it does nothing.
+void injectedStall();
+
 class UiWatchdog : public QObject {
 public:
     struct Gap {

@@ -1513,7 +1513,11 @@ TEST_CASE("validation: a parameter out of range and a tap that does not fit the 
           QStringLiteral("Must be at least 0 s"));
     REQUIRE(QTest::qWaitFor([&] { return !w.op()->canCommit(); }, 5000));
     CHECK_FALSE(w.shown(QStringLiteral("operationOk"))->isEnabled());
-    CHECK(statusLine(w).startsWith(QStringLiteral("Dwell:")));
+    // The status line names the parameter once the panel has taken the new state in (it can show the preview's own
+    // state a moment longer than OK takes to turn off; on a loaded machine that moment is long).
+    const bool named = QTest::qWaitFor([&] { return statusLine(w).startsWith(QStringLiteral("Dwell:")); }, kTimeoutMs);
+    INFO("status line: " << statusLine(w).toStdString());
+    CHECK(named);
     w.click(QStringLiteral("schemaReset.dwell"));
     REQUIRE(QTest::qWaitFor([&] { return !w.find(QStringLiteral("schemaError.dwell"))->isVisible(); }, 5000));
     w.previewed("ok");

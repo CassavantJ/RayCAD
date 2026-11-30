@@ -811,6 +811,9 @@ TEST_CASE("crash recovery end to end: a session that ended without saving is rec
     w.grab();
     w.click("recoveryRestore.0");
     REQUIRE(QTest::qWaitFor([&] { return w.session()->hasDocument(); }, kOpenTimeoutMs));
+    // settled() also holds in the moment before the reopened document's body reaches the scene (no body yet, nothing
+    // running): on a loaded machine that moment is long enough to be seen. Wait for the body itself.
+    REQUIRE(QTest::qWaitFor([&] { return w.scene()->bodyCount() >= 1 && w.settled(); }, kOpenTimeoutMs));
     w.waitSettled();
     CHECK(w.session()->documentPath() == raycad);
     CHECK(w.stateHash() == expected);

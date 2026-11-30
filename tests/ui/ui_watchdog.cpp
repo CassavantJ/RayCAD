@@ -145,6 +145,18 @@ void waitMs(int ms)
     static_cast<void>(waitFor([&] { return deadline.hasExpired(); }, ms + 1000));
 }
 
+void injectedStall()
+{
+    const int ms = qEnvironmentVariableIntValue("RAY_TEST_UI_STALL_MS");
+    if (ms <= 0)
+        return;
+    QElapsedTimer t;
+    t.start();
+    volatile double x = 1.0;
+    while (t.elapsed() < ms)
+        x = x * 1.0000001 + 1e-9; // busy, not asleep: the UI thread runs the whole time
+}
+
 double UiWatchdog::Gap::stallMs() const
 {
     return measured ? std::min(wallMs, ranMs + waitedMs) : wallMs;
@@ -237,6 +249,18 @@ void UiWatchdog::reset()
     sampled_.clear();
     worstShort_ = Gap{};
     current_ = Gap{};
+    // The gap open now starts again here (on the UI thread, where reset() is called): what the thread did before the
+    // reset (a test writing files, say) is not part of the first gap after it.
+    if (clock_.isValid()) {
+        lastNs_ = clock_.nsecsElapsed();
+        lastEventNs_ = lastNs_;
+        lastTickNs_.store(lastNs_);
+        ++gapSerial_;
+#ifdef _WIN32
+        if (tscPerNs_ > 0)
+            lastCycles_ = threadCycles();
+#endif
+    }
 }
 
 UiWatchdog::Gap UiWatchdog::complete(Gap g, std::uint64_t serial) const

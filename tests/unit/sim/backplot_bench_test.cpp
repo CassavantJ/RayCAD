@@ -3,6 +3,8 @@
 // optimised build without sanitizers.
 #include "backplot_test_util.h"
 
+#include "../../support/bench_ratio.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -116,29 +118,27 @@ TEST_CASE("1 M mixed moves build in under 150 ms", "[sim][backplot][bench][wallc
                             {"Medium", 0.05, 100.0, false},
                             {"High", 0.01, 60.0, false},
                             {"none", 0.001, 0, false}};
+    // The checked level is judged against the reference workload (tests/support/bench_ratio.h; the build runs on one
+    // thread), the best of 3 steady samples after a warm-up run; the allowed ratio keeps the budget on the development
+    // machine, quiet (reference 18.0 ms there): 150 / 18.0 = 8.33. RAY_BENCH_ABSOLUTE=1 checks the budget itself.
     for (const Level& level : levels) {
-        double best = 1e9;
         std::size_t vertices = 0, bytes = 0;
-        for (int run = 0; run < 4; ++run) {
-            const auto t0 = std::chrono::steady_clock::now();
-            const Backplot bp = buildBackplot(tp, modelFromWcs, level.tol);
-            const auto t1 = std::chrono::steady_clock::now();
-            if (run > 0) { // the first run warms the allocator and the caches
-                best = std::min(best, std::chrono::duration<double, std::milli>(t1 - t0).count());
-            }
+        const auto build = [&] {
+            Backplot bp = buildBackplot(tp, modelFromWcs, level.tol);
             vertices = bp.lineVertices.size();
             bytes = bp.lineVertices.capacity() * sizeof(BackplotVertex) +
                     bp.moveFirstVertex.capacity() * sizeof(std::uint32_t);
-            if (run == 0) {
-                checkLayout(tp, bp);
-            }
-        }
+            return bp;
+        };
+        checkLayout(tp, build()); // the first run also warms the allocator and the caches
+        const bench::Sample best = bench::bestOf(3, [&] { static_cast<void>(build()); });
         std::cout << "[sim] backplot of " << kMoves << " mixed moves at " << level.tol << " mm (tier " << level.tier
-                  << ", budget " << level.budgetMs << " ms on its reference machine): " << best << " ms (best of 3), "
-                  << vertices << " vertices, " << (static_cast<double>(bytes) / 1e6) << " MB ("
+                  << ", budget " << level.budgetMs << " ms on its reference machine): " << best.ms
+                  << " ms (best of 3), " << vertices << " vertices, " << (static_cast<double>(bytes) / 1e6) << " MB ("
                   << sizeof(BackplotVertex) << " bytes per vertex)\n";
         if (level.checked && optimisedBuild()) {
-            CHECK(best < level.budgetMs);
+            bench::judge({std::string("backplot of 1 M moves, tier ") + level.tier, level.budgetMs}, best);
         }
     }
+    bench::finish();
 }

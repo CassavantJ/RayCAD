@@ -2,6 +2,7 @@
 // model.reference makes the TopoRef JSON a fillet takes, and a part built through actions saves and reopens with the
 // same state hash and geometry.
 #include "api_test_util.h"
+#include "app_impl.h"
 
 #include "json.h"
 
@@ -665,17 +666,47 @@ TEST_CASE("document commands queue per document: order, cancel of a queued one, 
         REQUIRE(second != nullptr);
         REQUIRE(second != od);
         REQUIRE(bothWorkersFree(*app) >= 0); // the new document's first rebuild has its worker back
-        // The slow edit on the first document, by id; a quick one on the active (second) one, which is not queued
-        // behind it.
+        // The first document's queue is held by construction, not by timing: a test action ordered like a document
+        // command, queued on it first, that waits until it is released. The slow edit on the first document, by id,
+        // waits behind it; a quick one on the active (second) one must not (once it took 158.7 ms, and a loaded machine
+        // had the slow edit done before the quick one was looked at).
+        std::atomic<bool> holding{false}, release{false};
+        ray::api::ActionInfo holdInfo;
+        holdInfo.id = "test.queue.hold";
+        holdInfo.title = "Hold a document's queue (test)";
+        holdInfo.argsSchemaJson = R"({"type":"object","properties":{"document":{"type":"string"}}})";
+        holdInfo.longRunning = true;
+        REQUIRE(app->actions().add(
+            holdInfo, [&](std::string_view, Caller, ray::JobContext& ctx) -> ray::Result<ray::api::ActionResult> {
+                holding = true;
+                while (!release.load()) {
+                    if (auto st = ctx.cancel.check(); !st) {
+                        return tl::unexpected(st.error());
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                return ray::api::ActionResult{};
+            }));
+        auto* impl = dynamic_cast<ray::api::detail::AppImpl*>(app.get());
+        REQUIRE(impl != nullptr);
+        impl->setOrder(holdInfo.id, ray::api::detail::ActionOrder::Ordered);
+        auto hold = app->actions().invoke(holdInfo.id, R"({"document":")" + od->id + R"("})", Caller::User);
         auto slow = app->actions().invoke(
             "sketch.constraint.set", R"({"document":")" + od->id + R"(",)" + widthArgs(33).substr(1), Caller::User);
+        const auto deadline = std::chrono::steady_clock::now() + kWait;
+        while (!holding.load() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        REQUIRE(holding.load());
         auto quick = app->actions().invoke(
             "param.set", R"({"id":")" + id('a', 1) + R"(","name":"w","expression":"5 mm","kind":"length"})",
             Caller::User);
         auto rq = app->wait(quick, kWait);
         REQUIRE(rq);
-        CHECK_FALSE(slow.done());
+        CHECK_FALSE(slow.done()); // behind the held entry of its own document's queue
         CHECK(second->document->undoCount() == 1);
+        release = true;
+        REQUIRE(app->wait(hold, kWait));
         REQUIRE(app->wait(slow, kWait));
         CHECK(od->document->undoCount() == undos + 1);
     }

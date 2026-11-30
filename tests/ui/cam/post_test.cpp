@@ -20,6 +20,7 @@
 // Screenshots: with RAY_T047_SHOTS set to a folder, the window is saved there in both themes.
 #include "../scene_graph_probe.h"
 #include "../ui_budget.h"
+#include "../ui_watchdog.h"
 #include "../window_focus.h"
 #include "app_context.h"
 #include "app_host.h"
@@ -1416,35 +1417,31 @@ TEST_CASE("a 200,000-line program: the UI thread within budget while posting, an
     p->setValue(QStringLiteral("directory"), QDir::toNativeSeparators(w.out.path()));
     REQUIRE(QTest::qWaitFor([&] { return p->canPost(); }, 5000));
 
-    // The UI-thread watchdog while it is posted, written and handed to the viewer.
-    QElapsedTimer clock;
-    qint64 last = 0, worst = 0;
-    QTimer tick;
-    tick.setTimerType(Qt::PreciseTimer);
-    tick.setInterval(2);
-    QObject::connect(&tick, &QTimer::timeout, [&] {
-        const qint64 now = clock.elapsed();
-        worst = std::max(worst, now - last);
-        last = now;
-    });
+    // The UI-thread watchdog (ui_watchdog.h) while it is posted, written and handed to the viewer: the worst time the
+    // UI thread was busy or blocked between two of its 2 ms ticks, not the time it waited for a processor.
+    ray::test::UiWatchdog dog;
     QElapsedTimer total;
     total.start();
-    clock.start();
-    tick.start();
+    dog.start();
     REQUIRE(p->post());
+    // Waited for in the event loop (QTest's waits sleep the UI thread between passes, which the watchdog would count);
+    // posted() then checks the final state without waiting.
+    REQUIRE(ray::test::waitFor([&] { return p->state() == QLatin1String("done"); }, kTimeoutMs * 2));
     w.posted("done");
     const qint64 postMs = total.elapsed();
+    ray::test::injectedStall(); // RAY_TEST_UI_STALL_MS: a deliberate stall here, to show the check catches one
     w.click(QStringLiteral("postShowGcode"));
     GcodeModel* g = w.gcode();
-    REQUIRE(QTest::qWaitFor([&] { return g->isOpen(); }, 5000));
-    QTest::qWait(200);
-    tick.stop();
+    REQUIRE(ray::test::waitFor([&] { return g->isOpen(); }, 5000));
+    ray::test::waitMs(200);
+    dog.stop();
+    const ray::test::UiWatchdog::Gap worst = dog.worst();
     const int lines = g->lineCount();
     WARN("200k program: " << lines << " lines, " << g->program()->index->text->size()
-                          << " bytes, posted and written in " << postMs << " ms; worst UI-thread gap " << worst
-                          << " ms");
+                          << " bytes, posted and written in " << postMs << " ms; worst UI-thread stall "
+                          << worst.stallMs() << " ms (" << worst.describe() << ")");
     CHECK(lines >= 200000);
-    CHECK(worst < ray::test::uiBudgetMs(50));
+    CHECK(worst.stallMs() < ray::test::uiBudgetMs(50));
 
     // Scrolling: page by page through the whole program, then jumps; each step waits for its frame.
     QQuickItem* list = w.shown(QStringLiteral("gcodeList"));

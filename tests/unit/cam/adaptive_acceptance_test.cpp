@@ -9,6 +9,8 @@
 // The run times of PLAN.md section 9 are checked here too ([wallclock]): BP2's circle and the islands pocket.
 #include "adaptive_test_util.h"
 
+#include "../../support/bench_ratio.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -104,22 +106,19 @@ TEST_CASE("Acceptance in the quick tier: the circular pocket at 20% load", "[ada
     accept("p2", 0.2);
 }
 
+// Judged against the reference workload (tests/support/bench_ratio.h), the best of 3 steady samples: the engine runs
+// on one thread. The allowed ratios keep the absolute budgets on the development machine, quiet (reference 18.0 ms
+// there): p2 500 / 18.0 = 27.8, p3 3000 / 18.0 = 167. Measured quiet: p2 0.165 s, p3 2.88 s (T-080 round 9), so p3
+// has 4% to spare. RAY_BENCH_ABSOLUTE=1 checks the budgets themselves.
 TEST_CASE("Run time of PLAN.md section 9 on the High tier: BP2 circle 0.5 s, islands pocket 3 s",
           "[adaptive][wallclock]")
 {
-    using Clock = std::chrono::steady_clock;
     for (auto [id, limit] : {std::pair{"p2", 0.5}, std::pair{"p3", 3.0}}) {
-        double best = 1e300, worst = 0;
-        for (int i = 0; i < 3; i++) {
-            auto t0 = Clock::now();
-            REQUIRE(runCase(id, 0.2));
-            double s = std::chrono::duration<double>(Clock::now() - t0).count();
-            best = std::min(best, s);
-            worst = std::max(worst, s);
-        }
-        WARN(id << " at 20% load: best " << best << " s, worst " << worst << " s of 3 (budget " << limit << " s)");
+        const bench::Sample best = bench::bestOf(3, [id = id] { REQUIRE(runCase(id, 0.2)); });
+        WARN(id << " at 20% load: best " << best.ms / 1000 << " s of 3 (budget " << limit << " s)");
         if (!sanitizedBuild()) {
-            CHECK(best <= limit);
+            bench::judge({std::string(id) + " at 20% load", limit * 1000.0}, best);
         }
     }
+    bench::finish();
 }

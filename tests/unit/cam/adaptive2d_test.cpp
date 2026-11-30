@@ -5,6 +5,8 @@
 // why not.
 #include "adaptive2d_test_util.h"
 
+#include "../../support/bench_ratio.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -726,7 +728,6 @@ TEST_CASE("adaptive2d stops when cancelled", "[cam][adaptive2d]")
 TEST_CASE("adaptive2d's run time on S5's circle and islands pockets, and what the operation adds to the engine",
           "[cam][adaptive2d][wallclock]")
 {
-    using Clock = std::chrono::steady_clock;
     for (const auto& [id, limit] : {std::pair{"p2", 0.5}, std::pair{"p3", 3.0}}) {
         AdaptiveCase c;
         c.op = adaptiveOp(R"({"stepover":20,"stepdown":6})");
@@ -760,27 +761,59 @@ TEST_CASE("adaptive2d's run time on S5's circle and islands pockets, and what th
         in.stockToLeave = 0;
         in.helixDiameter = geom2d::roundNm(12.7e6 * 0.75);
         in.helixMinDiameter = geom2d::roundNm(12.7e6 * 0.3);
-        double engine = 1e300, op = 1e300;
+        // Each sample: the engine alone, then the operation, between two references (tests/support/bench_ratio.h);
+        // the best of 3 steady ones. The operation's time is judged against the reference: the row's limit plus the
+        // 0.25 s the operation may add, allowed ratio (limit + 0.25 s) / 18.0 ms (the reference on the development
+        // machine, quiet): p2 750 / 18.0 = 41.7, p3 3250 / 18.0 = 181. What it adds beyond the engine is judged the
+        // same way: 250 / 18.0 = 13.9. (If the engine itself is over the row, the operation is held to the engine's
+        // time instead, as before.) RAY_BENCH_ABSOLUTE=1 checks the times themselves.
+        bench::Sample engineBest, opBest, addsBest;
+        bool have = false;
         for (int i = 0; i < 3; ++i) {
-            JobContext ctx;
-            const auto t0 = Clock::now();
-            auto e = ad::planAdaptive(in, {}, ctx);
-            const auto t1 = Clock::now();
-            REQUIRE(e);
-            auto p = c.generate();
-            const auto t2 = Clock::now();
-            REQUIRE(p);
-            engine = std::min(engine, std::chrono::duration<double>(t1 - t0).count());
-            op = std::min(op, std::chrono::duration<double>(t2 - t1).count());
+            bench::Timed engineTime;
+            const auto one = [&]() -> bench::Timed {
+                JobContext ctx;
+                bench::Span engineSpan;
+                auto e = ad::planAdaptive(in, {}, ctx);
+                engineSpan.stretch();
+                engineTime = engineSpan.elapsed();
+                REQUIRE(e);
+                bench::Span opSpan;
+                auto p = c.generate();
+                opSpan.stretch();
+                const bench::Timed opTime = opSpan.elapsed();
+                REQUIRE(p);
+                return opTime;
+            };
+            const bench::Sample op = bench::steadySample(one);
+            bench::Sample engine = op;
+            engine.setWork(engineTime);
+            bench::Sample adds = op;
+            adds.setWork({op.ms - engineTime.wallMs, op.threadMs - engineTime.threadMs});
+            // The best sample by the operation's time; its engine and its addition with it (one run's three times, not
+            // the best of each from different runs).
+            const bench::Sample kept = have ? bench::better(opBest, op) : op; // opBest unless op is better
+            if (!have || (kept.ms == op.ms && kept.threadMs == op.threadMs)) {
+                opBest = op;
+                engineBest = engine;
+                addsBest = adds;
+            }
+            have = true;
         }
+        const double op = opBest.ms / 1000, engine = engineBest.ms / 1000;
         WARN(id << " at 20 % load, one depth: the operation " << op << " s, the engine alone " << engine
-                << " s, the operation adds " << op - engine << " s (PLAN.md section 9 High tier: " << limit << " s)");
+                << " s, the operation adds " << addsBest.ms / 1000
+                << " s (the best of 3 runs; PLAN.md section 9 High tier: " << limit << " s)");
         // What the operation adds (the part's slices, the areas, arc fitting, linking): small beside the engine.
         if (!sanitizedBuild()) {
-            CHECK(op - engine <= 0.25);
+            bench::judge({std::string(id) + ": what the operation adds to the engine", 250.0}, addsBest);
             // The row itself: the engine's own test holds it (adaptive_acceptance_test.cpp); the operation within it
-            // plus what it adds.
-            CHECK(op <= std::max(limit, engine) + 0.25);
+            // (or within the engine's own time, if that is over: then the engine's test fails) plus what it adds.
+            const double within = bench::absoluteMode()
+                                      ? std::max(limit * 1000.0, engineBest.ms)
+                                      : std::max(limit * 1000.0, engineBest.ratio() * bench::idleReferenceMs(1));
+            bench::judge({std::string(id) + ": the operation", within + 250.0}, opBest);
         }
     }
+    bench::finish();
 }
