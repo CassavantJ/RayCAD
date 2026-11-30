@@ -1,0 +1,2554 @@
+{
+ "date": "2026-11-30 04:10",
+ "commit": "48ae58b",
+ "seconds": 870.1347084000008,
+ "machine": {
+  "cpu": "13th Gen Intel(R) Core(TM) i9-13900K",
+  "logical_processors": 32,
+  "p_core_logical": 16,
+  "e_core_logical": 16,
+  "ram_gb": 63.7,
+  "gpus": [
+   "Intel(R) UHD Graphics 770 (driver 32.0.101.7088)",
+   "NVIDIA GeForce RTX 3090 (driver 32.0.16.1692)"
+  ],
+  "os": "Windows-11-10.0.26200-SP0"
+ },
+ "quiet_limit_percent": 15.0,
+ "rows": {
+  "warm-start": {
+   "value": 766.85,
+   "stats": {
+    "best": 741.7,
+    "median": 766.85,
+    "worst": 845.9,
+    "n": 10
+   },
+   "how": "raycad.exe --bench-start (process creation to first frame swapped), via tests/support/run_with_driver_priority.py; median of 10 after 2 discarded",
+   "runs": [
+    {
+     "label": "warm start  1/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 61.2,
+     "load_after": 57.3,
+     "quiet": false
+    },
+    {
+     "label": "warm start  2/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 56.8,
+     "load_after": 58.0,
+     "quiet": false
+    },
+    {
+     "label": "warm start  3/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 58.6,
+     "load_after": 56.4,
+     "quiet": false
+    },
+    {
+     "label": "warm start  4/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.2,
+     "load_before": 56.6,
+     "load_after": 54.3,
+     "quiet": false
+    },
+    {
+     "label": "warm start  5/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 55.5,
+     "load_after": 54.7,
+     "quiet": false
+    },
+    {
+     "label": "warm start  6/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 54.2,
+     "load_after": 55.4,
+     "quiet": false
+    },
+    {
+     "label": "warm start  7/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.0,
+     "load_before": 55.3,
+     "load_after": 58.9,
+     "quiet": false
+    },
+    {
+     "label": "warm start  8/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.0,
+     "load_before": 57.2,
+     "load_after": 56.1,
+     "quiet": false
+    },
+    {
+     "label": "warm start  9/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.0,
+     "load_before": 55.5,
+     "load_after": 57.3,
+     "quiet": false
+    },
+    {
+     "label": "warm start  10/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 56.5,
+     "load_after": 59.8,
+     "quiet": false
+    },
+    {
+     "label": "warm start  11/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 60.4,
+     "load_after": 58.5,
+     "quiet": false
+    },
+    {
+     "label": "warm start  12/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 57.6,
+     "load_after": 57.9,
+     "quiet": false
+    },
+    {
+     "label": "warm start E-cores 1/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 57.3,
+     "load_after": 56.4,
+     "quiet": false
+    },
+    {
+     "label": "warm start E-cores 2/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 55.7,
+     "load_after": 57.9,
+     "quiet": false
+    },
+    {
+     "label": "warm start E-cores 3/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 56.9,
+     "load_after": 55.0,
+     "quiet": false
+    },
+    {
+     "label": "warm start E-cores 4/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 56.1,
+     "load_after": 54.2,
+     "quiet": false
+    },
+    {
+     "label": "warm start E-cores 5/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.0,
+     "load_before": 57.0,
+     "load_after": 54.7,
+     "quiet": false
+    },
+    {
+     "label": "warm start E-cores 6/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.0,
+     "load_before": 62.1,
+     "load_after": 57.9,
+     "quiet": false
+    },
+    {
+     "label": "warm start E-cores 7/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.0,
+     "load_before": 57.6,
+     "load_after": 58.0,
+     "quiet": false
+    },
+    {
+     "label": "warm start E-cores 8/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 55.8,
+     "load_after": 55.7,
+     "quiet": false
+    },
+    {
+     "label": "warm start E-cores 9/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 56.4,
+     "load_after": 55.9,
+     "quiet": false
+    },
+    {
+     "label": "warm start E-cores 10/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 55.9,
+     "load_after": 59.2,
+     "quiet": false
+    },
+    {
+     "label": "warm start E-cores 11/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 1.1,
+     "load_before": 54.0,
+     "load_after": 57.5,
+     "quiet": false
+    },
+    {
+     "label": "warm start E-cores 12/12",
+     "command": [
+      "python",
+      "-I",
+      "tests\\support\\run_with_driver_priority.py",
+      "build\\windows-msvc\\bin\\Release\\raycad.exe",
+      "--bench-start"
+     ],
+     "exit": 0,
+     "seconds": 0.9,
+     "load_before": 55.3,
+     "load_after": 60.6,
+     "quiet": false
+    }
+   ],
+   "extra": {
+    "every_launch_ms": [
+     770.0,
+     769.6,
+     763.5,
+     840.4,
+     749.1,
+     770.2,
+     755.2,
+     741.7,
+     770.3,
+     780.6,
+     845.9,
+     748.7
+    ]
+   },
+   "proxy": {
+    "best": 711.6,
+    "median": 756.8,
+    "worst": 830.0,
+    "n": 10
+   },
+   "note": null,
+   "status": "met",
+   "quiet": false,
+   "load": [
+    [
+     61,
+     57
+    ],
+    [
+     57,
+     58
+    ],
+    [
+     59,
+     56
+    ],
+    [
+     57,
+     54
+    ],
+    [
+     55,
+     55
+    ],
+    [
+     54,
+     55
+    ],
+    [
+     55,
+     59
+    ],
+    [
+     57,
+     56
+    ],
+    [
+     55,
+     57
+    ],
+    [
+     56,
+     60
+    ],
+    [
+     60,
+     59
+    ],
+    [
+     58,
+     58
+    ],
+    [
+     57,
+     56
+    ],
+    [
+     56,
+     58
+    ],
+    [
+     57,
+     55
+    ],
+    [
+     56,
+     54
+    ],
+    [
+     57,
+     55
+    ],
+    [
+     62,
+     58
+    ],
+    [
+     58,
+     58
+    ],
+    [
+     56,
+     56
+    ],
+    [
+     56,
+     56
+    ],
+    [
+     56,
+     59
+    ],
+    [
+     54,
+     57
+    ],
+    [
+     55,
+     61
+    ]
+   ]
+  },
+  "cold-start": {
+   "value": null,
+   "stats": null,
+   "how": "needs a reboot before each launch, which this script does not do; run `python tools/perf_pass.py --only warm-start` first thing after a reboot and read the first of warm-start's every_launch_ms in the json",
+   "runs": [],
+   "extra": {},
+   "proxy": null,
+   "note": null,
+   "status": "not measured",
+   "quiet": null,
+   "load": []
+  },
+  "step-first-view": {
+   "value": 32252.6,
+   "stats": {
+    "best": 32252.6,
+    "median": 32252.6,
+    "worst": 32252.6,
+    "n": 1
+   },
+   "how": "ray_bench_ui [open-step] on f4_asm_24body.step (46.9 MiB, S3's synthetic F4), High preset, one run; the stage breakdown from ray_bench_perf [step-stages] in the json",
+   "runs": [
+    {
+     "label": "open 50 MB STEP (window)",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_ui.exe",
+      "[open-step]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 106.4,
+     "load_before": 57.4,
+     "load_after": 56.4,
+     "quiet": false
+    },
+    {
+     "label": "50 MB STEP stages (headless)",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_perf.exe",
+      "[step-stages]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 135.3,
+     "load_before": 55.7,
+     "load_after": 58.1,
+     "quiet": false
+    }
+   ],
+   "extra": {
+    "file": "f4_asm_24body.step",
+    "bodies_ms": 20433.8,
+    "worst_stall_ms": 24.5,
+    "breakdown": {
+     "import": [
+      {
+       "bodies": "24",
+       "import_model_ms": "25707",
+       "stage_0": "Reading file:2229",
+       "stage_1": "Transferring:1115",
+       "stage_2": "Healing:16281",
+       "stage_3": "Placing bodies:574",
+       "stage_4": "Naming:5498"
+      }
+     ],
+     "stages": [
+      {
+       "bodies": "24",
+       "open_ms": "22044",
+       "open_and_build_ms": "22622",
+       "coarse_mesh_ms": "11930",
+       "coarse_triangles": "1425770",
+       "high_mesh_ms": "74862",
+       "high_triangles": "5423890",
+       "peak_ws_mb": "2144"
+      }
+     ]
+    }
+   },
+   "proxy": null,
+   "note": null,
+   "status": "not met",
+   "quiet": false,
+   "load": [
+    [
+     57,
+     56
+    ],
+    [
+     56,
+     58
+    ]
+   ]
+  },
+  "step-refine": {
+   "value": 71470.9,
+   "stats": {
+    "best": 71470.9,
+    "median": 71470.9,
+    "worst": 71470.9,
+    "n": 1
+   },
+   "how": "ray_bench_ui [open-step] on f4_asm_24body.step (46.9 MiB, S3's synthetic F4), High preset, one run; the stage breakdown from ray_bench_perf [step-stages] in the json; settled minus first view",
+   "runs": [
+    {
+     "label": "open 50 MB STEP (window)",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_ui.exe",
+      "[open-step]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 106.4,
+     "load_before": 57.4,
+     "load_after": 56.4,
+     "quiet": false
+    }
+   ],
+   "extra": {},
+   "proxy": null,
+   "note": null,
+   "status": "not met",
+   "quiet": false,
+   "load": [
+    [
+     57,
+     56
+    ]
+   ]
+  },
+  "step-memory": {
+   "value": 2535.0,
+   "stats": {
+    "best": 2535.0,
+    "median": 2535.0,
+    "worst": 2535.0,
+    "n": 1
+   },
+   "how": "ray_bench_ui [open-step] on f4_asm_24body.step (46.9 MiB, S3's synthetic F4), High preset, one run; the stage breakdown from ray_bench_perf [step-stages] in the json; peak working set of the process",
+   "runs": [
+    {
+     "label": "open 50 MB STEP (window)",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_ui.exe",
+      "[open-step]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 106.4,
+     "load_before": 57.4,
+     "load_after": 56.4,
+     "quiet": false
+    }
+   ],
+   "extra": {},
+   "proxy": null,
+   "note": null,
+   "status": "met",
+   "quiet": false,
+   "load": [
+    [
+     57,
+     56
+    ]
+   ]
+  },
+  "open-raycad": {
+   "value": 293.3,
+   "stats": {
+    "best": 288.0,
+    "median": 293.3,
+    "worst": 304.3,
+    "n": 3
+   },
+   "how": "ray_bench_ui [open-raycad]: BP1, BP2, BP3 in a fresh window each, to settled (shown at the tier tolerance); the slowest part (BP1); 3 runs after 1 discarded",
+   "runs": [
+    {
+     "label": "open .raycad (window)",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_ui.exe",
+      "[open-raycad]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 16.2,
+     "load_before": 54.8,
+     "load_after": 60.0,
+     "quiet": false
+    },
+    {
+     "label": "open .raycad (headless)",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_perf.exe",
+      "[open-headless]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 2.6,
+     "load_before": 56.0,
+     "load_after": 55.5,
+     "quiet": false
+    }
+   ],
+   "extra": {
+    "parts": [
+     {
+      "part": "BP1",
+      "n": "3",
+      "first_shown_best_ms": "257.8",
+      "first_shown_median_ms": "260.5",
+      "first_shown_worst_ms": "275.2",
+      "settled_best_ms": "288.0",
+      "settled_median_ms": "293.3",
+      "settled_worst_ms": "304.3",
+      "worst_stall_ms": "24.9"
+     },
+     {
+      "part": "BP2",
+      "n": "3",
+      "first_shown_best_ms": "146.9",
+      "first_shown_median_ms": "168.8",
+      "first_shown_worst_ms": "169.0",
+      "settled_best_ms": "169.3",
+      "settled_median_ms": "189.2",
+      "settled_worst_ms": "190.1",
+      "worst_stall_ms": "34.9"
+     },
+     {
+      "part": "BP3",
+      "n": "3",
+      "first_shown_best_ms": "135.7",
+      "first_shown_median_ms": "147.2",
+      "first_shown_worst_ms": "149.2",
+      "settled_best_ms": "147.8",
+      "settled_median_ms": "159.8",
+      "settled_worst_ms": "161.9",
+      "worst_stall_ms": "23.9"
+     }
+    ],
+    "headless": [
+     {
+      "part": "BP1",
+      "n": "5",
+      "best_ms": "158.5",
+      "median_ms": "165.1",
+      "worst_ms": "178.4"
+     },
+     {
+      "part": "BP2",
+      "n": "5",
+      "best_ms": "85.0",
+      "median_ms": "91.6",
+      "worst_ms": "95.0"
+     },
+     {
+      "part": "BP3",
+      "n": "5",
+      "best_ms": "80.2",
+      "median_ms": "83.1",
+      "worst_ms": "86.3"
+     }
+    ]
+   },
+   "proxy": null,
+   "note": null,
+   "status": "met",
+   "quiet": false,
+   "load": [
+    [
+     55,
+     60
+    ],
+    [
+     56,
+     56
+    ]
+   ]
+  },
+  "orbit": {
+   "value": 0.5,
+   "stats": {
+    "best": 0.41,
+    "median": 0.46,
+    "worst": 0.62,
+    "p95": 0.5,
+    "n": 120
+   },
+   "how": "ray_bench_perf [orbit]: offscreen viewport (no window), 3840x2160, High preset, 628924 triangles, 120 frames each drawn and waited for; value is the 95th percentile frame; NVIDIA GeForce RTX 3090",
+   "runs": [
+    {
+     "label": "orbit 500k (offscreen, default adapter)",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_perf.exe",
+      "[orbit]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 32.1,
+     "load_before": 55.2,
+     "load_after": 57.7,
+     "quiet": false
+    },
+    {
+     "label": "orbit 500k (offscreen, second adapter)",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_perf.exe",
+      "[orbit]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 35.7,
+     "load_before": 57.7,
+     "load_after": 51.9,
+     "quiet": false
+    }
+   ],
+   "extra": {
+    "all": [
+     {
+      "width": "3840",
+      "height": "2160",
+      "tier": "High",
+      "glass": "0",
+      "triangles": "628924",
+      "msaa": "4",
+      "n": "120",
+      "frame_best_ms": "0.41",
+      "frame_median_ms": "0.46",
+      "frame_p95_ms": "0.50",
+      "frame_worst_ms": "0.62",
+      "fps_at_p95": "2011.7",
+      "gpu_median_ms": "0.34",
+      "gpu_p95_ms": "0.35",
+      "backend": "D3D11",
+      "device": "NVIDIA GeForce RTX 3090"
+     },
+     {
+      "width": "1920",
+      "height": "1080",
+      "tier": "Medium",
+      "glass": "0",
+      "triangles": "628924",
+      "msaa": "4",
+      "n": "120",
+      "frame_best_ms": "0.28",
+      "frame_median_ms": "0.31",
+      "frame_p95_ms": "0.35",
+      "frame_worst_ms": "0.50",
+      "fps_at_p95": "2847.4",
+      "gpu_median_ms": "0.20",
+      "gpu_p95_ms": "0.20",
+      "backend": "D3D11",
+      "device": "NVIDIA GeForce RTX 3090"
+     },
+     {
+      "width": "1920",
+      "height": "1080",
+      "tier": "Low",
+      "glass": "0",
+      "triangles": "628924",
+      "msaa": "1",
+      "n": "120",
+      "frame_best_ms": "0.20",
+      "frame_median_ms": "0.23",
+      "frame_p95_ms": "0.27",
+      "frame_worst_ms": "0.43",
+      "fps_at_p95": "3738.3",
+      "gpu_median_ms": "0.14",
+      "gpu_p95_ms": "0.14",
+      "backend": "D3D11",
+      "device": "NVIDIA GeForce RTX 3090"
+     }
+    ]
+   },
+   "proxy": [
+    {
+     "width": "3840",
+     "height": "2160",
+     "tier": "High",
+     "glass": "0",
+     "triangles": "628924",
+     "msaa": "4",
+     "n": "120",
+     "frame_best_ms": "8.21",
+     "frame_median_ms": "9.08",
+     "frame_p95_ms": "9.30",
+     "frame_worst_ms": "9.56",
+     "fps_at_p95": "107.5",
+     "gpu_median_ms": "8.83",
+     "gpu_p95_ms": "9.00",
+     "backend": "D3D11",
+     "device": "Intel(R) UHD Graphics 770"
+    },
+    {
+     "width": "1920",
+     "height": "1080",
+     "tier": "Medium",
+     "glass": "0",
+     "triangles": "628924",
+     "msaa": "4",
+     "n": "120",
+     "frame_best_ms": "3.61",
+     "frame_median_ms": "4.02",
+     "frame_p95_ms": "4.11",
+     "frame_worst_ms": "4.17",
+     "fps_at_p95": "243.0",
+     "gpu_median_ms": "3.83",
+     "gpu_p95_ms": "3.90",
+     "backend": "D3D11",
+     "device": "Intel(R) UHD Graphics 770"
+    },
+    {
+     "width": "1920",
+     "height": "1080",
+     "tier": "Low",
+     "glass": "0",
+     "triangles": "628924",
+     "msaa": "1",
+     "n": "120",
+     "frame_best_ms": "2.41",
+     "frame_median_ms": "2.50",
+     "frame_p95_ms": "2.65",
+     "frame_worst_ms": "2.85",
+     "fps_at_p95": "376.7",
+     "gpu_median_ms": "2.31",
+     "gpu_p95_ms": "2.34",
+     "backend": "D3D11",
+     "device": "Intel(R) UHD Graphics 770"
+    }
+   ],
+   "note": null,
+   "status": "met",
+   "quiet": false,
+   "load": [
+    [
+     55,
+     58
+    ],
+    [
+     58,
+     52
+    ]
+   ]
+  },
+  "orbit-glass": {
+   "value": 0.59,
+   "stats": {
+    "best": 0.49,
+    "median": 0.53,
+    "worst": 0.72,
+    "p95": 0.59,
+    "n": 120
+   },
+   "how": "ray_bench_perf [orbit]: offscreen viewport (no window), 3840x2160, High preset, 628924 triangles, 120 frames each drawn and waited for; value is the 95th percentile frame; NVIDIA GeForce RTX 3090",
+   "runs": [
+    {
+     "label": "orbit 500k (offscreen, default adapter)",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_perf.exe",
+      "[orbit]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 32.1,
+     "load_before": 55.2,
+     "load_after": 57.7,
+     "quiet": false
+    },
+    {
+     "label": "orbit 500k (offscreen, second adapter)",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_perf.exe",
+      "[orbit]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 35.7,
+     "load_before": 57.7,
+     "load_after": 51.9,
+     "quiet": false
+    }
+   ],
+   "extra": {
+    "all": [
+     {
+      "width": "3840",
+      "height": "2160",
+      "tier": "High",
+      "glass": "1",
+      "triangles": "628924",
+      "msaa": "4",
+      "n": "120",
+      "frame_best_ms": "0.49",
+      "frame_median_ms": "0.53",
+      "frame_p95_ms": "0.59",
+      "frame_worst_ms": "0.72",
+      "fps_at_p95": "1696.1",
+      "gpu_median_ms": "0.38",
+      "gpu_p95_ms": "0.39",
+      "backend": "D3D11",
+      "device": "NVIDIA GeForce RTX 3090"
+     },
+     {
+      "width": "1920",
+      "height": "1080",
+      "tier": "Medium",
+      "glass": "1",
+      "triangles": "628924",
+      "msaa": "4",
+      "n": "120",
+      "frame_best_ms": "0.30",
+      "frame_median_ms": "0.37",
+      "frame_p95_ms": "0.41",
+      "frame_worst_ms": "0.59",
+      "fps_at_p95": "2420.1",
+      "gpu_median_ms": "0.22",
+      "gpu_p95_ms": "0.22",
+      "backend": "D3D11",
+      "device": "NVIDIA GeForce RTX 3090"
+     },
+     {
+      "width": "1920",
+      "height": "1080",
+      "tier": "Low",
+      "glass": "1",
+      "triangles": "628924",
+      "msaa": "1",
+      "n": "120",
+      "frame_best_ms": "0.23",
+      "frame_median_ms": "0.27",
+      "frame_p95_ms": "0.31",
+      "frame_worst_ms": "0.48",
+      "fps_at_p95": "3249.9",
+      "gpu_median_ms": "0.15",
+      "gpu_p95_ms": "0.16",
+      "backend": "D3D11",
+      "device": "NVIDIA GeForce RTX 3090"
+     }
+    ]
+   },
+   "proxy": [
+    {
+     "width": "3840",
+     "height": "2160",
+     "tier": "High",
+     "glass": "1",
+     "triangles": "628924",
+     "msaa": "4",
+     "n": "120",
+     "frame_best_ms": "9.07",
+     "frame_median_ms": "9.92",
+     "frame_p95_ms": "10.17",
+     "frame_worst_ms": "11.16",
+     "fps_at_p95": "98.4",
+     "gpu_median_ms": "9.63",
+     "gpu_p95_ms": "9.87",
+     "backend": "D3D11",
+     "device": "Intel(R) UHD Graphics 770"
+    },
+    {
+     "width": "1920",
+     "height": "1080",
+     "tier": "Medium",
+     "glass": "1",
+     "triangles": "628924",
+     "msaa": "4",
+     "n": "120",
+     "frame_best_ms": "3.88",
+     "frame_median_ms": "4.27",
+     "frame_p95_ms": "4.41",
+     "frame_worst_ms": "4.73",
+     "fps_at_p95": "226.8",
+     "gpu_median_ms": "4.02",
+     "gpu_p95_ms": "4.09",
+     "backend": "D3D11",
+     "device": "Intel(R) UHD Graphics 770"
+    },
+    {
+     "width": "1920",
+     "height": "1080",
+     "tier": "Low",
+     "glass": "1",
+     "triangles": "628924",
+     "msaa": "1",
+     "n": "120",
+     "frame_best_ms": "2.68",
+     "frame_median_ms": "2.75",
+     "frame_p95_ms": "2.94",
+     "frame_worst_ms": "3.13",
+     "fps_at_p95": "340.3",
+     "gpu_median_ms": "2.53",
+     "gpu_p95_ms": "2.55",
+     "backend": "D3D11",
+     "device": "Intel(R) UHD Graphics 770"
+    }
+   ],
+   "note": null,
+   "status": "met",
+   "quiet": false,
+   "load": [
+    [
+     55,
+     58
+    ],
+    [
+     58,
+     52
+    ]
+   ]
+  },
+  "idle": {
+   "value": 0.0,
+   "stats": {
+    "best": 0.0,
+    "median": 0.0,
+    "worst": 0.0,
+    "n": 1
+   },
+   "how": "ray_bench_ui [idle-5s]: BP1 open, glass panels on, 5 s watched: viewport frames and window swaps (the larger)",
+   "runs": [
+    {
+     "label": "idle 5 s (window, glass)",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_ui.exe",
+      "[idle-5s]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 8.1,
+     "load_before": 56.9,
+     "load_after": 53.6,
+     "quiet": false
+    }
+   ],
+   "extra": {
+    "glass": "1",
+    "seconds": "5.0",
+    "viewport_frames": "0",
+    "window_swaps": "0"
+   },
+   "proxy": null,
+   "note": null,
+   "status": "met",
+   "quiet": false,
+   "load": [
+    [
+     57,
+     54
+    ]
+   ]
+  },
+  "rebuild": {
+   "value": 1111.0,
+   "stats": {
+    "best": 1076.0,
+    "median": 1111.0,
+    "worst": 1166.0,
+    "n": 5
+   },
+   "how": "ray_doc_s4_tests [rebuild-bench] (ctest ray_doc_rebuild_bench): the middle edit (feature 50, 31 features rebuilt), 5 runs, 4 workers",
+   "runs": [
+    {
+     "label": "rebuild bench",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_doc_s4_tests.exe",
+      "[rebuild-bench]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 16.6,
+     "load_before": 52.3,
+     "load_after": 37.0,
+     "quiet": false
+    },
+    {
+     "label": "rebuild bench E-cores",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_doc_s4_tests.exe",
+      "[rebuild-bench]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 15.7,
+     "load_before": 39.8,
+     "load_after": 37.3,
+     "quiet": false
+    }
+   ],
+   "extra": {},
+   "proxy": {
+    "best": 991.0,
+    "median": 1035.0,
+    "worst": 1071.0,
+    "n": 5
+   },
+   "note": null,
+   "status": "not met",
+   "quiet": false,
+   "load": [
+    [
+     52,
+     37
+    ],
+    [
+     40,
+     37
+    ]
+   ]
+  },
+  "sketch-drag": {
+   "value": 1.504,
+   "stats": {
+    "best": 0.011,
+    "median": 0.0975,
+    "worst": 1.504,
+    "n": 24,
+    "worst_p95": 2.998,
+    "worst_step": 3.414
+   },
+   "how": "ray_sketch_tests [bench] (ctest ray_sketch_drag_bench): S7 sketches at 50 to 200 curves, 6 drag cases, 200 steps each; value is the worst case's median step (stats over the cases' medians)",
+   "runs": [
+    {
+     "label": "sketch drag bench",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sketch_tests.exe",
+      "[bench]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 11.1,
+     "load_before": 38.5,
+     "load_after": 31.7,
+     "quiet": false
+    },
+    {
+     "label": "sketch drag bench E-cores",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sketch_tests.exe",
+      "[bench]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 11.5,
+     "load_before": 35.1,
+     "load_after": 59.7,
+     "quiet": false
+    }
+   ],
+   "extra": {},
+   "proxy": {
+    "best": 0.011,
+    "median": 0.099,
+    "worst": 1.568,
+    "n": 24,
+    "worst_p95": 2.996,
+    "worst_step": 3.302
+   },
+   "note": null,
+   "status": "met",
+   "quiet": false,
+   "load": [
+    [
+     38,
+     32
+    ],
+    [
+     35,
+     60
+    ]
+   ]
+  },
+  "sketch-solve": {
+   "value": 37.2,
+   "stats": {
+    "best": 35.2,
+    "median": 37.2,
+    "worst": 39.7,
+    "n": 7,
+    "variant": "redundant"
+   },
+   "how": "ray_bench_perf [solve-200]: makePlaneGcsSolver()->solve() (diagnosis included) on S7's 200-curve grid, nearly / fully constrained and redundant, 7 runs after 1 discarded; the slowest variant",
+   "runs": [
+    {
+     "label": "full solve 200 curves",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_perf.exe",
+      "[solve-200]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 0.8,
+     "load_before": 59.5,
+     "load_after": 62.0,
+     "quiet": false
+    },
+    {
+     "label": "full solve 200 curves E-cores",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_perf.exe",
+      "[solve-200]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 0.9,
+     "load_before": 57.6,
+     "load_after": 57.7,
+     "quiet": false
+    }
+   ],
+   "extra": {},
+   "proxy": {
+    "best": 36.8,
+    "median": 40.9,
+    "worst": 46.1,
+    "n": 7,
+    "variant": "redundant"
+   },
+   "note": null,
+   "status": "met",
+   "quiet": false,
+   "load": [
+    [
+     60,
+     62
+    ],
+    [
+     58,
+     58
+    ]
+   ]
+  },
+  "adaptive-bp2": {
+   "value": 164.6,
+   "stats": {
+    "best": 164.4,
+    "median": 164.6,
+    "worst": 171.9,
+    "n": 3
+   },
+   "how": "ray_cam_adaptive_tests \"Run time of PLAN.md section 9...\" (ctest ray_cam_adaptive_tests_wallclock), RAY_BENCH_ABSOLUTE=1, run 3 times, each the best of 3; process on the P-cores; case p2",
+   "runs": [
+    {
+     "label": "adaptive engine P-cores 1/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_cam_adaptive_tests.exe",
+      "Run time of PLAN.md section 9*",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 42,
+     "seconds": 14.6,
+     "load_before": 58.2,
+     "load_after": 57.6,
+     "quiet": false
+    },
+    {
+     "label": "adaptive engine P-cores 2/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_cam_adaptive_tests.exe",
+      "Run time of PLAN.md section 9*",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 42,
+     "seconds": 14.7,
+     "load_before": 59.7,
+     "load_after": 58.3,
+     "quiet": false
+    },
+    {
+     "label": "adaptive engine P-cores 3/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_cam_adaptive_tests.exe",
+      "Run time of PLAN.md section 9*",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 42,
+     "seconds": 14.6,
+     "load_before": 59.4,
+     "load_after": 58.0,
+     "quiet": false
+    },
+    {
+     "label": "adaptive engine E-cores 1/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_cam_adaptive_tests.exe",
+      "Run time of PLAN.md section 9*",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 42,
+     "seconds": 14.8,
+     "load_before": 57.7,
+     "load_after": 57.6,
+     "quiet": false
+    },
+    {
+     "label": "adaptive engine E-cores 2/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_cam_adaptive_tests.exe",
+      "Run time of PLAN.md section 9*",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 42,
+     "seconds": 14.7,
+     "load_before": 56.9,
+     "load_after": 61.2,
+     "quiet": false
+    },
+    {
+     "label": "adaptive engine E-cores 3/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_cam_adaptive_tests.exe",
+      "Run time of PLAN.md section 9*",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 42,
+     "seconds": 14.8,
+     "load_before": 60.3,
+     "load_after": 38.6,
+     "quiet": false
+    }
+   ],
+   "extra": {},
+   "proxy": {
+    "best": 162.7,
+    "median": 172.8,
+    "worst": 183.4,
+    "n": 3
+   },
+   "note": null,
+   "status": "met",
+   "quiet": false,
+   "load": [
+    [
+     58,
+     58
+    ],
+    [
+     60,
+     58
+    ],
+    [
+     59,
+     58
+    ],
+    [
+     58,
+     58
+    ],
+    [
+     57,
+     61
+    ],
+    [
+     60,
+     39
+    ]
+   ]
+  },
+  "adaptive-islands": {
+   "value": 4560.1,
+   "stats": {
+    "best": 4532.4,
+    "median": 4560.1,
+    "worst": 4571.4,
+    "n": 3
+   },
+   "how": "ray_cam_adaptive_tests \"Run time of PLAN.md section 9...\" (ctest ray_cam_adaptive_tests_wallclock), RAY_BENCH_ABSOLUTE=1, run 3 times, each the best of 3; process on the P-cores; case p3",
+   "runs": [
+    {
+     "label": "adaptive engine P-cores 1/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_cam_adaptive_tests.exe",
+      "Run time of PLAN.md section 9*",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 42,
+     "seconds": 14.6,
+     "load_before": 58.2,
+     "load_after": 57.6,
+     "quiet": false
+    },
+    {
+     "label": "adaptive engine P-cores 2/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_cam_adaptive_tests.exe",
+      "Run time of PLAN.md section 9*",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 42,
+     "seconds": 14.7,
+     "load_before": 59.7,
+     "load_after": 58.3,
+     "quiet": false
+    },
+    {
+     "label": "adaptive engine P-cores 3/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_cam_adaptive_tests.exe",
+      "Run time of PLAN.md section 9*",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 42,
+     "seconds": 14.6,
+     "load_before": 59.4,
+     "load_after": 58.0,
+     "quiet": false
+    },
+    {
+     "label": "adaptive engine E-cores 1/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_cam_adaptive_tests.exe",
+      "Run time of PLAN.md section 9*",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 42,
+     "seconds": 14.8,
+     "load_before": 57.7,
+     "load_after": 57.6,
+     "quiet": false
+    },
+    {
+     "label": "adaptive engine E-cores 2/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_cam_adaptive_tests.exe",
+      "Run time of PLAN.md section 9*",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 42,
+     "seconds": 14.7,
+     "load_before": 56.9,
+     "load_after": 61.2,
+     "quiet": false
+    },
+    {
+     "label": "adaptive engine E-cores 3/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_cam_adaptive_tests.exe",
+      "Run time of PLAN.md section 9*",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 42,
+     "seconds": 14.8,
+     "load_before": 60.3,
+     "load_after": 38.6,
+     "quiet": false
+    }
+   ],
+   "extra": {},
+   "proxy": {
+    "best": 4582.6,
+    "median": 4594.4,
+    "worst": 4604.6,
+    "n": 3
+   },
+   "note": null,
+   "status": "not met",
+   "quiet": false,
+   "load": [
+    [
+     58,
+     58
+    ],
+    [
+     60,
+     58
+    ],
+    [
+     59,
+     58
+    ],
+    [
+     58,
+     58
+    ],
+    [
+     57,
+     61
+    ],
+    [
+     60,
+     39
+    ]
+   ]
+  },
+  "backplot": {
+   "value": 94.4204,
+   "stats": {
+    "best": 94.3203,
+    "median": 94.4204,
+    "worst": 96.304,
+    "n": 3
+   },
+   "how": "ray_sim_tests \"1 M mixed moves build in under 150 ms\" (in ctest ray_sim_tests_wallclock): the High tier's tolerance (0.01 mm), run 3 times, each the best of 3",
+   "runs": [
+    {
+     "label": "backplot 1M  1/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sim_tests.exe",
+      "1 M mixed moves build in under 150 ms",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 2.4,
+     "load_before": 40.4,
+     "load_after": 42.2,
+     "quiet": false
+    },
+    {
+     "label": "backplot 1M  2/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sim_tests.exe",
+      "1 M mixed moves build in under 150 ms",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 2.5,
+     "load_before": 40.6,
+     "load_after": 37.6,
+     "quiet": false
+    },
+    {
+     "label": "backplot 1M  3/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sim_tests.exe",
+      "1 M mixed moves build in under 150 ms",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 2.5,
+     "load_before": 33.7,
+     "load_after": 32.2,
+     "quiet": false
+    },
+    {
+     "label": "backplot 1M E-cores 1/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sim_tests.exe",
+      "1 M mixed moves build in under 150 ms",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 2.4,
+     "load_before": 37.2,
+     "load_after": 32.5,
+     "quiet": false
+    },
+    {
+     "label": "backplot 1M E-cores 2/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sim_tests.exe",
+      "1 M mixed moves build in under 150 ms",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 2.5,
+     "load_before": 30.8,
+     "load_after": 35.6,
+     "quiet": false
+    },
+    {
+     "label": "backplot 1M E-cores 3/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sim_tests.exe",
+      "1 M mixed moves build in under 150 ms",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 2.8,
+     "load_before": 57.9,
+     "load_after": 57.2,
+     "quiet": false
+    }
+   ],
+   "extra": {},
+   "proxy": {
+    "best": 94.0911,
+    "median": 94.1689,
+    "worst": 107.418,
+    "n": 3
+   },
+   "note": null,
+   "status": "not met",
+   "quiet": false,
+   "load": [
+    [
+     40,
+     42
+    ],
+    [
+     41,
+     38
+    ],
+    [
+     34,
+     32
+    ],
+    [
+     37,
+     32
+    ],
+    [
+     31,
+     36
+    ],
+    [
+     58,
+     57
+    ]
+   ]
+  },
+  "sim": {
+   "value": 4.35,
+   "stats": {
+    "best": 4.35,
+    "median": 4.35,
+    "worst": 4.35,
+    "n": 1
+   },
+   "how": "ray_sim_tests [bench-high] (in ctest ray_sim_tests_wallclock): the stock model at 0.05 mm on the benchmark workload (about 112k moves), seconds per 100k moves on 4 and on 8 workers (target 15 s on 4, 10 s on 8; the value is the 8-worker one, one run each); the full simulator (removal and gouge test) in extra",
+   "runs": [
+    {
+     "label": "stock model High",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sim_tests.exe",
+      "[bench-high]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 13.6,
+     "load_before": 55.5,
+     "load_after": 60.0,
+     "quiet": false
+    },
+    {
+     "label": "simulator bench",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sim_tests.exe",
+      "Simulator benchmark: run and seek at every tier's resolution",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 24.2,
+     "load_before": 56.6,
+     "load_after": 59.1,
+     "quiet": false
+    },
+    {
+     "label": "stock model High E-cores",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sim_tests.exe",
+      "[bench-high]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 13.5,
+     "load_before": 58.5,
+     "load_after": 56.9,
+     "quiet": false
+    },
+    {
+     "label": "simulator bench E-cores",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sim_tests.exe",
+      "Simulator benchmark: run and seek at every tier's resolution",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 24.6,
+     "load_before": 56.9,
+     "load_after": 61.0,
+     "quiet": false
+    }
+   ],
+   "extra": {
+    "per_100k_by_workers": {
+     "4": 6.11,
+     "8": 4.35
+    },
+    "simulator": {
+     "Low": {
+      "workers": 4,
+      "s_per_100k": 0.74,
+      "seek_median_ms": 10.0,
+      "seek_p95_ms": 55.9,
+      "seek_max_ms": 60.0,
+      "worst_case_max_ms": 73.5
+     },
+     "Medium": {
+      "workers": 4,
+      "s_per_100k": 2.55,
+      "seek_median_ms": 11.2,
+      "seek_p95_ms": 75.0,
+      "seek_max_ms": 83.4,
+      "worst_case_max_ms": 92.1
+     },
+     "High": {
+      "workers": 8,
+      "s_per_100k": 4.91,
+      "seek_median_ms": 8.3,
+      "seek_p95_ms": 20.1,
+      "seek_max_ms": 74.1,
+      "worst_case_max_ms": 69.8
+     }
+    }
+   },
+   "proxy": {
+    "per_100k_by_workers": {
+     "4": 6.01,
+     "8": 4.37
+    },
+    "simulator": {
+     "Low": {
+      "workers": 4,
+      "s_per_100k": 0.71,
+      "seek_median_ms": 8.5,
+      "seek_p95_ms": 58.5,
+      "seek_max_ms": 60.6,
+      "worst_case_max_ms": 75.1
+     },
+     "Medium": {
+      "workers": 4,
+      "s_per_100k": 2.6,
+      "seek_median_ms": 13.0,
+      "seek_p95_ms": 73.4,
+      "seek_max_ms": 92.9,
+      "worst_case_max_ms": 99.1
+     },
+     "High": {
+      "workers": 8,
+      "s_per_100k": 5.04,
+      "seek_median_ms": 8.4,
+      "seek_p95_ms": 21.1,
+      "seek_max_ms": 77.6,
+      "worst_case_max_ms": 73.1
+     }
+    }
+   },
+   "note": null,
+   "status": "met",
+   "quiet": false,
+   "load": [
+    [
+     55,
+     60
+    ],
+    [
+     57,
+     59
+    ],
+    [
+     59,
+     57
+    ],
+    [
+     57,
+     61
+    ]
+   ]
+  },
+  "seek": {
+   "value": 74.1,
+   "stats": {
+    "best": null,
+    "median": 8.3,
+    "worst": 74.1,
+    "p95": 20.1,
+    "n": null
+   },
+   "how": "ray_sim_tests \"Simulator benchmark: run and seek at every tier's resolution\" (ctest ray_sim_simulator_bench): High (0.05 mm, 8 workers): the slowest of the random seeks and of the worst-case seeks (a whole interval); median and p95 of the random seeks in extra",
+   "runs": [
+    {
+     "label": "stock model High",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sim_tests.exe",
+      "[bench-high]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 13.6,
+     "load_before": 55.5,
+     "load_after": 60.0,
+     "quiet": false
+    },
+    {
+     "label": "simulator bench",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sim_tests.exe",
+      "Simulator benchmark: run and seek at every tier's resolution",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 24.2,
+     "load_before": 56.6,
+     "load_after": 59.1,
+     "quiet": false
+    },
+    {
+     "label": "stock model High E-cores",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sim_tests.exe",
+      "[bench-high]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 13.5,
+     "load_before": 58.5,
+     "load_after": 56.9,
+     "quiet": false
+    },
+    {
+     "label": "simulator bench E-cores",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_sim_tests.exe",
+      "Simulator benchmark: run and seek at every tier's resolution",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 24.6,
+     "load_before": 56.9,
+     "load_after": 61.0,
+     "quiet": false
+    }
+   ],
+   "extra": {
+    "workers": 8,
+    "s_per_100k": 4.91,
+    "seek_median_ms": 8.3,
+    "seek_p95_ms": 20.1,
+    "seek_max_ms": 74.1,
+    "worst_case_max_ms": 69.8
+   },
+   "proxy": {
+    "workers": 8,
+    "s_per_100k": 5.04,
+    "seek_median_ms": 8.4,
+    "seek_p95_ms": 21.1,
+    "seek_max_ms": 77.6,
+    "worst_case_max_ms": 73.1
+   },
+   "note": null,
+   "status": "met",
+   "quiet": false,
+   "load": [
+    [
+     55,
+     60
+    ],
+    [
+     57,
+     59
+    ],
+    [
+     59,
+     57
+    ],
+    [
+     57,
+     61
+    ]
+   ]
+  },
+  "post": {
+   "value": 2313.0,
+   "stats": {
+    "best": 1956.0,
+    "median": 2313.0,
+    "worst": 2650.0,
+    "n": 9
+   },
+   "how": "ray_post_tests \"post 1,000,000 moves\" (ctest ray_post_tests_wallclock): iso-test.post.js, 3 processes of 3 runs each (stats over the 9)",
+   "runs": [
+    {
+     "label": "post 1M  1/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_post_tests.exe",
+      "[post][bench]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 7.5,
+     "load_before": 62.0,
+     "load_after": 63.0,
+     "quiet": false
+    },
+    {
+     "label": "post 1M  2/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_post_tests.exe",
+      "[post][bench]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 7.1,
+     "load_before": 58.4,
+     "load_after": 59.1,
+     "quiet": false
+    },
+    {
+     "label": "post 1M  3/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_post_tests.exe",
+      "[post][bench]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 7.1,
+     "load_before": 54.8,
+     "load_after": 58.1,
+     "quiet": false
+    },
+    {
+     "label": "post 1M E-cores 1/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_post_tests.exe",
+      "[post][bench]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 7.1,
+     "load_before": 60.1,
+     "load_after": 58.0,
+     "quiet": false
+    },
+    {
+     "label": "post 1M E-cores 2/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_post_tests.exe",
+      "[post][bench]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 7.0,
+     "load_before": 57.7,
+     "load_after": 59.0,
+     "quiet": false
+    },
+    {
+     "label": "post 1M E-cores 3/3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_post_tests.exe",
+      "[post][bench]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 7.5,
+     "load_before": 58.9,
+     "load_after": 59.8,
+     "quiet": false
+    }
+   ],
+   "extra": {},
+   "proxy": {
+    "best": 1953.0,
+    "median": 2228.0,
+    "worst": 2637.0,
+    "n": 9
+   },
+   "note": null,
+   "status": "not met",
+   "quiet": false,
+   "load": [
+    [
+     62,
+     63
+    ],
+    [
+     58,
+     59
+    ],
+    [
+     55,
+     58
+    ],
+    [
+     60,
+     58
+    ],
+    [
+     58,
+     59
+    ],
+    [
+     59,
+     60
+    ]
+   ]
+  },
+  "cam-memory": {
+   "value": 149.0,
+   "stats": {
+    "best": 111.0,
+    "median": 136.0,
+    "worst": 149.0,
+    "n": 3
+   },
+   "how": "ray_bench_perf [cam-memory-BPn]: headless app, the part opened, rebuilt and every operation generated, one process per part; peak working set (the largest of the three parts)",
+   "runs": [
+    {
+     "label": "CAM program memory BP1",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_perf.exe",
+      "[cam-memory-BP1]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 2.0,
+     "load_before": 59.4,
+     "load_after": 58.7,
+     "quiet": false
+    },
+    {
+     "label": "CAM program memory BP2",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_perf.exe",
+      "[cam-memory-BP2]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 0.9,
+     "load_before": 63.5,
+     "load_after": 57.8,
+     "quiet": false
+    },
+    {
+     "label": "CAM program memory BP3",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_bench_perf.exe",
+      "[cam-memory-BP3]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 1.5,
+     "load_before": 54.2,
+     "load_after": 54.4,
+     "quiet": false
+    }
+   ],
+   "extra": {
+    "parts": [
+     {
+      "part": "BP1",
+      "operations": "13",
+      "moves": "5350",
+      "open_ms": "184",
+      "generate_ms": "1782",
+      "peak_ws_after_open_mb": "32",
+      "peak_ws_mb": "149"
+     },
+     {
+      "part": "BP2",
+      "operations": "18",
+      "moves": "2033",
+      "open_ms": "101",
+      "generate_ms": "697",
+      "peak_ws_after_open_mb": "32",
+      "peak_ws_mb": "136"
+     },
+     {
+      "part": "BP3",
+      "operations": "14",
+      "moves": "3462",
+      "open_ms": "92",
+      "generate_ms": "1398",
+      "peak_ws_after_open_mb": "31",
+      "peak_ws_mb": "111"
+     }
+    ]
+   },
+   "proxy": null,
+   "note": null,
+   "status": "met",
+   "quiet": false,
+   "load": [
+    [
+     59,
+     59
+    ],
+    [
+     64,
+     58
+    ],
+    [
+     54,
+     54
+    ]
+   ]
+  },
+  "ui-stall": {
+   "value": 34.9,
+   "stats": {
+    "best": 1.9,
+    "median": 9.7,
+    "worst": 34.9,
+    "n": 14
+   },
+   "how": "tests/ui/ui_watchdog.h (time the UI thread was busy or blocked in its worst gap): the [stall] cases of the viewport, start, measure, CAM and CAM operation window tests, the model test's by-hand part [e2e], and the opens of ray_bench_ui; the worst of all",
+   "runs": [
+    {
+     "label": "stall ray_ui_viewport_tests",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_ui_viewport_tests.exe",
+      "[stall]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 5.3,
+     "load_before": 53.3,
+     "load_after": 57.8,
+     "quiet": false
+    },
+    {
+     "label": "stall ray_ui_start_tests",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_ui_start_tests.exe",
+      "[stall]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 3.2,
+     "load_before": 56.5,
+     "load_after": 59.4,
+     "quiet": false
+    },
+    {
+     "label": "stall ray_ui_measure_tests",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_ui_measure_tests.exe",
+      "[stall]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 4.0,
+     "load_before": 58.0,
+     "load_after": 58.0,
+     "quiet": false
+    },
+    {
+     "label": "stall ray_ui_cam_tests",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_ui_cam_tests.exe",
+      "[stall]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 4.4,
+     "load_before": 56.4,
+     "load_after": 57.8,
+     "quiet": false
+    },
+    {
+     "label": "stall ray_ui_cam_operation_tests",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_ui_cam_operation_tests.exe",
+      "[stall]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 3.1,
+     "load_before": 61.5,
+     "load_after": 55.0,
+     "quiet": false
+    },
+    {
+     "label": "stall ray_ui_model_tests",
+     "command": [
+      "build\\windows-msvc\\bin\\Release\\ray_ui_model_tests.exe",
+      "[e2e]",
+      "--colour-mode",
+      "none"
+     ],
+     "exit": 0,
+     "seconds": 25.8,
+     "load_before": 54.5,
+     "load_after": 60.0,
+     "quiet": false
+    }
+   ],
+   "extra": {
+    "by_case": [
+     [
+      "ray_ui_viewport_tests",
+      11.3
+     ],
+     [
+      "ray_ui_viewport_tests",
+      11.3
+     ],
+     [
+      "ray_ui_start_tests",
+      9.6
+     ],
+     [
+      "ray_ui_start_tests",
+      9.6
+     ],
+     [
+      "ray_ui_measure_tests",
+      1.9
+     ],
+     [
+      "ray_ui_cam_tests",
+      9.0
+     ],
+     [
+      "ray_ui_cam_tests",
+      9.0
+     ],
+     [
+      "ray_ui_cam_operation_tests",
+      9.7
+     ],
+     [
+      "ray_ui_cam_operation_tests",
+      9.7
+     ],
+     [
+      "ray_ui_model_tests",
+      3.0
+     ],
+     [
+      "ray_bench_ui [open-step]",
+      24.5
+     ],
+     [
+      "ray_bench_ui [open-raycad] BP1",
+      24.9
+     ],
+     [
+      "ray_bench_ui [open-raycad] BP2",
+      34.9
+     ],
+     [
+      "ray_bench_ui [open-raycad] BP3",
+      23.9
+     ]
+    ]
+   },
+   "proxy": null,
+   "note": null,
+   "status": "not met",
+   "quiet": false,
+   "load": [
+    [
+     53,
+     58
+    ],
+    [
+     57,
+     59
+    ],
+    [
+     58,
+     58
+    ],
+    [
+     56,
+     58
+    ],
+    [
+     62,
+     55
+    ],
+    [
+     54,
+     60
+    ]
+   ]
+  },
+  "installer": {
+   "value": 149.743931,
+   "stats": {
+    "best": 149.743931,
+    "median": 149.743931,
+    "worst": 149.743931,
+    "n": 1
+   },
+   "how": "packaging/windows/stage.py into a temporary folder: the staged folder (what the installer and the zip hold) and the portable zip; the Inno Setup installer itself is built only in CI (.github/workflows/package.yml)",
+   "runs": [
+    {
+     "label": "stage the Windows package",
+     "command": [
+      "cmd",
+      "/c",
+      "call",
+      "tools\\win-env.cmd",
+      "&&",
+      "python",
+      "packaging\\windows\\stage.py",
+      "--build",
+      "build\\windows-msvc",
+      "--qt",
+      "msvc2022_64",
+      "--vcpkg",
+      "build\\vcpkg_installed\\x64-windows",
+      "--out",
+      "RayCAD",
+      "--zip",
+      "RayCAD.zip",
+      "--manifest",
+      "manifest.json"
+     ],
+     "exit": 0,
+     "seconds": 16.3,
+     "load_before": 58.9,
+     "load_after": 55.7,
+     "quiet": false
+    }
+   ],
+   "extra": {
+    "zip_mb": 58.005773
+   },
+   "proxy": null,
+   "note": null,
+   "status": "met",
+   "quiet": false,
+   "load": [
+    [
+     59,
+     56
+    ]
+   ]
+  }
+ },
+ "hover": [
+  {
+   "glass": "0",
+   "wait": "app",
+   "vsync": "on",
+   "refresh_hz": "144",
+   "api": "d3d11",
+   "n": "40",
+   "answered_median_ms": "3.40",
+   "shown_best_ms": "4.33",
+   "shown_median_ms": "5.86",
+   "shown_p95_ms": "8.01",
+   "shown_worst_ms": "8.73",
+   "swaps_median": "3",
+   "swaps_worst": "3"
+  },
+  {
+   "glass": "1",
+   "wait": "app",
+   "vsync": "on",
+   "refresh_hz": "144",
+   "api": "d3d11",
+   "n": "40",
+   "answered_median_ms": "3.42",
+   "shown_best_ms": "4.33",
+   "shown_median_ms": "6.29",
+   "shown_p95_ms": "8.31",
+   "shown_worst_ms": "8.81",
+   "swaps_median": "3",
+   "swaps_worst": "3"
+  },
+  {
+   "glass": "0",
+   "wait": "qtest",
+   "vsync": "on",
+   "refresh_hz": "144",
+   "api": "d3d11",
+   "n": "40",
+   "answered_median_ms": "21.01",
+   "shown_best_ms": "30.94",
+   "shown_median_ms": "31.86",
+   "shown_p95_ms": "32.99",
+   "shown_worst_ms": "33.34",
+   "swaps_median": "3",
+   "swaps_worst": "3"
+  }
+ ],
+ "hover_run": {
+  "label": "hover to highlight (window)",
+  "command": [
+   "build\\windows-msvc\\bin\\Release\\ray_bench_ui.exe",
+   "[hover-latency]",
+   "--colour-mode",
+   "none"
+  ],
+  "exit": 0,
+  "seconds": 22.1,
+  "load_before": 57.1,
+  "load_after": 59.7,
+  "quiet": false
+ }
+}
