@@ -18,6 +18,7 @@
 
 #include <ray_api/cam_setup.h>
 #include <ray_api/cam_sketch.h>
+#include <ray_api/cam_trim.h>
 #include <ray_api/feature_edit.h>
 #include <ray_api/sketch_edit.h>
 
@@ -2305,7 +2306,7 @@ void OperationToolModel::onPreviewBuilt(doc::DocStatePtr state, doc::BuildResult
             if (r) {
                 if (r->error && r->status != cam::OpStatus::Stale)
                     self->errors_ << qs(r->error->message);
-                for (const std::string& w : r->warnings)
+                for (const std::string& w : api::cam_trim::withoutNotes(r->warnings)) // gap B16: not the note
                     self->warnings_ << qs(w);
             } else if (r.error().code != ErrorCode::Cancelled) {
                 self->errors_ << qs(r.error().message);
@@ -2340,7 +2341,7 @@ void OperationToolModel::onPreviewBuilt(doc::DocStatePtr state, doc::BuildResult
             // finds (adaptive2d does not run its engine there, slot does not link: a last-resort plunge, say).
             self->generatedWarnings_.clear();
             if (*r) {
-                for (const std::string& w : (*r)->warnings)
+                for (const std::string& w : api::cam_trim::withoutNotes((*r)->warnings))
                     self->generatedWarnings_ << qs(w);
             }
             if (jobs == nullptr)

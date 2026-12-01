@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ray::api::cam_trim {
@@ -46,6 +47,13 @@ std::optional<EditInfo> editInfo(const std::string& json);
 std::vector<EditInfo> storedEdits(const cam::Operation& op);
 // cam.operation.trim's arguments setting `edits` (their JSON) on operation `op`; none clears them.
 std::string trimArgsJson(const OperationId& op, const std::vector<std::string>& edits);
+
+// Whether an entry of a toolpath's warnings is the note of what its edits did ("Trimmed: 1 pass removed: ..."), which
+// the UI shows as a neutral note, not a warning (src/cam/toolpath_edit.h, THE NOTE).
+bool isNote(std::string_view warning);
+// `warnings` without the notes, and the notes alone, in order.
+std::vector<std::string> withoutNotes(const std::vector<std::string>& warnings);
+std::vector<std::string> notesOf(const std::vector<std::string>& warnings);
 
 // The setup frame a backplot of `path` was drawn in (sim::buildBackplot's modelFromWcs), read back from three of its
 // move ends far apart (the ends of every move are stored, in floats: good to about a micrometre on a part of a few

@@ -1282,7 +1282,7 @@ Result<Toolpath> applyEdits(const Toolpath& path, std::span<const Edit> edits, c
     }
     const double cutAfter = cutRoleLength(out.moves, start);
     std::ostringstream summary;
-    summary << "Toolpath edits: ";
+    summary << kNotePrefix; // THE NOTE (toolpath_edit.h): no other entry begins with it
     if (passesRemoved > 0)
         summary << passesRemoved << (passesRemoved == 1 ? " pass" : " passes") << " removed";
     if (regionsApplied > 0)
