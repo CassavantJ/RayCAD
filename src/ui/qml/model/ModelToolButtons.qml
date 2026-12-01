@@ -35,7 +35,8 @@ Column {
             { tool: "mirror", type: "mirror", icon: "mirror", title: qsTr("Mirror") },
             { tool: "linearPattern", type: "linear_pattern", icon: "linearPattern", title: qsTr("Linear pattern") },
             { tool: "circularPattern", type: "circular_pattern", icon: "circularPattern", title: qsTr("Circular pattern") },
-            { tool: "shell", type: "shell", icon: "shell", title: qsTr("Shell") }
+            { tool: "shell", type: "shell", icon: "shell", title: qsTr("Shell") },
+            { tool: "draft", type: "draft", icon: "draft", title: qsTr("Draft") }
         ]
         delegate: ToolButton {
             required property var modelData

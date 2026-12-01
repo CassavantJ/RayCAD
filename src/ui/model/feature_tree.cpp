@@ -54,6 +54,7 @@ QString typeTitle(const QString& type)
         {"linear_pattern", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Linear pattern")},
         {"circular_pattern", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Circular pattern")},
         {"shell", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Shell")},
+        {"draft", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Draft")},
     };
     for (const auto& [t, title] : titles) {
         if (type == QLatin1String(t))
@@ -89,6 +90,8 @@ QString iconOf(const QString& type)
         return QStringLiteral("circularPattern");
     if (type == QLatin1String("shell"))
         return QStringLiteral("shell");
+    if (type == QLatin1String("draft"))
+        return QStringLiteral("draft");
     return QStringLiteral("document");
 }
 

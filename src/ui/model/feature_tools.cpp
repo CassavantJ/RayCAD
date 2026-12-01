@@ -67,6 +67,9 @@ constexpr UiCommand kModelCommands[] = {
     {"model.tool.shell", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shell…"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the Shell panel: hollows a body to a wall thickness, open at the faces picked in the view"), "", CommandContext::Model, "feature.shell.add"},
+    {"model.tool.draft", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Draft…"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the Draft panel: tilts the faces picked in the view by an angle about a neutral plane"), "", CommandContext::Model, "feature.draft.add"},
     {"model.feature.edit", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Edit Feature"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the feature selected in the model tree for editing"), "", CommandContext::Global, "feature.edit"},
@@ -126,6 +129,7 @@ constexpr ToolType kTools[] = {
     {"linear_pattern", "linearPattern", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Linear Pattern")},
     {"circular_pattern", "circularPattern", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Circular Pattern")},
     {"shell", "shell", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Shell")},
+    {"draft", "draft", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Draft")},
 };
 
 const ToolType* toolOfType(const QString& type)
@@ -938,6 +942,10 @@ void FeatureToolModel::defaults()
     } else if (type_ == QLatin1String("shell")) {
         values_[QStringLiteral("thickness")] = inch ? QStringLiteral("0.04 in") : QStringLiteral("1 mm");
         values_[QStringLiteral("outward")] = false;
+    } else if (type_ == QLatin1String("draft")) {
+        values_[QStringLiteral("neutral")] = QStringLiteral("xy");
+        values_[QStringLiteral("angle")] = QStringLiteral("3 deg");
+        values_[QStringLiteral("flip")] = false;
     }
     // A sweep on a sketch that lies on a face of a body joins that body by default.
     if (sweepType(type_) || type_ == QLatin1String("hole")) {
@@ -1124,6 +1132,12 @@ void FeatureToolModel::loadFeature(const doc::Feature& f)
         edges_ = p.value(QStringLiteral("faces")).toArray();
         values_[QStringLiteral("thickness")] = storedText(p.value(QStringLiteral("thickness")), false);
         values_[QStringLiteral("outward")] = p.value(QStringLiteral("outward")).toBool();
+    } else if (type_ == QLatin1String("draft")) {
+        edges_ = p.value(QStringLiteral("faces")).toArray();
+        QJsonObject unused;
+        values_[QStringLiteral("neutral")] = planeValue(p.value(QStringLiteral("neutral")).toObject(), &unused);
+        values_[QStringLiteral("angle")] = storedText(p.value(QStringLiteral("angle")), true);
+        values_[QStringLiteral("flip")] = p.value(QStringLiteral("reverse")).toBool();
     }
 }
 
@@ -1843,6 +1857,17 @@ Result<std::string> FeatureToolModel::propsJson() const
         if (!setExpr(p, "thickness", QStringLiteral("thickness"), false))
             return fail(trf("'thickness' is empty: give a length"));
         p.insert(QStringLiteral("outward"), values_.value(QStringLiteral("outward")).toBool());
+    } else if (type_ == QLatin1String("draft")) {
+        if (edges_.isEmpty())
+            return fail(trf("Pick the faces to draft in the view"));
+        p.insert(QStringLiteral("faces"), edges_);
+        const auto neutral = planeProp(values_.value(QStringLiteral("neutral")).toString(), QJsonObject());
+        if (!neutral)
+            return fail(trf("Pick a principal or datum plane as the neutral plane"));
+        p.insert(QStringLiteral("neutral"), *neutral);
+        if (!setExpr(p, "angle", QStringLiteral("angle"), true))
+            return fail(trf("'angle' is empty: give an angle"));
+        p.insert(QStringLiteral("reverse"), values_.value(QStringLiteral("flip")).toBool());
     }
     return jsonText(p);
 }

@@ -280,6 +280,7 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"model", "model.tool.linearPattern", 1},
     {"model", "model.tool.circularPattern", 1},
     {"model", "model.tool.shell", 1},
+    {"model", "model.tool.draft", 1},
     {"model", "directEdit.pushPull", 2}, // T-083
     {"model", "directEdit.resizeHole", 2},
     {"model", "model.feature.edit", 3},

@@ -507,6 +507,25 @@ Item {
                     key: "flip2"
                     text: qsTr("Reverse second direction")
                 }
+                // Draft: the neutral plane is a principal or datum plane (the view picks the faces to draft).
+                ChoiceRow {
+                    visible: root.type === "draft"
+                    key: "neutral"
+                    label: qsTr("Neutral plane")
+                    choices: root.type === "draft"
+                             ? root.listChoices(FeatureTool.planes, "key", "title").filter(c => c.value !== "face") : []
+                }
+                FieldRow {
+                    visible: root.type === "draft"
+                    key: "angle"
+                    label: qsTr("Angle")
+                }
+                SwitchRow {
+                    visible: root.type === "draft"
+                    key: "flip"
+                    text: qsTr("Reverse pull direction")
+                }
+
                 // Shell.
                 FieldRow {
                     visible: root.type === "shell"

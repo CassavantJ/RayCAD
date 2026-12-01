@@ -289,3 +289,18 @@ TEST_CASE("shell hollows a block open at its top", "[doc][gap7][shell]")
         CHECK(volumeOf(*b, 'b') == Catch::Approx(40 * 20 * 10).epsilon(1e-9));
     }
 }
+
+TEST_CASE("draft tilts a side face about the neutral plane", "[doc][gap7][draft]")
+{
+    Model m;
+    block(m);
+    const std::string side = faceRefAt(*m.build(), Vec3{40, 10, 5});
+    const double wedge = 0.5 * 10 * 10 * std::tan(5 * kPi / 180) * 20;
+    m.run(addFeature("draft", 8, R"({"faces":[)" + side + R"(],"neutral":{"principal":"xy"},"angle":"5 deg"})"));
+    const BuildResultPtr b = m.build();
+    INFO(reports(*b));
+    REQUIRE(report(*b, 8).status == FeatureStatus::Ok);
+    CHECK(std::abs(volumeOf(*b, 'b') - 40 * 20 * 10) == Catch::Approx(wedge).epsilon(1e-4));
+    // Pulled up from the bottom face's plane, the part narrows upwards: material comes off.
+    CHECK(volumeOf(*b, 'b') < 40 * 20 * 10);
+}

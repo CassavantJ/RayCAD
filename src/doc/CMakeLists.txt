@@ -15,6 +15,7 @@ add_library(ray_doc STATIC
     features/chamfer_feature.cpp
     features/datum_plane_feature.cpp
     features/delete_face_feature.cpp # T-082: delete_face, and the code the direct edits share
+    features/draft_feature.cpp # feature gap 7
     features/extrude_feature.cpp
     features/face_refs.cpp # feature gap 7: shell and draft
     features/feature_props.cpp
