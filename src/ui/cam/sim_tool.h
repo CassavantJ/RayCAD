@@ -242,6 +242,9 @@ public:
     std::array<render::ItemId, 3> compareItems() const { return compareItems_; }
     std::optional<sim::TimelinePosition> comparedAt() const { return comparedAt_; }
     int probesMade() const { return probes_; } // probeAt calls taken
+    // Comparisons started, and those cancelled because the playhead left their place (tests).
+    int comparesStarted() const { return comparesStarted_; }
+    int comparesCancelled() const { return comparesCancelled_; }
     static constexpr int kCompareDelayMs = 250;
 
     // ---- QML ----
@@ -439,8 +442,10 @@ private:
     JobHandle<std::shared_ptr<const api::cam_sim::SimSession::Deviation>> compareJob_;
     std::uint64_t compareSerial_ = 0;
     std::array<render::ItemId, 3> compareItems_{};
-    std::optional<sim::TimelinePosition> comparedAt_; // the bands shown were compared there
-    QTimer compareTimer_;                             // the playhead stood still: compare there
+    std::optional<sim::TimelinePosition> comparedAt_;     // the bands shown were compared there
+    std::optional<sim::TimelinePosition> compareAskedAt_; // the comparison under way was asked for there
+    int comparesStarted_ = 0, comparesCancelled_ = 0;
+    QTimer compareTimer_; // the playhead stood still: compare there
     QPointer<QQuickItem> view_;
     int probes_ = 0;
     bool pressed_ = false;

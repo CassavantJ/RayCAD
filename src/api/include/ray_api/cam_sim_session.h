@@ -205,6 +205,8 @@ public:
     // that crosses -toleranceMm or +toleranceMm is cut there, so every piece lies in one band: `gouge` more than
     // toleranceMm inside the part, `left` more than toleranceMm outside it, `within` the rest. No band hides another:
     // a corner past the tolerance always shows its band. InvalidArgument before a successful run or without a part.
+    // It takes a copy of the stock (IStockModel::clone) under the session's lock and works on that, so seek() and
+    // refresh() never wait for it; ctx.cancel is polled between its steps.
     struct Deviation {
         std::shared_ptr<const kernel::Mesh> gouge, within, left;
         double maxLeftover = 0, maxGouge = 0; // mm, at the stock's vertices (maxLeftover reads the clamp: at least)
