@@ -23,7 +23,9 @@ add_library(ray_doc STATIC
     features/import_command.cpp
     features/import_feature.cpp
     features/import_props.cpp
+    features/mirror_feature.cpp # feature gap 7
     features/offset_face_feature.cpp # T-082
+    features/replicate.cpp # feature gap 7: mirror and pattern
     features/resize_hole_feature.cpp # T-082
     features/revolve_feature.cpp
     features/sketch_commands.cpp

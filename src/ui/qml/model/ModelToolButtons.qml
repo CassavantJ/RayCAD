@@ -31,7 +31,8 @@ Column {
             { tool: "fillet", type: "fillet", icon: "fillet3d", title: qsTr("Fillet") },
             { tool: "chamfer", type: "chamfer", icon: "chamfer", title: qsTr("Chamfer") },
             { tool: "hole", type: "hole", icon: "hole", title: qsTr("Hole") },
-            { tool: "datumPlane", type: "datum_plane", icon: "datum", title: qsTr("Datum plane") }
+            { tool: "datumPlane", type: "datum_plane", icon: "datum", title: qsTr("Datum plane") },
+            { tool: "mirror", type: "mirror", icon: "mirror", title: qsTr("Mirror") }
         ]
         delegate: ToolButton {
             required property var modelData

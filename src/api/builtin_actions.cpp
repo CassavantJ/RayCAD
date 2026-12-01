@@ -173,6 +173,9 @@ constexpr CommandText kCommandTexts[] = {
     {"feature.delete_face.edit", "Edit Delete Faces", "Changes the faces a face deletion removes", "Model"},
     {"feature.offset_face.add", "Push/Pull", "Moves planar faces of a body along their normals by a distance", "Model"},
     {"feature.offset_face.edit", "Edit Push/Pull", "Changes a push/pull's faces or distance", "Model"},
+    // Feature gap 7.
+    {"feature.mirror.add", "Mirror", "Mirrors features of a body, or whole bodies, about a plane", "Model"},
+    {"feature.mirror.edit", "Edit Mirror", "Changes a mirror's plane, features or bodies", "Model"},
     {"feature.resize_hole.add", "Resize Hole", "Gives a hole a new diameter, by any face of its bore", "Model"},
     {"feature.resize_hole.edit", "Edit Resize Hole", "Changes a hole resize's hole or diameter", "Model"},
     {"sketch.set", "Replace Sketch", "Replaces the whole model of a sketch (and optionally its plane)", "Sketch"},

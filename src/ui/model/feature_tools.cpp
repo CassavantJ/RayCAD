@@ -54,6 +54,10 @@ constexpr UiCommand kModelCommands[] = {
     {"model.tool.datumPlane", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Datum Plane…"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the Datum Plane panel: a plane offset from a principal plane, a datum or a face"), "Shift+D", CommandContext::Model, "feature.datum_plane.add"},
+    // Feature gap 7.
+    {"model.tool.mirror", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Mirror…"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the Mirror panel: features of a body, or a whole body, mirrored about a plane"), "", CommandContext::Model, "feature.mirror.add"},
     {"model.feature.edit", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Edit Feature"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the feature selected in the model tree for editing"), "", CommandContext::Global, "feature.edit"},
@@ -109,6 +113,7 @@ constexpr ToolType kTools[] = {
     {"chamfer", "chamfer", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Chamfer")},
     {"hole", "hole", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Hole")},
     {"datum_plane", "datumPlane", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Datum Plane")},
+    {"mirror", "mirror", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Mirror")}, // feature gap 7
 };
 
 const ToolType* toolOfType(const QString& type)
@@ -152,6 +157,86 @@ bool blendType(const QString& t)
 bool usesSketch(const QString& t)
 {
     return sweepType(t) || t == QLatin1String("hole");
+}
+
+// Feature gap 7: mirror and the patterns copy features or bodies; shell, draft and split change a body.
+bool copyType(const QString& t)
+{
+    return t == QLatin1String("mirror") || t == QLatin1String("linear_pattern") ||
+           t == QLatin1String("circular_pattern");
+}
+
+bool gapType(const QString& t)
+{
+    return copyType(t) || t == QLatin1String("shell") || t == QLatin1String("draft") ||
+           t == QLatin1String("split_body");
+}
+
+// What the view's selection feeds while a tool is open: edges and/or faces; one element (kept in faceRef_) or many
+// (in edges_). Through the same model.reference path as the fillet's edges and the datum plane's face.
+struct PickSpec {
+    bool edge = false;
+    bool face = false;
+    bool single = false;
+    bool any() const { return edge || face; }
+};
+
+PickSpec pickSpecOf(const QString& type, const QVariantMap& values)
+{
+    const auto is = [&](const char* key, const char* value) {
+        return values.value(QLatin1String(key)).toString() == QLatin1String(value);
+    };
+    if (blendType(type))
+        return {true, false, false};
+    if (type == QLatin1String("datum_plane"))
+        return is("base", "face") ? PickSpec{false, true, true} : PickSpec{};
+    if (type == QLatin1String("mirror") || type == QLatin1String("split_body"))
+        return is("plane", "face") ? PickSpec{false, true, true} : PickSpec{};
+    if (type == QLatin1String("linear_pattern"))
+        return is("direction", "edge") ? PickSpec{true, false, true} : PickSpec{};
+    if (type == QLatin1String("circular_pattern"))
+        return is("axis", "pick") ? PickSpec{true, true, true} : PickSpec{};
+    if (type == QLatin1String("shell") || type == QLatin1String("draft"))
+        return {false, true, false};
+    return {};
+}
+
+// A plane value of the panel ("xy", "datum:<id>", "face") as props, or nothing when the face is not picked yet.
+std::optional<QJsonObject> planeProp(const QString& base, const QJsonObject& face)
+{
+    if (base == QLatin1String("face")) {
+        if (face.isEmpty())
+            return std::nullopt;
+        return QJsonObject{{QStringLiteral("face"), face}};
+    }
+    if (base.startsWith(QLatin1String("datum:")))
+        return QJsonObject{{QStringLiteral("datum"), base.mid(6)}};
+    return QJsonObject{{QStringLiteral("principal"), base}};
+}
+
+// The panel value of a stored plane; `face` gets a stored face reference.
+QString planeValue(const QJsonObject& plane, QJsonObject* face)
+{
+    if (plane.contains(QStringLiteral("principal")))
+        return plane.value(QStringLiteral("principal")).toString();
+    if (plane.contains(QStringLiteral("datum")))
+        return QStringLiteral("datum:") + plane.value(QStringLiteral("datum")).toString();
+    if (face != nullptr)
+        *face = plane.value(QStringLiteral("face")).toObject();
+    return QStringLiteral("face");
+}
+
+// Whether `f` is a feature a mirror or pattern can copy (an extrude or revolve that joins or cuts, or a hole).
+bool copyableFeature(const doc::Feature& f)
+{
+    if (f.suppressed)
+        return false;
+    if (f.type == "hole")
+        return true;
+    if (f.type != "extrude" && f.type != "revolve")
+        return false;
+    const QString op = jsonObject(f.propsJson).value(QStringLiteral("operation")).toString();
+    return op == QLatin1String("join") || op == QLatin1String("cut") || op == QLatin1String("intersect");
 }
 
 // Text for a stored numeric prop: an expression as it is, a number (mm or rad) with its unit.
@@ -224,11 +309,8 @@ FeatureToolModel::FeatureToolModel(SceneController* scene, SelectionModel* selec
         connect(selection_, &SelectionModel::changed, this, [this] {
             if (!active())
                 return;
-            if (blendType(type_))
-                applyEdges();
-            if (type_ == QLatin1String("datum_plane") &&
-                values_.value(QStringLiteral("base")).toString() == QLatin1String("face"))
-                applyEdges(); // the face, through the same reference path
+            if (pickSpecOf(type_, values_).any())
+                applyEdges(); // edges or faces (a datum plane's face), through the same reference path
             emit optionsChanged();
         });
     }
@@ -253,7 +335,7 @@ FeatureToolModel::~FeatureToolModel()
 
 bool FeatureToolModel::picking() const
 {
-    return active() && blendType(type_);
+    return active() && (blendType(type_) || (gapType(type_) && pickSpecOf(type_, values_).any()));
 }
 
 const BodyOverlay& FeatureToolModel::overlay() const
@@ -509,7 +591,7 @@ QString FeatureToolModel::commandReason(const QString& id) const
                                        [](const doc::Feature& f) { return f.type == "sketch"; });
     if (usesSketch(type) && !hasSketch)
         return trf("Draw a sketch first");
-    if ((blendType(type) || type == QLatin1String("hole")) && state->bodies.empty())
+    if ((blendType(type) || type == QLatin1String("hole") || gapType(type)) && state->bodies.empty())
         return trf("There is no body yet");
     return {};
 }
@@ -657,6 +739,23 @@ void FeatureToolModel::open(const QString& type, std::optional<FeatureId> editId
                 storedRefs_.append(faceRef_);
             selection_->clear();
         }
+    } else if (gapType(type_)) {
+        if (selection_) {
+            savedFilter_ = selection_->filterMask();
+            filterSaved_ = true;
+        }
+        updatePickFilter();
+        const PickSpec spec = pickSpecOf(type_, values_);
+        if (editId_) {
+            if (spec.single && !faceRef_.isEmpty())
+                storedRefs_.append(faceRef_);
+            else if (!spec.single)
+                storedRefs_ = edges_;
+            if (selection_)
+                selection_->clear();
+        } else if (spec.any()) {
+            applyEdges(); // what was selected before the tool opened
+        }
     }
     emit activeChanged();
     emit valuesChanged();
@@ -788,6 +887,28 @@ void FeatureToolModel::defaults()
         values_[QStringLiteral("base")] = QStringLiteral("xy");
         values_[QStringLiteral("offset")] = len;
     }
+    if (copyType(type_)) {
+        // The feature to copy: the one the tree has current if it can be copied, else the last one before the
+        // insertion point; without one, the first body.
+        QString seed;
+        for (std::size_t i = 0; i < state->features.size() && i < limit; ++i) {
+            if (copyableFeature(state->features[i]))
+                seed = idText(state->features[i].id.value);
+        }
+        if (tree_) {
+            if (const auto cur = tree_->currentFeatureId()) {
+                const doc::Feature* f = findFeature(*state, *cur);
+                if (f != nullptr && copyableFeature(*f))
+                    seed = idText(cur->value);
+            }
+        }
+        values_[QStringLiteral("mode")] = seed.isEmpty() ? QStringLiteral("bodies") : QStringLiteral("features");
+        values_[QStringLiteral("seed")] = seed;
+        values_[QStringLiteral("source")] = firstBody;
+        values_[QStringLiteral("merge")] = true;
+    }
+    if (type_ == QLatin1String("mirror"))
+        values_[QStringLiteral("plane")] = QStringLiteral("yz");
     // A sweep on a sketch that lies on a face of a body joins that body by default.
     if (sweepType(type_) || type_ == QLatin1String("hole")) {
         auto planeJson = sketch.isEmpty() ? Result<std::string>(tl::unexpected(Error{ErrorCode::NotFound, "", {}}))
@@ -920,6 +1041,22 @@ void FeatureToolModel::loadFeature(const doc::Feature& f)
             p.contains(QStringLiteral("offset")) ? storedText(p.value(QStringLiteral("offset")), false) : QString();
         values_[QStringLiteral("flip")] = p.value(QStringLiteral("flip")).toBool();
     }
+    if (copyType(type_)) {
+        const QJsonArray seeds = p.value(QStringLiteral("features")).toArray();
+        values_[QStringLiteral("mode")] = seeds.isEmpty() ? QStringLiteral("bodies") : QStringLiteral("features");
+        if (!seeds.isEmpty())
+            values_[QStringLiteral("seed")] = seeds.first().toString();
+        const QJsonArray bodies = p.value(QStringLiteral("bodies")).toArray();
+        if (!bodies.isEmpty())
+            values_[QStringLiteral("source")] = bodies.first().toString();
+        values_[QStringLiteral("merge")] =
+            p.contains(QStringLiteral("merge")) ? p.value(QStringLiteral("merge")).toBool() : true;
+        const QJsonArray fresh = p.value(QStringLiteral("newBodies")).toArray();
+        if (!fresh.isEmpty())
+            newBody_ = BodyId{Uuid::fromString(fresh.first().toString().toStdString())};
+    }
+    if (type_ == QLatin1String("mirror"))
+        values_[QStringLiteral("plane")] = planeValue(p.value(QStringLiteral("plane")).toObject(), &faceRef_);
 }
 
 // ---------- the chosen sketch ----------
@@ -1033,7 +1170,10 @@ void FeatureToolModel::applyEdges()
     api::IApp* a = app();
     if (a == nullptr || !selection_ || !scene_)
         return;
-    const bool face = type_ == QLatin1String("datum_plane");
+    const PickSpec spec = pickSpecOf(type_, values_);
+    if (!spec.any())
+        return;
+    const bool face = spec.single; // one element, kept in faceRef_ (a datum plane's face, a mirror plane's face...)
     const bool editing = editId_.has_value();
     if (editing && (!baseBuild_ || selectStored_)) {
         // The model before the feature is not shown (or its stored references not selected) yet: they hold.
@@ -1048,23 +1188,24 @@ void FeatureToolModel::applyEdges()
         }
         return;
     }
-    const kernel::SubKind kind = face ? kernel::SubKind::Face : kernel::SubKind::Edge;
     struct Want {
         BodyId body;
         std::uint32_t index;
         Vec3 point;
         int stored; // the stored reference it is, or -1
+        kernel::SubKind kind = kernel::SubKind::Edge;
     };
     std::vector<Want> wanted;
     for (const SelectionEntry& e : selection_->entries()) {
         if (!e.sub) // a pending entry knows its face or edge already (only a vertex waits for it)
             continue;
-        if (e.sub->kind != kind)
+        const kernel::SubKind kind = e.sub->kind;
+        if (!((kind == kernel::SubKind::Edge && spec.edge) || (kind == kernel::SubKind::Face && spec.face)))
             continue;
         const api::viewer::Body* body = scene_->body(e.body);
         if (body == nullptr)
             continue;
-        Want w{body->id, e.sub->index, e.hit.point, -1};
+        Want w{body->id, e.sub->index, e.hit.point, -1, kind};
         for (const StoredPick& s : located_) {
             if (s.body == w.body && s.kind == kind && s.index == w.index)
                 w.stored = s.stored;
@@ -1103,7 +1244,8 @@ void FeatureToolModel::applyEdges()
     auto failedMessage = std::make_shared<QString>();
     for (const std::size_t i : ask) {
         QJsonObject args{{QStringLiteral("body"), idText(wanted[i].body.value)},
-                         {QStringLiteral("kind"), face ? QStringLiteral("face") : QStringLiteral("edge")},
+                         {QStringLiteral("kind"),
+                          wanted[i].kind == kernel::SubKind::Face ? QStringLiteral("face") : QStringLiteral("edge")},
                          {QStringLiteral("index"), static_cast<int>(wanted[i].index)}};
         if (editing)
             args.insert(QStringLiteral("before"), idText(editId_->value)); // the model the view shows
@@ -1216,8 +1358,10 @@ void FeatureToolModel::loadBase()
             emit self->statusChanged();
             return;
         }
-        const kernel::SubKind kind =
-            self->type_ == QLatin1String("datum_plane") ? kernel::SubKind::Face : kernel::SubKind::Edge;
+        const PickSpec spec = pickSpecOf(self->type_, self->values_);
+        const auto wanted = [&](kernel::SubKind k) {
+            return (k == kernel::SubKind::Edge && spec.edge) || (k == kernel::SubKind::Face && spec.face);
+        };
         self->located_.clear();
         self->storedFound_.assign(static_cast<std::size_t>(self->storedRefs_.size()), false);
         for (std::size_t k = 0; k < (*r)->located.size() && k < self->storedFound_.size(); ++k) {
@@ -1225,11 +1369,11 @@ void FeatureToolModel::loadBase()
             if (!found)
                 continue;
             for (const kernel::SubId& sub : found->elements) {
-                if (sub.kind == kind)
-                    self->located_.push_back(StoredPick{found->body, kind, sub.index, static_cast<int>(k)});
+                if (wanted(sub.kind))
+                    self->located_.push_back(StoredPick{found->body, sub.kind, sub.index, static_cast<int>(k)});
             }
             self->storedFound_[k] = std::any_of(found->elements.begin(), found->elements.end(),
-                                                [&](const kernel::SubId& sub) { return sub.kind == kind; });
+                                                [&](const kernel::SubId& sub) { return wanted(sub.kind); });
         }
         self->baseBuild_ = (*r)->build;
         // Selected once the scene shows the model's meshes; picks hold the stored references until then.
@@ -1319,6 +1463,15 @@ void FeatureToolModel::setValue(const QString& key, const QVariant& value)
         loadSketch();
     } else if (key == QLatin1String("base") && value.toString() == QLatin1String("face")) {
         applyEdges();
+    } else if (gapType(type_) &&
+               (key == QLatin1String("plane") || key == QLatin1String("direction") || key == QLatin1String("axis"))) {
+        // What the view picks changed (a face for the plane, an edge for the direction...): the old pick goes.
+        ++edgeSerial_;
+        edgesPending_ = false;
+        faceRef_ = QJsonObject();
+        updatePickFilter();
+        applyEdges();
+        emit picksChanged();
     }
     updateHighlights();
     updateHandles();
@@ -1329,10 +1482,11 @@ void FeatureToolModel::clearPicks()
 {
     regionPicks_.clear();
     pointPicks_.clear();
-    if (blendType(type_)) {
+    if (blendType(type_) || gapType(type_)) {
         ++edgeSerial_;
         edgesPending_ = false;
         edges_ = QJsonArray();
+        faceRef_ = QJsonObject();
         storedRefs_ = QJsonArray(); // editing: the feature's own edges go too, also those the earlier model lacks
         located_.clear();
         storedFound_.clear();
@@ -1534,6 +1688,37 @@ Result<std::string> FeatureToolModel::propsJson() const
         }
         setExpr(p, "offset", QStringLiteral("offset"), false);
         p.insert(QStringLiteral("flip"), values_.value(QStringLiteral("flip")).toBool());
+    }
+    if (copyType(type_)) {
+        if (values_.value(QStringLiteral("mode")).toString() == QLatin1String("features")) {
+            const QString seed = values_.value(QStringLiteral("seed")).toString();
+            if (seed.isEmpty())
+                return fail(trf("Pick a feature to copy"));
+            doc::Document* d = liveDoc();
+            const doc::Feature* f = d ? findFeature(*d->state(), featureIdOf(seed)) : nullptr;
+            const QString body = f ? jsonObject(f->propsJson).value(QStringLiteral("target")).toString() : QString();
+            if (body.isEmpty())
+                return fail(trf("The feature to copy changes no body"));
+            p.insert(QStringLiteral("features"), QJsonArray{seed});
+            p.insert(QStringLiteral("body"), body);
+        } else {
+            const QString source = values_.value(QStringLiteral("source")).toString();
+            if (source.isEmpty())
+                return fail(trf("Pick the body to copy"));
+            p.insert(QStringLiteral("bodies"), QJsonArray{source});
+            if (type_ == QLatin1String("mirror")) {
+                const bool merge = values_.value(QStringLiteral("merge")).toBool();
+                p.insert(QStringLiteral("merge"), merge);
+                if (!merge)
+                    p.insert(QStringLiteral("newBodies"), QJsonArray{idText(newBody_.value)});
+            }
+        }
+    }
+    if (type_ == QLatin1String("mirror")) {
+        const auto plane = planeProp(values_.value(QStringLiteral("plane")).toString(), faceRef_);
+        if (!plane)
+            return fail(trf("Select a planar face in the view"));
+        p.insert(QStringLiteral("plane"), *plane);
     }
     return jsonText(p);
 }
@@ -1887,6 +2072,40 @@ QVariantList FeatureToolModel::planes() const
     return out;
 }
 
+QVariantList FeatureToolModel::seeds() const
+{
+    QVariantList out;
+    doc::Document* d = liveDoc();
+    if (d == nullptr)
+        return out;
+    const doc::DocStatePtr state = d->state();
+    std::size_t limit = insertIndex().value_or(state->features.size());
+    if (editId_) {
+        const std::ptrdiff_t at = featureIndex(*state, *editId_);
+        if (at >= 0)
+            limit = static_cast<std::size_t>(at);
+    }
+    for (std::size_t i = 0; i < state->features.size() && i < limit; ++i) {
+        const doc::Feature& f = state->features[i];
+        if (copyableFeature(f))
+            out.append(QVariantMap{{QStringLiteral("id"), idText(f.id.value)}, {QStringLiteral("name"), qs(f.name)}});
+    }
+    return out;
+}
+
+void FeatureToolModel::updatePickFilter()
+{
+    if (!selection_ || !filterSaved_ || !gapType(type_))
+        return;
+    const PickSpec spec = pickSpecOf(type_, values_);
+    std::uint8_t mask = 0;
+    if (spec.edge)
+        mask |= static_cast<std::uint8_t>(render::PickFilter::Edges);
+    if (spec.face)
+        mask |= static_cast<std::uint8_t>(render::PickFilter::Faces);
+    selection_->setFilterMask(mask != 0 ? mask : savedFilter_);
+}
+
 QVariantList FeatureToolModel::threadSeries() const
 {
     QVariantList out;
@@ -1928,6 +2147,12 @@ int FeatureToolModel::pickCount() const
         return edges_.size();
     if (type_ == QLatin1String("datum_plane"))
         return faceRef_.isEmpty() ? 0 : 1;
+    if (gapType(type_)) {
+        const PickSpec spec = pickSpecOf(type_, values_);
+        if (!spec.any())
+            return 0;
+        return spec.single ? (faceRef_.isEmpty() ? 0 : 1) : static_cast<int>(edges_.size());
+    }
     return 0;
 }
 
@@ -1951,6 +2176,19 @@ QString FeatureToolModel::pickText() const
         return edges_.size() == 1 ? trf("1 edge") : trf("%1 edges").arg(edges_.size());
     if (type_ == QLatin1String("datum_plane"))
         return faceRef_.isEmpty() ? trf("No face selected") : trf("A face");
+    if (gapType(type_)) {
+        const PickSpec spec = pickSpecOf(type_, values_);
+        if (spec.single) {
+            if (faceRef_.isEmpty())
+                return spec.face && !spec.edge   ? trf("No face selected")
+                       : spec.edge && !spec.face ? trf("No edge selected")
+                                                 : trf("Nothing selected");
+            return faceRef_.value(QStringLiteral("kind")).toString() == QLatin1String("edge") ? trf("An edge")
+                                                                                              : trf("A face");
+        }
+        if (spec.any())
+            return edges_.size() == 1 ? trf("1 face") : trf("%1 faces").arg(edges_.size());
+    }
     return {};
 }
 
@@ -1966,6 +2204,16 @@ QString FeatureToolModel::pickHint() const
                          : trf("Click edges in the view (Shift adds, Ctrl toggles)");
     if (type_ == QLatin1String("datum_plane"))
         return trf("Select a planar face in the view");
+    if (type_ == QLatin1String("mirror") || type_ == QLatin1String("split_body"))
+        return trf("Select a planar face in the view");
+    if (type_ == QLatin1String("linear_pattern"))
+        return trf("Select a straight edge in the view: the pattern runs along it");
+    if (type_ == QLatin1String("circular_pattern"))
+        return trf("Select a straight or round edge, or a cylindrical face, in the view: the axis");
+    if (type_ == QLatin1String("shell"))
+        return trf("Click the faces to remove in the view (Shift adds, Ctrl toggles)");
+    if (type_ == QLatin1String("draft"))
+        return trf("Click the faces to draft in the view (Shift adds, Ctrl toggles)");
     return {};
 }
 

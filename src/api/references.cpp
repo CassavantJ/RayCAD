@@ -31,8 +31,8 @@ tl::unexpected<Error> fail(ErrorCode code, std::string message)
 bool typedEdit(const std::string& type)
 {
     static const std::set<std::string, std::less<>> typed = {
-        "datum_plane", "extrude",        "revolve",     "fillet",      "chamfer",
-        "hole",        "transform_body", "delete_face", "offset_face", "resize_hole"};
+        "datum_plane",    "extrude",     "revolve",     "fillet",      "chamfer", "hole",
+        "transform_body", "delete_face", "offset_face", "resize_hole", "mirror"};
     return typed.count(type) != 0;
 }
 

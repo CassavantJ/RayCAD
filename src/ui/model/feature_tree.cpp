@@ -50,6 +50,7 @@ QString typeTitle(const QString& type)
         {"delete_face", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Delete faces")}, // T-083
         {"offset_face", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Push/Pull")},
         {"resize_hole", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Resize hole")},
+        {"mirror", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Mirror")}, // feature gap 7
     };
     for (const auto& [t, title] : titles) {
         if (type == QLatin1String(t))
@@ -77,6 +78,8 @@ QString iconOf(const QString& type)
         return QStringLiteral("pushPull");
     if (type == QLatin1String("resize_hole"))
         return QStringLiteral("resizeHole");
+    if (type == QLatin1String("mirror")) // feature gap 7
+        return QStringLiteral("mirror");
     return QStringLiteral("document");
 }
 
@@ -116,6 +119,16 @@ std::vector<QString> bodiesRead(const doc::Feature& f)
         p.value(type == QLatin1String("datum_plane") ? QStringLiteral("base") : QStringLiteral("plane")).toObject();
     if (plane.contains(QStringLiteral("face")))
         out.push_back(plane.value(QStringLiteral("face")).toObject().value(QStringLiteral("body")).toString());
+    // Feature gap 7: mirror, patterns, shell, draft and split name their body, bodies or faces.
+    if (type == QLatin1String("mirror") || type == QLatin1String("linear_pattern") ||
+        type == QLatin1String("circular_pattern") || type == QLatin1String("shell") || type == QLatin1String("draft") ||
+        type == QLatin1String("split_body")) {
+        out.push_back(p.value(QStringLiteral("body")).toString());
+        for (const QJsonValue& b : p.value(QStringLiteral("bodies")).toArray())
+            out.push_back(b.toString());
+        for (const QJsonValue& e : p.value(QStringLiteral("faces")).toArray())
+            out.push_back(e.toObject().value(QStringLiteral("body")).toString());
+    }
     out.erase(std::remove(out.begin(), out.end(), QString()), out.end());
     return out;
 }
@@ -132,6 +145,11 @@ std::vector<QString> bodiesMade(const doc::Feature& f)
         for (const QJsonValue& b : p.value(QStringLiteral("bodies")).toArray())
             out.push_back(b.toObject().value(QStringLiteral("id")).toString());
     }
+    // Feature gap 7: a mirror image kept apart, the far piece of a split.
+    for (const QJsonValue& b : p.value(QStringLiteral("newBodies")).toArray())
+        out.push_back(b.toString());
+    if (type == QLatin1String("split_body") && p.contains(QStringLiteral("newBody")))
+        out.push_back(p.value(QStringLiteral("newBody")).toString());
     return out;
 }
 
