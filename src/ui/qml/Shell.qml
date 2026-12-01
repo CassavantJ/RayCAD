@@ -303,6 +303,10 @@ FocusScope {
                 }
             }
         }
+        // How far right the Design workspace's tool column on the left reaches, with the gap after it (the model tools
+        // or the sketch toolbar, one column or more: sketch/SketchPanel.qml toolsRight): the panels beside it start
+        // there. Outside Design nothing stands there.
+        readonly property real toolsReserve: designShown ? sketchPanelItem.toolsRight : 0
         // T-103: how far the floating panels on the left of the view reach (the current workspace's, the Design tools'
         // and the section panel): the view cube keeps clear of them.
         readonly property real panelsLeft: {
@@ -311,7 +315,7 @@ FocusScope {
             const ws = loader ? loader.item : null
             let left = ws && ws.coverLeft !== undefined ? ws.coverLeft : 0
             if (designShown)
-                left = Math.max(left, featurePanelHost.coverLeft, directEditPanelHost.coverLeft,
+                left = Math.max(left, toolsReserve, featurePanelHost.coverLeft, directEditPanelHost.coverLeft,
                                 pasteTargetHost.coverLeft)
             if (sectionPanelItem.visible)
                 left = Math.max(left, sectionPanelItem.x + sectionPanelItem.width + Theme.panelGap)
@@ -379,6 +383,7 @@ FocusScope {
 
         // T-092: New sketch, the plane picker, the sketch tools and the sketch's status (sketch/SketchPanel.qml).
         SketchPanel {
+            id: sketchPanelItem
             anchors.fill: parent
             visible: viewportArea.designShown && !shell.drawingShown // T-044: Design only
         }
@@ -387,11 +392,13 @@ FocusScope {
         PasteTarget {
             id: pasteTargetHost
             anchors.fill: parent
+            leftInset: viewportArea.toolsReserve
             visible: viewportArea.designShown
         }
         FeaturePanel {
             id: featurePanelHost
             anchors.fill: parent
+            leftInset: viewportArea.toolsReserve
             visible: viewportArea.designShown && !shell.drawingShown
             extraTop: sectionPanelItem.visible ? sectionPanelItem.height + Theme.panelGap : 0 // T-103: below it
         }
@@ -399,6 +406,7 @@ FocusScope {
         DirectEditPanel {
             id: directEditPanelHost
             anchors.fill: parent
+            leftInset: viewportArea.toolsReserve
             visible: viewportArea.designShown && !shell.drawingShown
             extraTop: sectionPanelItem.visible ? sectionPanelItem.height + Theme.panelGap : 0 // T-103: below it
         }
@@ -413,7 +421,9 @@ FocusScope {
             onUsedChanged: if (used) used = true // stays once made
             active: used
             visible: References.shown && Session.hasDocument && !shell.drawingShown
-            width: item ? Math.min(parent.width - 2 * Theme.spacingL, item.implicitWidth) : 0
+            // Clear of the tool column on the left in Design (two columns of tools in a short view).
+            width: item ? Math.min(parent.width - Math.max(Theme.spacingL, viewportArea.toolsReserve) - Theme.spacingL,
+                                   item.implicitWidth) : 0
             // Up to 60 % of the view, below the view cube and its buttons; with the replace dialog above it, no more
             // than leaves the dialog its minimum (its title, a row, its buttons), but never less than its own (only
             // the lists scroll).
@@ -443,7 +453,9 @@ FocusScope {
             onUsedChanged: if (used) used = true // stays once made
             active: used
             visible: Replacement.shown && Session.hasDocument && !shell.drawingShown
-            width: item ? Math.min(parent.width - 2 * Theme.spacingL, item.implicitWidth) : 0
+            // Clear of the tool column on the left in Design (two columns of tools in a short view).
+            width: item ? Math.min(parent.width - Math.max(Theme.spacingL, viewportArea.toolsReserve) - Theme.spacingL,
+                                   item.implicitWidth) : 0
             height: item ? Math.max(0, Math.min(item.implicitHeight, (referenceReviewLoader.visible
                                                                      ? referenceReviewLoader.y - Theme.spacingS
                                                                      : parent.height - Theme.spacingL) - y)) : 0
@@ -468,8 +480,7 @@ FocusScope {
                     view: viewport.view
                     topInset: viewportArea.rightTop
                     // Clear of the Design workspace's tool column (sketch/SketchPanel.qml modelTools).
-                    leftReserve: viewportArea.designShown ? Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap
-                                                          : 0
+                    leftReserve: viewportArea.toolsReserve
                 }
             }
         }
@@ -494,9 +505,7 @@ FocusScope {
         ReadOnlyNotice {
             id: readOnlyNoticeItem
             // T-103: centred in the view beside the model tools column in Design (a narrow view laid it over them).
-            readonly property real leftInset: viewportArea.designShown
-                                              ? Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap
-                                              : Theme.spacingL
+            readonly property real leftInset: viewportArea.designShown ? viewportArea.toolsReserve : Theme.spacingL
             anchors.top: selectionFilterBar.visible ? selectionFilterBar.bottom : parent.top
             anchors.topMargin: selectionFilterBar.visible ? shell.gap : 0
             x: leftInset + Math.max(0, (parent.width - leftInset - Theme.spacingL - width) / 2)
@@ -509,7 +518,7 @@ FocusScope {
             id: sectionPanelItem
             anchors.left: parent.left
             // T-103: beside the model tools column in Design (it lay over it), as the feature panel.
-            anchors.leftMargin: viewportArea.designShown ? Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap : 0
+            anchors.leftMargin: viewportArea.toolsReserve
             anchors.top: selectionFilterBar.visible ? selectionFilterBar.bottom : parent.top
             anchors.topMargin: selectionFilterBar.visible ? shell.gap : 0
             width: Math.max(0, Math.min(parent.width - anchors.leftMargin - Theme.spacingL, implicitWidth))
