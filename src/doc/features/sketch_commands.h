@@ -45,6 +45,11 @@
 //                            rounds the corner where exactly two lines share `point` with a tangent arc: the lines
 //                            end at the tangent points (tangent constraints added), the corner point is removed
 //                            unless a constraint still names it
+//   sketch.chamfer           {"id", "point", "distance", "distance2"?, "newEntity"?}
+//                            cuts the corner where exactly two lines share `point` with a line: the first line ends
+//                            `distance` from the corner, the second `distance2` (default: `distance`), the new line
+//                            joins the new ends. The corner stays as a construction point on both lines' carriers
+//                            with a Distance dimension to each new end (the chamfer stays editable)
 // Added for constraints and dimensions (task T-093):
 //   sketch.constraint.add / .remove / .set   also take "solved"?: the caller's solved form of the same model (a sketch
 //                            model, same entities): its point coordinates, circle radii and slot widths are where the

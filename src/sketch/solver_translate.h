@@ -3,7 +3,8 @@
 //
 // Determinism, adapter rule 1 of PLAN.md section 8: PlaneGCS sorts parameters by address and keys several containers
 // by double*, so every unknown lives in GcsModel::params, one contiguous array in canonical entity order (entities
-// sorted by id; per entity: a point's x and y, a circle's radius, an arc's radius, start angle and end angle). Lines,
+// sorted by id; per entity: a point's x and y, a circle's radius, an arc's radius, start angle and end angle, an
+// ellipse's first focus x and y and its minor radius). Lines,
 // splines and slots own no unknowns: their geometry is that of the Point entities they refer to.
 //
 // Tags: a constraint object's tag is the index of its sketch constraint in canonical order plus 1, so the int tags
@@ -25,11 +26,12 @@ namespace ray::sketch::detail {
 
 struct EntityGeo {
     EntityKind kind = EntityKind::Point;
-    int firstParam = -1; // index of the entity's first own unknown in GcsModel::params, or -1
-    GCS::Point point;    // Point
-    GCS::Line line;      // Line
-    GCS::Circle circle;  // Circle
-    GCS::Arc arc;        // Arc; start/end are swapped for a clockwise arc (PlaneGCS arcs run counter-clockwise)
+    int firstParam = -1;  // index of the entity's first own unknown in GcsModel::params, or -1
+    GCS::Point point;     // Point
+    GCS::Line line;       // Line
+    GCS::Circle circle;   // Circle
+    GCS::Arc arc;         // Arc; start/end are swapped for a clockwise arc (PlaneGCS arcs run counter-clockwise)
+    GCS::Ellipse ellipse; // Ellipse: its own unknowns are focus1 x, y and the minor radius; majorEnd is held on it
 };
 
 struct GcsModel {
@@ -48,10 +50,10 @@ using ConstraintSink = std::function<void(GCS::Constraint*)>;
 Result<std::unique_ptr<GcsModel>> buildModel(const Sketch& sketch);
 
 // Creates the PlaneGCS constraint objects of the model, always in the same order for the same model state: the arc
-// rules of every arc (tag 0) in entity order, then every enforced constraint in canonical order (tag = index + 1).
-// Driven constraints get no object. The objects reproduce what GCS::System's addConstraint* helpers create for the
-// same request (GCS.cpp, FreeCAD 1.1.4). A combination of references the solver cannot translate is
-// ErrorCode::InvalidArgument; objects already passed to the sink stay with it.
+// rules of every arc and the major-axis rule of every ellipse (tag 0) in entity order, then every enforced constraint
+// in canonical order (tag = index + 1). Driven constraints get no object. The objects reproduce what GCS::System's
+// addConstraint* helpers create for the same request (GCS.cpp, FreeCAD 1.1.4). A combination of references the solver
+// cannot translate is ErrorCode::InvalidArgument; objects already passed to the sink stay with it.
 Status emitConstraints(GcsModel& model, const ConstraintSink& sink);
 
 // The Uuid of the sketch constraint behind tag `tag` (tag >= 1).

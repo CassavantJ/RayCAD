@@ -108,7 +108,7 @@ Result<SlotShape> recognizeSlot(const kernel::Shape& shape, kernel::SubId face, 
 }
 
 Result<SlotShape> recognizeSlotOutline(const kernel::Shape& shape, const g::Region& floor, Coord z, const Xform& frame,
-                                       JobContext& ctx)
+                                       JobContext& ctx, bool outlineIsWall)
 {
     const g::Bounds bb = g::bounds(floor);
     const Pt centreOfBox{(bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2};
@@ -123,14 +123,14 @@ Result<SlotShape> recognizeSlotOutline(const kernel::Shape& shape, const g::Regi
         return failure(ErrorCode::ToolpathFailed,
                        "The outline of " + here + " is not a slot (a round floor is a hole or a round pocket)");
     }
-    auto slice = g::sliceRegions(shape, frame, z, ctx);
-    if (!slice) {
-        return tl::unexpected(slice.error());
-    }
     // Wall or open, per span (the floor is on the left, the material outside it on the right).
     const std::size_t n = outer.spans.size();
-    std::vector<bool> wall(n);
-    {
+    std::vector<bool> wall(n, true);
+    if (!outlineIsWall) {
+        auto slice = g::sliceRegions(shape, frame, z, ctx);
+        if (!slice) {
+            return tl::unexpected(slice.error());
+        }
         double s = 0;
         for (std::size_t k = 0; k < n; ++k) {
             RAY_SLOT_TRY(ctx.cancel.check());
@@ -564,7 +564,8 @@ private:
                             "by edges)");
                 }
                 RAY_SLOT_TRY(add(e.part,
-                                 recognizeSlotOutline(geo.partShapes[e.part], e.loop, e.floor, geo.wcsFromModel, ctx_),
+                                 recognizeSlotOutline(geo.partShapes[e.part], e.loop, e.floor, geo.wcsFromModel, ctx_,
+                                                      e.part >= geo.sketchShapesFrom), // B7: a drawn outline
                                  selectedWords(e.selection)));
             }
             return {};

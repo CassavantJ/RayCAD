@@ -118,6 +118,8 @@ const char* kindName(EntityKind k)
         return "spline";
     case EntityKind::Slot:
         return "slot";
+    case EntityKind::Ellipse:
+        return "ellipse";
     }
     return "?";
 }
@@ -282,6 +284,19 @@ Status validateSketch(const Sketch& input)
                             return ok;
                         }
                     }
+                } else if constexpr (std::is_same_v<T, Ellipse>) {
+                    if (!finite(g.minorRadius) || g.minorRadius <= 0) {
+                        return tl::unexpected(invalid("Sketch " + what + " needs a positive minor radius"));
+                    }
+                    if (g.center == g.majorEnd) {
+                        return tl::unexpected(
+                            invalid("Sketch " + what + " needs a major axis end apart from its centre"));
+                    }
+                    for (SketchEntId r : {g.center, g.majorEnd}) {
+                        if (auto ok = needPoint(e, r); !ok) {
+                            return ok;
+                        }
+                    }
                 } else if constexpr (std::is_same_v<T, Slot>) {
                     if (!finite(g.width) || g.width <= 0) {
                         return tl::unexpected(invalid("Sketch " + what + " needs a positive width"));
@@ -395,6 +410,10 @@ std::optional<double> measureConstraint(const EntityIndex& index, const Constrai
     case ConstraintType::Diameter:
         if (refs.size() == 1 && isCircle(0)) {
             const double r = circleOf(index, *refs[0])->radius;
+            return c.type == ConstraintType::Radius ? r : 2 * r;
+        }
+        if (refs.size() == 1 && kind(0) == EntityKind::Ellipse) { // an ellipse's minor radius
+            const double r = std::get<Ellipse>(refs[0]->geom).minorRadius;
             return c.type == ConstraintType::Radius ? r : 2 * r;
         }
         return std::nullopt;

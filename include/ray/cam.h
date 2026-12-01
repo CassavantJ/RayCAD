@@ -529,6 +529,13 @@ struct ResolvedGeometry {
     // Added for gap B7: partShapes from this index on are sketch curves (free edges, no faces), not bodies; the
     // largest value (the default) when there are none.
     std::size_t sketchShapesFrom = static_cast<std::size_t>(-1);
+    // Gap B7: places to drill from the sketch: each standalone point and each circle the operation names, at its
+    // centre (WCS, mm; z the sketch plane there) with its diameter (0 for a point), in the order named.
+    struct SketchHole {
+        Vec3 at;
+        double diameter = 0;
+    };
+    std::vector<SketchHole> sketchHoles = {};
 };
 // The engine hands a generator the embedded tool, holder and machine reduced to what the input hash covers
 // (generatorTool, generatorHolder, generatorMachine below): ids, names, vendor text, presets, comments and the
@@ -643,6 +650,9 @@ public:
 struct SketchCurves {
     kernel::Plane plane;
     std::map<Uuid, kernel::ProfileCurve> curves;
+    // The sketch's points that stand alone (no curve uses them), by entity id: places to drill (Operation::
+    // sketchGeometry may name them; a drill operation drills there, and at the centre of each circle it names).
+    std::map<Uuid, Vec2> points = {};
 };
 struct CamSnapshot {
     std::shared_ptr<const CamState> cam;        // null: the document has no CAM state
@@ -795,7 +805,8 @@ using ResolveGeometryFn = std::function<Result<ResolvedGeometry>(const GeometryR
 // an empty partNames map; sketchShapesFrom says where they start), each curve one entry of `selected` (that shape's
 // edge) with its shape's index in selectedShapeIndex. An operation with sketch curves and no model references has no
 // part body shapes at all: the sketch, not a body, says what is cut (the part bodies are not checked against;
-// fixtures still are). An operation without sketch curves resolves as before.
+// fixtures still are). Each named standalone point and circle is also in sketchHoles (for drilling); a reference that
+// names only points makes no shape. An operation without sketch curves resolves as before.
 Result<ResolvedGeometry> resolveSetupGeometry(const GeometryRequest&, JobContext&);
 
 // ---------- In-process stock (task T-075) ----------

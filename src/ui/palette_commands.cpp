@@ -226,6 +226,9 @@ struct MenuBarEntry {
     const char* submenu = nullptr;
     unsigned workspaces = kEverywhere;
 };
+// Feature gaps A3 and A4: the sketch's own tools in one submenu of the Model menu (it no longer fits a screen at 250
+// %).
+constexpr const char* kSketchTools = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Tools");
 constexpr MenuBarEntry kMenuBar[] = {
     // File (T-019's File menu; Undo and Redo moved to Edit).
     {"file", "file.new", 0},
@@ -281,11 +284,16 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"model", "sketch.mode.finish", 0},
     {"model", "sketch.file.importDxf", 0}, // feature gap A1
     {"model", "sketch.file.exportDxf", 0},
-    {"model", "sketch.tool.polygon", 0}, // feature gap A3
-    {"model", "sketch.tool.mirror", 0},
-    {"model", "sketch.tool.linearPattern", 0},
-    {"model", "sketch.tool.circularPattern", 0},
-    {"model", "sketch.tool.project", 0}, // feature gap A4
+    {"model", "sketch.tool.polygon", 0, kSketchTools}, // feature gap A3
+    {"model", "sketch.tool.mirror", 0, kSketchTools},
+    {"model", "sketch.tool.linearPattern", 0, kSketchTools},
+    {"model", "sketch.tool.circularPattern", 0, kSketchTools},
+    {"model", "sketch.tool.project", 0, kSketchTools}, // feature gap A4
+    {"model", "sketch.tool.chamfer", 0, kSketchTools},
+    {"model", "sketch.tool.slotCenter", 0, kSketchTools},
+    {"model", "sketch.tool.slotArc", 0, kSketchTools},
+    {"model", "sketch.tool.text", 0, kSketchTools},
+    {"model", "sketch.tool.ellipse", 0, kSketchTools},
     {"model", "model.tool.extrude", 1},
     {"model", "model.tool.revolve", 1},
     {"model", "model.tool.fillet", 1},

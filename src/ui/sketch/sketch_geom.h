@@ -56,7 +56,14 @@ struct ViewPoint {
 };
 
 struct ViewCurve {
-    enum class Kind { Line, Arc, Circle, Spline, Slot } kind = Kind::Line;
+    enum class Kind {
+        Line,
+        Arc,
+        Circle,
+        Spline,
+        Slot,
+        Ellipse
+    } kind = Kind::Line; // Ellipse: c centre, a major end, r minor
     SketchEntId id;
     bool construction = false;
     Vec2 a, b, c;                    // line ends; arc start, end; arc / circle centre; slot centres a, b
@@ -122,6 +129,8 @@ std::optional<GridSpacing> gridSpacing(double mmPerPx, double unitMm, double min
 Vec2 nearestGridPoint(Vec2 q, double step);
 
 // ---------- curves ----------
+// A whole ellipse as a closed polyline (centre, end of the major semi-axis, minor radius).
+std::vector<Vec2> ellipsePolyline(Vec2 center, Vec2 majorEnd, double minorRadius);
 // The polyline of a circle arc from angle `start` sweeping `sweep` (signed: positive counter-clockwise).
 std::vector<Vec2> arcPolyline(Vec2 center, double r, double start, double sweep);
 std::vector<Vec2> splinePolyline(const std::vector<Vec2>& control, int degree, bool closed);
