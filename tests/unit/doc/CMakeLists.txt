@@ -7,6 +7,7 @@ add_executable(ray_doc_tests
     commands_random_test.cpp
     direct_edit_test.cpp # T-082
     expr_test.cpp
+    fillet_more_test.cpp # variable-radius and face fillets
     gap7_features_test.cpp # feature gap 7: mirror, patterns, shell, draft, split body
     gap7_perf_test.cpp # feature gap 7: large patterns, hidden ([gap7perf])
     gap7_robustness_test.cpp # feature gap 7: save, undo, upstream edits, references to copies

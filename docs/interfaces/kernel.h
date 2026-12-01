@@ -17,6 +17,7 @@
 // Amended by feature gap 7 (mirror, pattern, shell, draft): mirrored() and fuse() added, the conventions of shell() and
 // draft() written down (both now implemented). Additive.
 // Amended for rib, sweep and loft: PathCurve, sweep(), loft() and selectSolids(). Additive.
+// Amended for the variable-radius fillet: filletVariable(). Additive.
 //
 // Contract:
 //  - Shape is an immutable value handle. Every operation returns a new Shape plus a ShapeHistory.
@@ -209,6 +210,10 @@ struct PathCurve { enum class Kind { Line, Arc, Bspline } kind; std::vector<Vec3
 Result<SweepResult> sweep(const Profile&, std::span<const PathCurve> path, JobContext&);
 Result<SweepResult> loft(std::span<const Profile> sections, bool ruled, JobContext&);
 Result<OpResult>    selectSolids(const Shape&, std::span<const std::uint32_t> solids);
+// A fillet whose radius runs linearly from radiusStart at the start of each picked edge's contour (the tangent chain
+// OCCT extends it along) to radiusEnd at its end (additive; otherwise as fillet()).
+Result<OpResult> filletVariable(const Shape&, std::span<const SubId> edges, double radiusStart, double radiusEnd,
+                                JobContext&);
 
 // ---------- Direct editing (works on history-free imported solids) ----------
 // Built as measured in spike S9 (spikes/s9-directedit/REPORT.md). BRepOffset_MakeOffset is NOT used.

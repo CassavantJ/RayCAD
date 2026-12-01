@@ -426,10 +426,25 @@ Item {
                 }
 
                 // Fillet and chamfer.
+                ChoiceRow {
+                    visible: root.type === "fillet"
+                    key: "mode"
+                    label: qsTr("Round")
+                    choices: [
+                        { value: "edges", text: qsTr("Picked edges") },
+                        { value: "faces", text: qsTr("Edges between faces") }
+                    ]
+                }
                 FieldRow {
                     visible: root.type === "fillet"
                     key: "radius"
                     label: qsTr("Radius")
+                }
+                FieldRow {
+                    visible: root.type === "fillet"
+                    key: "radius2"
+                    label: qsTr("End radius")
+                    placeholder: qsTr("constant")
                 }
                 FieldRow {
                     visible: root.type === "chamfer"

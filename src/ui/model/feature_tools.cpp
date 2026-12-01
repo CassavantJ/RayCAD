@@ -270,8 +270,12 @@ PickSpec pickSpecOf(const QString& type, const QVariantMap& values)
     const auto is = [&](const char* key, const char* value) {
         return values.value(QLatin1String(key)).toString() == QLatin1String(value);
     };
-    if (blendType(type))
+    if (blendType(type)) {
+        // A face fillet picks faces: the first one, then the faces it meets.
+        if (type == QLatin1String("fillet") && is("mode", "faces"))
+            return {false, true, false};
         return {true, false, false};
+    }
     // Feature gap B9: the face or vertex an extrude or a revolve ends at.
     if (type == QLatin1String("extrude") || type == QLatin1String("revolve")) {
         if (is("extent", "up_to_face") || is("extent", "offset_from_face"))
@@ -933,6 +937,7 @@ void FeatureToolModel::open(const QString& type, std::optional<FeatureId> editId
             savedFilter_ = selection_->filterMask();
             filterSaved_ = true;
             selection_->setFilterMask(static_cast<std::uint8_t>(render::PickFilter::Edges));
+            updatePickFilter(); // a face fillet picks faces
         }
         // A new fillet: the edges selected before the tool opened are its edges. An edit: the feature's own edges,
         // selected in the model before it once that is shown (loadBase). The view's clicks add and remove edges from
@@ -1082,6 +1087,8 @@ void FeatureToolModel::defaults()
         values_[QStringLiteral("symmetric")] = false;
     } else if (type_ == QLatin1String("fillet")) {
         values_[QStringLiteral("radius")] = inch ? QStringLiteral("0.0625 in") : QStringLiteral("1 mm");
+        values_[QStringLiteral("radius2")] = QString(); // a variable fillet's end radius; empty: constant
+        values_[QStringLiteral("mode")] = QStringLiteral("edges");
     } else if (type_ == QLatin1String("chamfer")) {
         values_[QStringLiteral("distance")] = inch ? QStringLiteral("0.03 in") : QStringLiteral("0.5 mm");
     } else if (type_ == QLatin1String("hole")) {
@@ -1280,6 +1287,17 @@ void FeatureToolModel::loadFeature(const doc::Feature& f)
         edges_ = p.value(QStringLiteral("edges")).toArray();
         const char* size = type_ == QLatin1String("fillet") ? "radius" : "distance";
         values_[QLatin1String(size)] = storedText(p.value(QLatin1String(size)), false);
+        if (type_ == QLatin1String("fillet")) {
+            values_[QStringLiteral("radius2")] = p.contains(QStringLiteral("radius2"))
+                                                     ? storedText(p.value(QStringLiteral("radius2")), false)
+                                                     : QString();
+            values_[QStringLiteral("mode")] =
+                p.contains(QStringLiteral("faces1")) ? QStringLiteral("faces") : QStringLiteral("edges");
+            for (const char* key : {"faces1", "faces2"}) {
+                for (const QJsonValue& v : p.value(QLatin1String(key)).toArray())
+                    edges_.append(v);
+            }
+        }
     } else if (type_ == QLatin1String("hole")) {
         values_[QStringLiteral("flip")] = p.value(QStringLiteral("flip")).toBool();
         for (const QJsonValue& v : p.value(QStringLiteral("points")).toArray())
@@ -2034,7 +2052,8 @@ void FeatureToolModel::setValue(const QString& key, const QVariant& value)
     } else if (((gapType(type_) || type_ == QLatin1String("datum_plane")) &&
                 (key == QLatin1String("plane") || key == QLatin1String("direction") || key == QLatin1String("axis") ||
                  key == QLatin1String("mode") || key == QLatin1String("base") || key == QLatin1String("base2"))) ||
-               (sweepType(type_) && key == QLatin1String("extent"))) {
+               (sweepType(type_) && key == QLatin1String("extent")) ||
+               (type_ == QLatin1String("fillet") && key == QLatin1String("mode"))) {
         // What the view picks changed (a face for the plane, an edge for the direction...): the old picks go.
         ++edgeSerial_;
         edgesPending_ = false;
@@ -2187,9 +2206,22 @@ Result<std::string> FeatureToolModel::propsJson() const
             }
         }
     } else if (blendType(type_)) {
-        if (edges_.isEmpty())
-            return fail(trf("Pick the edges in the view"));
-        p.insert(QStringLiteral("edges"), edges_);
+        if (type_ == QLatin1String("fillet") &&
+            values_.value(QStringLiteral("mode")).toString() == QLatin1String("faces")) {
+            // A face fillet: the first face picked against the others.
+            if (edges_.size() < 2)
+                return fail(trf("Pick a face, then the faces it meets, in the view"));
+            p.insert(QStringLiteral("faces1"), QJsonArray{edges_.first()});
+            QJsonArray rest = edges_;
+            rest.removeFirst();
+            p.insert(QStringLiteral("faces2"), rest);
+        } else {
+            if (edges_.isEmpty())
+                return fail(trf("Pick the edges in the view"));
+            p.insert(QStringLiteral("edges"), edges_);
+        }
+        if (type_ == QLatin1String("fillet"))
+            setExpr(p, "radius2", QStringLiteral("radius2"), false);
         const char* size = type_ == QLatin1String("fillet") ? "radius" : "distance";
         if (!setExpr(p, size, QLatin1String(size), false))
             return fail(trf("'%1' is empty: give a length").arg(QLatin1String(size)));
@@ -2954,7 +2986,8 @@ QVariantList FeatureToolModel::seeds() const
 
 void FeatureToolModel::updatePickFilter()
 {
-    if (!selection_ || !filterSaved_ || !(gapType(type_) || type_ == QLatin1String("datum_plane") || sweepType(type_)))
+    if (!selection_ || !filterSaved_ ||
+        !(gapType(type_) || type_ == QLatin1String("datum_plane") || sweepType(type_) || blendType(type_)))
         return;
     const PickSpec spec = pickSpecOf(type_, values_);
     std::uint8_t mask = 0;
@@ -3082,6 +3115,8 @@ QString FeatureToolModel::pickHint() const
         return trf("Click regions of the sketch in the view to pick them");
     if (type_ == QLatin1String("hole"))
         return trf("Click points of the sketch in the view to pick them");
+    if (type_ == QLatin1String("fillet") && values_.value(QStringLiteral("mode")).toString() == QLatin1String("faces"))
+        return trf("Click a face, then Shift-click the faces it meets: the edges between them are rounded");
     if (blendType(type_))
         return editing() ? trf("The feature's edges are picked in the model before it: Ctrl-click takes one off, "
                                "Shift-click adds one")
