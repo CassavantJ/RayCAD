@@ -10,20 +10,22 @@
   "x-geometry": { "kind": "hole", "count": "oneOrMore", "description": "Click any face of each hole to machine." },
   "x-toolTypes": { "property": "cycle", "values": { "spot": ["spotDrill", "drill", "chamferMill"], "drill": ["drill"],
                    "peck": ["drill"], "chipBreak": ["drill"], "tap": ["tap"], "bore": ["boringBar"],
-                   "ream": ["reamer"] }, "default": ["drill"] },
+                   "ream": ["reamer"], "fineBore": ["boringBar"], "backBore": ["boringBar"] }, "default": ["drill"] },
   "x-propertyOrder": ["cycle", "depthFrom", "depth", "depthReference", "breakthrough", "allowBelowFloor",
-                      "spotDiameter", "peck", "peckClearance", "tapLeadPitches", "leftHand", "dwell", "holeOrder",
-                      "allowOtherTools"],
+                      "spotDiameter", "peck", "peckClearance", "tapLeadPitches", "leftHand", "shift", "backBoreDepth",
+                      "backBoreBelow", "dwell", "holeOrder", "allowOtherTools"],
   "properties": {
     "cycle": {
       "title": "Cycle",
       "description": "What the tool does in each hole.",
-      "enum": ["spot", "drill", "peck", "chipBreak", "tap", "bore", "ream"],
-      "x-enumTitles": ["Spot drill", "Drill", "Peck drill", "Chip break", "Tap", "Bore", "Ream"],
+      "enum": ["spot", "drill", "peck", "chipBreak", "tap", "bore", "ream", "fineBore", "backBore"],
+      "x-enumTitles": ["Spot drill", "Drill", "Peck drill", "Chip break", "Tap", "Bore", "Ream", "Fine bore", "Back bore"],
       "x-enumDescriptions": ["G81 to the spot diameter; G82 with a dwell", "G81; G82 with a dwell",
                              "G83: full retract after each peck", "G73: a short back-off after each peck",
                              "G84; G74 left-hand", "G85, feed in and out; G89 with a dwell",
-                             "G85, feed in and out; G89 with a dwell"],
+                             "G85, feed in and out; G89 with a dwell",
+                             "G76: oriented stop and shift, rapid out (not on generic ISO)",
+                             "G87 (Haas G77): through the hole, cut upward (not on generic ISO)"],
       "default": "drill"
     },
     "depthFrom": {
@@ -114,6 +116,36 @@
       "type": "boolean",
       "default": false,
       "x-relevantWhen": { "cycle": ["tap"] }
+    },
+    "shift": {
+      "title": "Shift",
+      "description": "Fine and back boring (feature gap 10): how far the tool moves off the wall after the oriented spindle stop (Q). Its direction is set on the control (a parameter or setting), not in the program.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 10,
+      "default": 0.2,
+      "x-unit": "length",
+      "x-relevantWhen": { "cycle": ["fineBore", "backBore"] }
+    },
+    "backBoreDepth": {
+      "title": "Back bore height",
+      "description": "Back boring: how far up from the hole's exit (its bottom face) the tool cuts.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 500,
+      "default": 3,
+      "x-unit": "length",
+      "x-relevantWhen": { "cycle": ["backBore"] }
+    },
+    "backBoreBelow": {
+      "title": "Start below exit",
+      "description": "Back boring: how far below the hole's exit the tool goes down before it cuts upward (the R of G87). Nothing may be under the part there.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 200,
+      "default": 3,
+      "x-unit": "length",
+      "x-relevantWhen": { "cycle": ["backBore"] }
     },
     "dwell": {
       "title": "Dwell",

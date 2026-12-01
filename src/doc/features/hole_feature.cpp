@@ -53,10 +53,14 @@ const std::string& schema()
             R"("properties":{"diameter":)" +
             lengthSchema("Countersink diameter at the sketch plane") + R"(,"angle":)" +
             angleSchema("Included angle of the countersink; default 90 deg") +
-            R"(}},"thread":{"type":"object","additionalProperties":false,)"
+            R"(}},"screw":{"type":"object","additionalProperties":false,"required":["series","size"],)"
+            R"("properties":{"series":{"type":"string","minLength":1},"size":{"type":"string","minLength":1},)"
+            R"("fit":{"enum":["close","normal","loose"]}},"description":"The screw the hole was sized from )"
+            R"((standards.screws.list); a record for the panel, the sizes are the ones given"},)"
+            R"("thread":{"type":"object","additionalProperties":false,)"
             R"("required":["designation","standard","nominalDiameter","tapDrill"],"properties":{)"
             R"("designation":{"type":"string","minLength":1,"description":"e.g. M6x1 or 1/4-20 UNC"},)"
-            R"("standard":{"enum":["iso_metric_coarse","iso_metric_fine","unc","unf","custom"]},)"
+            R"("standard":{"enum":["iso_metric_coarse","iso_metric_fine","unc","unf","npt","custom"]},)"
             R"("nominalDiameter":)" +
             lengthSchema("Nominal (major) diameter") + R"(,"pitch":)" + lengthSchema("Thread pitch") +
             R"j(,"tpi":{"type":"number","exclusiveMinimum":0,"description":"Threads per inch (instead of pitch)"},)j"
@@ -130,7 +134,7 @@ Result<ThreadProps> parseThread(const PropsReader& root, const Value& v, bool st
     }
     out.designation = designation->asString();
     auto standard = r.choice("standard", "thread.standard",
-                             {"iso_metric_coarse", "iso_metric_fine", "unc", "unf", "custom"}, std::nullopt);
+                             {"iso_metric_coarse", "iso_metric_fine", "unc", "unf", "npt", "custom"}, std::nullopt);
     if (!standard) {
         return tl::unexpected(standard.error());
     }
@@ -197,7 +201,7 @@ Result<HoleProps> parse(const Feature& f, bool strict)
     const PropsReader r(where, *root);
     if (strict) {
         if (auto ok = r.onlyKeys({"bottom", "counterbore", "countersink", "depth", "diameter", "end", "flip", "kind",
-                                  "points", "sketch", "target", "thread", "tipAngle"});
+                                  "points", "screw", "sketch", "target", "thread", "tipAngle"});
             !ok) {
             return tl::unexpected(ok.error());
         }

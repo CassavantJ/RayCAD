@@ -103,6 +103,12 @@ class FeatureToolModel : public QObject {
     Q_PROPERTY(QVariantList planes READ planes NOTIFY optionsChanged)
     Q_PROPERTY(QVariantList threadSeries READ threadSeries NOTIFY optionsChanged)
     Q_PROPERTY(QVariantList threadSizes READ threadSizes NOTIFY optionsChanged)
+    // Feature gap 10: screw series [{id, name}] (resources/standards/screws.json) and the sizes of the chosen one
+    // [{designation, text}]; picking a size fills the clearance, counterbore or countersink (screwSize, screwFit).
+    Q_PROPERTY(QVariantList screwSeries READ screwSeries NOTIFY optionsChanged)
+    Q_PROPERTY(QVariantList screwSizes READ screwSizes NOTIFY optionsChanged)
+    // A note on the chosen thread (an NPT pipe thread: how it is tapped), empty for none.
+    Q_PROPERTY(QString threadNote READ threadNote NOTIFY valuesChanged)
     // Feature gap 7: the earlier features a mirror or pattern can copy [{id, name}] (extrudes and revolves that join or
     // cut, holes).
     Q_PROPERTY(QVariantList seeds READ seeds NOTIFY optionsChanged)
@@ -146,6 +152,9 @@ public:
     QVariantList planes() const;
     QVariantList threadSeries() const;
     QVariantList threadSizes() const;
+    QVariantList screwSeries() const;
+    QVariantList screwSizes() const;
+    QString threadNote() const;
     QVariantList seeds() const;
     QString pickText() const;
     QString pickHint() const;
@@ -228,6 +237,8 @@ private:
     void loadFeature(const doc::Feature& feature);
     void loadSketch(); // plane, regions, points, lines of values["sketch"] (on a worker)
     void loadThreads();
+    void loadScrews();   // feature gap 10
+    void applyScrew();   // fills the hole's sizes from the chosen screw
     void loadBase();     // edit mode: builds and shows the model before the feature, finds the stored references
     void selectStored(); // edit mode: selects the stored references found in it, once its meshes are shown
     void applyEdges();
@@ -324,6 +335,8 @@ private:
     // Threads (standards.threads.list), read once.
     QJsonArray threadTable_;
     bool threadsLoading_ = false;
+    QJsonArray screwTable_; // feature gap 10
+    bool screwsLoading_ = false;
 
     // Preview.
     QTimer previewTimer_;

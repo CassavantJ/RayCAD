@@ -34,7 +34,7 @@
 //
 // G AND M WORDS THIS POST CAN WRITE (for the independent G-code reader, T-043)
 //  G0 G1 G2 G3 G4 G17 G18 G19 G20 G21 G28 G40 G41 G42 G43 G49 G53 G54..G59 G110..G129 G154 G73 G74 G80 G81 G82 G83
-//  G84 G85 G89 G90 G91 G94 G98 G99 G187; M1 M3 M4 M5 M6 M30 and the coolant codes of property coolantCodes (default
+//  G84 G85 G89 G76 G77 (feature gap 10) G90 G91 G94 G98 G99 G187; M1 M3 M4 M5 M6 M30 and the coolant codes of property coolantCodes (default
 //  M8 M9 M88 M89 M83 M84). Other words: N O T S F H D X Y Z I J K R Q P E, comments in ( ), "%" at start and end.
 
 "use strict";
@@ -125,7 +125,7 @@ definePost({
     helical: true,
     // A full circle needs I/J; R cannot do 360 degrees [H1 p.33, p.70].
     maxArcDegrees: 360,
-    cannedCycles: ["drill", "peck", "chipBreak", "tap", "bore", "ream"],
+    cannedCycles: ["drill", "peck", "chipBreak", "tap", "bore", "ream", "fineBore", "backBore"],
     rigidTap: true,
     cutterComp: true,
     arcPlanes: ["XY", "XZ", "YZ"],   // G17, G18, G19 [H1 p.33]
@@ -516,6 +516,21 @@ definePost({
       case "tap": code = c.leftHand ? "G74" : "G84"; break;                          // [H1 p.82, p.83]
       case "bore":
       case "ream": code = c.dwellSeconds > 0 ? "G89" : "G85"; break;                 // [H1 p.84, p.88]
+      // Feature gap 10: G76 fine boring "G76 X Y Z R Q P F" and G77 back boring "G77 X Y Z R Q F", Q the shift after
+      // the oriented spindle stop in the direction Setting 27 (G76/G77 shift direction) gives; for G77, R is the
+      // low start point under the part and Z the top of the cut [Haas mill operator's manual, G76 and G77: not read
+      // for this post, unverified].
+      case "fineBore": code = "G76"; break;
+      case "backBore": code = "G77"; break;
+    }
+    if (code === "G76" || code === "G77") {
+      if (!(c.peck > 0)) out.fail(name + ": " + code + " needs a shift (Q) greater than 0");
+      peckWords = [out.word("Q", c.peck)];
+      if (c.first) {
+        this.warnOnce(out, name + ": " + code + " stops the spindle oriented and shifts the tool by Q in the direction of " +
+          "Setting 27 [unverified]: set the boring bar so its tip points away from that direction, and prove the first " +
+          "hole single block");
+      }
     }
     if (code === "G83" && this.peckReduction) {
       const q = c.peck;
@@ -525,7 +540,7 @@ definePost({
     }
     if (c.dwellSeconds > 0) {
       // P on G82, G83, G73 and G89 [H1 p.26]; G84, G74 and G85 have none.
-      if (code === "G82" || code === "G83" || code === "G73" || code === "G89") {
+      if (code === "G82" || code === "G83" || code === "G73" || code === "G89" || code === "G76") {
         dwellWord = this.dwellWord(c.dwellSeconds, out);
       } else if (c.first) {
         this.warnOnce(out, name + ": " + CONTROL + " " + code + " has no dwell word; the " + c.dwellSeconds + " s dwell at the " +
@@ -555,8 +570,10 @@ definePost({
     } else {
       this.needSpindle("drilling cycle", out);
     }
-    const words = { Z: out.word("Z", c.bottom), Q: peckWords.length > 0 ? peckWords.join(" ") : null, P: dwellWord,
-      R: out.word("R", c.retract) };
+    const words = code === "G77"
+      ? { Z: out.word("Z", c.top), Q: peckWords.join(" "), P: dwellWord, R: out.word("R", c.bottom) }
+      : { Z: out.word("Z", c.bottom), Q: peckWords.length > 0 ? peckWords.join(" ") : null, P: dwellWord,
+        R: out.word("R", c.retract) };
     if (this.cycleActive && c.first && !sameCycleShape(this.cycle, code, words)) {
       // Another cycle code inside a run: G80, back up to the initial level, then the new cycle.
       out.block(out.modal("cycle", "G80"));

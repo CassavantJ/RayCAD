@@ -18,6 +18,8 @@
 // always read it); capabilities.rigidTap removed: the host never acted on it (a post that still declares it is
 // accepted, and the value is only reported in PostInfo::caps); the comments of Section.clearanceZ, CycleMove.first,
 // ProgramContext.date, Writer.comment, Writer.axis and FormatSpec corrected.
+// Feature gap 10 (additions only): CycleKind "fineBore" (G76) and "backBore" (G87; Haas G77), with what CycleMove's
+// fields mean for them. The host never expands either into plain moves: a post that does not list one refuses it.
 // Gap 6 (several parts per setup): Section.workOffset, workOffsetChanged, part and partCount. Additive; a setup of one
 // part gives every section the setup's work offset, workOffsetChanged false and part 1 of 1.
 
@@ -72,7 +74,7 @@ type PropertySpec =
   | { type: "enum"; title: string; default: string; values: string[]; group?: string; description?: string }
   | { type: "string"; title: string; default: string; group?: string; description?: string };
 
-type CycleKind = "drill" | "peck" | "chipBreak" | "tap" | "bore" | "ream";
+type CycleKind = "drill" | "peck" | "chipBreak" | "tap" | "bore" | "ream" | "fineBore" | "backBore";
 type MoveRole = "cut" | "plunge" | "ramp" | "leadIn" | "leadOut" | "link" | "retract" | "approach";
 
 interface MoveXYZ { x: number; y: number; z: number; }      // output units (inch or mm), already converted by the host
@@ -98,6 +100,10 @@ interface CycleMove {
   // At a run's first hole the tool's Z is `clearance` (when it was higher, the host has already emitted rapids over
   // the hole and down to it), so the control's initial level is `clearance`. After each hole the tool is at
   // (x, y, return level).
+  // fineBore (G76): peck is the SHIFT (Q) away from the wall after the oriented stop, not a peck; the rest as bore.
+  // backBore (G87; Haas G77): bottom is the lowest point, below the face that is bored (the R of G87); top is the level
+  // the feed goes UP to (the Z of G87); retract equals clearance (no upper R plane); returnLevel is "clearance"; peck
+  // is the shift (Q). The tool is at clearance over the hole when the cycle starts.
 }
 
 interface ToolInfo {

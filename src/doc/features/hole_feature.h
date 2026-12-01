@@ -15,11 +15,18 @@
 //         "counterbore"?: {"diameter": <length>, "depth": <length>},           counterbore kinds
 //         "countersink"?: {"diameter": <length>, "angle"?: <angle, 90 deg>},   countersink kinds
 //         "thread"?: {"designation": "M6x1", "standard": "iso_metric_coarse" | "iso_metric_fine" | "unc" | "unf" |
-//                     "custom", "nominalDiameter": <length>, "pitch": <length> | "tpi": <number>, "class"?: "6H",
-//                     "depth"?: <length, default the whole tapped length>, "tapDrill": <length>}}   tapped kinds
+//                     "npt" | "custom", "nominalDiameter": <length>, "pitch": <length> | "tpi": <number>,
+//                     "class"?: "6H", "depth"?: <length, default the whole tapped length>, "tapDrill": <length>},
+//                                                 tapped kinds ("npt" added by feature gap 10: a tapered pipe thread,
+//                                                 modelled straight at the tap drill like the others)
+//         "screw"?: {"series": "iso_metric_socket_head", "size": "M6", "fit"?: "close" | "normal" | "loose"}}
+//                                                 feature gap 10: the screw the sizes were taken from
+//                                                 (standards.screws.list), kept for the panel; the diameter,
+//                                                 counterbore and countersink given are what is built
 // Lengths and angles are numbers (mm, radians) or expressions over the document parameters. Options the kind or end
 // does not use (a depth on a through hole, a counterbore on a simple hole) are kept and ignored, so switching back
-// restores them. Counterbore and countersink sizes are entered by the user: RayCAD ships no screw-head tables.
+// restores them. Counterbore and countersink sizes are entered by the user, or filled in by the panel from the screw
+// table (resources/standards/screws.json, feature gap 10).
 //
 // POINTS. A free-standing point is a point entity that is not construction geometry and is not an end, centre or
 // control point of a curve. Listed points are looked up by id on every rebuild, so a hole moves with its point and

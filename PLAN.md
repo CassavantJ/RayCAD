@@ -122,6 +122,7 @@ Per-focus shortcuts; `ActionInfo::appliesTo`; `AppEvent::SettingsChanged`; the t
 | `cam` | Setups, operations, toolpath IR, generators, linking, hole recognition, feeds, cycle time | core, kernel, naming, lib, Clipper2 |
 | `sim` | Backplot, tri-dexel stock, analytic safety checks, timeline | core, kernel, cam, lib |
 | `post` | QuickJS-NG host, post scripts, G-code output with line map, setup sheet HTML, file output | core, cam, lib, QuickJS-NG |
+| `gcode` | The product's G-code reader: an outside NC program read into motions for the backplot, with a summary and what it did not understand (feature gap 9; kept apart from the test-only reader of the post tests) | core |
 | `api` | Action registry, app session, headless app; the single entry point for UI, scripts and agents | all of the above |
 | `render` | Tier detection, theme tokens, viewport renderer, blurred backdrop, GPU compute backend | core, kernel (mesh types), sim (backplot type), Qt RHI |
 | `ui` | Qt Quick application: shell, panels, viewport item, tools, dialogs | api, render, Qt |

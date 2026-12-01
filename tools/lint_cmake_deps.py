@@ -35,6 +35,7 @@ EXTERNAL_ALLOWED = {
     "cam": [r"Clipper2::\w+", r"nlohmann_json::nlohmann_json"],
     "sim": [],
     "post": [r"qjs", r"quickjs-ng::\w+", r"nlohmann_json::nlohmann_json"],
+    "gcode": [],
     "api": [r"nlohmann_json::nlohmann_json"],
     "render": [r"Qt6::\w+"],
     "ui": [r"Qt6::\w+", r"ray_uiplugin"],  # ray_uiplugin: the static QML plugin of ray_ui itself

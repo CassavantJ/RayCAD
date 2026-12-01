@@ -356,6 +356,41 @@ Item {
                     label: qsTr("Thread depth")
                     placeholder: qsTr("the whole hole")
                 }
+                // Feature gap 10: how a tapered pipe thread is tapped.
+                Label {
+                    objectName: "featureThreadNote"
+                    visible: root.type === "hole" && FeatureTool.threadNote !== ""
+                    width: root.labelWidth + Theme.spacingS + root.fieldWidth
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                    font: Theme.smallFont
+                    color: Theme.warning
+                    text: FeatureTool.threadNote
+                }
+                // Feature gap 10: a clearance hole, counterbore or countersink sized for a screw
+                // (resources/standards/screws.json); the sizes below are filled in and stay editable.
+                ChoiceRow {
+                    visible: root.type === "hole" && root.values["tapped"] !== true
+                    key: "screwSeries"
+                    label: qsTr("Screw")
+                    choices: root.type === "hole" ? root.listChoices(FeatureTool.screwSeries, "id", "name") : []
+                }
+                ChoiceRow {
+                    visible: root.type === "hole" && root.values["tapped"] !== true
+                    key: "screwSize"
+                    label: qsTr("Screw size")
+                    choices: root.type === "hole" ? root.listChoices(FeatureTool.screwSizes, "designation", "text") : []
+                }
+                ChoiceRow {
+                    visible: root.type === "hole" && root.values["tapped"] !== true && root.values["screwSize"] !== ""
+                    key: "screwFit"
+                    label: qsTr("Fit")
+                    choices: [
+                        { value: "close", text: qsTr("Close") },
+                        { value: "normal", text: qsTr("Normal") },
+                        { value: "loose", text: qsTr("Loose") }
+                    ]
+                }
                 FieldRow {
                     visible: root.type === "hole" && root.values["tapped"] !== true
                     key: "diameter"

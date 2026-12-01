@@ -309,6 +309,8 @@ std::string operationWords(const cam::Operation& op, const std::map<std::string,
         return "Engraving";
     if (t == "threadmill")
         return "Thread milling";
+    if (t == "helicalbore") // feature gap 10
+        return "Helical boring";
     if (t == "drill") {
         const std::string cycle = stringOf(params, "cycle");
         if (cycle == "spot")
@@ -323,6 +325,10 @@ std::string operationWords(const cam::Operation& op, const std::map<std::string,
             return "Boring";
         if (cycle == "ream")
             return "Reaming";
+        if (cycle == "fineBore") // feature gap 10
+            return "Fine boring";
+        if (cycle == "backBore")
+            return "Back boring";
         return "Drilling";
     }
     return escapeHtml(t);
@@ -389,7 +395,8 @@ const char* coolantWords(cam::CuttingData::Coolant c)
 bool isCycle(cam::MoveKind k)
 {
     return k == cam::MoveKind::CycleDrill || k == cam::MoveKind::CyclePeck || k == cam::MoveKind::CycleChipBreak ||
-           k == cam::MoveKind::CycleTap || k == cam::MoveKind::CycleBore || k == cam::MoveKind::CycleReam;
+           k == cam::MoveKind::CycleTap || k == cam::MoveKind::CycleBore || k == cam::MoveKind::CycleReam ||
+           k == cam::MoveKind::CycleFineBore || k == cam::MoveKind::CycleBackBore; // feature gap 10
 }
 
 // The lowest point the tool reaches while cutting (feed moves and hole bottoms), if it cuts at all.

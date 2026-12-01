@@ -35,6 +35,10 @@
 //                                          feed to the bottom, feed back to R at the
 //                                          same feed                                    Linear Plunge, then Retract
 //                                          with G98, rapid to C                          Rapid  Retract
+//                        CycleFineBore (G76; feature gap 10) as CycleDrill (its shift is not drawn)
+//                        CycleBackBore (G87; feature gap 10) rapid down to z                Rapid  Approach
+//                                          feed UP to cycleTop                           Linear Cut
+//                                          rapid to the initial level                    Rapid  Retract
 //                   Re-entries and back-offs stop at R. A peck cycle with Q <= 0 or a bottom at or above R is drilled
 //                   in one feed. Dwells and the spindle reversal draw nothing. Sub-motions of zero length are left
 //                   out. The tool ends the move at (x, y, return level), where the next move starts. The backplot
@@ -227,6 +231,8 @@ public:
             case MoveKind::CycleTap:
             case MoveKind::CycleBore:
             case MoveKind::CycleReam:
+            case MoveKind::CycleFineBore: // feature gap 10
+            case MoveKind::CycleBackBore:
                 cycle(mv);
                 break;
             case MoveKind::Dwell:
@@ -370,6 +376,14 @@ private:
             to({x, y, clearance}, MoveKind::Rapid, MoveRole::Approach, 0);
         }
         to({x, y, r}, MoveKind::Rapid, MoveRole::Approach, 0);
+        if (mv.kind == MoveKind::CycleBackBore) {
+            // Feature gap 10 (cam.h): down through the hole to z, feed up to cycleTop, out to the initial level, all on
+            // the hole's axis (the oriented stops and shifts are not drawn).
+            to({x, y, bottom}, MoveKind::Rapid, MoveRole::Approach, 0);
+            to({x, y, clampNm(mv.cycleTop)}, MoveKind::Linear, MoveRole::Cut, feed);
+            to({x, y, out}, MoveKind::Rapid, MoveRole::Retract, 0);
+            return;
+        }
         const bool peck = mv.kind == MoveKind::CyclePeck || mv.kind == MoveKind::CycleChipBreak;
         const Nm q = clampNm(mv.cyclePeck);
         if (peck && !coarse_ && q > 0 && bottom < r) {
@@ -438,6 +452,8 @@ Pos positionAfter(const Move& mv, const Pos& cur, const lib::MachineDef* /*machi
     case MoveKind::CycleTap:
     case MoveKind::CycleBore:
     case MoveKind::CycleReam:
+    case MoveKind::CycleFineBore: // feature gap 10
+    case MoveKind::CycleBackBore:
         return {mv.x, mv.y,
                 mv.cycleReturn == cam::CycleReturn::Initial ? clampNm(mv.cycleClearance) : clampNm(mv.cycleRetract)};
     case MoveKind::Dwell:

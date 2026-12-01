@@ -228,6 +228,7 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"file", "file.open", 0},
     {"file", "file.import", 0},
     {"file", "replaceImport.open", 0}, // T-084
+    {"file", "nc.open", 0},            // feature gap 9: an outside NC program
     {"file", "file.save", 1},
     {"file", "file.saveAs", 1},
     {"file", "file.exportStep", 2},
@@ -570,6 +571,8 @@ const std::vector<UiCommand>& allUiCommands()
         out.insert(out.end(), references.begin(), references.end());
         const std::span<const UiCommand> replaceImport = replaceUiCommands(); // T-084
         out.insert(out.end(), replaceImport.begin(), replaceImport.end());
+        const std::span<const UiCommand> nc = ncUiCommands(); // feature gap 9
+        out.insert(out.end(), nc.begin(), nc.end());
         return out;
     }();
     return all;

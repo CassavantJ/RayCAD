@@ -129,6 +129,7 @@ add_subdirectory(src/doc)
 add_subdirectory(src/store)
 add_subdirectory(src/sim)
 add_subdirectory(src/post)
+add_subdirectory(src/gcode) # feature gap 9: the product's G-code reader
 add_subdirectory(src/api)
 add_subdirectory(src/render)
 add_subdirectory(src/ui)

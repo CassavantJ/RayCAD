@@ -81,6 +81,8 @@ bool isCycle(cam::MoveKind k)
     case cam::MoveKind::CycleTap:
     case cam::MoveKind::CycleBore:
     case cam::MoveKind::CycleReam:
+    case cam::MoveKind::CycleFineBore: // feature gap 10
+    case cam::MoveKind::CycleBackBore:
         return true;
     default:
         return false;

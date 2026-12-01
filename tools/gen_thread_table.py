@@ -12,9 +12,19 @@ formula; nothing is copied from a handbook, a paid standard or a vendor table. T
   - Drill gauges: the diameters of the number (#1 to #80) and letter (A to Z) gauge drills, as listed in
     https://en.wikipedia.org/wiki/Drill_bit_sizes.
 
+  - NPT (ASME B1.20.1): for each nominal pipe size the threads per inch, the actual outside diameter D, the
+    hand-tight engagement L1 with the pitch diameter E1 at the hand-tight plane, the effective thread length L2 and
+    the tap drill, as listed in https://en.wikipedia.org/wiki/National_pipe_thread (the 1/16 in row there has no
+    tap drill; that one comes from https://en.wikipedia.org/wiki/List_of_drill_and_tap_sizes). The taper (1 in
+    16 on diameter) and the crest and root flat width (0.038 P to 0.062 P) are from the same National pipe thread
+    page.
+
 Computed:
   - basic minor diameter  D1 = D - 2 x 5/8 H = D - 1.082532 P, with H = sqrt(3)/2 P (ISO 68-1 / ASME B1.1 basic
     profile);
+  - NPT minor diameter    D1 = E1 - L1/16 - h with h = (sqrt(3)/2 - 2 x 0.038 x sqrt(3)/2) P = 0.800207 P: the minor
+    diameter of the tapped hole at the small end of the hand-tight engagement (L1 in from the opening, where the
+    pitch diameter is E1), for the thread height that the narrowest crest and root flats leave;
   - tap drill, metric     d = D - P (the rule the ISO metric screw thread and Tap and die pages state, about 75 %
     thread), rounded to the nearest point of a 0.05 mm grid below 3 mm, 0.1 mm from 3 mm to below 14 mm, 0.25 mm
     from 14 mm to 25 mm and 0.5 mm above 25 mm; a value half way between two grid points takes the larger;
@@ -126,6 +136,25 @@ LETTER_DRILLS = [
     0.302, 0.316, 0.323, 0.332, 0.339, 0.348, 0.358, 0.368, 0.377, 0.386, 0.397, 0.404, 0.413,
 ]
 
+# NPT (ASME B1.20.1), from the National pipe thread page: nominal pipe size, threads per inch, outside diameter D,
+# hand-tight engagement L1 and the pitch diameter E1 there, effective thread length L2 (inches), and the tap drill
+# (a gauge letter or a fraction of an inch). The 1/16 in tap drill is from the List of drill and tap sizes page.
+NPT = [
+    ("1/16", 27, "0.313","0.1600", "0.28118", "0.2611", "C"),
+    ("1/8", 27, "0.405", "0.1615", "0.37360", "0.2639", "R"),
+    ("1/4", 18, "0.540", "0.2278", "0.49163", "0.4018", "7/16"),
+    ("3/8", 18, "0.675", "0.2400", "0.62701", "0.4078", "37/64"),
+    ("1/2", 14, "0.840", "0.3200", "0.77843", "0.5337", "23/32"),
+    ("3/4", 14, "1.050", "0.3390", "0.98887", "0.5457", "59/64"),
+    ("1", Fraction(23, 2), "1.315", "0.4000", "1.23863", "0.6828", "1-5/32"),
+    ("1-1/4", Fraction(23, 2), "1.660", "0.4200", "1.58338", "0.7068", "1-1/2"),
+    ("1-1/2", Fraction(23, 2), "1.900", "0.4200", "1.82234", "0.7235", "1-47/64"),
+    ("2", Fraction(23, 2), "2.375", "0.4360", "2.29627", "0.7565", "2-7/32"),
+]
+NPT_TAPER = Fraction(1, 16)  # change of diameter per unit of length
+NPT_FLAT = 0.038  # narrowest crest and root flat, in pitches
+NPT_HEIGHT_FACTOR = SQRT3_2 - 2.0 * NPT_FLAT * SQRT3_2  # 0.800207
+
 SOURCES = [
     {
         "title": "ISO metric screw thread (Wikipedia): basic profile, ISO 261/262 preferred sizes and pitches",
@@ -143,6 +172,15 @@ SOURCES = [
         "title": "Tap and die (Wikipedia): tap drill about major diameter minus pitch for about 75 % thread",
         "url": "https://en.wikipedia.org/wiki/Tap_and_die",
     },
+    {
+        "title": "National pipe thread (Wikipedia): NPT (ASME B1.20.1) threads per inch, outside diameter, L1, E1, L2, "
+        "tap drills, taper and crest flat width",
+        "url": "https://en.wikipedia.org/wiki/National_pipe_thread",
+    },
+    {
+        "title": "List of drill and tap sizes (Wikipedia): tap drill of the 1/16-27 NPT thread",
+        "url": "https://en.wikipedia.org/wiki/List_of_drill_and_tap_sizes",
+    },
 ]
 
 METHOD = {
@@ -158,6 +196,20 @@ METHOD = {
     "larger drill (none occurs in this table).",
     "note": "Generated values. A shop chart may pick a drill one step away (for example 10.2 mm for M12x1.75, where "
     "this rule gives 10.3 mm); check the material and the thread class before tapping.",
+    "npt": "NPT taper pipe thread (ASME B1.20.1): threads per inch, outside diameter D, hand-tight engagement L1 with "
+    "the pitch diameter E1 at the hand-tight plane (taken at the opening of the tapped hole), effective thread length "
+    "L2 and tap drill as listed on the Wikipedia National pipe thread page; taper 1 in 16 on diameter.",
+    "nptMajorDiameter": "NPT: majorDiameter is the actual outside diameter D of the pipe. The thread is tapered, so "
+    "this is not the thread's major diameter at any one plane.",
+    "nptBasicMinorDiameter": "NPT: D1 = E1 - L1/16 - h with h = (sqrt(3)/2 - 2 x 0.038 x sqrt(3)/2) P = 0.800207 P: the "
+    "minor diameter of the tapped hole at the small end of the hand-tight engagement, L1 in from the opening, for the "
+    "thread height of a 60 degree thread with the narrowest crest and root flats (0.038 P).",
+    "nptTapDrill": "NPT: the tap drill listed on the National pipe thread page (1/8 to 2 in) or, for 1/16 in, on the "
+    "List of drill and tap sizes page; the pages do not say whether a taper reamer follows. Every listed drill lies "
+    "between D1 and the minor diameter at the opening, E1 - h (checked), so the tap cuts the full hand-tight length "
+    "without a reamer; a hole reamed with a taper pipe reamer starts from a smaller drill.",
+    "nptLengths": "NPT: handTightEngagement is L1 and effectiveThreadLength is L2 (mm; In fields in inches). The depth "
+    "a fitting needs is L1 plus the wrench makeup; take it from the fitting or a thread gauge.",
 }
 
 
@@ -299,8 +351,52 @@ def unified_series(fine):
     }
 
 
+def named_drill(name):
+    """A listed drill: a letter gauge drill ('R') or a fraction of an inch ('7/16', '1-5/32'). Returns (name, in)."""
+    if len(name) == 1 and "A" <= name <= "Z":
+        return name, LETTER_DRILLS[ord(name) - ord("A")]
+    return name + " in", float(nominal_inches(name))
+
+
+def npt_series():
+    sizes = []
+    for nominal, tpi, od, l1, e1, l2, drill in NPT:
+        p_in = 1.0 / float(tpi)
+        h_in = NPT_HEIGHT_FACTOR * p_in
+        minor_small_in = float(Fraction(e1) - Fraction(l1) * NPT_TAPER) - h_in
+        minor_open_in = float(Fraction(e1)) - h_in
+        tap_name, tap_in = named_drill(drill)
+        if not (minor_small_in - 1e-9 <= tap_in <= minor_open_in + 1e-9):
+            raise SystemExit("NPT %s: tap drill %.4f in outside [%.4f, %.4f]" % (nominal, tap_in, minor_small_in,
+                                                                                  minor_open_in))
+        sizes.append(
+            {
+                "designation": "%s-%s NPT" % (nominal, tpi_text(tpi)),
+                "nominal": nominal,
+                "majorDiameter": round(float(od) * INCH, 6),
+                "majorDiameterIn": float(od),
+                "tpi": float(tpi) if isinstance(tpi, Fraction) and tpi.denominator != 1 else int(tpi),
+                "pitch": INCH / float(tpi),
+                "basicMinorDiameter": round(minor_small_in * INCH, 6),
+                "tapDrill": {"size": tap_name, "diameter": round(tap_in * INCH, 6), "diameterIn": tap_in},
+                "taper": "1:16 on diameter",
+                "handTightEngagement": round(float(l1) * INCH, 6),
+                "handTightEngagementIn": float(l1),
+                "effectiveThreadLength": round(float(l2) * INCH, 6),
+                "effectiveThreadLengthIn": float(l2),
+            }
+        )
+    return {
+        "id": "npt",
+        "name": "NPT pipe thread",
+        "system": "inch",
+        "standard": "ASME B1.20.1 American National Standard taper pipe thread (NPT), 1 in 16 taper on diameter",
+        "sizes": sizes,
+    }
+
+
 def table():
-    series = [metric_series(False), metric_series(True), unified_series(False), unified_series(True)]
+    series = [metric_series(False), metric_series(True), unified_series(False), unified_series(True), npt_series()]
     for s in series:
         for z in s["sizes"]:
             drill = z["tapDrill"]["diameter"]
@@ -310,7 +406,7 @@ def table():
         "schema": 1,
         "title": "RayCAD thread standards",
         "generatedBy": "tools/gen_thread_table.py",
-        "units": "Lengths in mm; unified sizes also give inches in the fields ending in In.",
+        "units": "Lengths in mm; unified and NPT sizes also give inches in the fields ending in In.",
         "method": METHOD,
         "sources": SOURCES,
         "series": series,

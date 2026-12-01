@@ -44,6 +44,7 @@ add_subdirectory(unit/render)
 add_subdirectory(unit/core_jobs)
 add_subdirectory(unit/sim)
 add_subdirectory(unit/post) # T-039
+add_subdirectory(unit/gcode) # feature gap 9: the product's G-code reader
 add_subdirectory(unit/cycles) # canned cycles: backplot and post host agree
 add_subdirectory(benchmarks/parts) # T-104: BP1 to BP3 modelled, programmed, posted; tests/golden/benchmarks
 add_subdirectory(benchmarks/perf) # T-100: section 9 measurements without a window (tools/perf_pass.py)

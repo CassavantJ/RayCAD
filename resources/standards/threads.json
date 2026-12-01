@@ -2,13 +2,18 @@
  "schema": 1,
  "title": "RayCAD thread standards",
  "generatedBy": "tools/gen_thread_table.py",
- "units": "Lengths in mm; unified sizes also give inches in the fields ending in In.",
+ "units": "Lengths in mm; unified and NPT sizes also give inches in the fields ending in In.",
  "method": {
   "profile": "ISO 68-1 / ASME B1.1 basic 60 degree profile: H = sqrt(3)/2 P; the basic internal thread depth is 5/8 H on each side.",
   "basicMinorDiameter": "D1 = D - 2 x 5/8 H = D - 1.082532 P.",
   "tapDrillMetric": "d = D - P (about 75 % thread), rounded to the nearest point of a grid of 0.05 mm below 3 mm, 0.1 mm from 3 mm to below 14 mm, 0.25 mm from 14 mm to 25 mm and 0.5 mm above 25 mm; a value half way between two points takes the larger.",
   "tapDrillUnified": "d = D - 0.974279 P = D - 0.75 x 2 x 3/4 H: the '75 % thread' of the percentage-of-thread rule (which counts 3/4 H = 0.649519 P per side as full depth), rounded to the nearest of the number gauge drills #1 to #80, the letter gauge drills A to Z and fractional drills in 1/64 in steps; a tie would take the larger drill (none occurs in this table).",
-  "note": "Generated values. A shop chart may pick a drill one step away (for example 10.2 mm for M12x1.75, where this rule gives 10.3 mm); check the material and the thread class before tapping."
+  "note": "Generated values. A shop chart may pick a drill one step away (for example 10.2 mm for M12x1.75, where this rule gives 10.3 mm); check the material and the thread class before tapping.",
+  "npt": "NPT taper pipe thread (ASME B1.20.1): threads per inch, outside diameter D, hand-tight engagement L1 with the pitch diameter E1 at the hand-tight plane (taken at the opening of the tapped hole), effective thread length L2 and tap drill as listed on the Wikipedia National pipe thread page; taper 1 in 16 on diameter.",
+  "nptMajorDiameter": "NPT: majorDiameter is the actual outside diameter D of the pipe. The thread is tapered, so this is not the thread's major diameter at any one plane.",
+  "nptBasicMinorDiameter": "NPT: D1 = E1 - L1/16 - h with h = (sqrt(3)/2 - 2 x 0.038 x sqrt(3)/2) P = 0.800207 P: the minor diameter of the tapped hole at the small end of the hand-tight engagement, L1 in from the opening, for the thread height of a 60 degree thread with the narrowest crest and root flats (0.038 P).",
+  "nptTapDrill": "NPT: the tap drill listed on the National pipe thread page (1/8 to 2 in) or, for 1/16 in, on the List of drill and tap sizes page; the pages do not say whether a taper reamer follows. Every listed drill lies between D1 and the minor diameter at the opening, E1 - h (checked), so the tap cuts the full hand-tight length without a reamer; a hole reamed with a taper pipe reamer starts from a smaller drill.",
+  "nptLengths": "NPT: handTightEngagement is L1 and effectiveThreadLength is L2 (mm; In fields in inches). The depth a fitting needs is L1 plus the wrench makeup; take it from the fitting or a thread gauge."
  },
  "sources": [
   {
@@ -26,6 +31,14 @@
   {
    "title": "Tap and die (Wikipedia): tap drill about major diameter minus pitch for about 75 % thread",
    "url": "https://en.wikipedia.org/wiki/Tap_and_die"
+  },
+  {
+   "title": "National pipe thread (Wikipedia): NPT (ASME B1.20.1) threads per inch, outside diameter, L1, E1, L2, tap drills, taper and crest flat width",
+   "url": "https://en.wikipedia.org/wiki/National_pipe_thread"
+  },
+  {
+   "title": "List of drill and tap sizes (Wikipedia): tap drill of the 1/16-27 NPT thread",
+   "url": "https://en.wikipedia.org/wiki/List_of_drill_and_tap_sizes"
   }
  ],
  "series": [
@@ -1558,6 +1571,204 @@
       "diameter": 36.115625,
       "diameterIn": 1.421875
      }
+    }
+   ]
+  },
+  {
+   "id": "npt",
+   "name": "NPT pipe thread",
+   "system": "inch",
+   "standard": "ASME B1.20.1 American National Standard taper pipe thread (NPT), 1 in 16 taper on diameter",
+   "sizes": [
+    {
+     "designation": "1/16-27 NPT",
+     "nominal": "1/16",
+     "majorDiameter": 7.9502,
+     "majorDiameterIn": 0.313,
+     "tpi": 27,
+     "pitch": 0.9407407407407407,
+     "basicMinorDiameter": 6.135184,
+     "tapDrill": {
+      "size": "C",
+      "diameter": 6.1468,
+      "diameterIn": 0.242
+     },
+     "taper": "1:16 on diameter",
+     "handTightEngagement": 4.064,
+     "handTightEngagementIn": 0.16,
+     "effectiveThreadLength": 6.63194,
+     "effectiveThreadLengthIn": 0.2611
+    },
+    {
+     "designation": "1/8-27 NPT",
+     "nominal": "1/8",
+     "majorDiameter": 10.287,
+     "majorDiameterIn": 0.405,
+     "tpi": 27,
+     "pitch": 0.9407407407407407,
+     "basicMinorDiameter": 8.480271,
+     "tapDrill": {
+      "size": "R",
+      "diameter": 8.6106,
+      "diameterIn": 0.339
+     },
+     "taper": "1:16 on diameter",
+     "handTightEngagement": 4.1021,
+     "handTightEngagementIn": 0.1615,
+     "effectiveThreadLength": 6.70306,
+     "effectiveThreadLengthIn": 0.2639
+    },
+    {
+     "designation": "1/4-18 NPT",
+     "nominal": "1/4",
+     "majorDiameter": 13.716,
+     "majorDiameterIn": 0.54,
+     "tpi": 18,
+     "pitch": 1.411111111111111,
+     "basicMinorDiameter": 10.996588,
+     "tapDrill": {
+      "size": "7/16 in",
+      "diameter": 11.1125,
+      "diameterIn": 0.4375
+     },
+     "taper": "1:16 on diameter",
+     "handTightEngagement": 5.78612,
+     "handTightEngagementIn": 0.2278,
+     "effectiveThreadLength": 10.20572,
+     "effectiveThreadLengthIn": 0.4018
+    },
+    {
+     "designation": "3/8-18 NPT",
+     "nominal": "3/8",
+     "majorDiameter": 17.145,
+     "majorDiameterIn": 0.675,
+     "tpi": 18,
+     "pitch": 1.411111111111111,
+     "basicMinorDiameter": 14.415872,
+     "tapDrill": {
+      "size": "37/64 in",
+      "diameter": 14.684375,
+      "diameterIn": 0.578125
+     },
+     "taper": "1:16 on diameter",
+     "handTightEngagement": 6.096,
+     "handTightEngagementIn": 0.24,
+     "effectiveThreadLength": 10.35812,
+     "effectiveThreadLengthIn": 0.4078
+    },
+    {
+     "designation": "1/2-14 NPT",
+     "nominal": "1/2",
+     "majorDiameter": 21.336,
+     "majorDiameterIn": 0.84,
+     "tpi": 14,
+     "pitch": 1.8142857142857143,
+     "basicMinorDiameter": 17.812317,
+     "tapDrill": {
+      "size": "23/32 in",
+      "diameter": 18.25625,
+      "diameterIn": 0.71875
+     },
+     "taper": "1:16 on diameter",
+     "handTightEngagement": 8.128,
+     "handTightEngagementIn": 0.32,
+     "effectiveThreadLength": 13.55598,
+     "effectiveThreadLengthIn": 0.5337
+    },
+    {
+     "designation": "3/4-14 NPT",
+     "nominal": "3/4",
+     "majorDiameter": 26.67,
+     "majorDiameterIn": 1.05,
+     "tpi": 14,
+     "pitch": 1.8142857142857143,
+     "basicMinorDiameter": 23.127331,
+     "tapDrill": {
+      "size": "59/64 in",
+      "diameter": 23.415625,
+      "diameterIn": 0.921875
+     },
+     "taper": "1:16 on diameter",
+     "handTightEngagement": 8.6106,
+     "handTightEngagementIn": 0.339,
+     "effectiveThreadLength": 13.86078,
+     "effectiveThreadLengthIn": 0.5457
+    },
+    {
+     "designation": "1-11-1/2 NPT",
+     "nominal": "1",
+     "majorDiameter": 33.401,
+     "majorDiameterIn": 1.315,
+     "tpi": 11.5,
+     "pitch": 2.2086956521739127,
+     "basicMinorDiameter": 29.058787,
+     "tapDrill": {
+      "size": "1-5/32 in",
+      "diameter": 29.36875,
+      "diameterIn": 1.15625
+     },
+     "taper": "1:16 on diameter",
+     "handTightEngagement": 10.16,
+     "handTightEngagementIn": 0.4,
+     "effectiveThreadLength": 17.34312,
+     "effectiveThreadLengthIn": 0.6828
+    },
+    {
+     "designation": "1-1/4-11-1/2 NPT",
+     "nominal": "1-1/4",
+     "majorDiameter": 42.164,
+     "majorDiameterIn": 1.66,
+     "tpi": 11.5,
+     "pitch": 2.2086956521739127,
+     "basicMinorDiameter": 37.783687,
+     "tapDrill": {
+      "size": "1-1/2 in",
+      "diameter": 38.1,
+      "diameterIn": 1.5
+     },
+     "taper": "1:16 on diameter",
+     "handTightEngagement": 10.668,
+     "handTightEngagementIn": 0.42,
+     "effectiveThreadLength": 17.95272,
+     "effectiveThreadLengthIn": 0.7068
+    },
+    {
+     "designation": "1-1/2-11-1/2 NPT",
+     "nominal": "1-1/2",
+     "majorDiameter": 48.26,
+     "majorDiameterIn": 1.9,
+     "tpi": 11.5,
+     "pitch": 2.2086956521739127,
+     "basicMinorDiameter": 43.853271,
+     "tapDrill": {
+      "size": "1-47/64 in",
+      "diameter": 44.053125,
+      "diameterIn": 1.734375
+     },
+     "taper": "1:16 on diameter",
+     "handTightEngagement": 10.668,
+     "handTightEngagementIn": 0.42,
+     "effectiveThreadLength": 18.3769,
+     "effectiveThreadLengthIn": 0.7235
+    },
+    {
+     "designation": "2-11-1/2 NPT",
+     "nominal": "2",
+     "majorDiameter": 60.325,
+     "majorDiameterIn": 2.375,
+     "tpi": 11.5,
+     "pitch": 2.2086956521739127,
+     "basicMinorDiameter": 55.865693,
+     "tapDrill": {
+      "size": "2-7/32 in",
+      "diameter": 56.35625,
+      "diameterIn": 2.21875
+     },
+     "taper": "1:16 on diameter",
+     "handTightEngagement": 11.0744,
+     "handTightEngagementIn": 0.436,
+     "effectiveThreadLength": 19.2151,
+     "effectiveThreadLengthIn": 0.7565
     }
    ]
   }

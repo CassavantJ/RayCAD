@@ -67,6 +67,9 @@
 //  - the rules of FromSetupStock in operationInputHash, resolveSetup and resolveSetupGeometry are written out.
 // Amended after M3 (a tool's centre cutting, libraries.h; also in docs/interfaces/cam.h): generatorTool keeps the neck
 // and Tool::centreCutting, which geometryHash (so the input hash) covers; its comment said neither.
+// Amended by feature gap 10 (hole-making extras; also in docs/interfaces/cam.h; additions only): MoveKind::CycleFineBore
+// (G76) and MoveKind::CycleBackBore (G87, Haas G77), appended after CycleCancel so every stored value keeps its meaning;
+// their motion and levels in "Canned cycles". RCTP stays version 2: older readers refuse the new values as out of range.
 // Amended for several parts per setup (gap 6; also in docs/interfaces/cam.h; additions only): PartCopy, PartInstances
 // and Setup::parts (last member, single() by default); PartInstance, partInstances, programOrder and translatedToolpath
 // (inline, after Toolpath). No input hash reads them.
@@ -234,7 +237,8 @@ Result<Embedded<lib::Material>> embeddedMaterialFromJson(std::string_view);
 // simulation, cycle time and posting. It is hardware-tier independent and bit-identical across
 // tiers and thread counts (PLAN.md section 8).
 enum class MoveKind : std::uint8_t { Rapid, Linear, ArcCW, ArcCCW, Dwell, CycleDrill, CyclePeck, CycleChipBreak,
-                                     CycleTap, CycleBore, CycleReam, CycleCancel };
+                                     CycleTap, CycleBore, CycleReam, CycleCancel,
+                                     CycleFineBore, CycleBackBore };   // feature gap 10: G76, G87 (Haas G77)
 enum class MoveRole : std::uint8_t { Cut, Plunge, Ramp, LeadIn, LeadOut, Link, Retract, Approach };
 enum class ArcPlane : std::uint8_t { XY, XZ, YZ };
 enum class CycleReturn : std::uint8_t { RPlane, Initial };   // where a cycle leaves the tool: G99, G98
@@ -282,8 +286,21 @@ enum class CycleReturn : std::uint8_t { RPlane, Initial };   // where a cycle le
 //                            Initial, then rapid to cycleClearance
 //      CycleBore, CycleReam (G85; G89 with a dwell)   feed to z, dwell, feed out to R at the same feed; with Initial,
 //                            then rapid to cycleClearance
-//      A re-entry or back-off never goes above R. Spindle-stop rapid-out boring (G86), fine boring with an oriented
-//      stop and shift (G76) and back boring (G87) are future move kinds; they are not part of this format.
+//      CycleFineBore (G76; feature gap 10)   feed to z, dwell, oriented spindle stop, shift the tool away from the
+//                            wall by cyclePeck (the G76 Q: here the SHIFT, not a peck), rapid out to the return level,
+//                            shift back, spindle on. The shift's direction is a control parameter (and the oriented
+//                            tool's setting), so the backplot and the simulation leave it out: they draw feed in, dwell,
+//                            rapid out on the hole's axis
+//      CycleBackBore (G87, Haas G77; feature gap 10)   the levels mean other things here, still in the order above:
+//                            z is the LOWEST point, the R of G87, below the face that is back bored; cycleTop is the
+//                            level the feed goes UP to (the Z of G87, the top of the back counterbore); cycleRetract
+//                            equals cycleClearance (no upper R plane), and cycleReturn is Initial. Motion: at the
+//                            initial level over the hole, oriented stop and shift by cyclePeck (the shift), rapid down
+//                            to z, shift back, spindle on, feed up to cycleTop, dwell, oriented stop and shift, rapid up
+//                            to the initial level, shift back, spindle on. The tool is wider than the hole it passes
+//                            through: the backplot draws the passes on the hole's axis, and the simulation checks
+//                            neither pass (only the feed up cuts and is checked)
+//      A re-entry or back-off never goes above R. Spindle-stop rapid-out boring (G86) is a future move kind.
 // After the move the tool is at (x, y, return level), and the next move starts there. CycleCancel (G80) ends a run
 // and does not move the tool; nor does Dwell.
 // Runs: consecutive cycle moves with the same kind, cycleLeftHand and cycleClearance form a run; any other move
