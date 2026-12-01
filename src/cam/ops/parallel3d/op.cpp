@@ -69,7 +69,8 @@ struct Sample {
     Pt xy;
     Nm z = 0;
     bool sample = true;
-    bool hard = false; // kept, never merged across (a staircase)
+    bool hard = false;    // kept, never merged across (a staircase)
+    bool fixture = false; // op.h FIXTURES: only a fixture holds the tool up here
 };
 
 class Planner {
@@ -139,6 +140,12 @@ public:
                                      " (the first near " + s3::atText(w.at) + " Z" + s3::mmText(w.z) +
                                      "): use a longer tool, or pick the faces it reaches");
         }
+        if (fixtureMoves_ > 0) {
+            plan_.warnings.push_back(std::to_string(fixtureMoves_) + " stretch" + (fixtureMoves_ == 1 ? "" : "es") +
+                                     " of the passes left out where a fixture, not the part, holds the tool up (the "
+                                     "first near " +
+                                     s3::atText(fixtureAt_) + "): the passes do not run over fixtures");
+        }
         if (plan_.passes.empty()) {
             plan_.warnings.push_back("Nothing to finish: no pass lies within the boundary");
         }
@@ -168,6 +175,10 @@ private:
         q.xy = pointAt(t, y);
         q.z = surf_->tipAt(q.xy, &hint_);
         ++plan_.drops;
+        if (surf_->hasFixtures()) {
+            q.fixture = surf_->partTipAt(q.xy) < q.z - 10; // 10 nm: two walks' rounding (drop_cutter.h)
+            ++plan_.drops;
+        }
         return q;
     }
 
@@ -194,10 +205,10 @@ private:
             ++plan_.staircases;
             out.back().hard = true;
             if (h > a.z) {
-                out.push_back(Sample{a.t, a.xy, h, true, true});
+                out.push_back(Sample{a.t, a.xy, h, true, true, m.fixture});
             }
             if (h > b.z) {
-                out.push_back(Sample{b.t, b.xy, h, true, true});
+                out.push_back(Sample{b.t, b.xy, h, true, true, m.fixture});
             }
             Sample end = b;
             end.hard = true;
@@ -334,13 +345,23 @@ private:
         }
         const std::vector<std::size_t> keep = simplify(all);
         std::vector<link::Pt3> pts;
-        for (const std::size_t k : keep) {
-            pts.push_back(link::Pt3{all[k].xy.x, all[k].xy.y, all[k].z});
+        std::vector<char> fixture; // per move (op.h FIXTURES): a point it spans, ends included, rides a fixture
+        for (std::size_t i = 0; i < keep.size(); ++i) {
+            const Sample& q = all[keep[i]];
+            pts.push_back(link::Pt3{q.xy.x, q.xy.y, q.z});
+            if (i > 0) {
+                bool held = false;
+                for (std::size_t k = keep[i - 1]; k <= keep[i]; ++k) {
+                    held = held || all[k].fixture;
+                }
+                fixture.push_back(held ? 1 : 0);
+            }
         }
         if (reversed) {
             std::reverse(pts.begin(), pts.end());
+            std::reverse(fixture.begin(), fixture.end());
         }
-        emit(pts);
+        emit(pts, fixture);
     }
 
     struct Blocked {
@@ -349,8 +370,8 @@ private:
         Nm z = 0;
     };
 
-    // REACH, then the passes.
-    void emit(const std::vector<link::Pt3>& pts)
+    // FIXTURES and REACH, then the passes. `fixture`: per move (pts.size() - 1).
+    void emit(const std::vector<link::Pt3>& pts, const std::vector<char>& fixture)
     {
         if (pts.size() < 2) {
             return;
@@ -364,48 +385,103 @@ private:
             b.max = Pt{std::max(b.max.x, q.x), std::max(b.max.y, q.y)};
             minZ = std::min(minZ, q.z);
         }
-        std::vector<bool> ok(pts.size(), true);
-        if (!surf_->reachClear(b, minZ)) {
-            for (std::size_t i = 0; i < pts.size(); ++i) {
-                const s3::FinishSurface::Zone* z = surf_->blocked(Pt{pts[i].x, pts[i].y}, pts[i].z);
+        const bool reachable = surf_->reachClear(b, minZ);
+        const bool onFixture = std::any_of(fixture.begin(), fixture.end(), [](char c) { return c != 0; });
+        if (reachable && !onFixture) {
+            flushPass(pts);
+            return;
+        }
+        // op.h FIXTURES: a move over a point that rides a fixture is left out. op.h REACH: each move tested along it
+        // (finishing.h REACH, a MOVE), cut at its tested points; the stretches between two blocked-free tested points
+        // kept, the rest left out.
+        std::vector<link::Pt3> run;
+        for (std::size_t k = 1; k < pts.size(); ++k) {
+            const link::Pt3& a = pts[k - 1];
+            const link::Pt3& e = pts[k];
+            if (fixture[k - 1] != 0) {
+                if (fixtureMoves_++ == 0) {
+                    fixtureAt_ = Pt{a.x, a.y};
+                }
+                flushPass(run);
+                run.clear();
+                continue;
+            }
+            if (reachable) {
+                if (run.empty()) {
+                    run.push_back(a);
+                }
+                run.push_back(e);
+                continue;
+            }
+            const Nm low = std::min(a.z, e.z);
+            const double dx = static_cast<double>(e.x - a.x), dy = static_cast<double>(e.y - a.y);
+            const double len = std::sqrt(dx * dx + dy * dy);
+            const auto n = std::max<std::int64_t>(
+                1, static_cast<std::int64_t>(std::ceil(len / static_cast<double>(s3::kReachSampleNm))));
+            const auto at = [&](std::int64_t j) {
+                if (j == 0) {
+                    return a;
+                }
+                if (j == n) {
+                    return e;
+                }
+                const double f = static_cast<double>(j) / static_cast<double>(n);
+                // On the chord, rounded up in Z (never below it).
+                return link::Pt3{a.x + geom2d::roundNm(dx * f), a.y + geom2d::roundNm(dy * f),
+                                 a.z + static_cast<Nm>(std::ceil(static_cast<double>(e.z - a.z) * f))};
+            };
+            std::vector<char> clear(static_cast<std::size_t>(n + 1), 1);
+            for (std::int64_t j = 0; j <= n; ++j) {
+                const link::Pt3 q = at(j);
+                const s3::FinishSurface::Zone* z = surf_->blocked(Pt{q.x, q.y}, low);
                 if (z != nullptr) {
-                    ok[i] = false;
+                    clear[static_cast<std::size_t>(j)] = 0;
                     Blocked& w = blocked_[z->what];
                     if (w.count++ == 0) {
-                        w.at = Pt{pts[i].x, pts[i].y};
-                        w.z = pts[i].z;
+                        w.at = Pt{q.x, q.y};
+                        w.z = low;
                     }
                 }
             }
-        }
-        std::size_t i = 0;
-        while (i < pts.size()) {
-            if (!ok[i]) {
-                ++i;
-                continue;
-            }
-            std::size_t j = i;
-            while (j + 1 < pts.size() && ok[j + 1]) {
-                ++j;
-            }
-            if (j > i) {
-                s3::FinishPass pass;
-                pass.start = pts[i];
-                for (std::size_t k = i + 1; k <= j; ++k) {
-                    Move m{};
-                    m.kind = MoveKind::Linear;
-                    m.role = MoveRole::Cut;
-                    const bool down = pts[k].x == pts[k - 1].x && pts[k].y == pts[k - 1].y && pts[k].z < pts[k - 1].z;
-                    m.feedMicronPerMin = down ? plan_.setup.feedPlunge : plan_.setup.feedCut;
-                    m.x = pts[k].x;
-                    m.y = pts[k].y;
-                    m.z = pts[k].z;
-                    pass.moves.push_back(m);
+            for (std::int64_t j = 1; j <= n; ++j) {
+                const bool ok = clear[static_cast<std::size_t>(j - 1)] != 0 && clear[static_cast<std::size_t>(j)] != 0;
+                if (!ok) {
+                    flushPass(run);
+                    run.clear();
+                    continue;
                 }
-                plan_.passes.push_back(std::move(pass));
+                if (run.empty()) {
+                    run.push_back(at(j - 1));
+                }
+                // Collinear pieces: only where the move ends or the next piece is left out.
+                if (j == n || clear[static_cast<std::size_t>(j + 1)] == 0) {
+                    run.push_back(at(j));
+                }
             }
-            i = j + 1;
         }
+        flushPass(run);
+    }
+
+    // One pass along `pts` (at least two points).
+    void flushPass(const std::vector<link::Pt3>& pts)
+    {
+        if (pts.size() < 2) {
+            return;
+        }
+        s3::FinishPass pass;
+        pass.start = pts[0];
+        for (std::size_t k = 1; k < pts.size(); ++k) {
+            Move m{};
+            m.kind = MoveKind::Linear;
+            m.role = MoveRole::Cut;
+            const bool down = pts[k].x == pts[k - 1].x && pts[k].y == pts[k - 1].y && pts[k].z < pts[k - 1].z;
+            m.feedMicronPerMin = down ? plan_.setup.feedPlunge : plan_.setup.feedCut;
+            m.x = pts[k].x;
+            m.y = pts[k].y;
+            m.z = pts[k].z;
+            pass.moves.push_back(m);
+        }
+        plan_.passes.push_back(std::move(pass));
     }
 
     const GenerateInput& in_;
@@ -417,6 +493,8 @@ private:
     double c_ = 1, s_ = 0;
     std::vector<std::vector<Pt>> polys_;
     std::map<std::string, Blocked> blocked_;
+    std::size_t fixtureMoves_ = 0; // op.h FIXTURES
+    Pt fixtureAt_;
     std::uint32_t hint_ = s3::kNoHint; // the last drop's triangle (drop_cutter.h HINT)
 };
 

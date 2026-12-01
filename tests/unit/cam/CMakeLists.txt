@@ -299,7 +299,8 @@ ray_test_runtime_path(ray_cam_adaptive2d_tests)
 # Gap B3: 3D adaptive roughing (src/cam/ops/adaptive3d) and its 3D base (src/cam/ops/surface3d): the shadow's
 # exactness, the BVH, registration and refusals, and the gouge test (a sphere cap that overhangs, a drafted boss and a
 # pocket with flat, ball and bull nose end mills) through the independent invariant checker. "[.measure]": a 100 mm part's
-# generation time, run by hand.
+# generation time, run by hand. The quick test leaves out the [slow] cases (the three tools' gouge test, about 115 s in
+# Release): ray_cam_adaptive3d_slow runs them (the slow tier, tests/tiers.cmake).
 add_executable(ray_cam_adaptive3d_tests
     adaptive3d_test.cpp
     pocket2d_test_util.h
@@ -310,13 +311,20 @@ target_link_libraries(ray_cam_adaptive3d_tests PRIVATE ray_cam_invariants ray_ca
 target_include_directories(ray_cam_adaptive3d_tests PRIVATE "${CMAKE_SOURCE_DIR}/src")
 target_compile_definitions(ray_cam_adaptive3d_tests PRIVATE RAY_SCHEMA_DIR="${CMAKE_SOURCE_DIR}/schemas")
 set_property(TARGET ray_cam_adaptive3d_tests PROPERTY FOLDER "tests")
-add_test(NAME ray_cam_adaptive3d_tests COMMAND ray_cam_adaptive3d_tests)
+add_test(NAME ray_cam_adaptive3d_tests COMMAND ray_cam_adaptive3d_tests "~[slow]")
 ray_test_runtime_path(ray_cam_adaptive3d_tests)
+add_test(NAME ray_cam_adaptive3d_slow COMMAND ray_cam_adaptive3d_tests "[slow]")
+ray_test_runtime_path(ray_cam_adaptive3d_slow)
+set_tests_properties(ray_cam_adaptive3d_slow PROPERTIES TIMEOUT 3600)
 # Gap B3: 3D finishing, parallel3d and waterline3d, and their drop-cutter (src/cam/ops/surface3d/drop_cutter.h):
 # the drop-cutter against analytic shapes, meshed spheres and cylinders and brute force; registration and refusals;
 # the gouge tests (flat, ball and bull nose on the adaptive3d part, stock to leave 0 and above 0) through the
 # independent invariant checker and an analytic sampled check of every move; rapids above the stock top; the surface
-# finished. "[.measure]": a 100 mm part's generation time at a 0.2 mm stepover, run by hand.
+# finished. "[.measure]": a 100 mm part's generation time at a 0.2 mm stepover, run by hand. The quick test leaves out
+# the [slow] cases (the six gouge sections of each type through the checker and the finish checks: well over 300 s in
+# Release, mostly the checker on parallel3d's dense passes): ray_cam_finish3d_slow runs them (the slow tier,
+# tests/tiers.cmake). The quick one keeps the drop-cutter, the refusals, a light gouge case with the analytic check, and
+# the cases of the paths the gouge part does not reach (reach, directions, picks, push-out).
 add_executable(ray_cam_finish3d_tests
     finish3d_test.cpp
     pocket2d_test_util.h
@@ -327,8 +335,11 @@ target_link_libraries(ray_cam_finish3d_tests PRIVATE ray_cam_invariants ray_cam 
 target_include_directories(ray_cam_finish3d_tests PRIVATE "${CMAKE_SOURCE_DIR}/src")
 target_compile_definitions(ray_cam_finish3d_tests PRIVATE RAY_SCHEMA_DIR="${CMAKE_SOURCE_DIR}/schemas")
 set_property(TARGET ray_cam_finish3d_tests PROPERTY FOLDER "tests")
-add_test(NAME ray_cam_finish3d_tests COMMAND ray_cam_finish3d_tests)
+add_test(NAME ray_cam_finish3d_tests COMMAND ray_cam_finish3d_tests "~[slow]")
 ray_test_runtime_path(ray_cam_finish3d_tests)
+add_test(NAME ray_cam_finish3d_slow COMMAND ray_cam_finish3d_tests "[slow]")
+ray_test_runtime_path(ray_cam_finish3d_slow)
+set_tests_properties(ray_cam_finish3d_slow PROPERTIES TIMEOUT 3600)
 # The constant-engagement engine of adaptive clearing (task T-060): its contract and refusals, determinism (repeats,
 # 1 to 32 concurrent runs, 20 processes of the probe, the integer goldens in tests/golden/adaptive2d), and the
 # acceptance numbers measured on spike S5's pockets by the independent sweep checker (tests/tools/sweepcheck). The
@@ -388,9 +399,12 @@ add_executable(ray_cam_carried_tests
     carried_engine_test.cpp
     carried_stock_test.cpp
     rest_engine_test.cpp # rest machining within a setup (gap A2) through the engine, the same stand-in simulator
+    # adaptive3d's rest after a larger adaptive3d through the engine with the app's simulator, checked against the
+    # slices it was given and by the invariant checker
+    rest3d_engine_test.cpp
 )
-target_link_libraries(ray_cam_carried_tests PRIVATE ray_api ray_render ray_store ray_doc ray_cam ray_sim ray_post
-    ray_naming ray_kernel ray_lib ray_core Catch2::Catch2WithMain)
+target_link_libraries(ray_cam_carried_tests PRIVATE ray_cam_invariants ray_api ray_render ray_store ray_doc ray_cam
+    ray_sim ray_post ray_naming ray_kernel ray_lib ray_core Catch2::Catch2WithMain)
 target_include_directories(ray_cam_carried_tests PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/src/doc"
     "${CMAKE_SOURCE_DIR}/tests/unit/doc" "${CMAKE_SOURCE_DIR}/tests/unit/core_jobs")
 target_compile_definitions(ray_cam_carried_tests PRIVATE RAY_SOURCE_DIR="${CMAKE_SOURCE_DIR}"

@@ -60,7 +60,12 @@ set(RAY_SLOW_TESTS
     ray_ui_cam_slow_seek_tests  # the Simulate panel's slow-seek line from a real High run (2.5 GB, about 50 s)
     ray_kernel_directedit_corpus # T-080: the direct-edit rates on the S9 set: 96 to 133 s alone on Windows
     ray_kernel_directedit_nist # the same on the wider NIST set (fetch-only, skipped without it): 203 to 244 s
-    ray_kernel_pool_stress) # T-080 round 5: meshing, distances, checks, booleans and imports at once, 120 s
+    ray_kernel_pool_stress # T-080 round 5: meshing, distances, checks, booleans and imports at once, 120 s
+    # Gap B3: the 3D operations' gouge tests through the invariant checker ([slow] of their suites; the quick ones keep
+    # the unit cases and a light gouge case): adaptive3d's three tools, about 115 s; parallel3d's and waterline3d's
+    # six sections each and their finish checks, about 14 minutes (the checker on parallel3d's dense passes).
+    ray_cam_adaptive3d_slow
+    ray_cam_finish3d_slow)
 
 # Disabled in the Debug configuration of an MSVC build only (see MSVC DEBUG above).
 set(RAY_MSVC_DEBUG_DISABLED_TESTS
@@ -137,7 +142,11 @@ set(RAY_DEBUG_HEAVY_TESTS
     # The rematch pairs on the NIST parts: past their 20-minute timeout in MSVC Debug (both) and GCC Debug (nist_b) on
     # the runner (run 45962645949; 862 and 916 s on Windows, 779 and 836 s on Linux at 850aecc); 41 s in Release.
     ray_naming_rematch_pairs_nist_a
-    ray_naming_rematch_pairs_nist_b)
+    ray_naming_rematch_pairs_nist_b
+    # Gap B3: the quick parts of the 3D operations' suites (about 15 and 24 s in Release: kernel booleans, meshing at
+    # 1 um, the drop-cutter and the invariant checker, all far slower unoptimised; not measured in Debug).
+    ray_cam_adaptive3d_tests
+    ray_cam_finish3d_tests)
 
 # Slow tests that the AddressSanitizer CI job (sanitizers.yml) leaves out: under ASan they cannot finish within their
 # timeout on the 4-processor runner. They get the label sanitizer-heavy; every Release job runs them. The property
