@@ -278,6 +278,7 @@ DrawingModel::~DrawingModel()
     }
     hoverJob_.cancel();
     previewJob_.cancel();
+    templatesJob_.cancel();
     clicks_.clear();
     cancelJobs();
     exportJob_.cancel();
@@ -862,7 +863,9 @@ void DrawingModel::refresh()
             if (dr == nullptr)
                 return tl::unexpected(Error{ErrorCode::NotFound, "The drawing is gone", {}});
             if (!build) {
-                out->graphics = composeSheet(*dr, sheetIndex, SheetState{});
+                SheetState none;
+                none.fromDocument = api::drawing::documentFields(*state);
+                out->graphics = composeSheet(*dr, sheetIndex, none);
                 return std::shared_ptr<const Refreshed>(out);
             }
             const SheetInputs inputs = api::drawing::sheetInputs(*state, *build, *dr, sheetIndex);
@@ -884,6 +887,7 @@ void DrawingModel::refresh()
                 return tl::unexpected(resolved.error());
             if (resolved)
                 look.state.annotations = std::move(*resolved);
+            look.state.fromDocument = api::drawing::documentFields(*state);
             out->graphics = composeSheet(*dr, sheetIndex, look.state);
             out->sheetState = std::move(look.state);
             return std::shared_ptr<const Refreshed>(out);

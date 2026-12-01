@@ -11,6 +11,10 @@
 //     its field; a dimension's text dragged and undone; one re-attached; the model changed (the height follows); PDF
 //     (more text than without) and DXF (the values on the DIMENSION layer); the hole deleted (its dimensions broken,
 //     drawn in Pen::Broken, counted in the status line, their reason in the panel); undo steps named after them
+//   - the title block: a double-click on a cell opens its panel at that field; fields and a revision row typed in the
+//     panel, on the sheet and in the PDF (more text) and DXF (TEXT layer), undone and redone; RayCAD's ANSI style
+//     template chosen; the template saved to a library folder in a temporary directory, edited there by hand and used;
+//     a bad template file refused with what is wrong while the drawing keeps its copy; undo steps named after them
 // Windows go on RAY_TEST_SCREEN (tests/ui/screen); run with it set to keep the primary screen free. Screenshots:
 // build/shots/drawing_view*.png, drawing_annotate*.png.
 #include "../window_focus.h"
@@ -27,6 +31,7 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 #include <QtGui/QGuiApplication>
@@ -40,6 +45,7 @@
 #include <catch2/catch_session.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <memory>
 
 using namespace ray;
@@ -381,10 +387,22 @@ QByteArray streamOf(const QByteArray& pdf, int number)
         at += 2;
     else if (pdf.mid(at, 1) == "\n")
         ++at;
-    qsizetype end = pdf.indexOf("endstream", at);
-    while (end > at && (pdf[end - 1] == '\n' || pdf[end - 1] == '\r'))
-        --end;
-    return end > at ? pdf.mid(at, end - at) : QByteArray();
+    // The stream's /Length (direct, or an object of its own): the data may itself end in '\n' or '\r'.
+    const QString dict = QString::fromLatin1(pdf.mid(m.capturedEnd(), at - m.capturedEnd()));
+    const QRegularExpressionMatch len =
+        QRegularExpression(QStringLiteral("/Length\\s+(\\d+)(\\s+0\\s+R)?")).match(dict);
+    if (!len.hasMatch())
+        return {};
+    qsizetype length = len.captured(1).toLongLong();
+    if (!len.captured(2).isEmpty()) {
+        const QRegularExpressionMatch obj =
+            QRegularExpression(QStringLiteral("(?:^|[\\r\\n])%1 0 obj\\s*(\\d+)").arg(len.captured(1)))
+                .match(QString::fromLatin1(pdf));
+        if (!obj.hasMatch())
+            return {};
+        length = obj.captured(1).toLongLong();
+    }
+    return pdf.mid(at, length);
 }
 
 QByteArray inflate(const QByteArray& z)
@@ -1055,6 +1073,284 @@ TEST_CASE("section and detail views with the tools and their grips; sheets, a cu
     CHECK_FALSE(drawings->removeSheet(0)); // the last one stays
     REQUIRE(w.host->commands()->trigger(QStringLiteral("edit.undo")));
     REQUIRE(QTest::qWaitFor([&] { return drawings->sheetCount() == 2 && idle(); }, kTimeoutMs));
+
+    for (const QString& warning : w.host->warnings())
+        UNSCOPED_INFO(warning.toStdString());
+    CHECK(w.host->warnings().isEmpty());
+}
+
+namespace {
+
+bool sheetShows(const DrawingModel* m, const std::string& text)
+{
+    const auto g = m->graphics();
+    if (!g)
+        return false;
+    return std::any_of(g->prims.begin(), g->prims.end(),
+                       [&](const drawing::Prim& p) { return p.kind == drawing::Prim::Kind::Text && p.text == text; });
+}
+
+QString templateKey(const DrawingModel* m, const QString& id)
+{
+    for (const QVariant& v : m->titleTemplates()) {
+        const QVariantMap e = v.toMap();
+        if (e.value(QStringLiteral("id")).toString() == id && e.value(QStringLiteral("error")).toString().isEmpty())
+            return e.value(QStringLiteral("key")).toString();
+    }
+    return {};
+}
+
+void typeInto(const Window& w, const QString& objectName, const QString& text, Qt::Key finish)
+{
+    QQuickItem* field = nullptr;
+    REQUIRE(QTest::qWaitFor([&] { return (field = w.find(objectName)) != nullptr; }, 5000));
+    REQUIRE(ray::test::focusWindow(w.window()));
+    field->forceActiveFocus(Qt::TabFocusReason);
+    REQUIRE(QTest::qWaitFor([&] { return field->hasActiveFocus(); }, 5000));
+    QMetaObject::invokeMethod(field, "selectAll");
+    for (const QChar c : text)
+        QTest::keyClick(w.window(), c.toLatin1());
+    QTest::keyClick(w.window(), finish);
+}
+
+} // namespace
+
+TEST_CASE("the title block: fields and revisions edited in its panel, on the sheet and in the PDF and DXF; another "
+          "template; a template saved to a library folder, edited by hand and used; a bad file refused",
+          "[drawing][titleblock]")
+{
+    Window w;
+    makePart(w);
+    // A library folder RayCAD can write to, after the built-in library.
+    QTemporaryDir libraryDir;
+    REQUIRE(libraryDir.isValid());
+    lib::LibraryStack* stack = w.host->app()->libraries();
+    REQUIRE(stack != nullptr);
+    {
+        std::vector<std::string> dirs;
+        std::size_t readOnly = 0;
+        for (const lib::LibraryStack::RootInfo& r : stack->roots()) {
+            if (r.open && !r.writable && dirs.size() == readOnly) {
+                dirs.push_back(r.dir);
+                ++readOnly;
+            }
+        }
+        dirs.push_back(QDir::toNativeSeparators(libraryDir.path()).toStdString());
+        stack->setRoots(dirs, readOnly);
+    }
+    auto* drawings = w.singleton<DrawingModel>("Drawings");
+    auto* session = w.host->session();
+    REQUIRE(w.host->commands()->trigger(QStringLiteral("drawings.new")));
+    REQUIRE(QTest::qWaitFor([&] { return viewsReady(drawings, 4); }, kTimeoutMs));
+    auto* sheet = qobject_cast<ui::SheetItem*>(w.find(QStringLiteral("drawingSheet")));
+    REQUIRE(sheet != nullptr);
+    REQUIRE(QTest::qWaitFor([&] { return sheet->width() > 100 && sheet->zoom() > 0.5; }, 5000));
+    QTest::qWait(200);
+    const auto idle = [&] {
+        return viewsReady(drawings, 4) && w.settled();
+    };
+    const auto undoIs = [&](const QString& label) {
+        return QTest::qWaitFor([&] { return session->undoText() == label; }, 5000);
+    };
+    QTemporaryDir dir;
+    REQUIRE(dir.isValid());
+    QSignalSpy finished(drawings, &DrawingModel::exportFinished);
+    const QString barePdf = dir.filePath(QStringLiteral("bare.pdf"));
+    REQUIRE(drawings->exportPdf(barePdf));
+    REQUIRE(QTest::qWaitFor([&] { return finished.count() == 1; }, kTimeoutMs));
+    const int bareTexts = pdfTextObjects(barePdf);
+    CHECK(bareTexts > 10);
+
+    // ---- A double-click on the part number's cell opens the title block panel there ----
+    const drawing::PlacedTitleCell* cell = nullptr;
+    for (const drawing::PlacedTitleCell& c : drawings->graphics()->titleCells) {
+        if (c.field == "partNumber")
+            cell = &c;
+    }
+    REQUIRE(cell != nullptr);
+    const QPoint at = screen(sheet, {(cell->box.min.x + cell->box.max.x) / 2, (cell->box.min.y + cell->box.max.y) / 2});
+    REQUIRE(ray::test::focusWindow(w.window()));
+    QTest::mouseDClick(w.window(), Qt::LeftButton, Qt::NoModifier, at);
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            QQuickItem* panel = w.find(QStringLiteral("drawingTitlePanel"));
+            QQuickItem* field = w.find(QStringLiteral("drawingTitleField.partNumber"));
+            return panel != nullptr && panel->isVisible() && field != nullptr && field->hasActiveFocus();
+        },
+        5000));
+    // An inch document's drawing has RayCAD's ANSI style template (13 cells' fields, 5 notes). Every field it shows
+    // is in the panel; the automatic ones say what they show.
+    REQUIRE(drawings->drawing()->titleBlock);
+    CHECK(drawings->drawing()->titleBlock->id == "raycad-ansi");
+    const QVariantList fields = drawings->titleFields();
+    CHECK(fields.size() == 18);
+    int automatic = 0;
+    for (const QVariant& v : fields) {
+        const QVariantMap f = v.toMap();
+        const QString key = f.value(QStringLiteral("key")).toString();
+        if (key == QStringLiteral("sheet")) {
+            CHECK(f.value(QStringLiteral("automatic")).toString() == QStringLiteral("1 of 1"));
+            ++automatic;
+        }
+        if (key == QStringLiteral("unitsNote")) {
+            CHECK(f.value(QStringLiteral("automatic")).toString() == QStringLiteral("DIMENSIONS IN INCHES"));
+            ++automatic;
+        }
+    }
+    CHECK(automatic == 2);
+
+    // ---- Fields typed in the panel, one right after the other: both land, each its own undo step ----
+    typeInto(w, QStringLiteral("drawingTitleField.company"), QStringLiteral("Example Works"), Qt::Key_Tab);
+    typeInto(w, QStringLiteral("drawingTitleField.material"), QStringLiteral("6061-T6"), Qt::Key_Return);
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            const drawing::Drawing* d = drawings->drawing();
+            return d != nullptr && d->fields.count("company") && d->fields.at("company") == "Example Works" &&
+                   d->fields.count("material") && d->fields.at("material") == "6061-T6" && idle() &&
+                   sheetShows(drawings, "Example Works") && sheetShows(drawings, "6061-T6");
+        },
+        kTimeoutMs));
+    CHECK(undoIs(QStringLiteral("Edit Title Block Material")));
+
+    // ---- A revision row added and described ----
+    QMetaObject::invokeMethod(w.find(QStringLiteral("drawingRevisionAdd")), "click");
+    REQUIRE(QTest::qWaitFor([&] { return drawings->revisions().size() == 1 && idle(); }, kTimeoutMs));
+    CHECK(drawings->revisions()[0].toMap().value(QStringLiteral("rev")).toString() == QStringLiteral("A"));
+    CHECK(undoIs(QStringLiteral("Add Revision A")));
+    typeInto(w, QStringLiteral("drawingRevision.0.description"), QStringLiteral("First issue"), Qt::Key_Return);
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            const drawing::Drawing* d = drawings->drawing();
+            return d != nullptr && d->revisions.size() == 1 && d->revisions[0].description == "First issue" && idle() &&
+                   sheetShows(drawings, "First issue");
+        },
+        kTimeoutMs));
+    CHECK(undoIs(QStringLiteral("Edit Revision A")));
+    CHECK(sheetShows(drawings, "DESCRIPTION")); // the table's header, in the top-right corner
+    QTest::qWait(200);
+    QDir().mkpath(QStringLiteral(RAY_SHOTS_DIR));
+    w.window()->grabWindow().save(QStringLiteral(RAY_SHOTS_DIR "/drawing_titleblock.png"));
+
+    // ---- Exports: the fields and the revision in the DXF's TEXT layer, more text in the PDF ----
+    const QString pdf = dir.filePath(QStringLiteral("titled.pdf"));
+    const QString dxf = dir.filePath(QStringLiteral("titled.dxf"));
+    REQUIRE(drawings->exportPdf(pdf));
+    REQUIRE(QTest::qWaitFor([&] { return finished.count() == 2; }, kTimeoutMs));
+    REQUIRE(drawings->exportDxf(dxf));
+    REQUIRE(QTest::qWaitFor([&] { return finished.count() == 3; }, kTimeoutMs));
+    CHECK(pdfTextObjects(pdf) > bareTexts);
+    const QStringList titleTexts = dxfTexts(readFile(dxf), QStringLiteral("TEXT"));
+    INFO(titleTexts.join(QStringLiteral(" | ")).toStdString());
+    CHECK(titleTexts.contains(QStringLiteral("Example Works")));
+    CHECK(titleTexts.contains(QStringLiteral("6061-T6")));
+    CHECK(titleTexts.contains(QStringLiteral("First issue")));
+    CHECK(titleTexts.contains(QStringLiteral("APPROVED")));
+    CHECK(titleTexts.contains(QStringLiteral("UNLESS OTHERWISE SPECIFIED:")));
+
+    // ---- Undo the description, redo it ----
+    REQUIRE(w.host->commands()->trigger(QStringLiteral("edit.undo")));
+    REQUIRE(QTest::qWaitFor(
+        [&] { return drawings->drawing()->revisions[0].description.empty() && !sheetShows(drawings, "First issue"); },
+        kTimeoutMs));
+    REQUIRE(w.host->commands()->trigger(QStringLiteral("edit.redo")));
+    REQUIRE(QTest::qWaitFor([&] { return sheetShows(drawings, "First issue") && idle(); }, kTimeoutMs));
+
+    // ---- Another template: RayCAD's default (metric, ISO style) one; the fields and revision carry over ----
+    REQUIRE(QTest::qWaitFor(
+        [&] { return !drawings->titleTemplatesLoading() && drawings->titleTemplates().size() >= 2; }, kTimeoutMs));
+    const QString metric = templateKey(drawings, QStringLiteral("raycad-metric"));
+    REQUIRE_FALSE(metric.isEmpty());
+    REQUIRE(drawings->useTitleTemplate(metric, false));
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            const drawing::Drawing* d = drawings->drawing();
+            return !d->titleBlock && sheetShows(drawings, "Part number") && sheetShows(drawings, "Description") &&
+                   !sheetShows(drawings, "REVISIONS") && sheetShows(drawings, "Example Works") &&
+                   sheetShows(drawings, "First issue") && idle();
+        },
+        kTimeoutMs));
+    CHECK(undoIs(QStringLiteral("Title Block RayCAD metric (ISO style)")));
+    CHECK(drawings->titleFields().size() == 12);
+
+    // ---- Saved to the library folder as a file ----
+    QQuickItem* name = w.find(QStringLiteral("drawingTitleSaveName"));
+    REQUIRE(name != nullptr);
+    name->setProperty("text", QStringLiteral("Shop B"));
+    const QString saved = QDir(libraryDir.path()).filePath(QStringLiteral("titleblocks/shop-b.titleblock.json"));
+    CHECK(QDir::cleanPath(drawings->titleTemplatePath(
+              QStringLiteral("Shop B"), static_cast<int>(stack->roots().size()) - 1)) == QDir::cleanPath(saved));
+    QMetaObject::invokeMethod(w.find(QStringLiteral("drawingTitleSave")), "click");
+    REQUIRE(QTest::qWaitFor([&] { return QFileInfo::exists(saved); }, 5000));
+    {
+        const QByteArray bytes = readFile(saved);
+        auto t = drawing::titleTemplateFromJson(std::string_view(bytes.constData(), bytes.size()));
+        REQUIRE(t);
+        CHECK(t->id == "shop-b");
+        CHECK(t->name == "Shop B");
+        CHECK(t->cells == drawing::defaultTitleTemplate().cells);
+    }
+    // The button now offers to replace it.
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            return w.find(QStringLiteral("drawingTitleSave"))->property("text").toString() ==
+                   QStringLiteral("Replace in library");
+        },
+        5000));
+
+    // ---- A shop edits the file by hand; read back and used ----
+    {
+        QByteArray bytes = readFile(saved);
+        bytes.replace("\"Description\"", "\"Changes\"");
+        QFile f(saved);
+        REQUIRE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(bytes);
+    }
+    drawings->refreshTitleTemplates();
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            return !drawings->titleTemplatesLoading() && !templateKey(drawings, QStringLiteral("shop-b")).isEmpty();
+        },
+        kTimeoutMs));
+    REQUIRE(drawings->useTitleTemplate(templateKey(drawings, QStringLiteral("shop-b")), false));
+    REQUIRE(QTest::qWaitFor(
+        [&] { return sheetShows(drawings, "Changes") && !sheetShows(drawings, "Description") && idle(); }, kTimeoutMs));
+    CHECK(undoIs(QStringLiteral("Title Block Shop B")));
+
+    // ---- A bad file: refused with what is wrong; the drawing keeps its own copy ----
+    {
+        QFile f(QDir(libraryDir.path()).filePath(QStringLiteral("titleblocks/broken.titleblock.json")));
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write(R"({"schema":1,"id":"broken","name":"Broken","block":{"width":100,"height":20,"cells":[)"
+                R"({"x":0,"y":0,"width":50,"height":10,"lable":"Title"}]}})");
+    }
+    drawings->refreshTitleTemplates();
+    QString broken;
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            if (drawings->titleTemplatesLoading())
+                return false;
+            for (const QVariant& v : drawings->titleTemplates()) {
+                const QVariantMap e = v.toMap();
+                if (e.value(QStringLiteral("id")).toString() == QStringLiteral("broken"))
+                    broken = e.value(QStringLiteral("key")).toString();
+            }
+            return !broken.isEmpty();
+        },
+        kTimeoutMs));
+    CHECK_FALSE(drawings->useTitleTemplate(broken, false));
+    CHECK(drawings->titleTemplateError().contains(QStringLiteral("'lable' is not a key")));
+    CHECK(drawings->titleTemplateError().contains(QStringLiteral("broken.titleblock.json")));
+    REQUIRE(QTest::qWaitFor([&] { return w.find(QStringLiteral("drawingTitleTemplateError"))->isVisible(); }, 5000));
+    QTest::qWait(300);
+    CHECK(drawings->drawing()->titleBlock->id == "shop-b");
+    CHECK(sheetShows(drawings, "Changes"));
+    QTest::qWait(200);
+    w.window()->grabWindow().save(QStringLiteral(RAY_SHOTS_DIR "/drawing_titleblock_metric.png"));
+
+    // ---- Undo: back to RayCAD's default template (not stored in the drawing) ----
+    REQUIRE(w.host->commands()->trigger(QStringLiteral("edit.undo")));
+    REQUIRE(QTest::qWaitFor([&] { return sheetShows(drawings, "Description") && idle(); }, kTimeoutMs));
+    CHECK_FALSE(drawings->drawing()->titleBlock);
 
     for (const QString& warning : w.host->warnings())
         UNSCOPED_INFO(warning.toStdString());

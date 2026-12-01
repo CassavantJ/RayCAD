@@ -6,7 +6,8 @@
 #   ray_ui_drawing_tests      Catch2 driving the real window with the real session: a part, New Drawing from Part,
 #                             the views made, a view dragged, undo, a model change, PDF and DXF exports, close; and
 #                             dimensions and annotations placed with the mouse (snapped, previewed), dragged, undone,
-#                             re-attached, following a model change, broken by a deleted hole, exported.
+#                             re-attached, following a model change, broken by a deleted hole, exported; the title
+#                             block's panel (fields, revisions, templates, saving one to a library folder).
 find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Qml Quick Test)
 
 add_executable(ray_ui_drawing_pdf_tests drawing_pdf_test.cpp)

@@ -1,5 +1,6 @@
 # drawing: 2D drawings (feature-gaps.md 2.4): the drawing data model, view lines by hidden-line projection, dimensions
-# and annotations, the sheet as vector graphics and its DXF. Allowed dependencies: PLAN.md section 1.1. PDF and print
+# and annotations, title block templates as data (titleblock.h, with a small JSON reader of its own: tjson.h), the sheet
+# as vector graphics and its DXF. Allowed dependencies: PLAN.md section 1.1. PDF and print
 # are drawn in src/ui.
 add_library(ray_drawing STATIC
     include/ray_drawing/model.h
@@ -7,9 +8,13 @@ add_library(ray_drawing STATIC
     include/ray_drawing/sheet.h
     include/ray_drawing/output.h
     include/ray_drawing/annotations.h
+    include/ray_drawing/titleblock.h
     annotate.h
     dimgeom.h
+    tjson.h
     model.cpp
+    titleblock.cpp
+    tjson.cpp
     annotations.cpp
     annotate.cpp
     dimgeom.cpp

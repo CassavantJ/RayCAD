@@ -209,6 +209,15 @@ const View* findView(const Sheet& sheet, const ViewId& id)
     return nullptr;
 }
 
+const TitleTemplate& titleTemplateOf(const Drawing& d, std::size_t sheetIndex)
+{
+    static const TitleTemplate fallback = defaultTitleTemplate();
+    if (sheetIndex < d.sheets.size() && d.sheets[sheetIndex].titleBlock) {
+        return *d.sheets[sheetIndex].titleBlock;
+    }
+    return d.titleBlock ? *d.titleBlock : fallback;
+}
+
 namespace {
 
 Result<ViewFrame> frameOf(const Sheet& sheet, const View& view, std::map<ViewId, ViewFrame>& done,

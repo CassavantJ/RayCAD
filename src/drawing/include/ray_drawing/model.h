@@ -13,6 +13,7 @@
 
 #include <ray/core.h>
 #include <ray/naming.h>
+#include <ray_drawing/titleblock.h>
 
 #include <array>
 #include <map>
@@ -100,9 +101,21 @@ struct View {
 };
 
 // ---------- Title block fields ----------
-// The text of the title block, by field key ("company", "partName", "material", "drawnBy", "date", "revision", ...).
-// Keys the template does not show are kept. "scale", "sheet" and "title" are filled in by the sheet when absent.
+// The text of the title block, by field key ("company", "title", "partNumber", "material", "drawnBy", "checkedBy",
+// "date", "revision", "toleranceNote", ...). Keys the template does not show are kept. A field the drawing has no
+// text for is filled in automatically where it can be (sheet.h fieldText): "title" (the drawing's name), "scale",
+// "sheet" ("1 of 2"), "size", "units", "projection", "material" (the document's), "revision" (the newest revision
+// row's) and the notes ("unitsNote", "toleranceNote", "edgeNote", "finishNote", "standardNote": from the dimension
+// standard and the units); it stays automatic until it is given text.
 using Fields = std::map<std::string, std::string>;
+
+// A row of the revision table (titleblock.h RevisionTable), oldest first.
+struct Revision {
+    std::string rev; // "A", "B", "01"
+    std::string description, date, approved;
+    std::string extraJson;
+    bool operator==(const Revision&) const = default;
+};
 
 // ---------- Dimension style ----------
 // One per drawing. Lengths are sheet mm. Values are written in the drawing's units (Drawing::units: mm or inches).
@@ -238,6 +251,8 @@ struct Sheet {
     ProjectionAngle projection = ProjectionAngle::Third;
     std::vector<View> views;
     std::vector<Annotation> annotations; // each on a view of this sheet
+    // The sheet's own title block template (a copy), when it does not use the drawing's.
+    std::optional<TitleTemplate> titleBlock;
     std::string extraJson;
 };
 
@@ -248,6 +263,10 @@ struct Drawing {
     DimStyle style;
     Fields fields;
     std::vector<Sheet> sheets;
+    // The title block template (a copy, so the drawing looks the same on any PC; titleblock.h); nullopt:
+    // defaultTitleTemplate().
+    std::optional<TitleTemplate> titleBlock;
+    std::vector<Revision> revisions; // the revision table's rows, oldest first
     std::string extraJson;
 };
 
@@ -276,6 +295,9 @@ Result<std::map<ViewId, ViewFrame>> viewFrames(const Sheet&);
 // The scale a view is drawn at: its own, else its parent's (projected and section views), else the sheet's.
 Scale viewScale(const Sheet&, const View&);
 const View* findView(const Sheet&, const ViewId&);
+// The title block template a sheet is drawn with: its own, else the drawing's, else defaultTitleTemplate() (a static:
+// the reference stays valid while the drawing does).
+const TitleTemplate& titleTemplateOf(const Drawing&, std::size_t sheetIndex);
 const Annotation* findAnnotation(const Sheet&, const AnnotationId&);
 // "1:2", "2:1", "1:1".
 std::string scaleText(Scale);

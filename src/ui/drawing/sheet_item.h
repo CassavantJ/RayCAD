@@ -12,7 +12,8 @@
 //              sheet, + and - zoom, Esc clears the selection.
 //   Annotate   a press on an annotation's box selects it (Ctrl or Shift: adds it, or takes it out); a drag moves its
 //              text with a live preview made on a worker and commits one drawing.annotation.move on release; a
-//              double-click asks the view to edit it. Arrows nudge the selected annotation's text, Delete removes
+//              double-click asks the view to edit it (on the title block, away from views: its field or revision
+//              row, DrawingModel::titleEditRequested). Arrows nudge the selected annotation's text, Delete removes
 //              the selected annotations (one step). Broken annotations are drawn in the error colour and say why in
 //              a tooltip (hoverTip). While an annotation tool is active (DrawingModel::tool) the pointer is a
 //              crosshair: the hover is snapped (DrawingModel::toolHover, `snapRadius` pixels at the current zoom)

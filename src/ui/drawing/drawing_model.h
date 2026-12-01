@@ -31,6 +31,12 @@
 //              detail's circle, then where it goes; grips on the parent edit them; the views' names, letters, labels
 //              and scale notes. Sheets: tabs, added, renamed, deleted, reordered, sized (standard or custom, landscape
 //              or portrait); the sheet shown follows its id through undo and redo.
+//   Title      (drawing_titleblock.cpp) the title block's fields (titleFields: the template's, each with its own text
+//   or
+//              the automatic one), the revision rows, the template from the libraries' titleblocks folders or
+//              RayCAD's own (for the drawing or one sheet), the sheet's template saved to a library folder; one undo
+//              step each ("Edit Title Block Material", "Add Revision B", "Title Block <name>"). A double-click on the
+//              title block asks the view for the field (titleEditRequested).
 //   Close      the view closes with the drawing (an undo of its creation, a deleted drawing) and with the document.
 //   Exports    PDF (every sheet, one page each, sheet_painter.h) and DXF (the sheet shown, or every sheet to its own
 //              file "<name>-Sheet1.dxf", ..., drawing::exportSheetDxf, in
@@ -148,6 +154,24 @@ class DrawingModel : public QObject {
     // The drawing's dimension style: {standard ("iso" | "asme"), decimals, angleDecimals, textHeight, arrowLength, unit
     // (the drawing's: "mm" | "in")}.
     Q_PROPERTY(QVariantMap dimStyle READ dimStyle NOTIFY drawingChanged)
+    // ---- the title block (drawing_titleblock.cpp) ----
+    // The fields the sheet's title block template shows, in its order: [{key, label, value (the drawing's own text,
+    // "" none), automatic (the text it shows without one, "" none), shown (the text on the sheet)}].
+    Q_PROPERTY(QVariantList titleFields READ titleFields NOTIFY drawingChanged)
+    // The revision rows, oldest first: [{index, rev, description, date, approved}].
+    Q_PROPERTY(QVariantList revisions READ revisions NOTIFY drawingChanged)
+    // The sheet's template: {id, name, sheetOwn (the sheet has one of its own), hasRevisions (the template has a
+    // revision table)}.
+    Q_PROPERTY(QVariantMap titleTemplate READ titleTemplate NOTIFY drawingChanged)
+    // The templates to choose from: RayCAD's own and every library's titleblocks/*.titleblock.json (a later library
+    // replaces an earlier one's of the same id): [{key, id, name, library, path, error ("" when it can be used)}].
+    // Read on a worker by refreshTitleTemplates().
+    Q_PROPERTY(QVariantList titleTemplates READ titleTemplates NOTIFY titleTemplatesChanged)
+    // The library folders a template can be saved into (the writable ones): [{index, name, dir}].
+    Q_PROPERTY(QVariantList templateFolders READ templateFolders NOTIFY titleTemplatesChanged)
+    // Why the last template chosen could not be used ("" when it could).
+    Q_PROPERTY(QString titleTemplateError READ titleTemplateError NOTIFY titleTemplatesChanged)
+    Q_PROPERTY(bool titleTemplatesLoading READ titleTemplatesLoading NOTIFY titleTemplatesChanged)
 
 public:
     DrawingModel(AppContext* context, Session* session, QObject* parent = nullptr);
@@ -282,6 +306,36 @@ public:
     Q_INVOKABLE void dragPreview(const QString& id, double dx, double dy);
     Q_INVOKABLE void endDragPreview();
 
+    // ---- the title block (drawing_titleblock.cpp) ----
+    QVariantList titleFields() const;
+    QVariantList revisions() const;
+    QVariantMap titleTemplate() const;
+    QVariantList titleTemplates() const;
+    QVariantList templateFolders() const;
+    QString titleTemplateError() const { return titleTemplateError_; }
+    bool titleTemplatesLoading() const { return templatesLoading_; }
+    // A field's text ("" makes it automatic again where it can be); one undo step "Edit Title Block <its label>".
+    Q_INVOKABLE bool setTitleField(const QString& key, const QString& text);
+    // Revision rows: one added after the last (the next letter, today's date), one field of one changed (rev,
+    // description, date, approved), one deleted; one undo step each ("Add Revision B", "Edit Revision B", ...).
+    Q_INVOKABLE bool addRevision();
+    Q_INVOKABLE bool editRevision(int index, const QString& field, const QString& text);
+    Q_INVOKABLE bool removeRevision(int index);
+    // Reads the templates of the libraries again (a worker; titleTemplatesChanged when done).
+    Q_INVOKABLE void refreshTitleTemplates();
+    // Uses a template of `titleTemplates` (its key): its file is read again and checked; a bad file is refused with
+    // what is wrong (titleTemplateError) and the drawing keeps its own copy. `sheetOnly`: only the sheet shown gets
+    // it; else the whole drawing (the sheets' own templates are dropped). One undo step.
+    Q_INVOKABLE bool useTitleTemplate(const QString& key, bool sheetOnly);
+    // Writes the sheet's template, named `name`, to <folder>/titleblocks/<id>.titleblock.json (folder: an index of
+    // templateFolders; the id made from the name). An existing file is replaced only with `replace`.
+    Q_INVOKABLE bool saveTitleTemplate(const QString& name, int folder, bool replace);
+    Q_INVOKABLE QString titleTemplatePath(const QString& name, int folder) const;
+    Q_INVOKABLE bool titleTemplateFileExists(const QString& name, int folder) const;
+    // What of the title block is at sheet point (x, y) mm: {field} for a cell or a notes line, {revision: index} for
+    // a row of the revision table, {} for nothing.
+    Q_INVOKABLE QVariantMap titleCellAt(double x, double y) const;
+
     // ---- C++ (the sheet item, tests) ----
     std::shared_ptr<const drawing::SheetGraphics> graphics() const { return graphics_; }
     const drawing::Drawing* drawing() const; // in the document's current state
@@ -337,6 +391,10 @@ signals:
     void previewChanged();
     // A double-click on an annotation: the view focuses its first field.
     void editRequested(const QString& id);
+    // A double-click on the title block: the view opens the title block panel at that field (or revision row, -1
+    // none).
+    void titleEditRequested(const QString& field, int revision);
+    void titleTemplatesChanged();
 
 private:
     // What a refresh made on a worker: the sheet, what it was made from (the snapshot picks and previews use), and
@@ -497,6 +555,19 @@ private:
     // A dragged annotation's preview stays until the sheet shows it moved there (or a moment passes).
     std::optional<std::pair<drawing::AnnotationId, Vec2>> pendingMove_;
     int commitsPending_ = 0;
+
+    // The title block's templates (drawing_titleblock.cpp).
+    struct TemplateEntry {
+        QString key, id, name, library, path, error;
+        std::optional<drawing::TitleTemplate> value;
+    };
+    QString fieldLabel(const std::string& key) const;
+    std::optional<drawing::TitleTemplate> loadTemplate(const TemplateEntry& e, QString* error) const;
+    std::vector<TemplateEntry> templates_;
+    QString titleTemplateError_;
+    bool templatesLoading_ = false;
+    JobHandle<std::vector<TemplateEntry>> templatesJob_;
+    std::uint64_t templatesSerial_ = 0;
 };
 
 } // namespace ray::ui

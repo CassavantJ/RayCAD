@@ -17,8 +17,9 @@
 //             note's text, the frame, the datum, the finish; a broken one: why, Re-attach and Delete), else the
 //             selected view (its name, letter, label, scale and switches; a section's direction, a detail's radius,
 //             the sheet a base view is on), else the dimension style or the sheet's settings (name, size,
-//             orientation, custom width and height, scale, projection, its place among the sheets, delete) when their
-//             toolbar button is on.
+//             orientation, custom width and height, scale, projection, its place among the sheets, delete) or the
+//             title block (TitleBlockFields: the template, the fields, the revision rows, saving the template to a
+//             library) when their toolbar button is on. A double-click on the title block opens it at that field.
 // Views whose lines are being made again after a model change keep their old lines with a dashed outline, and the
 // status line says "Updating views...". Exports wait for nothing: they make any view that is out of date first.
 import QtQuick
@@ -37,10 +38,14 @@ Item {
     readonly property bool toolOn: Drawings.tool !== ""
     property bool styleOpen: false
     property bool sheetOpen: false
+    property bool titleOpen: false
     readonly property var opts: Drawings.toolOptions
     readonly property bool viewTool: Drawings.tool === "section" || Drawings.tool === "detail"
     readonly property bool panelShown: toolOn || hasAnnotation || Drawings.selectedAnnotations.length > 1
-                                       || hasSelection || styleOpen || sheetOpen
+                                       || hasSelection || styleOpen || sheetOpen || titleOpen
+    // The title block panel shows when nothing else asks for the panel.
+    readonly property bool titleShown: titleOpen && !styleOpen && !sheetOpen && !toolOn && !hasAnnotation
+                                       && !hasSelection && Drawings.selectedAnnotations.length === 0
     // The side panel: wide enough for its fields' text (never cut), up to half the view.
     readonly property real panelWidth: Math.min(width * 0.5,
                                                 Math.max(Theme.controlHeight * 9, hiddenSwitch.implicitWidth,
@@ -61,8 +66,24 @@ Item {
             out.push(sh.name)
         return out
     }
+    // The title block panel, at a field (or a revision row, index >= 0) when given.
+    function openTitleBlock(field, revision) {
+        root.styleOpen = false
+        root.sheetOpen = false
+        root.titleOpen = true
+        Drawings.clearSelection()
+        if (Drawings.titleTemplates.length === 0)
+            Drawings.refreshTitleTemplates()
+        Qt.callLater(() => {
+            if (revision !== undefined && revision >= 0)
+                titleFields.focusRevision(revision)
+            else if (field !== undefined && field !== "")
+                titleFields.focusField(field)
+        })
+    }
     function openSheetSettings(focusName) {
         root.styleOpen = false
+        root.titleOpen = false
         root.sheetOpen = true
         Drawings.clearSelection()
         if (focusName)
@@ -98,6 +119,9 @@ Item {
         function onToolChanged() {
             if (Drawings.toolTyping)
                 Qt.callLater(() => noteText.forceActiveFocus())
+        }
+        function onTitleEditRequested(field, revision) {
+            root.openTitleBlock(field, revision)
         }
     }
 
@@ -349,8 +373,25 @@ Item {
                     Accessible.checked: checked
                     onClicked: {
                         root.styleOpen = !root.styleOpen
-                        if (root.styleOpen)
+                        if (root.styleOpen) {
                             root.sheetOpen = false
+                            root.titleOpen = false
+                        }
+                    }
+                }
+                ToolButton {
+                    objectName: "drawingTitleBlock"
+                    iconName: "title-block"
+                    checked: root.titleOpen
+                    toolTipText: qsTr("Title block: its fields, the revisions and the template (double-click the "
+                                      + "title block on the sheet to edit a field)")
+                    Accessible.checkable: true
+                    Accessible.checked: checked
+                    onClicked: {
+                        if (root.titleOpen)
+                            root.titleOpen = false
+                        else
+                            root.openTitleBlock("", -1)
                     }
                 }
             }
@@ -513,6 +554,7 @@ Item {
                                  : root.hasAnnotation ? root.ann.title
                                  : root.hasSelection ? qsTr("View %1").arg(root.sel.name)
                                  : root.styleOpen ? qsTr("Dimension style")
+                                 : root.titleShown ? qsTr("Title block")
                                  : qsTr("Sheet %1").arg(Drawings.sheetName)
 
                 Flickable {
@@ -1100,6 +1142,30 @@ Item {
                                                  : qsTr("A drawing keeps at least one sheet")
                                     onClicked: Drawings.removeSheet(Drawings.sheetIndex)
                                 }
+                            }
+                        }
+
+                        // ---- the title block ----
+                        Column {
+                            objectName: "drawingTitlePanel"
+                            visible: root.titleShown
+                            width: parent.width
+                            spacing: Theme.spacingXs
+                            PanelHeader {
+                                width: parent.width
+                                title: qsTr("Title block")
+                                iconName: "title-block"
+                                ToolButton {
+                                    objectName: "drawingTitleClose"
+                                    iconName: "close"
+                                    compact: true
+                                    toolTipText: qsTr("Close the title block")
+                                    onClicked: root.titleOpen = false
+                                }
+                            }
+                            TitleBlockFields {
+                                id: titleFields
+                                width: parent.width
                             }
                         }
                     }

@@ -452,6 +452,59 @@ Result<Tolerance> readTolerance(const Value& v, const std::string& where, bool a
     return t;
 }
 
+} // namespace
+
+// A title block template: its own JSON form (ray_drawing/titleblock.h), checked as strictly as a template file.
+Result<TitleTemplate> readTitleBlock(const Value& v, const std::string& where, bool args)
+{
+    auto t = ray::drawing::titleTemplateFromJson(json::write(v));
+    if (!t) {
+        if (t.error().code == ErrorCode::FormatTooNew) {
+            return tl::unexpected(Error{ErrorCode::FormatTooNew,
+                                        "This document needs a newer RayCAD: " + where + ": " + t.error().message,
+                                        {}});
+        }
+        return fail(where, args, t.error().message);
+    }
+    return std::move(*t);
+}
+
+Value toJson(const TitleTemplate& t)
+{
+    auto v = json::parse(ray::drawing::titleTemplateToJson(t));
+    return v ? std::move(*v) : Value::object({});
+}
+
+Result<Revision> readRevision(const Value& v, const std::string& where, bool args)
+{
+    Reader r(v, where, args);
+    if (auto ok = r.object(); !ok) {
+        return tl::unexpected(ok.error());
+    }
+    Revision out;
+    RAY_DJ_TRY(rev, r.text("rev", std::string()));
+    RAY_DJ_TRY(description, r.text("description", std::string()));
+    RAY_DJ_TRY(date, r.text("date", std::string()));
+    RAY_DJ_TRY(approved, r.text("approved", std::string()));
+    out.rev = std::move(*rev);
+    out.description = std::move(*description);
+    out.date = std::move(*date);
+    out.approved = std::move(*approved);
+    out.extraJson = extras(v, {"approved", "date", "description", "rev"});
+    return out;
+}
+
+Value toJson(const Revision& r)
+{
+    return withExtras({{"approved", str(r.approved)},
+                       {"date", str(r.date)},
+                       {"description", str(r.description)},
+                       {"rev", str(r.rev)}},
+                      r.extraJson);
+}
+
+namespace {
+
 Result<Sheet> readSheet(const Value& v, const std::string& where, bool args)
 {
     Reader r(v, where, args);
@@ -497,8 +550,12 @@ Result<Sheet> readSheet(const Value& v, const std::string& where, bool args)
             s.annotations.push_back(std::move(*a));
         }
     }
-    s.extraJson = extras(
-        v, {"annotations", "height", "id", "name", "orientation", "projection", "scale", "size", "views", "width"});
+    if (const Value* tb = r.find("titleBlock")) {
+        RAY_DJ_TRY(t, readTitleBlock(*tb, where + " title block", args));
+        s.titleBlock = std::move(*t);
+    }
+    s.extraJson = extras(v, {"annotations", "height", "id", "name", "orientation", "projection", "scale", "size",
+                             "titleBlock", "views", "width"});
     return s;
 }
 
@@ -526,6 +583,9 @@ Value sheetJson(const Sheet& s)
             list.push_back(toJson(a));
         }
         m.push_back({"annotations", Value::array(std::move(list))});
+    }
+    if (s.titleBlock) {
+        m.push_back({"titleBlock", toJson(*s.titleBlock)});
     }
     return withExtras(std::move(m), s.extraJson);
 }
@@ -914,6 +974,18 @@ Value toJson(const Drawing& d)
     if (d.style != DimStyle{}) {
         m.push_back({"dimStyle", dimStyleJson(d.style)});
     }
+    // The title block's template and the revision rows only when there are some, so a drawing without them keeps its
+    // bytes (and its document its hash).
+    if (d.titleBlock) {
+        m.push_back({"titleBlock", toJson(*d.titleBlock)});
+    }
+    if (!d.revisions.empty()) {
+        Value::Array rows;
+        for (const Revision& r : d.revisions) {
+            rows.push_back(toJson(r));
+        }
+        m.push_back({"revisions", Value::array(std::move(rows))});
+    }
     return withExtras(std::move(m), d.extraJson);
 }
 
@@ -956,7 +1028,21 @@ Result<Drawing> readDrawing(const Value& v, const std::string& where, bool args)
         RAY_DJ_TRY(sheet, readSheet(sheets->asArray()[i], where + " sheet " + std::to_string(i + 1), args));
         d.sheets.push_back(std::move(*sheet));
     }
-    d.extraJson = extras(v, {"dimStyle", "fields", "id", "name", "schema", "sheets", "units"});
+    if (const Value* tb = r.find("titleBlock")) {
+        RAY_DJ_TRY(t, readTitleBlock(*tb, where + " title block", args));
+        d.titleBlock = std::move(*t);
+    }
+    if (const Value* rows = r.find("revisions")) {
+        if (!rows->isArray() || rows->asArray().size() > 1000) {
+            return r.error("revisions", "must be an array of revision rows");
+        }
+        for (std::size_t i = 0; i < rows->asArray().size(); ++i) {
+            RAY_DJ_TRY(row, readRevision(rows->asArray()[i], where + " revision " + std::to_string(i + 1), args));
+            d.revisions.push_back(std::move(*row));
+        }
+    }
+    d.extraJson =
+        extras(v, {"dimStyle", "fields", "id", "name", "revisions", "schema", "sheets", "titleBlock", "units"});
     if (auto ok = checkDrawing(d, where, args); !ok) {
         return tl::unexpected(ok.error());
     }

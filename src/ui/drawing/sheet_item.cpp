@@ -520,6 +520,13 @@ void SheetItem::mouseDoubleClickEvent(QMouseEvent* e)
     if (!ann.isEmpty()) {
         model_->selectAnnotation(ann, false);
         emit model_->editRequested(ann);
+    } else if (model_->viewAt(s.x(), s.y()).isEmpty()) {
+        // The title block: the panel opens at the field (or revision row) under the pointer.
+        const QVariantMap cell = model_->titleCellAt(s.x(), s.y());
+        if (!cell.isEmpty())
+            emit model_->titleEditRequested(
+                cell.value(QStringLiteral("field")).toString(),
+                cell.contains(QStringLiteral("revision")) ? cell.value(QStringLiteral("revision")).toInt() : -1);
     }
     e->accept();
 }

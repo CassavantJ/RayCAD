@@ -208,6 +208,9 @@ var paths = {
     "flip": { d: "M 2.5 5.5 H 13 M 10.5 3 L 13 5.5 L 10.5 8 M 13.5 10.5 H 3 M 5.5 8 L 3 10.5 L 5.5 13" },
     "sheet-size": { d: "M 1.75 3.5 H 14.25 V 12.5 H 1.75 Z M 4 5.75 L 7 8 M 4 5.75 H 6 M 4 5.75 V 7.25 M 12 10.25 L 9 8 "
                        + "M 12 10.25 H 10 M 12 10.25 V 8.75" },
+    // A drawing's title block: a sheet with a block of cells in its bottom-right corner.
+    "title-block": { d: "M 1.75 3.5 H 14.25 V 12.5 H 1.75 Z M 7.5 12.5 V 8.75 H 14.25 M 7.5 10.75 H 14.25 "
+                        + "M 10.75 8.75 V 10.75" },
     // Drawing dimensions and annotations, each by what it draws: extension lines and a dimension line with its
     // arrowheads (a four-point spark over it: the smart one), along, across or aslant; a circle crossed by its
     // diameter; an arc and its radius; two lines and the arc between them; ticks from one base line (ordinate), lines

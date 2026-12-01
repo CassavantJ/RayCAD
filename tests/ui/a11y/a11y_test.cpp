@@ -769,6 +769,27 @@ void walkFeatures(Window& w, const Check& check)
         5000));
     QTest::qWait(300);
     check(w, "drawing: sheet settings and tabs");
+    // The title block panel: the template, every field, a revision row, saving the template.
+    {
+        drawing::Revision a;
+        a.rev = "A";
+        a.description = "First issue";
+        const doc::Command add = api::drawing::revisionAddCommand(
+            drawing::DrawingId{Uuid::fromString(drawings->drawingId().toStdString())}, a, "Add Revision A");
+        w.invoke(add.name, add.argsJson);
+    }
+    QMetaObject::invokeMethod(w.find(QStringLiteral("drawingTitleBlock")), "click");
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            QQuickItem* p = w.find(QStringLiteral("drawingTitlePanel"));
+            return p != nullptr && p->isVisible() &&
+                   w.find(QStringLiteral("drawingRevision.0.description")) != nullptr &&
+                   !drawings->titleTemplatesLoading() && drawings->titleTemplates().size() >= 2 && !drawings->busy();
+        },
+        kTimeoutMs));
+    QTest::qWait(300);
+    check(w, "drawing: title block");
+    QMetaObject::invokeMethod(w.find(QStringLiteral("drawingTitleClose")), "click");
     REQUIRE(w.run("drawings.tool.section"));
     REQUIRE(QTest::qWaitFor([&] { return drawings->tool() == QStringLiteral("section"); }, 5000));
     {

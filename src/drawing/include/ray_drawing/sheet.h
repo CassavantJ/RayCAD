@@ -93,35 +93,37 @@ struct PlacedAnnotation {
     std::vector<Vec2> grips; // the points it is attached to (extension line origins, arrow tips, leader ends)
 };
 
+// A part of the title block on the sheet, for a double-click that edits it: a cell showing `field`, a line of the
+// notes block showing `field`, or a row of the revision table (`revision`: its index in Drawing::revisions).
+struct PlacedTitleCell {
+    Box3 box{}; // sheet mm (x, y)
+    std::string field;
+    int revision = -1;
+};
+
 struct SheetGraphics {
     Vec2 size{};
     std::vector<Prim> prims;
     std::vector<PlacedView> views;
     std::vector<PlacedAnnotation> annotations; // in the sheet's order
+    std::vector<PlacedTitleCell> titleCells;   // the title block's cells, notes and revision rows
 };
 
-// ---------- Title block template ----------
-// A title block is data: cells (sheet mm from the block's lower-left corner) that show a label and one field.
-// Fields: any key of Drawing::fields, plus the sheet's own "scale", "sheet" ("1 of 2"), "size" ("A3"), "units"
-// ("mm" or "in"), "projection" ("Third angle"), and "title" (falls back to the drawing's name).
-struct TitleCell {
-    double x = 0, y = 0, w = 0, h = 0;
-    std::string label;             // small text at the cell's top left, "" none
-    std::string field;             // the field shown, "" none
-    double textHeight = 3.5;       // of the field's text
-    bool projectionSymbol = false; // the cell holds the projection symbol instead of text
-};
-struct TitleTemplate {
-    std::string name;
-    double width = 180, height = 40;
-    double margin = 10; // the border's distance from the sheet's edge
-    std::vector<TitleCell> cells;
-};
-// RayCAD's own default title block (drawn for RayCAD; not taken from any product or standard sheet).
-TitleTemplate defaultTitleTemplate();
-
-// The text a field shows on a sheet.
-std::string fieldText(const Drawing&, std::size_t sheetIndex, const std::string& field);
+// ---------- Title block (the template: titleblock.h) ----------
+// The text a field shows on a sheet: the drawing's text for it, else the automatic one (model.h Fields): "title" the
+// drawing's name, "units" ("mm" or "in"), the sheet's "scale", "sheet" ("1 of 2"), "size" ("A3"), "projection"
+// ("Third angle"), "revision" the newest revision row's, the notes (noteText), and any key of `fromDocument` (the
+// document's "material": api drawing.h documentFields).
+std::string fieldText(const Drawing&, std::size_t sheetIndex, const std::string& field,
+                      const Fields& fromDocument = {});
+// The automatic text of a notes field for a dimension standard and units ("" for a key that is not one):
+//   unitsNote      "DIMENSIONS IN MM" | "DIMENSIONS IN INCHES"
+//   toleranceNote  ISO: "TOLERANCES: LINEAR ±0.1, ANGULAR ±0.5°" (inches: ±0.005); ASME, by decimal places:
+//                  "TOLERANCES: X.X ±0.2, X.XX ±0.1, ANGULAR ±0.5°" (inches: ".XX ±.01, .XXX ±.005, ANGULAR ±0.5°")
+//   edgeNote       "BREAK SHARP EDGES"
+//   finishNote     "SURFACE FINISH Ra 3.2" (ASME inches: "SURFACE FINISH Ra 125 µin")
+//   standardNote   ISO: "TOLERANCING PER ISO 8015"; ASME: "DIMENSIONING AND TOLERANCING PER ASME Y14.5"
+std::string noteText(const std::string& field, DimStandard, UnitSystem);
 
 // ---------- Composition ----------
 struct SheetState {
@@ -130,10 +132,13 @@ struct SheetState {
     std::map<ViewId, std::string> errors;       // views that could not be made
     ResolvedAnnotations annotations;            // the sheet's annotations resolved (api resolveAnnotations); one
                                                 // absent is Pending and not drawn
+    Fields fromDocument; // title block fields the document fills in (api drawing.h documentFields: "material")
 };
-// The sheet `sheetIndex` of `drawing` (an index out of range gives an empty sheet). Deterministic.
+// The sheet `sheetIndex` of `drawing` (an index out of range gives an empty sheet), with its title block template
+// (titleTemplateOf) unless `title` is given. Deterministic. Drawn in this order: the border, the zone markers, the
+// title block's cells and outline, the revision table, the notes block, then the views and annotations.
 SheetGraphics composeSheet(const Drawing&, std::size_t sheetIndex, const SheetState&,
-                           const TitleTemplate& title = defaultTitleTemplate());
+                           const TitleTemplate* title = nullptr);
 
 // How a view lines up with its parent. X: it moves along x only, keeping its parent's y (a view from the left or
 // the right; a section whose cut is vertical on its parent: the section looks sideways and shows the parent's
