@@ -35,7 +35,7 @@
 //
 // G AND M WORDS THIS POST CAN WRITE (for the independent G-code reader, T-043)
 //  G0 G1 G2 G3 G4 G17 G18 G19 G20 G21 G28 G40 G41 G42 G43 G49 G53 G54..G59 G54.1 G73 G74 G80 G81 G82 G83 G84 G85 G89
-//  G76 G87 (feature gap 10) G90 G91 G94 G98 G99; M3 M4 M5 M6 M29 M30 and the coolant codes of property coolantCodes (default M7 M8 M9),
+//  G76 G87 (feature gap 10) G90 G91 G94 G98 G99, and with highSpeedMode G05.1 (Q1 / Q0) or G08 (P1 / P0); M3 M4 M5 M6 M29 M30 and the coolant codes of property coolantCodes (default M7 M8 M9),
 //  M1 with optionalStop. Other words: N O T S F H D X Y Z I J K R Q P, comments in ( ), "%" at start and end.
 
 "use strict";
@@ -184,6 +184,11 @@ definePost({
     arcFormat: { type: "enum", title: "Arc centre format", default: "IJK", values: ["IJK", "R"], group: "Motion",
       description: "IJK (centre offsets, full circles allowed) or R (radius; arcs are split at 90 degrees, as a radius " +
         "arc near 180 degrees or above is ill-conditioned [N 3.5.3.1])." },
+    highSpeedMode: { type: "enum", title: "High-speed / smoothing mode", default: "off",
+      values: ["off", "G05.1Q1", "G08P1"], group: "Motion",
+      description: "G05.1Q1: AI contour control on after the safe start (G05.1 Q1), off before M30 (G05.1 Q0). " +
+        "G08P1: the older AI advanced preview control (G08 P1 ... G08 P0). Both need the option on the control and " +
+        "are [F1, unverified]: a warning is given when used." },
   },
 
   // ---------- program start ----------
@@ -197,6 +202,7 @@ definePost({
     this.tapWarned = false;
     this.arcFormat = p.arcFormat;
     this.dwellUnits = p.dwellUnits;
+    this.highSpeed = p.highSpeedMode;
     this.wcs = this.wcsCode(ctx.workOffset, out);
     // toolChangeRetract none is accepted only when the user asserts that M6 leaves Z retracted: otherwise the first X/Y
     // move after a tool change would run at an unknown height (the builder's M6 macro decides [F1, unverified]).
@@ -266,6 +272,12 @@ definePost({
     }
     out.block(out.modal("plane", "G17"), "G40", "G49", "G80", out.modal("distance", "G90"), "G94",
       extra === "" ? null : extra);
+    // Smoothing: once for the whole program, cancelled before M30 [F1, unverified: "AI contour control"].
+    if (this.highSpeed !== "off") {
+      out.warn("post property highSpeedMode = " + this.highSpeed + ": the code and the option are [F1, unverified] " +
+        "for this control; check them in the machine's manual before running the program");
+      out.block(this.highSpeed === "G05.1Q1" ? "G05.1 Q1" : "G08 P1");
+    }
   },
 
   wcsCode(offset, out) {
@@ -444,6 +456,7 @@ definePost({
     if (this.cycleActive) out.block("G80");
     if (this.spindle !== null) out.block("M5");
     this.coolantOff(out);
+    if (this.highSpeed !== "off") out.block(this.highSpeed === "G05.1Q1" ? "G05.1 Q0" : "G08 P0");
     // End of program and reset [F1, unverified: 'Program end M30'; N 3.6.1], then the "%" trailer.
     out.block("M30");
     out.raw("%");

@@ -34,6 +34,18 @@ struct GeometrySpec {
     bool several() const { return kinds.size() > 1; }
 };
 GeometrySpec geometrySpec(const QJsonObject& schema);
+
+// Gap B7: which sketch curve or point a click in the view takes. `candidates` are those within reach of the click,
+// nearest on screen first, each with its depth along the view (mm from the camera); `hitDepth` is the depth of the
+// model's face under the click (none: nothing there). The nearest candidate not behind that face (its depth at most
+// hitDepth + max(0.5 mm, 0.5 % of hitDepth): a curve drawn on the face counts as in front) is taken; -1 when every one
+// is behind the model.
+struct SketchCandidate {
+    int index = -1;
+    double px = 0;    // distance from the click on screen
+    double depth = 0; // along the view, mm
+};
+int visibleSketchPick(const std::vector<SketchCandidate>& candidates, std::optional<double> hitDepth);
 // The five heights in their order.
 const QStringList& heightKeys();
 // x-heightsUsed, in heightKeys() order (all five when absent): its keys (the object form) or its names (the array
@@ -103,6 +115,7 @@ struct OperationInput {
     QJsonArray sketchGeometry;         // gap B7: [{"sketch", "entities"}]; given when not empty, or `clearSketch`
     bool clearSketch = false;          // gap B7: an edit that takes every sketch curve away
     QJsonObject params;
+    QJsonValue pattern = QJsonValue(QJsonValue::Undefined);    // gap row 2.10: an object, null (none) or undefined
     QJsonValue calculated = QJsonValue(QJsonValue::Undefined); // an object, null (forget it) or undefined (as it is)
     QJsonArray libraryTools, libraryHolders;                   // items to embed in the same step
 };

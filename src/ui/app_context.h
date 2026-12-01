@@ -93,7 +93,14 @@ public:
     Q_INVOKABLE bool invoke(const QString& actionId, const QString& argsJson = QStringLiteral("{}"));
     using ActionHandler = std::function<bool(const QString& actionId, const QString& argsJson)>;
     void setActionHandler(ActionHandler handler) { actionHandler_ = std::move(handler); }
-    // The handler alone (the command palette runs registry actions itself): true if it took the action.
+    // B10: why the shown document cannot be switched for another now ("" when it can): a tool open on it (a feature
+    // or CAM panel, the sketch mode, a simulation) works on that document and would lose its work. AppHost sets it.
+    using SwitchGuard = std::function<QString()>;
+    void setDocumentSwitchGuard(SwitchGuard guard) { switchGuard_ = std::move(guard); }
+    QString documentSwitchBlocked() const
+    {
+        return switchGuard_ ? switchGuard_() : QString();
+    } // The handler alone (the command palette runs registry actions itself): true if it took the action.
     bool handleAction(const QString& actionId, const QString& argsJson)
     {
         return app_ != nullptr && actionHandler_ && actionHandler_(actionId, argsJson);
@@ -125,6 +132,7 @@ private:
     QString message_;
     bool messageIsError_ = false;
     ActionHandler actionHandler_;
+    SwitchGuard switchGuard_;
 };
 
 } // namespace ray::ui

@@ -2,6 +2,8 @@
 // markers) follows the R2000 part of the public DXF reference.
 #include "dxf.h"
 
+#include <ray_sketch/dxf_writer.h>
+
 #include "loops_curves.h"
 #include "model.h"
 
@@ -13,6 +15,7 @@
 #include <fstream>
 #include <numbers>
 #include <set>
+#include <tuple>
 
 namespace ray::sketch {
 
@@ -109,139 +112,21 @@ struct Bounds {
     }
 };
 
-class Writer {
-public:
-    explicit Writer(double scale) : scale_(scale) {}
+// Layer and line type handles beyond the fixed ones: layers added by addLayer, then line types added by addLineType.
+constexpr unsigned kFirstExtraLayer = 0x40, kFirstExtraLtype = 0x80;
 
-    void line(Vec2 a, Vec2 b, bool construction)
-    {
-        a = s(a);
-        b = s(b);
-        start("LINE", construction);
-        e_.pair(100, "AcDbLine");
-        xy(10, a);
-        xy(11, b);
-    }
-    void arc(Vec2 c, Vec2 from, Vec2 to, bool ccw, bool construction)
-    {
-        if (!ccw) {
-            std::swap(from, to);
-        }
-        const double r = dist(from, c) * scale_;
-        const double a0 = degreesOf(c, from);
-        const double a1 = degreesOf(c, to);
-        c = s(c);
-        start("ARC", construction);
-        e_.pair(100, "AcDbCircle");
-        xy(10, c);
-        e_.num(40, r);
-        e_.pair(100, "AcDbArc");
-        e_.num(50, a0);
-        e_.num(51, a1);
-        bounds_.add({c.x - r, c.y - r});
-        bounds_.add({c.x + r, c.y + r});
-    }
-    void circle(Vec2 c, double r, bool construction)
-    {
-        c = s(c);
-        r *= scale_;
-        start("CIRCLE", construction);
-        e_.pair(100, "AcDbCircle");
-        xy(10, c);
-        e_.num(40, r);
-        bounds_.add({c.x - r, c.y - r});
-        bounds_.add({c.x + r, c.y + r});
-    }
-    // A whole ellipse: centre, the major semi-axis as a vector, the axis ratio and the full parameter range.
-    void ellipse(Vec2 c, Vec2 majorEnd, double minor, bool construction)
-    {
-        const Vec2 cs = s(c);
-        const Vec2 ms = s(majorEnd);
-        const Vec2 axis{ms.x - cs.x, ms.y - cs.y};
-        const double a = std::sqrt(axis.x * axis.x + axis.y * axis.y);
-        start("ELLIPSE", construction);
-        e_.pair(100, "AcDbEllipse");
-        xy(10, cs);
-        e_.num(11, axis.x);
-        e_.num(21, axis.y);
-        e_.num(31, 0.0);
-        e_.num(40, a > 0 ? minor * scale_ / a : 1.0);
-        e_.num(41, 0.0);
-        e_.num(42, 2 * std::numbers::pi);
-        bounds_.add({cs.x - a, cs.y - a});
-        bounds_.add({cs.x + a, cs.y + a});
-    }
-    void point(Vec2 p, bool construction)
-    {
-        p = s(p);
-        start("POINT", construction);
-        e_.pair(100, "AcDbPoint");
-        xy(10, p);
-    }
-    void spline(std::vector<Vec2> poles, int degree, bool closed, bool construction)
-    {
-        for (Vec2& q : poles) {
-            q = s(q);
-        }
-        const int n = static_cast<int>(poles.size());
-        std::vector<double> knots;
-        if (closed) {
-            // Periodic uniform: the first `degree` control points repeat at the end, knots 0, 1, 2, ...
-            for (int i = 0; i < degree; ++i) {
-                poles.push_back(poles[static_cast<std::size_t>(i)]);
-            }
-            for (int i = 0; i <= n + 2 * degree; ++i) {
-                knots.push_back(static_cast<double>(i));
-            }
-        } else {
-            knots = clampedUniformKnots(n, degree);
-        }
-        start("SPLINE", construction);
-        e_.pair(100, "AcDbSpline");
-        e_.num(210, 0);
-        e_.num(220, 0);
-        e_.num(230, 1);
-        e_.integer(70, closed ? 1 + 2 + 8 : 8);
-        e_.integer(71, degree);
-        e_.integer(72, static_cast<long long>(knots.size()));
-        e_.integer(73, static_cast<long long>(poles.size()));
-        e_.integer(74, 0);
-        e_.num(42, 1e-10);
-        e_.num(43, 1e-10);
-        for (const double k : knots) {
-            e_.num(40, k);
-        }
-        for (const Vec2& q : poles) {
-            xy(10, q);
-        }
-    }
+} // namespace
 
-    bool usesConstruction() const { return construction_; }
-    std::string document(UnitSystem units)
-    {
-        Out o;
-        o.pair(999, "RayCAD sketch export");
-        header(o, units);
-        o.pair(0, "SECTION");
-        o.pair(2, "CLASSES");
-        o.pair(0, "ENDSEC");
-        tables(o);
-        blocks(o);
-        o.pair(0, "SECTION");
-        o.pair(2, "ENTITIES");
-        o.text() += e_.text();
-        o.pair(0, "ENDSEC");
-        objects(o);
-        o.pair(0, "EOF");
-        return std::move(o.text());
-    }
+struct DxfWriter::Impl {
+    explicit Impl(double scale) : scale_(scale) {}
 
-private:
     double scale_;
     Out e_;
     unsigned next_ = h::kFirstEntity;
     Bounds bounds_;
-    bool construction_ = false;
+    bool construction_ = false; // an entity is on CONSTRUCTION, which was not added
+    std::vector<DxfLayer> layers_;
+    std::vector<DxfLineType> ltypes_;
 
     Vec2 s(Vec2 p) const { return {p.x * scale_, p.y * scale_}; }
     void xy(int code, Vec2 p)
@@ -251,14 +136,20 @@ private:
         e_.num(code + 20, 0);
         bounds_.add(p);
     }
-    void start(const char* type, bool construction)
+    bool added(std::string_view layer) const
     {
-        construction_ = construction_ || construction;
+        return std::any_of(layers_.begin(), layers_.end(), [&](const DxfLayer& l) { return l.name == layer; });
+    }
+    void start(const char* type, std::string_view layer)
+    {
+        if (layer == kDxfConstructionLayer && !added(layer)) {
+            construction_ = true;
+        }
         e_.pair(0, type);
         e_.pair(5, hex(next_++));
         e_.pair(330, hex(h::ModelSpaceRecord));
         e_.pair(100, "AcDbEntity");
-        e_.pair(8, construction ? kDxfConstructionLayer : "0");
+        e_.pair(8, layer);
     }
 
     static void table(Out& o, const char* name, unsigned handle, int count)
@@ -304,6 +195,10 @@ private:
         o.integer(70, inch ? 1 : 4);
         o.pair(9, "$MEASUREMENT");
         o.integer(70, inch ? 0 : 1);
+        if (!ltypes_.empty()) {
+            o.pair(9, "$LTSCALE");
+            o.num(40, 1);
+        }
         o.pair(0, "ENDSEC");
     }
 
@@ -354,7 +249,7 @@ private:
         o.integer(78, 0);
         o.pair(0, "ENDTAB");
 
-        table(o, "LTYPE", h::LtypeTable, 3);
+        table(o, "LTYPE", h::LtypeTable, 3 + static_cast<int>(ltypes_.size()));
         for (const auto& [handle, name] : {std::pair{h::LtypeByBlock, "ByBlock"}, std::pair{h::LtypeByLayer, "ByLayer"},
                                            std::pair{h::LtypeContinuous, "Continuous"}}) {
             record(o, "LTYPE", handle, h::LtypeTable, "AcDbLinetypeTableRecord");
@@ -365,21 +260,44 @@ private:
             o.integer(73, 0);
             o.num(40, 0);
         }
+        for (std::size_t i = 0; i < ltypes_.size(); ++i) {
+            const DxfLineType& lt = ltypes_[i];
+            record(o, "LTYPE", kFirstExtraLtype + static_cast<unsigned>(i), h::LtypeTable, "AcDbLinetypeTableRecord");
+            o.pair(2, lt.name);
+            o.integer(70, 0);
+            o.pair(3, lt.description);
+            o.integer(72, 65);
+            o.integer(73, static_cast<long long>(lt.pattern.size()));
+            double total = 0;
+            for (const double d : lt.pattern) {
+                total += std::fabs(d) * scale_;
+            }
+            o.num(40, total);
+            for (const double d : lt.pattern) {
+                o.num(49, d * scale_);
+                o.integer(74, 0);
+            }
+        }
         o.pair(0, "ENDTAB");
 
-        table(o, "LAYER", h::LayerTable, construction_ ? 2 : 1);
-        for (const auto& [handle, name, colour] :
-             {std::tuple{h::Layer0, "0", 7}, std::tuple{h::LayerConstruction, kDxfConstructionLayer, 8}}) {
-            if (handle == h::LayerConstruction && !construction_) {
-                continue;
-            }
+        table(o, "LAYER", h::LayerTable, 1 + (construction_ ? 1 : 0) + static_cast<int>(layers_.size()));
+        const auto layer = [&o](unsigned handle, std::string_view name, int colour, std::string_view ltype,
+                                int weight) {
             record(o, "LAYER", handle, h::LayerTable, "AcDbLayerTableRecord");
             o.pair(2, name);
             o.integer(70, 0);
             o.integer(62, colour);
-            o.pair(6, "Continuous");
-            o.integer(370, -3);
+            o.pair(6, ltype);
+            o.integer(370, weight);
             o.pair(390, hex(h::PlotStyleNormal));
+        };
+        layer(h::Layer0, "0", 7, "Continuous", -3);
+        if (construction_) {
+            layer(h::LayerConstruction, kDxfConstructionLayer, 8, "Continuous", -3);
+        }
+        for (std::size_t i = 0; i < layers_.size(); ++i) {
+            const DxfLayer& l = layers_[i];
+            layer(kFirstExtraLayer + static_cast<unsigned>(i), l.name, l.colour, l.lineType, l.lineWeight);
         }
         o.pair(0, "ENDTAB");
 
@@ -499,7 +417,226 @@ private:
     }
 };
 
-} // namespace
+DxfWriter::DxfWriter(double scale) : impl_(std::make_unique<Impl>(scale)) {}
+DxfWriter::~DxfWriter() = default;
+
+void DxfWriter::addLineType(DxfLineType lt)
+{
+    impl_->ltypes_.push_back(std::move(lt));
+}
+
+void DxfWriter::addLayer(DxfLayer layer)
+{
+    if (layer.name != "0" && !impl_->added(layer.name)) {
+        impl_->layers_.push_back(std::move(layer));
+    }
+}
+
+void DxfWriter::line(Vec2 a, Vec2 b, std::string_view layer)
+{
+    Impl& w = *impl_;
+    a = w.s(a);
+    b = w.s(b);
+    w.start("LINE", layer);
+    w.e_.pair(100, "AcDbLine");
+    w.xy(10, a);
+    w.xy(11, b);
+}
+
+void DxfWriter::arc(Vec2 c, double radius, double startDeg, double endDeg, std::string_view layer)
+{
+    Impl& w = *impl_;
+    const double r = radius * w.scale_;
+    c = w.s(c);
+    w.start("ARC", layer);
+    w.e_.pair(100, "AcDbCircle");
+    w.xy(10, c);
+    w.e_.num(40, r);
+    w.e_.pair(100, "AcDbArc");
+    w.e_.num(50, startDeg);
+    w.e_.num(51, endDeg);
+    w.bounds_.add({c.x - r, c.y - r});
+    w.bounds_.add({c.x + r, c.y + r});
+}
+
+void DxfWriter::circle(Vec2 c, double r, std::string_view layer)
+{
+    Impl& w = *impl_;
+    c = w.s(c);
+    r *= w.scale_;
+    w.start("CIRCLE", layer);
+    w.e_.pair(100, "AcDbCircle");
+    w.xy(10, c);
+    w.e_.num(40, r);
+    w.bounds_.add({c.x - r, c.y - r});
+    w.bounds_.add({c.x + r, c.y + r});
+}
+
+void DxfWriter::ellipse(Vec2 c, Vec2 majorEnd, double minor, std::string_view layer, double t0, double t1)
+{
+    Impl& w = *impl_;
+    const Vec2 cs = w.s(c);
+    const Vec2 ms = w.s(majorEnd);
+    const Vec2 axis{ms.x - cs.x, ms.y - cs.y};
+    const double a = std::sqrt(axis.x * axis.x + axis.y * axis.y);
+    w.start("ELLIPSE", layer);
+    w.e_.pair(100, "AcDbEllipse");
+    w.xy(10, cs);
+    w.e_.num(11, axis.x);
+    w.e_.num(21, axis.y);
+    w.e_.num(31, 0.0);
+    w.e_.num(40, a > 0 ? minor * w.scale_ / a : 1.0);
+    w.e_.num(41, t0);
+    w.e_.num(42, t1);
+    w.bounds_.add({cs.x - a, cs.y - a});
+    w.bounds_.add({cs.x + a, cs.y + a});
+}
+
+void DxfWriter::point(Vec2 p, std::string_view layer)
+{
+    Impl& w = *impl_;
+    p = w.s(p);
+    w.start("POINT", layer);
+    w.e_.pair(100, "AcDbPoint");
+    w.xy(10, p);
+}
+
+void DxfWriter::spline(std::vector<Vec2> poles, int degree, bool closed, std::string_view layer)
+{
+    Impl& w = *impl_;
+    for (Vec2& q : poles) {
+        q = w.s(q);
+    }
+    const int n = static_cast<int>(poles.size());
+    std::vector<double> knots;
+    if (closed) {
+        // Periodic uniform: the first `degree` control points repeat at the end, knots 0, 1, 2, ...
+        for (int i = 0; i < degree; ++i) {
+            poles.push_back(poles[static_cast<std::size_t>(i)]);
+        }
+        for (int i = 0; i <= n + 2 * degree; ++i) {
+            knots.push_back(static_cast<double>(i));
+        }
+    } else {
+        knots = clampedUniformKnots(n, degree);
+    }
+    w.start("SPLINE", layer);
+    w.e_.pair(100, "AcDbSpline");
+    w.e_.num(210, 0);
+    w.e_.num(220, 0);
+    w.e_.num(230, 1);
+    w.e_.integer(70, closed ? 1 + 2 + 8 : 8);
+    w.e_.integer(71, degree);
+    w.e_.integer(72, static_cast<long long>(knots.size()));
+    w.e_.integer(73, static_cast<long long>(poles.size()));
+    w.e_.integer(74, 0);
+    w.e_.num(42, 1e-10);
+    w.e_.num(43, 1e-10);
+    for (const double k : knots) {
+        w.e_.num(40, k);
+    }
+    for (const Vec2& q : poles) {
+        w.xy(10, q);
+    }
+}
+
+void DxfWriter::polyline(const std::vector<Vec2>& pts, bool closed, std::string_view layer)
+{
+    Impl& w = *impl_;
+    w.start("LWPOLYLINE", layer);
+    w.e_.pair(100, "AcDbPolyline");
+    w.e_.integer(90, static_cast<long long>(pts.size()));
+    w.e_.integer(70, closed ? 1 : 0);
+    w.e_.num(43, 0);
+    for (Vec2 p : pts) {
+        p = w.s(p);
+        w.e_.num(10, p.x);
+        w.e_.num(20, p.y);
+        w.bounds_.add(p);
+    }
+}
+
+void DxfWriter::solid(const std::vector<Vec2>& corners, std::string_view layer)
+{
+    if (corners.size() < 3) {
+        return;
+    }
+    Impl& w = *impl_;
+    w.start("SOLID", layer);
+    w.e_.pair(100, "AcDbTrace");
+    // SOLID's corners go 1, 2, 4, 3 around the outline.
+    const Vec2 c0 = w.s(corners[0]), c1 = w.s(corners[1]), c2 = w.s(corners[2]);
+    const Vec2 c3 = corners.size() > 3 ? w.s(corners[3]) : c2;
+    w.xy(10, c0);
+    w.xy(11, c1);
+    w.xy(12, c3);
+    w.xy(13, c2);
+}
+
+void DxfWriter::text(Vec2 at, double height, double angleDeg, std::string_view s, int hAlign, int vAlign,
+                     std::string_view layer)
+{
+    Impl& w = *impl_;
+    at = w.s(at);
+    w.start("TEXT", layer);
+    w.e_.pair(100, "AcDbText");
+    w.xy(10, at);
+    w.e_.num(40, height * w.scale_);
+    w.e_.pair(1, s);
+    if (angleDeg != 0) {
+        w.e_.num(50, angleDeg);
+    }
+    w.e_.pair(7, "Standard");
+    if (hAlign != 0) {
+        w.e_.integer(72, hAlign);
+    }
+    if (hAlign != 0 || vAlign != 0) {
+        w.xy(11, at);
+    }
+    w.e_.pair(100, "AcDbText");
+    if (vAlign != 0) {
+        w.e_.integer(73, vAlign);
+    }
+}
+
+std::string DxfWriter::document(UnitSystem units, std::string_view comment)
+{
+    Impl& w = *impl_;
+    Out o;
+    o.pair(999, comment);
+    w.header(o, units);
+    o.pair(0, "SECTION");
+    o.pair(2, "CLASSES");
+    o.pair(0, "ENDSEC");
+    w.tables(o);
+    Impl::blocks(o);
+    o.pair(0, "SECTION");
+    o.pair(2, "ENTITIES");
+    o.text() += w.e_.text();
+    o.pair(0, "ENDSEC");
+    Impl::objects(o);
+    o.pair(0, "EOF");
+    return std::move(o.text());
+}
+
+Status writeTextFile(const std::string& path, std::string_view text, std::string_view what)
+{
+    const std::filesystem::path p(std::u8string(reinterpret_cast<const char8_t*>(path.data()), path.size()));
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        return tl::unexpected(Error{ErrorCode::IoError,
+                                    "The " + std::string(what) + " file could not be created: " + path,
+                                    {std::string(what) + " export"}});
+    }
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    out.close();
+    if (!out) {
+        return tl::unexpected(Error{ErrorCode::IoError,
+                                    "The " + std::string(what) + " file could not be written: " + path,
+                                    {std::string(what) + " export"}});
+    }
+    return {};
+}
 
 Result<std::string> writeDxf(const Sketch& input, UnitSystem units)
 {
@@ -522,44 +659,68 @@ Result<std::string> writeDxf(const Sketch& input, UnitSystem units)
             used.insert({sl->a, sl->b});
         } else if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
             used.insert({el->center, el->majorEnd});
+        } else if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
+            used.insert({ea->center, ea->majorEnd, ea->start, ea->end});
         }
     }
     const auto pt = [&](SketchEntId id) {
         return *pointOf(index, id);
     };
-    Writer w(units == UnitSystem::Inch ? 1 / 25.4 : 1.0);
+    // An arc from `from` to `to` about `c`, either way round, as DXF's counter-clockwise ARC.
+    const auto arc = [](DxfWriter& w, Vec2 c, Vec2 from, Vec2 to, bool ccw, std::string_view layer) {
+        if (!ccw) {
+            std::swap(from, to);
+        }
+        w.arc(c, dist(from, c), degreesOf(c, from), degreesOf(c, to), layer);
+    };
+    DxfWriter w(units == UnitSystem::Inch ? 1 / 25.4 : 1.0);
     for (const Entity& e : sk.entities) {
-        const bool c = e.construction;
+        const std::string_view layer = e.construction ? std::string_view(kDxfConstructionLayer) : std::string_view("0");
         if (const auto* p = std::get_if<Point>(&e.geom)) {
             if (!used.count(e.id)) {
-                w.point(p->p, c);
+                w.point(p->p, layer);
             }
         } else if (const auto* l = std::get_if<Line>(&e.geom)) {
-            w.line(pt(l->a), pt(l->b), c);
+            w.line(pt(l->a), pt(l->b), layer);
         } else if (const auto* a = std::get_if<Arc>(&e.geom)) {
-            w.arc(pt(a->center), pt(a->start), pt(a->end), a->ccw, c);
+            arc(w, pt(a->center), pt(a->start), pt(a->end), a->ccw, layer);
         } else if (const auto* ci = std::get_if<Circle>(&e.geom)) {
-            w.circle(pt(ci->center), ci->radius, c);
+            w.circle(pt(ci->center), ci->radius, layer);
         } else if (const auto* sp = std::get_if<Spline>(&e.geom)) {
             std::vector<Vec2> poles;
             for (SketchEntId id : sp->controlPoints) {
                 poles.push_back(pt(id));
             }
-            w.spline(std::move(poles), sp->degree, sp->closed, c);
+            w.spline(std::move(poles), sp->degree, sp->closed, layer);
         } else if (const auto* sl = std::get_if<Slot>(&e.geom)) {
             // The slot's outline, as closedLoops builds it: side a->b, cap around b, side b->a, cap around a.
             const Vec2 A = pt(sl->a);
             const Vec2 B = pt(sl->b);
             const Vec2 n = (sl->width / 2 / dist(A, B)) * perpLeft(B - A);
-            w.line(A - n, B - n, c);
-            w.arc(B, B - n, B + n, true, c);
-            w.line(B + n, A + n, c);
-            w.arc(A, A + n, A - n, true, c);
+            w.line(A - n, B - n, layer);
+            arc(w, B, B - n, B + n, true, layer);
+            w.line(B + n, A + n, layer);
+            arc(w, A, A + n, A - n, true, layer);
         } else if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
-            w.ellipse(pt(el->center), pt(el->majorEnd), el->minorRadius, c);
+            w.ellipse(pt(el->center), pt(el->majorEnd), el->minorRadius, layer);
+        } else if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
+            // ELLIPSE runs counter-clockwise from parameter 41 to 42 (eccentric angles): a clockwise arc reversed.
+            const Vec2 ec = pt(ea->center), m = pt(ea->majorEnd);
+            const double major = dist(ec, m);
+            const Vec2 ux{(m.x - ec.x) / major, (m.y - ec.y) / major};
+            const auto angle = [&](Vec2 p) {
+                const Vec2 d{p.x - ec.x, p.y - ec.y};
+                return dmath::atan2((-d.x * ux.y + d.y * ux.x) / ea->minorRadius, (d.x * ux.x + d.y * ux.y) / major);
+            };
+            double t0 = angle(pt(ea->ccw ? ea->start : ea->end));
+            double t1 = angle(pt(ea->ccw ? ea->end : ea->start));
+            while (t1 <= t0) {
+                t1 += 2 * std::numbers::pi;
+            }
+            w.ellipse(ec, m, ea->minorRadius, layer, t0, t1);
         }
     }
-    return w.document(units);
+    return w.document(units, "RayCAD sketch export");
 }
 
 Status exportDxf(const std::string& path, const Sketch& sketch, UnitSystem units)
@@ -568,17 +729,7 @@ Status exportDxf(const std::string& path, const Sketch& sketch, UnitSystem units
     if (!text) {
         return tl::unexpected(text.error());
     }
-    const std::filesystem::path p(std::u8string(reinterpret_cast<const char8_t*>(path.data()), path.size()));
-    std::ofstream out(p, std::ios::binary | std::ios::trunc);
-    if (!out) {
-        return tl::unexpected(Error{ErrorCode::IoError, "The DXF file could not be created: " + path, {"DXF export"}});
-    }
-    out.write(text->data(), static_cast<std::streamsize>(text->size()));
-    out.close();
-    if (!out) {
-        return tl::unexpected(Error{ErrorCode::IoError, "The DXF file could not be written: " + path, {"DXF export"}});
-    }
-    return {};
+    return writeTextFile(path, *text, "DXF");
 }
 
 } // namespace ray::sketch

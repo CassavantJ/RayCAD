@@ -448,6 +448,20 @@ Item {
                         onClicked: CamOperation.sketchPicking = !CamOperation.sketchPicking
                     }
                 }
+                // While picking: what a click in the view takes, or how to pick.
+                Label {
+                    objectName: "operationSketchHint"
+                    visible: CamOperation.active && CamOperation.sketchPicking
+                    x: Theme.spacingM
+                    width: root.labelWidth + root.fieldWidth - Theme.spacingM
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                    secondary: true
+                    font: Theme.smallFont
+                    text: CamOperation.sketchHoverText !== ""
+                          ? CamOperation.sketchHoverText
+                          : qsTr("Click a sketch curve in the view (Shift+click: its whole chain). Points and curves too small to click have markers.")
+                }
                 Label {
                     objectName: "operationSketchOnlyNote"
                     visible: CamOperation.active && CamOperation.sketchOnly
@@ -576,6 +590,22 @@ Item {
                     onAccepted: CamOperation.commit()
                     onCancelled: CamOperation.cancel()
                     onPointPickToggled: (key, on) => CamOperation.setPointPicking(on ? key : "")
+                }
+
+                // ---- Pattern (gap row 2.10): the toolpath repeated on a grid or round a centre ----
+                Heading {
+                    objectName: "operationSection.pattern"
+                    text: qsTr("Repeat")
+                }
+                SchemaForm {
+                    id: patternForm
+                    objectName: "operationPatternForm"
+                    form: CamOperation.patternForm
+                    labelWidth: root.labelWidth
+                    fieldWidth: root.fieldWidth
+                    fieldWidthLimit: root.maxFieldWidth
+                    onAccepted: CamOperation.commit()
+                    onCancelled: CamOperation.cancel()
                 }
 
                 // ---- Feeds and speeds ----
@@ -864,42 +894,51 @@ Item {
         }
     }
 
-    // Gap B7: a marker on every sketch curve and point while they are picked in the view; a click adds it or takes it
-    // away, Shift+click every curve joined to it.
-    Repeater {
-        model: CamOperation.active && CamOperation.sketchPicking ? CamOperation.sketchMarkers : []
-        delegate: Rectangle {
-            id: sketchMarker
-            required property var modelData
-            readonly property bool hot: sketchMarkerArea.containsMouse
-            readonly property bool hovered: hot
-            readonly property bool pressed: sketchMarkerArea.pressed
-            objectName: "operationSketchMarker." + modelData.index
-            width: Theme.spacingM + (hot ? Theme.spacingXs : 0)
-            height: width
-            radius: modelData.point ? 0 : width / 2
-            rotation: modelData.point ? 45 : 0
-            x: modelData.x - width / 2
-            y: modelData.y - height / 2
-            color: modelData.picked ? Theme.accent : hot ? Theme.accentFill : Theme.panelBg
-            border.width: Theme.focusRingWidth
-            border.color: Theme.accent
-            Accessible.role: Accessible.CheckBox
-            Accessible.checkable: true
-            Accessible.checked: modelData.picked
-            Accessible.name: modelData.text
-            MouseArea {
-                id: sketchMarkerArea
-                anchors.fill: parent
-                anchors.margins: -Theme.spacingXs
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: mouse => CamOperation.toggleSketchItem(sketchMarker.modelData.index,
-                                                                  (mouse.modifiers & Qt.ShiftModifier) !== 0)
-            }
-            HoverToolTip {
-                target: sketchMarker
-                text: sketchMarker.modelData.text + (sketchMarker.modelData.picked ? " " + qsTr("(picked)") : "")
+    // Gap B7: while sketch curves are picked in the view a click on a drawn curve takes it (CamOperation watches the
+    // view's mouse). Markers are the fallback for what a click on the drawing cannot reach: every point, and curves too
+    // short on screen. A click on one adds it or takes it away, Shift+click every curve joined to it.
+    // In the view's own coordinates (as the setup panel's origin markers): the view fills the shell, this panel only
+    // the part no other panel covers.
+    Item {
+        objectName: "operationSketchOverlay"
+        parent: root.view ? root.view : root
+        anchors.fill: parent
+        visible: CamOperation.active && CamOperation.sketchPicking
+        Repeater {
+            model: CamOperation.active && CamOperation.sketchPicking ? CamOperation.sketchMarkers : []
+            delegate: Rectangle {
+                id: sketchMarker
+                required property var modelData
+                readonly property bool hot: sketchMarkerArea.containsMouse
+                readonly property bool hovered: hot
+                readonly property bool pressed: sketchMarkerArea.pressed
+                objectName: "operationSketchMarker." + modelData.index
+                width: Theme.spacingM + (hot ? Theme.spacingXs : 0)
+                height: width
+                radius: modelData.point ? 0 : width / 2
+                rotation: modelData.point ? 45 : 0
+                x: modelData.x - width / 2
+                y: modelData.y - height / 2
+                color: modelData.picked ? Theme.accent : hot ? Theme.accentFill : Theme.panelBg
+                border.width: Theme.focusRingWidth
+                border.color: Theme.accent
+                Accessible.role: Accessible.CheckBox
+                Accessible.checkable: true
+                Accessible.checked: modelData.picked
+                Accessible.name: modelData.text
+                MouseArea {
+                    id: sketchMarkerArea
+                    anchors.fill: parent
+                    anchors.margins: -Theme.spacingXs
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: mouse => CamOperation.toggleSketchItem(sketchMarker.modelData.index,
+                                                                      (mouse.modifiers & Qt.ShiftModifier) !== 0)
+                }
+                HoverToolTip {
+                    target: sketchMarker
+                    text: sketchMarker.modelData.text + (sketchMarker.modelData.picked ? " " + qsTr("(picked)") : "")
+                }
             }
         }
     }

@@ -273,7 +273,10 @@ without a `default` cannot be reset (OpSchema refuses such a schema anyway).
   (values are its enum strings) or a boolean (values are `true` / `false`) of the same schema; a name that is not, or a
   value not in its enum, is a schema problem the form reports. A property that is not relevant is hidden and not
   validated by the form; its value stays as it was (or its default) and is stored, so the type must give it no
-  meaning in that case. (The validators of the repository have no `if`/`then`, so this is an annotation.)
+  meaning in that case. (The validators of the repository have no `if`/`then`, so this is an annotation.) A name
+  starting with `@` is not a property but a fact about the operation that the panel gives the form
+  (`SchemaFormModel::setContext`), with string or boolean values: `@sketchCurves` is `true` when the operation has
+  sketch curves (chamfer2d's `sketchMaterial` shows only then). A fact the panel does not give hides the property.
 - `x-storeDefault` (added after T-104): `false` on a property keeps its default out of the stored params when an
   operation is added or edited without it (`api::schema::fillDefaults`; every other property's default is written into
   the document). For a parameter added to a type after documents exist: operations that do not set it keep their
@@ -404,13 +407,17 @@ For each type:
 
 ## Sketch curves (gap B7)
 
-contour2d, pocket2d and adaptive2d with `area` "outside" ("Bounded by edges"), engrave and slot with `slotFrom` "edges"
-take the curves of a sketch as well as edges of the model, and drill takes its points and circles (Operation::
-sketchGeometry). In the operation panel, the sketch row adds every curve and point of a sketch, or, with its pick
-button, shows a marker on every curve and standalone point in the view: a click adds or removes one, Shift+click every
-curve joined to it end to end. Curves are lines, arcs, circles, splines and slots (a slot entity is its two sides and
-two end half circles); construction geometry is left out. The curves are machined where the sketch is now, on its
-plane: a sketch edit makes the operation out of date, and a curve deleted from the sketch makes its reference broken.
+contour2d, pocket2d and adaptive2d with `area` "outside" ("Bounded by edges"), engrave, chamfer2d and slot with
+`slotFrom` "edges" take the curves of a sketch as well as edges of the model, and drill takes its points and circles
+(Operation::sketchGeometry). In the operation panel, the sketch row adds every curve and point of a sketch, or, with
+its pick button, draws the sketches in the view: a click on a drawn curve adds or removes it (the curve under the
+pointer is drawn stronger and named in the panel), Shift+click every curve joined to it end to end. Markers are the
+fallback where a click on the drawing cannot reach: every standalone point, and curves under 16 px long on screen.
+Curves are lines, arcs, circles, splines, ellipses and slots (a slot entity is its two sides and two end half circles;
+an ellipse is 16 cubic pieces within a few nanometres of it, an elliptical arc as many as its angle needs, each
+picked together); construction geometry is left out. The
+curves are machined where the sketch is now, on its plane: a sketch edit makes the operation out of date, and a curve
+deleted from the sketch makes its reference broken.
 - With only sketch curves, the operation does not check the part bodies for gouges (the sketch says what is cut);
   fixtures still are. The operation panel and the setup sheet say so for every such operation.
 - A closed chain of sketch curves is cut inside (a pocket, hole or slot drawn in the sketch) down to `bottomOffset`
@@ -418,6 +425,30 @@ plane: a sketch edit makes the operation out of date, and a curve deleted from t
 - Drilling at sketch points (standalone points) and circle centres takes `depthFrom` "value": the model has no hole
   there to give a depth.
 - A setup may have no part body when its stock is a solid body (a plate or soft jaw machined from sketch curves alone).
-- Not yet: chamfer2d (it needs the wall under the edge), and sketch ellipses (their points are not offered to drill).
-Tests: tests/unit/cam/sketch_geometry_test.cpp (contour2d, pocket2d, adaptive2d, engrave, slot, drill, a setup without
-part bodies, slot entities and points) and the operation panel's sketch row (tests/ui/cam/operation_test.cpp).
+- chamfer2d on sketch curves has no wall to show the material's side: the outline must close, and its
+  `sketchMaterial` says whether the material is inside it (a plate's or boss's outline) or outside it (a hole's or
+  pocket's rim). The width is `width`, the depth follows from the tool's angle, as on the model.
+- An ellipse's own centre and axis points are not places to drill.
+Tests: tests/unit/cam/sketch_geometry_test.cpp (contour2d, pocket2d, adaptive2d, engrave, slot, chamfer2d, drill, a
+setup without part bodies, slot entities, ellipses and points), the operation panel's sketch row
+(tests/ui/cam/operation_test.cpp) and a setup without a part body in the setup panel (tests/ui/cam/cam_test.cpp).
+
+## Repeating an operation (gap row 2.10)
+
+Any operation can repeat its toolpath (Operation::pattern, cam.h OpPattern; the operation panel's Repeat section; the
+commands' "pattern"): on a grid (copies along X and Y with their spacing) or round a centre (copies, the angle between
+them, 0 for a whole turn spread evenly, and the centre in the WCS). The type generates the first copy from its geometry
+as always; the CAM engine adds the others (src/cam/pattern.h), each linked by a rapid up to the toolpath's highest
+point, across and down to the next copy's start. The pattern is in the operation's input hash only when it has one, so
+every other operation keeps its hash. The type checks the first copy only, and the toolpath says so in a warning: the
+setup's simulation checks the others against the part, the fixtures and the stock. Copies turned about the centre
+refuse arcs outside the XY plane (they cannot be turned about Z).
+
+Mirror is not a copy of the toolpath: a reflected toolpath would cut the other way round (climb becomes conventional)
+and swap G41 and G42. Instead the engine runs the type a second time on its geometry reflected in a vertical plane of the
+WCS (across X at a given X, or across Y at a given Y): the part, fixture and sketch shapes by kernel::mirrored (the picks
+keep naming the same faces and edges of the reflected bodies), the stock box, the in-process stock slices and the sketch
+holes. The type cuts the reflected feature as its parameters say, and the two toolpaths are linked as copies are. The
+second is checked against the reflected part, which is the real part only where the part is symmetric about the plane;
+a warning says so, and the simulation checks it against the real part. Tests: tests/unit/cam/pattern_test.cpp, and the
+panel in tests/ui/cam/operation_test.cpp ("a pattern of an operation").

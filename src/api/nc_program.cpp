@@ -59,6 +59,7 @@ cam::Toolpath toolpathOf(const gcode::Program& program)
         if (m.kind != gcode::MotionKind::Rapid && m.kind != gcode::MotionKind::Dwell)
             mv.feedMicronPerMin =
                 static_cast<std::int32_t>(std::clamp(std::floor(m.feed * 1000.0 + 0.5), 0.0, kMaxFeed));
+        mv.compensation = m.comp; // G41 / G42 in force (the backplot draws the programmed path)
         mv.x = toNm(m.to.x);
         mv.y = toNm(m.to.y);
         mv.z = toNm(m.to.z);

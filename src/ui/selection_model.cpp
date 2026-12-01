@@ -118,8 +118,36 @@ std::optional<kernel::SubId> subOf(const api::viewer::Body& body, const render::
 
 SelectionModel::SelectionModel(SceneController* scene, QObject* parent) : QObject(parent), scene_(scene)
 {
-    if (scene_)
+    if (scene_) {
         connect(scene_, &SceneController::bodiesChanged, this, &SelectionModel::resetForNewScene);
+        connect(scene_, &SceneController::documentKeyChanged, this,
+                [this](const QString& previous, const QString& next) {
+                    if (!previous.isEmpty()) {
+                        std::vector<KeptPick> kept;
+                        for (const SelectionEntry& e : entries_)
+                            kept.push_back({e.body, e.hit});
+                        keptPicks_[previous] = std::move(kept);
+                    }
+                    const auto it = keptPicks_.find(next);
+                    picksToRestore_ = it != keptPicks_.end() ? it->second : std::vector<KeptPick>{};
+                });
+        connect(scene_, &SceneController::firstMeshesShown, this, [this] {
+            if (picksToRestore_.empty() || !scene_)
+                return;
+            const std::vector<KeptPick> picks = std::move(picksToRestore_);
+            picksToRestore_.clear();
+            bool first = true;
+            for (const KeptPick& k : picks) {
+                const render::ItemId item = scene_->itemForBody(k.body);
+                if (item == 0)
+                    continue;
+                render::PickHit hit = k.hit;
+                hit.item = item;
+                applyClick(hit, first ? Qt::NoModifier : Qt::ShiftModifier);
+                first = false;
+            }
+        });
+    }
 }
 
 SelectionModel::~SelectionModel() = default;

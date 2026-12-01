@@ -12,6 +12,7 @@
 
 #include <ray_api/cam_setup.h>
 #include <ray_api/cam_verify_post.h>
+#include <ray_api/settings.h>
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDate>
@@ -842,6 +843,15 @@ bool PostToolModel::post()
     existingName_.clear();
     posted_.reset();
     ++runs_;
+    // A check of an earlier program no longer says anything about this one.
+    if (!verifyState_.isEmpty()) {
+        ++verifySerial_;
+        verifyJob_.cancel();
+        verifyState_.clear();
+        verifyText_.clear();
+        verifyFirstLine_ = -1;
+        emit verifyChanged();
+    }
     const std::uint64_t serial = ++runSerial_;
     progress_ = 0;
     setState(QStringLiteral("posting"), trp("Posting %1 with %2…").arg(setupName_, postTitle_));
@@ -1015,6 +1025,9 @@ void PostToolModel::finish(const cp::Written& written)
         viewer_->setProgram(std::move(program));
     }
     emit this->written(resultPath_);
+    // Feature B14: the program just written, read back, compared and simulated (the setting cam.verifyAfterPost).
+    if (verifyAfterPost())
+        startVerify(posted_);
 }
 
 void PostToolModel::cancel()
@@ -1119,6 +1132,12 @@ namespace ray::ui {
 // ---------- Feature B14: verify the posted program ----------
 bool PostToolModel::verify()
 {
+    return startVerify(nullptr);
+}
+
+// The posted-program check of `posted` (just written: nothing is posted again), or with null, of a post in memory.
+bool PostToolModel::startVerify(std::shared_ptr<const cp::Posted> posted)
+{
     namespace cv = api::cam_verify_post;
     // The gate as for posting, but no folder is needed: nothing is written.
     if (busy() || !setup_ || !blockers_.empty()) {
@@ -1147,27 +1166,22 @@ bool PostToolModel::verify()
     const std::uint64_t serial = ++verifySerial_;
     verifyJob_.cancel();
     verifyState_ = QStringLiteral("running");
-    verifyText_ = trp("Posting in memory, reading the program back and simulating it…");
+    verifyText_ = posted ? trp("Reading the program back and simulating it…")
+                         : trp("Posting in memory, reading the program back and simulating it…");
     verifyFirstLine_ = -1;
     emit verifyChanged();
-    verifyStatusJob_ = engine->statusAsync(in.state, in.build);
     QPointer<PostToolModel> self(this);
-    verifyStatusJob_.then([self, serial, in, s, jobs, carried](Result<std::map<OperationId, cam::OpState>> r) mutable {
-        if (!self || serial != self->verifySerial_)
-            return;
-        if (!r) {
-            self->verifyState_ = QStringLiteral("failed");
-            self->verifyText_ = QString::fromStdString(r.error().message);
-            emit self->verifyChanged();
-            return;
-        }
-        in.statuses = std::move(*r);
+    auto submit = [self, serial, s, jobs, carried, posted](cp::Inputs in) mutable {
         self->verifyJob_ = jobs->submit<std::shared_ptr<const VerifyRun>>(
             JobInfo{"Verify posted program", JobPriority::Interactive, true},
-            [in, s, jobs, carried](JobContext& ctx) mutable -> Result<std::shared_ptr<const VerifyRun>> {
-                auto posted = cp::run(in, s, ctx);
-                if (!posted)
-                    return tl::unexpected(posted.error());
+            [in, s, jobs, carried, posted](JobContext& ctx) mutable -> Result<std::shared_ptr<const VerifyRun>> {
+                std::shared_ptr<const cp::Posted> program = posted;
+                if (!program) {
+                    auto fresh = cp::run(in, s, ctx);
+                    if (!fresh)
+                        return tl::unexpected(fresh.error());
+                    program = std::make_shared<const cp::Posted>(std::move(*fresh));
+                }
                 cv::Options o;
                 if (carried) {
                     auto stock = carried->wait();
@@ -1175,7 +1189,7 @@ bool PostToolModel::verify()
                         return tl::unexpected(stock.error());
                     o.startStock = *stock;
                 }
-                auto report = cv::verify(*posted, in.state, in.build, o, *jobs, ctx);
+                auto report = cv::verify(*program, in.state, in.build, o, *jobs, ctx);
                 if (!report)
                     return tl::unexpected(report.error());
                 auto run = std::make_shared<VerifyRun>();
@@ -1189,7 +1203,8 @@ bool PostToolModel::verify()
                 return;
             if (!run) {
                 self->verifyState_ = QStringLiteral("failed");
-                self->verifyText_ = QString::fromStdString(run.error().message);
+                self->verifyText_ =
+                    trp("The program could not be verified: %1").arg(QString::fromStdString(run.error().message));
             } else {
                 self->verifyState_ = (*run)->matches ? QStringLiteral("matches") : QStringLiteral("differs");
                 self->verifyText_ = QString::fromStdString((*run)->text);
@@ -1197,8 +1212,33 @@ bool PostToolModel::verify()
             }
             emit self->verifyChanged();
         });
+    };
+    if (posted) {
+        submit(std::move(in)); // the statuses were checked as it was written
+        return true;
+    }
+    verifyStatusJob_ = engine->statusAsync(in.state, in.build);
+    verifyStatusJob_.then([self, serial, in, submit](Result<std::map<OperationId, cam::OpState>> r) mutable {
+        if (!self || serial != self->verifySerial_)
+            return;
+        if (!r) {
+            self->verifyState_ = QStringLiteral("failed");
+            self->verifyText_ = QString::fromStdString(r.error().message);
+            emit self->verifyChanged();
+            return;
+        }
+        in.statuses = std::move(*r);
+        submit(std::move(in));
     });
     return true;
 }
 
+bool PostToolModel::verifyAfterPost() const
+{
+    api::IApp* a = app();
+    if (a == nullptr)
+        return false;
+    const auto store = api::settingsOf(*a);
+    return !store || store->get().verifyAfterPost;
+}
 } // namespace ray::ui

@@ -101,6 +101,12 @@ var paths = {
     // Three squares in a row along an arrow.
     "linearPattern": { d: "M 1.5 3.5 H 4.5 V 6.5 H 1.5 Z M 6.5 3.5 H 9.5 V 6.5 H 6.5 Z M 11.5 3.5 H 14.5 V 6.5 H 11.5 Z "
                           + "M 1.5 11 H 14 M 12 9 L 14 11 L 12 13" },
+    // An L bracket with a rib across its corner.
+    "rib": { d: "M 2 2 V 14 H 14 V 11 H 5 V 2 Z M 5 5 L 11 11" },
+    // A circle carried along a curved path.
+    "sweep": { d: "M 6 4 A 2 2 0 1 1 2 4 A 2 2 0 1 1 6 4 Z M 4 6 Q 4 13 13 13 M 11 11 L 13 13 L 11 15" },
+    // A wide section joined to a smaller one.
+    "loft": { d: "M 1.5 13.5 H 14.5 M 5 2.5 H 11 M 1.5 13.5 L 5 2.5 M 14.5 13.5 L 11 2.5" },
     // A block in two pieces either side of a cut.
     "splitBody": { d: "M 1.5 4 H 7 L 5.5 12 H 1.5 Z M 9 4 H 14.5 V 12 H 7.5 Z" },
     // A block whose sides taper, and the pull direction.
@@ -185,7 +191,14 @@ var paths = {
                         + "M 10.5 10.75 A 2.75 2.75 0 1 1 5 10.75 A 2.75 2.75 0 1 1 10.5 10.75 Z M 7.75 8 V 2" },
     // Flat area: a stepped block seen from the side, rings drawn above its two flat tops.
     "op-flatarea3d": { d: "M 1.75 13.5 H 14.25 V 9.5 H 8.5 V 6.5 H 1.75 Z "
-                          + "M 2.5 4.5 H 7.75 M 9.25 7.5 H 13.5 M 3.5 2.5 H 6.75" }
+                          + "M 2.5 4.5 H 7.75 M 9.25 7.5 H 13.5 M 3.5 2.5 H 6.75" },
+    // 2D drawings: a sheet (its border, a view on it, the title block in the corner); a view and the view projected
+    // from it, on one line; an arrow up out of a tray (export); a printer with its sheet; four corners (fit).
+    "drawing": { d: "M 1.75 3 H 14.25 V 13 H 1.75 Z M 8.75 13 V 10.25 H 14.25 M 3.75 5 H 7.25 V 8.5 H 3.75 Z" },
+    "view-projected": { d: "M 1.75 5 H 6.25 V 11 H 1.75 Z M 10.25 5 H 14.25 V 11 H 10.25 Z M 7.5 8 H 9" },
+    "export": { d: "M 8 10.25 V 2 M 5.25 4.75 L 8 2 L 10.75 4.75 M 2.75 8.5 V 13.75 H 13.25 V 8.5" },
+    "print": { d: "M 4.5 6 V 2 H 11.5 V 6 M 4.5 11.5 H 2.25 V 6 H 13.75 V 11.5 H 11.5 M 4.5 9.25 H 11.5 V 14 H 4.5 Z" },
+    "fit": { d: "M 2.25 6 V 2.25 H 6 M 10 2.25 H 13.75 V 6 M 13.75 10 V 13.75 H 10 M 6 13.75 H 2.25 V 10" }
 };
 
 function path(name) {

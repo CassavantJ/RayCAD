@@ -2098,6 +2098,82 @@ TEST_CASE("a face operation by the UI: no geometry, a flat end mill, two passes,
     w.checkNoWarnings();
 }
 
+// Gap row 2.10: a pattern of an operation from the panel: a grid of two copies 120 mm apart previewed (twice the cuts),
+// added with the operation, shown again when the operation is edited, and taken away.
+TEST_CASE("a pattern of an operation from the panel: previewed, added, edited away", "[cam][e2e][pattern]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.open(kPlate);
+    w.toWorkspace(ui::kCamWorkspace);
+    const std::string args = R"({"id":")" + ct::id('a', 1) + R"(","name":"Setup 1","partBodies":[")" +
+                             w.bodyId().toStdString() + R"("],"machine":")" + ct::id('9', 1) + R"(","material":")" +
+                             kAl6061 +
+                             R"(","stock":{"type":"box","xNeg":3,"xPos":3,"yNeg":3,"yPos":3,"zNeg":0,"zPos":1},)"
+                             R"("library":{"machines":[)" +
+                             ct::machineJson(1) + "],\"materials\":[" + libraryMaterial(w, kAl6061) + "]}}";
+    REQUIRE(w.invoke("cam.setup.add", args));
+    REQUIRE(QTest::qWaitFor([&] { return w.tree()->setupCount() >= 1; }, kTimeoutMs));
+    newOperation(w);
+    w.op()->setType(QStringLiteral("face"));
+    REQUIRE(QTest::qWaitFor([&] { return pickerList(w)->count() > 0; }, 10000));
+    chooseTool(w, QStringLiteral("3f550375-46eb-47d0-9b8c-4fedbcb8466d"), QStringLiteral("10 mm 4FL"));
+    w.click(QStringLiteral("operationUseCalculated"));
+    REQUIRE(QTest::qWaitFor([&] { return w.op()->feedsState() == QStringLiteral("calculated"); }, 5000));
+    w.previewed("ok");
+    const auto one = w.op()->previewToolpath();
+    REQUIRE(one != nullptr);
+    std::size_t cuts = 0;
+    for (const cam::Move& m : one->moves)
+        cuts += m.role == cam::MoveRole::Cut ? 1 : 0;
+    // The pattern section: none by default; a grid shows its fields.
+    CHECK(w.shown(QStringLiteral("operationSection.pattern"))->isVisible());
+    auto* pattern = w.op()->patternForm();
+    CHECK(pattern->valueOf(QStringLiteral("mode")).toString() == QStringLiteral("none"));
+    CHECK_FALSE(pattern->isRelevant(QStringLiteral("countX")));
+    pattern->setValue(QStringLiteral("mode"), QStringLiteral("linear"));
+    pattern->setValue(QStringLiteral("countX"), 2);
+    pattern->setValue(QStringLiteral("pitchX"), 120);
+    CHECK(pattern->isRelevant(QStringLiteral("countX")));
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            const auto tp = w.op()->previewToolpath();
+            if (!tp || tp == one)
+                return false;
+            std::size_t n = 0;
+            for (const cam::Move& m : tp->moves)
+                n += m.role == cam::MoveRole::Cut ? 1 : 0;
+            return n == 2 * cuts;
+        },
+        kTimeoutMs));
+    REQUIRE(QTest::qWaitFor([&] { return w.op()->canCommit(); }, 10000));
+    const std::size_t undoBefore = w.undoCount();
+    w.click(QStringLiteral("operationOk"));
+    REQUIRE(QTest::qWaitFor([&] { return !w.op()->active() && w.undoCount() == undoBefore + 1; }, kTimeoutMs));
+    {
+        const cam::Operation& op = w.document()->state()->cam->operations.begin()->second;
+        REQUIRE(op.pattern.has_value());
+        CHECK(op.pattern->countX == 2);
+        CHECK(op.pattern->pitchX == 120);
+    }
+    // Edited: the form shows the pattern; set to none and applied, it is gone.
+    const QString id = QString::fromStdString(w.document()->state()->cam->operations.begin()->first.value.toString());
+    REQUIRE(w.op()->edit(id));
+    REQUIRE(QTest::qWaitFor([&] { return w.op()->active(); }, kTimeoutMs));
+    CHECK(pattern->valueOf(QStringLiteral("mode")).toString() == QStringLiteral("linear"));
+    CHECK(pattern->valueOf(QStringLiteral("countX")).toInt() == 2);
+    // Mirror offers its axis and plane, not the grid's fields.
+    pattern->setValue(QStringLiteral("mode"), QStringLiteral("mirror"));
+    CHECK(pattern->isRelevant(QStringLiteral("axis")));
+    CHECK(pattern->isRelevant(QStringLiteral("at")));
+    CHECK_FALSE(pattern->isRelevant(QStringLiteral("countX")));
+    pattern->setValue(QStringLiteral("mode"), QStringLiteral("none"));
+    REQUIRE(QTest::qWaitFor([&] { return w.op()->canCommit(); }, kTimeoutMs));
+    REQUIRE(w.op()->commit());
+    REQUIRE(QTest::qWaitFor([&] { return !w.op()->active(); }, kTimeoutMs));
+    CHECK_FALSE(w.document()->state()->cam->operations.begin()->second.pattern.has_value());
+}
+
 // After M3: the panel opens on drill, then on the type last added; the type list in its fixed order; each height says
 // what it is measured from (x-heightsUsed); a facing bottom above the top (it is measured from the part top) is the
 // type's to judge, so 0.2 mm above the part with the top at 0 previews and is added, and a bottom that leaves nothing
@@ -3044,18 +3120,100 @@ TEST_CASE("the operation panel's sketch row: a whole sketch, then curves picked 
     REQUIRE(QTest::qWaitFor([&] { return w.op()->sketchPicks().size() == 1; }, 5000));
     CHECK(w.op()->sketchPicks().front().toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("4")));
     w.shown(QStringLiteral("operationSketchOnlyNote"));
-    // Removed again, then picked in the view: one line by its marker, then the chain with Shift.
+    // Removed again, then picked in the view: one line clicked where it is drawn, then the chain with Shift+click, and
+    // the point by its marker (the only marker: the lines are long enough on screen to click).
     w.op()->removeSketch(0);
     REQUIRE(w.op()->sketchPicks().isEmpty());
     w.click("operationSketchPick");
-    REQUIRE(QTest::qWaitFor([&] { return w.op()->sketchPicking() && w.op()->sketchMarkers().size() == 5; }, 5000));
-    QQuickItem* marker = w.shown(QStringLiteral("operationSketchMarker.0"));
-    w.click(marker);
+    REQUIRE(QTest::qWaitFor([&] { return w.op()->sketchPicking() && w.op()->sketchMarkers().size() == 1; }, 5000));
+    CHECK(w.op()->sketchMarkers().front().toMap().value(QStringLiteral("point")).toBool());
+    QQuickItem* view = w.view();
+    const auto placeOf = [&](int index) {
+        const std::optional<QPointF> p = w.op()->sketchItemPlace(index);
+        REQUIRE(p);
+        return view->mapToScene(*p);
+    };
+    const auto look = [&](const char* view) {
+        REQUIRE(w.view()->setStandardView(QString::fromLatin1(view)));
+        w.view()->setCamera(w.view()->framed(w.view()->camera(), Box3{{0, 0, 0}, {40, 30, 10}}));
+        w.settle();
+    };
+    const auto hover = [&](QPointF at) {
+        w.sendMouse(QEvent::MouseMove, at + QPointF(2, 0), Qt::NoButton, Qt::NoButton);
+        w.sendMouse(QEvent::MouseMove, at, Qt::NoButton, Qt::NoButton);
+        QCoreApplication::processEvents();
+    };
+    const auto hint = [&] {
+        return w.find(QStringLiteral("operationSketchHint"))->property("text").toString();
+    };
+    // Seen from above, the sketch (on the plate's bottom, Z 0) is behind the plate: the pointer over a line marks
+    // nothing and says a click will not take it at once; the first click says so and takes nothing, a second click in
+    // the same place takes it.
+    look("top");
+    hover(placeOf(0));
+    REQUIRE(QTest::qWaitFor(
+        [&] { return w.op()->sketchHoverText().contains(QStringLiteral("behind the model: click it twice")); }, 5000));
+    CHECK(hint() == w.op()->sketchHoverText());
+    w.clickScene(placeOf(0));
+    REQUIRE(QTest::qWaitFor(
+        [&] { return w.op()->sketchHoverText().contains(QStringLiteral("behind the model: click again")); }, 5000));
+    CHECK(w.op()->sketchPicks().isEmpty());
+    w.clickScene(placeOf(0));
     REQUIRE(QTest::qWaitFor([&] { return w.op()->sketchPicks().size() == 1; }, 5000));
     CHECK(w.op()->sketchPicks().front().toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("1")));
-    w.op()->toggleSketchItem(1, true); // Shift+click: the rest of the chain
+    // From below it is in front: the pointer over a line names it, and one click takes it. Shift+click on the next: the
+    // rest of the chain.
+    look("bottom");
+    hover(placeOf(2));
+    REQUIRE(QTest::qWaitFor(
+        [&] { return w.op()->sketchHoverText().contains(QStringLiteral("a line: click to add it")); }, 5000));
+    CHECK(hint() == w.op()->sketchHoverText());
+    const QPointF next = placeOf(1);
+    for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+        QMouseEvent e(type, next, w.window()->mapToGlobal(next), Qt::LeftButton,
+                      type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::ShiftModifier);
+        QGuiApplication::sendEvent(w.window(), &e);
+    }
+    QCoreApplication::processEvents();
+    CHECK(QTest::qWaitFor(
+        [&] {
+            return w.op()
+                ->sketchPicks()
+                .front()
+                .toMap()
+                .value(QStringLiteral("text"))
+                .toString()
+                .contains(QStringLiteral("4"));
+        },
+        5000));
+    w.shot(QStringLiteral("b7_sketch_curves_picked"));
+    // The point, by its marker: in, then out again.
+    QQuickItem* marker = w.shown(QStringLiteral("operationSketchMarker.4"));
+    w.click(marker);
+    CHECK(w.op()
+              ->sketchPicks()
+              .front()
+              .toMap()
+              .value(QStringLiteral("text"))
+              .toString()
+              .contains(QStringLiteral("4 curves, 1 point")));
+    w.click(marker);
+    CHECK_FALSE(w.op()
+                    ->sketchPicks()
+                    .front()
+                    .toMap()
+                    .value(QStringLiteral("text"))
+                    .toString()
+                    .contains(QStringLiteral("point")));
+    // A drag (a box) picks nothing.
+    const QPointF from = placeOf(0);
+    w.sendMouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+    w.sendMouse(QEvent::MouseMove, from + QPointF(30, 30), Qt::NoButton, Qt::LeftButton);
+    w.sendMouse(QEvent::MouseButtonRelease, from + QPointF(30, 30), Qt::LeftButton, Qt::NoButton);
+    QCoreApplication::processEvents();
     CHECK(w.op()->sketchPicks().front().toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("4")));
     w.op()->setSketchPicking(false);
+    CHECK(w.op()->sketchHoverText().isEmpty());
     // A tool, its feeds, side outside, then OK: the operation keeps the four curves.
     w.op()->form()->setValue(QStringLiteral("side"), QStringLiteral("outside"));
     REQUIRE(QTest::qWaitFor([&] { return pickerList(w)->count() > 0; }, 10000));

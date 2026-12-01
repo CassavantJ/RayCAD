@@ -231,6 +231,61 @@ TEST_CASE("drill's form: order, choices, relevance and tools by cycle", "[cam][t
     CHECK_FALSE(form.firstError().has_value());
 }
 
+// Gap B7: x-relevantWhen on a fact the panel gives ("@sketchCurves"): chamfer2d's sketchMaterial shows only for an
+// operation with sketch curves; a fact not given hides it; a fact with a value of the wrong kind is a schema problem.
+TEST_CASE("a field shown by a fact about the operation: chamfer's sketch material", "[cam][form][context]")
+{
+    api::AppOptions options;
+    options.userDataDir = "";
+    options.builtinLibraryDir = "";
+    auto app = api::makeHeadlessApp(options);
+    REQUIRE(app);
+    std::string schemaJson;
+    for (const auto& t : api::cam_operation::operationTypes(*app)) {
+        if (t.name == "chamfer2d")
+            schemaJson = t.schemaJson;
+    }
+    REQUIRE_FALSE(schemaJson.empty());
+    SchemaFormModel form;
+    form.setSchemaJson(QString::fromStdString(schemaJson));
+    CHECK(form.problems().isEmpty());
+    const QString key = QStringLiteral("sketchMaterial");
+    CHECK_FALSE(form.isRelevant(key)); // not given: hidden
+    CHECK_FALSE(fieldOf(form, key).value(QStringLiteral("relevant")).toBool());
+    const int revision = form.revision();
+    form.setContext(QStringLiteral("sketchCurves"), true);
+    CHECK(form.revision() > revision); // the fields follow
+    CHECK(form.isRelevant(key));
+    CHECK(fieldOf(form, key).value(QStringLiteral("relevant")).toBool());
+    form.setContext(QStringLiteral("sketchCurves"), false);
+    CHECK_FALSE(form.isRelevant(key));
+    // Its value is kept while hidden, as for any field that is not relevant.
+    CHECK(form.params().value(key).toString() == QStringLiteral("inside"));
+    // The other fields do not depend on it.
+    CHECK(form.isRelevant(QStringLiteral("width")));
+
+    SchemaFormModel bad;
+    bad.setSchemaJson(QStringLiteral(
+        R"({"title":"T","type":"object","properties":{"a":{"type":"number","default":1,"x-relevantWhen":{"@x":[1]}}}})"));
+    CHECK_FALSE(bad.problems().isEmpty());
+}
+
+TEST_CASE("the sketch curve a click takes: the nearest not behind the model", "[cam][sketch][pick]")
+{
+    using camui::SketchCandidate;
+    const std::vector<SketchCandidate> both{{3, 1.0, 120.0}, {5, 4.0, 100.0}};
+    // Nothing under the click: the nearest on screen.
+    CHECK(camui::visibleSketchPick(both, std::nullopt) == 3);
+    // A face at depth 110: the nearest is behind it, the next in front.
+    CHECK(camui::visibleSketchPick(both, 110.0) == 5);
+    // A curve drawn on the face (within half a millimetre, or 0.5 % of the depth) is in front.
+    CHECK(camui::visibleSketchPick(both, 119.6) == 3);
+    CHECK(camui::visibleSketchPick({{7, 0.0, 1000.0 + 4.9}}, 1000.0) == 7);
+    // Every one behind: none.
+    CHECK(camui::visibleSketchPick(both, 50.0) == -1);
+    CHECK(camui::visibleSketchPick({}, std::nullopt) == -1);
+}
+
 // After M3: x-geometry may name several kinds; contour2d takes edges and faces, chamfer2d and engrave edges only (their
 // generators refuse faces).
 TEST_CASE("x-geometry: one kind or several, and what the panel cannot pick", "[cam][form][geometry]")

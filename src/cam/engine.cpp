@@ -46,6 +46,7 @@
 // over them, then detail::carriedSlices. They replace ResolvedGeometry::stockSlices after the resolution. So the order
 // of regeneration follows the setup's: a rest operation's job makes or waits for the toolpaths before it. Without
 // simulateSetup such an operation fails (InvalidArgument), as a FromSetupStock setup does.
+#include "pattern.h"
 #include "state.h"
 #include "stock.h"
 
@@ -431,9 +432,43 @@ Result<ToolpathPtr> runGenerator(const CamSnapshot& snap, const naming::IResolve
     RAY_CAM_TRY(ctx.cancel.check());
     Progress generating = ctx.progress.sub(weights.generate);
     JobContext genCtx{ctx.cancel, generating};
+    if (input.op.pattern) { // gap row 2.10
+        if (auto st = checkPattern(*input.op.pattern); !st) {
+            return tl::unexpected(st.error());
+        }
+    }
     auto made = prepared->type->generate(input, genCtx);
     if (!made) {
         return tl::unexpected(made.error());
+    }
+    if (input.op.pattern && input.op.pattern->mode == OpPattern::Mode::Mirror) {
+        // The mirrored copy: the type again, on the reflected geometry (pattern.h MIRROR).
+        auto mirrored = mirroredGeometry(input.geom, *input.op.pattern);
+        if (!mirrored) {
+            return tl::unexpected(mirrored.error());
+        }
+        const GenerateInput second{input.op, input.tool, input.holder, input.machine, *mirrored};
+        if (auto valid = prepared->type->validate(second); !valid) {
+            Error e = valid.error();
+            e.message = "The mirrored copy: " + e.message;
+            return tl::unexpected(e);
+        }
+        auto copy = prepared->type->generate(second, genCtx);
+        if (!copy) {
+            if (copy.error().code == ErrorCode::Cancelled) {
+                return tl::unexpected(copy.error());
+            }
+            Error e = copy.error();
+            e.message = "The mirrored copy: " + e.message;
+            return tl::unexpected(e);
+        }
+        made = joinMirrored(*made, *copy);
+    } else if (input.op.pattern) { // gap row 2.10: the copies after the first (pattern.h)
+        auto patterned = applyPattern(*made, *input.op.pattern);
+        if (!patterned) {
+            return tl::unexpected(patterned.error());
+        }
+        made = std::move(*patterned);
     }
     made->operation = id;
     made->inputHash = hash;

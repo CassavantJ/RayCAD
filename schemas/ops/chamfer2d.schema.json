@@ -9,7 +9,7 @@
   "x-cuttingUsed": ["rpm", "clockwise", "feedCut", "feedPlunge", "coolant"],
   "x-geometry": { "kind": "edge", "count": "oneOrMore", "description": "Click the edges to chamfer: the top edge of each wall." },
   "x-toolTypes": ["chamferMill", "spotDrill"],
-  "x-propertyOrder": ["width", "tipOffset", "direction", "tangentEdges", "extension"],
+  "x-propertyOrder": ["width", "tipOffset", "direction", "tangentEdges", "extension", "sketchMaterial"],
   "properties": {
     "width": {
       "title": "Chamfer width",
@@ -51,6 +51,15 @@
       "maximum": 100,
       "default": 0,
       "x-unit": "length"
+    },
+    "sketchMaterial": {
+      "title": "Material (sketch curves)",
+      "description": "Added for gap B7. Sketch curves have no wall below them to show which side the material is on, so this says it: inside the closed outline (the outline of a plate or a boss) or outside it (the rim of a hole or a pocket). The chamfer's top edge is the sketch, its width and depth come from 'width' and the tool's angle. Edges picked on the model ignore it: their wall decides.",
+      "enum": ["inside", "outside"],
+      "x-enumTitles": ["Inside the outline", "Outside the outline"],
+      "x-enumDescriptions": ["The outline of a plate or a boss: the material is within it", "The rim of a hole or a pocket: the material is around it"],
+      "x-relevantWhen": { "@sketchCurves": [true] },
+      "default": "inside"
     }
   }
 }

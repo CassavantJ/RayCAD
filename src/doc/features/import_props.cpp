@@ -15,10 +15,10 @@ namespace {
 using json::Member;
 using json::Value;
 
-constexpr std::string_view kKnownKeys[] = {"bodies", "fileHash",   "format",      "options",
-                                           "role",   "sourceFile", "sourceUnits", "warnings"};
+constexpr std::string_view kKnownKeys[] = {"bodies",     "fileHash",    "format",   "options", "role",
+                                           "sourceFile", "sourceUnits", "stlUnits", "warnings"};
 constexpr std::string_view kOptionKeys[] = {"heal", "sew", "sewTolerance"};
-constexpr std::string_view kBodyKeys[] = {"blob", "color", "id", "name", "names"};
+constexpr std::string_view kBodyKeys[] = {"blob", "color", "id", "name", "names", "open"};
 
 class Reader {
 public:
@@ -96,14 +96,17 @@ private:
     std::string where_;
 };
 
-constexpr std::pair<std::string_view, ImportFormat> kFormats[] = {{"step", ImportFormat::Step},
-                                                                  {"iges", ImportFormat::Iges}};
+constexpr std::pair<std::string_view, ImportFormat> kFormats[] = {
+    {"step", ImportFormat::Step}, {"iges", ImportFormat::Iges}, {"stl", ImportFormat::Stl}};
 constexpr std::pair<std::string_view, kernel::Heal> kHeals[] = {
     {"none", kernel::Heal::None}, {"reader", kernel::Heal::Reader}, {"full", kernel::Heal::Full}};
 constexpr std::pair<std::string_view, Body::Role> kRoles[] = {{"part", Body::Role::Part},
                                                               {"fixture", Body::Role::Fixture}};
 constexpr std::pair<std::string_view, UnitSystem> kUnits[] = {{"inch", UnitSystem::Inch},
                                                               {"metric", UnitSystem::Metric}};
+// The length unit of an STL file (feature gap B17): "mm" first, the default.
+constexpr std::pair<std::string_view, UnitSystem> kStlUnits[] = {{"mm", UnitSystem::Metric},
+                                                                 {"inch", UnitSystem::Inch}};
 
 template <class T, std::size_t N>
 std::string_view nameOf(T v, const std::pair<std::string_view, T> (&choices)[N])
@@ -231,6 +234,12 @@ Status readBodies(const Reader& r, const Value& props, bool strict, ImportProps&
             }
             b.names = *names;
         }
+        if (const Value* open = body.find("open")) { // B17: an STL mesh that is no closed solid
+            if (!open->isBool()) {
+                return r.error(at + ".open", "must be true or false");
+            }
+            b.open = open->asBool();
+        }
         for (const ImportBody& other : list) {
             if (other.id == b.id) {
                 return r.error(at + ".id", "is used by another body of this import");
@@ -317,6 +326,9 @@ std::optional<ImportFormat> formatFromPath(std::string_view path)
     if (ext == "iges" || ext == "igs") {
         return ImportFormat::Iges;
     }
+    if (ext == "stl") {
+        return ImportFormat::Stl;
+    }
     return std::nullopt;
 }
 
@@ -380,6 +392,16 @@ Result<ImportProps> parseImportProps(std::string_view propsJson, bool strict, st
             return tl::unexpected(units.error());
         }
         out.sourceUnits = *units;
+        auto stlUnits = r.optEnum(props, "stlUnits", "stlUnits", kStlUnits);
+        if (!stlUnits) {
+            return tl::unexpected(stlUnits.error());
+        }
+        if (*stlUnits && out.format != ImportFormat::Stl && strict) {
+            return r.error("stlUnits", "is only for an STL import");
+        }
+        if (out.format == ImportFormat::Stl) {
+            out.stlUnits = stlUnits->value_or(UnitSystem::Metric);
+        }
         if (auto bodies = readBodies(r, props, strict, out); !bodies) {
             return tl::unexpected(bodies.error());
         }
@@ -405,6 +427,9 @@ std::string writeImportProps(const ImportProps& p)
     if (p.sourceUnits) {
         members.push_back({"sourceUnits", text(nameOf(*p.sourceUnits, kUnits))});
     }
+    if (p.format == ImportFormat::Stl) {
+        members.push_back({"stlUnits", text(nameOf(p.stlUnits.value_or(UnitSystem::Metric), kStlUnits))});
+    }
     if (p.bodies) {
         Value::Array bodies;
         for (const ImportBody& b : *p.bodies) {
@@ -418,6 +443,9 @@ std::string writeImportProps(const ImportProps& p)
                                {"name", text(b.name)}};
             if (b.names) {
                 body.push_back({"names", text(b.names->hex())});
+            }
+            if (b.open) {
+                body.push_back({"open", Value::boolean(true)}); // only when true: other props are written as before
             }
             bodies.push_back(Value::object(std::move(body)));
         }

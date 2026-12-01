@@ -117,7 +117,8 @@ Per-focus shortcuts; `ActionInfo::appliesTo`; `AppEvent::SettingsChanged`; the t
 | `naming` | Persistent names for faces, edges and vertices; reference resolution | core, kernel |
 | `sketch` | Sketch entities, constraints, PlaneGCS solver, loop detection, DXF import | core, kernel (profile types), PlaneGCS, Eigen |
 | `lib` | Tool, holder, material, machine, template and rule libraries in plain folders | core |
-| `doc` | Immutable document snapshots, feature types, parameters, rebuild, commands, undo | core, kernel, naming, sketch, cam (types) |
+| `drawing` | 2D drawings: the drawing data model, view lines by hidden-line projection (through the kernel's `ray_kernel/hlr.h` seam), the sheet as vector graphics, DXF output (through the sketch module's DXF writer); PDF and print are drawn in ui | core, kernel, naming, sketch |
+| `doc` | Immutable document snapshots, feature types, parameters, rebuild, commands, undo | core, kernel, naming, sketch, cam (types), drawing (types) |
 | `store` | `.raycad` file, content-addressed objects, commits, recovery journal, migrations | core, doc, SQLite, zstd |
 | `cam` | Setups, operations, toolpath IR, generators, linking, hole recognition, feeds, cycle time | core, kernel, naming, lib, Clipper2 |
 | `sim` | Backplot, tri-dexel stock, analytic safety checks, timeline | core, kernel, cam, lib |

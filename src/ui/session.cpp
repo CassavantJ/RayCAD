@@ -420,8 +420,10 @@ void Session::attachActive()
         });
     }
     refreshDocument();
-    // A different document: the scene starts from nothing, labelled with the new title.
+    // A different document: the scene starts from nothing, labelled with the new title (the viewport and the
+    // selection keep the previous document's camera and picks: SceneController::documentKeyChanged).
     if (scene_) {
+        scene_->setDocumentKey(QString::fromStdString(docId_));
         scene_->clear();
         if (doc_ != nullptr)
             scene_->setBodies({}, title_);
@@ -469,9 +471,11 @@ void Session::refreshDocument()
         if (const auto c = d->redoCommand())
             redo = fromUtf8(c->label);
     }
-    const bool changed = title != title_ || path != path_ || holder != lockHolder_ || since != lockSince_ ||
-                         undo != undoText_ || redo != redoText_ || dirty != dirty_ || readOnly != readOnly_ ||
-                         stale != lockStale_ || canUndo != canUndo_ || canRedo != canRedo_;
+    // The document's id too: two open documents can share every shown value (the same STEP file opened twice).
+    const bool changed = docId_ != shownId_ || title != title_ || path != path_ || holder != lockHolder_ ||
+                         since != lockSince_ || undo != undoText_ || redo != redoText_ || dirty != dirty_ ||
+                         readOnly != readOnly_ || stale != lockStale_ || canUndo != canUndo_ || canRedo != canRedo_;
+    shownId_ = docId_;
     title_ = title;
     path_ = path;
     lockHolder_ = holder;
@@ -485,6 +489,65 @@ void Session::refreshDocument()
     canRedo_ = canRedo;
     if (changed)
         emit documentChanged();
+    // The tab strip: every open document's title and state (dirty ones change while edited).
+    const QVariantList list = documents();
+    if (list != shownDocuments_) {
+        shownDocuments_ = list;
+        emit documentsChanged();
+    }
+}
+
+QVariantList Session::documents() const
+{
+    QVariantList out;
+    if (app_ == nullptr)
+        return out;
+    const api::OpenDocument* active = app_->active();
+    for (api::OpenDocument* od : app_->documents()) {
+        QVariantMap m;
+        m.insert(QStringLiteral("id"), fromUtf8(od->id));
+        m.insert(QStringLiteral("title"), fromUtf8(od->title));
+        m.insert(QStringLiteral("path"), fromUtf8(od->path));
+        m.insert(QStringLiteral("dirty"), od->modified || (od->document && od->document->dirty()));
+        m.insert(QStringLiteral("readOnly"), od->readOnly);
+        m.insert(QStringLiteral("active"), od == active);
+        out.push_back(m);
+    }
+    return out;
+}
+
+bool Session::activate(const QString& id)
+{
+    if (app_ == nullptr)
+        return false;
+    api::OpenDocument* od = app_->findDocument(id.toStdString());
+    if (od == nullptr)
+        return false;
+    if (od != app_->active()) {
+        if (const QString why = context_ ? context_->documentSwitchBlocked() : QString(); !why.isEmpty()) {
+            context_->showMessage(why, true);
+            return false;
+        }
+        app_->setActive(od); // ActiveDocumentChanged follows: attachActive
+    }
+    return true;
+}
+
+void Session::activateNext(int step)
+{
+    if (app_ == nullptr)
+        return;
+    const std::vector<api::OpenDocument*> docs = app_->documents();
+    if (docs.size() < 2)
+        return;
+    if (const QString why = context_ ? context_->documentSwitchBlocked() : QString(); !why.isEmpty()) {
+        context_->showMessage(why, true);
+        return;
+    }
+    const auto it = std::find(docs.begin(), docs.end(), app_->active());
+    const long long n = static_cast<long long>(docs.size());
+    const long long at = it == docs.end() ? 0 : static_cast<long long>(it - docs.begin());
+    app_->setActive(docs[static_cast<std::size_t>(((at + step) % n + n) % n)]);
 }
 
 void Session::syncScene(bool force)

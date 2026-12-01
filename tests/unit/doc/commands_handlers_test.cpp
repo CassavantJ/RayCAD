@@ -72,6 +72,12 @@ TEST_CASE("the built-in registry has the seven model commands and document.impor
                                                         "cam.setup.remove",
                                                         "cam.setup.reorder",
                                                         "document.import",
+                                                        "drawing.add", // 2D drawings
+                                                        "drawing.remove",
+                                                        "drawing.set",
+                                                        "drawing.view.add",
+                                                        "drawing.view.move",
+                                                        "drawing.view.remove",
                                                         "feature.add",
                                                         "feature.chamfer.add",
                                                         "feature.chamfer.edit",
@@ -97,6 +103,8 @@ TEST_CASE("the built-in registry has the seven model commands and document.impor
                                                         "feature.import.replace",     // T-084
                                                         "feature.linear_pattern.add", // feature gap 7
                                                         "feature.linear_pattern.edit",
+                                                        "feature.loft.add", // rib, sweep and loft
+                                                        "feature.loft.edit",
                                                         "feature.mirror.add",
                                                         "feature.mirror.edit",
                                                         "feature.offset_face.add", // T-082
@@ -107,6 +115,8 @@ TEST_CASE("the built-in registry has the seven model commands and document.impor
                                                         "feature.resize_hole.edit",
                                                         "feature.revolve.add",
                                                         "feature.revolve.edit",
+                                                        "feature.rib.add",
+                                                        "feature.rib.edit",
                                                         "feature.rollback",
                                                         "feature.shell.add", // feature gap 7
                                                         "feature.shell.edit",
@@ -115,6 +125,8 @@ TEST_CASE("the built-in registry has the seven model commands and document.impor
                                                         "feature.split_body.add", // feature gap 7
                                                         "feature.split_body.edit",
                                                         "feature.suppress",
+                                                        "feature.sweep.add",
+                                                        "feature.sweep.edit",
                                                         "feature.transform_body.add", // T-077
                                                         "feature.transform_body.edit",
                                                         "param.remove",

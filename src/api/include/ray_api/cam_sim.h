@@ -51,12 +51,33 @@ struct ProgramOptions {
     // part solids repeated at every part that has a place of its own. Fixture bodies stay as the document has them.
     // Off (the default; the carried stock between setups): the first part only, as before.
     bool parts = false;
+    // With `parts`: the toolpaths given are already laid out over the parts, in program order, each where its part is
+    // (the posted-program check, cam_verify_post.h); only the stock and part solids are repeated at the parts.
+    bool laidOut = false;
+    // Cutter compensation done by the control: the moves with Move::compensation of an operation whose params say
+    // "compensation": "control" are moved as the control moves them (cam_control_motion.h compensate, by the tool's
+    // radius), in the corner style of `compensationDialect` ("": the machine's controlDialect). Wear compensation
+    // ("wear": the path is the tool's centre; the control adds only the wear) and moves without the flag are left as
+    // they are. Off (the default): the programmed path for every move. The posted-program check turns it on for both
+    // of its sides, and the simulation panel (cam_sim_session.h) for its run, mapping moves back through
+    // SimProgramData::sourceMove.
+    bool controlCompensation = false;
+    std::string compensationDialect;
+    // Rapids as the machine runs them (cam_control_motion.h expandRapids by MachineDef::rapidMode, dogleg when it is
+    // not known). Off (the default): straight.
+    bool machineRapids = false;
 };
 
 struct SimProgramData {
     std::shared_ptr<const cam::CamState> cam; // keeps what program points into alive
     cam::ResolvedSetup resolved;              // the setup's frame and stock (stockSolid and carriedStock dropped)
     sim::SimProgram program;
+    // Parallel to program.toolpaths: each toolpath as given (moved to its part), before ProgramOptions' control
+    // modelling (cutter compensation, rapids), and for every move of program.toolpaths[i] the index of the move of
+    // programmed[i] it comes from: empty when the toolpath is the one given (move k is move k). The simulator's events
+    // and the timeline count program.toolpaths' moves; the posted program and the CAM tree count programmed's.
+    std::vector<std::shared_ptr<const cam::Toolpath>> programmed;
+    std::vector<std::vector<std::uint32_t>> sourceMove;
 };
 
 // The program of setup `setup` of the snapshot over `toolpaths` (see the header). NotFound for no such setup or a

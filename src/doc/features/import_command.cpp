@@ -1,5 +1,6 @@
 // The document.import command (<ray/document.h>, "The import feature"): adds an import feature and, when its props
-// list the imported bodies, a Body for each (name, colour and role from the props), as one undo step.
+// list the imported bodies, a Body for each (name, colour and role from the props), as one undo step. The bodies of an
+// STL import are marked as meshes (Body::extraJson {"mesh":true}, feature gap B17).
 //
 // Arguments: {"id": "<feature uuid>", "name": "...", "props": {import props}, "index"?: n}. The props are checked
 // strictly (unknown keys are rejected); the body ids must not be used by bodies of the document yet. Like every
@@ -81,6 +82,10 @@ Result<DocStatePtr> applyImport(const DocState& before, std::string_view argsJso
             body.role = props->role;
             body.color = imported.color;
             body.visible = true;
+            if (props->format == ImportFormat::Stl) {
+                // A reference mesh (B17): not editable geometry; one that is no closed solid is marked open.
+                body.extraJson = std::string(imported.open ? kOpenMeshBodyExtra : kMeshBodyExtra);
+            }
             next->bodies.push_back(std::move(body));
         }
     }

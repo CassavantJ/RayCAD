@@ -123,7 +123,8 @@ public:
     Q_INVOKABLE void setSketchShown(int row, bool shown);
     Q_INVOKABLE void setDatumShown(int row, bool shown);
     // A click in the view (item coordinates) where a plane is asked for: picks the datum plane there, if one is drawn
-    // there. True if it picked one.
+    // there; where the open tool asks for an axis or a point (feature gap B9), the datum axis or point drawn there.
+    // True if it picked one.
     Q_INVOKABLE bool pickDatumAt(qreal x, qreal y);
     // Moves the rollback bar after row `index` (-1 or the last row: the whole history) as one undo step. False when
     // nothing was started (it is there already, or the document cannot change; message() says why).
@@ -144,6 +145,8 @@ public:
     bool planeWanted() const;
     // The drawn datum plane a ray meets first inside its frame.
     std::optional<FeatureId> datumAt(const render::Ray& ray) const;
+    // The drawn datum axis (or point) nearest the view position (item coordinates), within a few pixels.
+    std::optional<FeatureId> markAt(qreal x, qreal y, bool point) const;
     // Sketch-line and datum jobs still running (tests).
     bool busy() const { return sketchJob_.valid() || datumJob_.valid(); }
 
@@ -207,6 +210,7 @@ private:
     int revision_ = 0;
     int rollback_ = -1;
     int current_ = -1;
+    std::map<std::string, int> keptCurrent_; // B10: the current row of each open document shown before
     QString message_;
 
     // Reorder check.
@@ -245,6 +249,7 @@ private:
         Vec3 dir; // the axis direction
     };
     std::vector<DatumMark> marks_;
+    QString marksWanted_; // what the marks were last drawn as pickable for (FeatureToolModel::datumWanted())
     JobHandle<std::shared_ptr<const std::vector<DatumMark>>> marksJob_;
 };
 

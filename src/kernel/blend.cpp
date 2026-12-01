@@ -276,11 +276,16 @@ std::vector<SubId> contourEdges(const Maker& maker, const Prepared& p, int conto
     return out;
 }
 
-void addEdge(BRepFilletAPI_MakeFillet& maker, double value, const TopoDS_Edge& edge)
+// `ratio` (fillets): the radius runs linearly from `value` at the start of the edge's contour to value * ratio at its
+// end (BRepFilletAPI_MakeFillet::Add(R1, R2, E)); 1 is a constant radius.
+void addEdge(BRepFilletAPI_MakeFillet& maker, double value, const TopoDS_Edge& edge, double ratio)
 {
-    maker.Add(value, edge);
+    if (ratio == 1.0)
+        maker.Add(value, edge);
+    else
+        maker.Add(value, value * ratio, edge);
 }
-void addEdge(BRepFilletAPI_MakeChamfer& maker, double value, const TopoDS_Edge& edge)
+void addEdge(BRepFilletAPI_MakeChamfer& maker, double value, const TopoDS_Edge& edge, double)
 {
     maker.Add(value, edge);
 }
@@ -314,7 +319,7 @@ Failure failed(std::string message, std::string_view where)
 // (With one copy for all of them, two of the 1,000 naming random sequences came out differently than with a fresh
 // copy each.) Never throws (the OCCT part runs in guarded()).
 template <class Maker>
-Attempt attempt(const Shape& shape, const Prepared& base, double value, Expect expect, const Words& words,
+Attempt attempt(const Shape& shape, const Prepared& base, double value, double ratio, Expect expect, const Words& words,
                 JobContext& ctx, std::string_view where)
 {
     Attempt out;
@@ -331,7 +336,7 @@ Attempt attempt(const Shape& shape, const Prepared& base, double value, Expect e
         const Prepared& p = *fresh;
         Maker maker(detail::occt(p.copy()));
         for (const TopoDS_Edge& edge : p.edges)
-            addEdge(maker, value, edge);
+            addEdge(maker, value, edge, ratio);
         maker.Build();
         if (ctx.cancel.cancelled())
             return tl::unexpected(detail::cancelledError(where));
@@ -450,7 +455,7 @@ double roundDown3(double value)
 
 template <class Maker>
 Result<OpResult> blend(Blend kind, const Shape& shape, std::span<const SubId> edgeIds, double value, JobContext& ctx,
-                       std::string_view where)
+                       std::string_view where, double ratio = 1.0)
 {
     const Words words = wordsFor(kind);
     if (shape.isNull() || shape.count(SubKind::Solid) == 0)
@@ -495,7 +500,7 @@ Result<OpResult> blend(Blend kind, const Shape& shape, std::span<const SubId> ed
         // A dry run of the contours: OCCT builds them in Add(), before Build().
         Maker maker(detail::occt(p.copy()));
         for (std::size_t i = 0; i < p.edges.size(); ++i) {
-            addEdge(maker, value, p.edges[i]);
+            addEdge(maker, value, p.edges[i], ratio);
             if (maker.Contour(p.edges[i]) == 0)
                 return tl::unexpected(invalidArgument("Edge " + std::to_string(p.picked[i].index) + " cannot take a " +
                                                           words.noun +
@@ -543,7 +548,7 @@ Result<OpResult> blend(Blend kind, const Shape& shape, std::span<const SubId> ed
     const Prepared& p = plan.prepared;
 
     ctx.progress.set(0.1, words.stage);
-    Attempt first = attempt<Maker>(shape, p, value, plan.expect, words, ctx, where);
+    Attempt first = attempt<Maker>(shape, p, value, ratio, plan.expect, words, ctx, where);
     if (first.cancelled)
         return tl::unexpected(detail::cancelledError(where));
     if (first.result) {
@@ -569,7 +574,7 @@ Result<OpResult> blend(Blend kind, const Shape& shape, std::span<const SubId> ed
         if (!(size > kMinSize))
             break;
         ++tried;
-        Attempt trial = attempt<Maker>(shape, p, size, plan.expect, words, ctx, where);
+        Attempt trial = attempt<Maker>(shape, p, size, ratio, plan.expect, words, ctx, where);
         if (trial.cancelled)
             return tl::unexpected(detail::cancelledError(where));
         ctx.progress.set(0.5 + 0.5 * tried / kSearchAttempts, "Finding a size that fits");
@@ -583,7 +588,7 @@ Result<OpResult> blend(Blend kind, const Shape& shape, std::span<const SubId> ed
         for (int step = 0; step < kRefineSteps; ++step) {
             const double size = 0.5 * (works + fails);
             ++tried;
-            Attempt trial = attempt<Maker>(shape, p, size, plan.expect, words, ctx, where);
+            Attempt trial = attempt<Maker>(shape, p, size, ratio, plan.expect, words, ctx, where);
             if (trial.cancelled)
                 return tl::unexpected(detail::cancelledError(where));
             ctx.progress.set(0.5 + 0.5 * tried / kSearchAttempts, "Finding a size that fits");
@@ -623,6 +628,18 @@ Result<OpResult> blend(Blend kind, const Shape& shape, std::span<const SubId> ed
 Result<OpResult> fillet(const Shape& shape, std::span<const SubId> edges, double radius, JobContext& ctx)
 {
     return blend<BRepFilletAPI_MakeFillet>(Blend::Fillet, shape, edges, radius, ctx, "kernel::fillet");
+}
+
+Result<OpResult> filletVariable(const Shape& shape, std::span<const SubId> edges, double radiusStart, double radiusEnd,
+                                JobContext& ctx)
+{
+    constexpr std::string_view where = "kernel::filletVariable";
+    if (!std::isfinite(radiusEnd) || !(radiusEnd > kMinSize) || !std::isfinite(radiusStart) ||
+        !(radiusStart > kMinSize))
+        return tl::unexpected(
+            invalidArgument("Both radii of a variable fillet must be finite lengths greater than zero.", where));
+    return blend<BRepFilletAPI_MakeFillet>(Blend::Fillet, shape, edges, radiusStart, ctx, where,
+                                           radiusEnd / radiusStart);
 }
 
 Result<OpResult> chamfer(const Shape& shape, std::span<const SubId> edges, double distance, JobContext& ctx)

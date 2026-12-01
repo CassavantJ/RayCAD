@@ -30,13 +30,14 @@
 // T-045: cam.setup.add / edit take "material"?: uuid | null (the stock material, embedded or in "library"), and
 // cam.operation.add / edit "calculatedFeeds"?: CalculatedFeeds | null (what "Use calculated" wrote; null forgets it).
 // Neither is in an input hash: changing them makes nothing stale.
-// Library = {"tools"?: [Tool], "holders"?: [Holder], "machines"?: [Machine], "materials"?: [Material]}: library items
-// embedded in the same step (PLAN.md 3.1: a document carries a copy of every library item it uses, taken on first use).
-// Checks: bodies are bodies of the document (part and fixture bodies distinct, at least one part); a "fromSetup" stock
-// names an earlier setup; the machine, tool and holder named are embedded (or come in "library"); an operation's
-// geometry lies on its setup's part bodies. Params and the order of the heights are not checked against the operation
-// type's schema here (the document has no operation registry: the engine and the API do that).
-// Gap 5 (duplicate, copy and paste):
+// cam.operation.add / edit "pattern"?: Pattern | null (gap row 2.10, cam.h OpPattern; cam_json.h readPattern; null
+// takes it away): the toolpath repeated on a grid or round a centre. It is in the input hash (when set). Library =
+// {"tools"?: [Tool], "holders"?: [Holder], "machines"?: [Machine], "materials"?: [Material]}: library items embedded in
+// the same step (PLAN.md 3.1: a document carries a copy of every library item it uses, taken on first use). Checks:
+// bodies are bodies of the document (part and fixture bodies distinct, at least one part); a "fromSetup" stock names an
+// earlier setup; the machine, tool and holder named are embedded (or come in "library"); an operation's geometry lies
+// on its setup's part bodies. Params and the order of the heights are not checked against the operation type's schema
+// here (the document has no operation registry: the engine and the API do that). Gap 5 (duplicate, copy and paste):
 //   cam.operation.paste  {"setup", "operations": [Operation], "index"?: <end>, "library"?: Library}: adds the
 //   operations,
 //                        in order, at `index` of the setup's list. Each Operation is the stored form (cam_json.h; "id"
@@ -60,6 +61,7 @@
 
 #include "../features/feature_props.h"
 #include "../features/hole_feature.h"
+#include "../features/import_feature.h"
 
 #include <ray/cam.h>
 
@@ -391,6 +393,15 @@ Status checkSetup(const Args& args, const DocState& doc, const cam::CamState& ca
     if (const auto* solid = std::get_if<cam::SolidStock>(&s.stock); solid && !hasBody(doc, solid->body)) {
         return args.error("stock.body",
                           "names body " + solid->body.value.toString() + ", which is not in the document");
+    }
+    if (const auto* solid = std::get_if<cam::SolidStock>(&s.stock)) {
+        // B17: an STL mesh that did not close into a solid has no inside to be material.
+        if (const Body* body = bodyOf(doc, solid->body); body != nullptr && features::isOpenMeshBody(*body)) {
+            return args.error("stock.body", "names '" + body->name +
+                                                "', an open mesh (not a closed solid): it has no inside to be stock. "
+                                                "Close the mesh in a mesh tool and import it again, or use a box or "
+                                                "cylinder stock");
+        }
     }
     if (const auto* from = std::get_if<cam::FromSetupStock>(&s.stock)) {
         const std::ptrdiff_t previous = setupIndex(cam, from->previous);
@@ -727,15 +738,25 @@ Status readOperationMembers(const Args& args, cam::Operation& op, bool adding, c
             op.calculated = std::move(*read);
         }
     }
+    // Gap row 2.10: the pattern of copies; null takes it away.
+    RAY_CAM_TRY(pattern, args.optValue("pattern"));
+    if (*pattern != nullptr) {
+        if ((*pattern)->isNull()) {
+            op.pattern.reset();
+        } else {
+            RAY_CAM_TRY(read, camjson::readPattern(**pattern, source, "pattern"));
+            op.pattern = *read;
+        }
+    }
     return {};
 }
 
 Result<DocStatePtr> operationAdd(const DocState& before, std::string_view argsJson)
 {
-    RAY_CAM_TRY(args,
-                Args::parse(kOpAdd, argsJson,
-                            {"calculatedFeeds", "cutting", "geometry", "heights", "id", "index", "library", "name",
-                             "params", "setup", "sketchGeometry", "suppressed", "template", "tool", "type"}));
+    RAY_CAM_TRY(
+        args, Args::parse(kOpAdd, argsJson,
+                          {"calculatedFeeds", "cutting", "geometry", "heights", "id", "index", "library", "name",
+                           "params", "pattern", "setup", "sketchGeometry", "suppressed", "template", "tool", "type"}));
     RAY_CAM_TRY(id, args->id("id"));
     Edit e = edit(before);
     if (e.cam->operations.count(OperationId{*id}) != 0) {
@@ -761,12 +782,12 @@ Result<DocStatePtr> operationEdit(const DocState& before, std::string_view argsJ
 {
     RAY_CAM_TRY(args, Args::parse(kOpEdit, argsJson,
                                   {"calculatedFeeds", "cutting", "geometry", "heights", "id", "library", "name",
-                                   "params", "sketchGeometry", "template", "tool", "type"}));
+                                   "params", "pattern", "sketchGeometry", "template", "tool", "type"}));
     Edit e = edit(before);
     RAY_CAM_TRY(id, existingOperation(*args, *e.cam));
     if (!args->has("calculatedFeeds") && !args->has("cutting") && !args->has("geometry") && !args->has("heights") &&
         !args->has("library") && !args->has("name") && !args->has("params") && !args->has("template") &&
-        !args->has("tool") && !args->has("type") && !args->has("sketchGeometry")) {
+        !args->has("tool") && !args->has("type") && !args->has("sketchGeometry") && !args->has("pattern")) {
         return args->error("nothing to change: give at least one member of the operation");
     }
     RAY_CAM_CHECK(embedFromArgs(*args, *e.cam));
@@ -1084,6 +1105,23 @@ std::string partsSchema()
            number("Distance between parts along WCS Y (mm)") + "}}";
 }
 
+// Gap row 2.10: Operation::pattern (cam_json.h readPattern); null takes it away.
+std::string patternSchema()
+{
+    return R"({"type":["object","null"],"additionalProperties":false,"description":"Copies of the toolpath: on a )"
+           R"(grid, mode linear, or round a centre, mode circular; the first is the toolpath as generated. Mode )"
+           R"(mirror: a second toolpath the type generates on the geometry reflected in the plane across axis at at",)"
+           R"("properties":{"mode":{"enum":["linear","circular","mirror"]},"axis":{"enum":["x","y"],)"
+           R"("description":"mirror: the WCS coordinate the reflection changes"},"at":)" +
+           number("mirror: where the plane crosses that axis in the WCS (mm)") +
+           R"(,"countX":{"type":"integer","minimum":1},)"
+           R"("countY":{"type":"integer","minimum":1},"pitchX":)" +
+           number("Distance between copies along WCS X (mm)") + R"(,"pitchY":)" +
+           number("Distance between copies along WCS Y (mm)") + R"(,"count":{"type":"integer","minimum":1},"angle":)" +
+           number("Degrees between copies, counter-clockwise; 0 spreads them over a whole turn") + R"(,"centerX":)" +
+           number("The centre's WCS X (mm)") + R"(,"centerY":)" + number("The centre's WCS Y (mm)") + "}}";
+}
+
 std::string setupProperties(bool withIndex)
 {
     return R"("id":)" + uuid() + R"(,"name":{"type":"string","minLength":1},"partBodies":)" +
@@ -1103,7 +1141,7 @@ std::string operationProperties()
            R"(,"heights":)" + heightsSchema() + R"(,"geometry":)" + refs() + R"(,"sketchGeometry":)" + sketchRefs() +
            R"(,"params":{"type":"object","description":"Type-specific; the operation type's schema"},)" +
            R"("template":{"type":"string"},"library":)" + librarySchema() + R"(,"calculatedFeeds":)" +
-           calculatedFeedsSchema();
+           calculatedFeedsSchema() + R"(,"pattern":)" + patternSchema();
 }
 
 std::string head(std::string_view required, std::string_view properties, bool minTwo = false)

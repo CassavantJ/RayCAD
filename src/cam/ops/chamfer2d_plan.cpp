@@ -72,6 +72,7 @@ struct Params {
     double width = 0.5, tipOffset = 0.3, extension = 0;
     bool climb = true;
     bool tangentEdges = true;
+    bool sketchMaterialInside = true; // gap B7: sketch curves have no wall to tell the side
 };
 
 const OpSchema* chamferSchema()
@@ -99,6 +100,7 @@ Result<Params> readParams(std::string_view paramsJson)
     out.extension = p->number("extension");
     out.climb = p->text("direction") != "conventional";
     out.tangentEdges = p->flag("tangentEdges");
+    out.sketchMaterialInside = p->text("sketchMaterial") != "outside";
     return out;
 }
 
@@ -232,6 +234,8 @@ private:
         return {};
     }
 
+    bool isSketch(const PlannedChain& pc) const { return pc.part >= in_.geom.sketchShapesFrom; }
+
     Status sideOf(PlannedChain& pc)
     {
         const g::Path& p = pc.chain.path;
@@ -242,6 +246,17 @@ private:
                            "): a chamfer is cut along level edges");
         }
         pc.edgeZ = pc.chain.zMax;
+        if (isSketch(pc)) {
+            // Gap B7: sketch curves have no wall below them; the parameter says where the material is.
+            if (!p.closed) {
+                return invalid("The sketch curves at " + mill::atXY(where) +
+                               " do not close: a chamfer along sketch curves needs a closed outline, so that the "
+                               "material is inside or outside it");
+            }
+            const g::Side inside = g::insideSide(p);
+            pc.air = p_.sketchMaterialInside ? other(inside) : inside;
+            return {};
+        }
         auto slice = sliceOf(in_.geom.partShapes[pc.part], pc.part, pc.edgeZ - kSideDepth);
         if (!slice) {
             return tl::unexpected(slice.error());
@@ -371,8 +386,10 @@ private:
         }
         std::vector<const kernel::Shape*> bodies;
         for (const std::vector<kernel::Shape>* list : {&geo.partShapes, &geo.fixtureShapes}) {
-            for (const kernel::Shape& b : *list) {
-                if (!b.isNull()) {
+            for (std::size_t i = 0; i < list->size(); ++i) {
+                const kernel::Shape& b = (*list)[i];
+                // Sketch curves (gap B7) are free edges: nothing to collide with.
+                if (!b.isNull() && !(list == &geo.partShapes && i >= geo.sketchShapesFrom)) {
                     bodies.push_back(&b);
                 }
             }
@@ -387,7 +404,8 @@ private:
             for (Nm z = e + kChamferProbeAbove; z < top; z += kChamferProbeAbove) {
                 heights.push_back(z);
             }
-            auto faces = mill::faceHeights(geo.partShapes[pc.part], geo.wcsFromModel, tip, top, ctx_);
+            auto faces = isSketch(pc) ? Result<std::vector<Nm>>(std::vector<Nm>{})
+                                      : mill::faceHeights(geo.partShapes[pc.part], geo.wcsFromModel, tip, top, ctx_);
             if (!faces) {
                 return tl::unexpected(faces.error());
             }

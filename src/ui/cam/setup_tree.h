@@ -266,6 +266,7 @@ private:
     int engineListener_ = 0;
     int notices_ = 0;
     QString pendingSelect_;
+    std::map<std::string, QString> keptRow_; // B10: each open document's current row (rowIdOf)
     bool selectFirst_ = false; // a document was opened: its first setup becomes current once its rows are there
     // Gap 5: the selected rows by id (besides the current one); cleared by a plain selection.
     std::set<QString> selected_;

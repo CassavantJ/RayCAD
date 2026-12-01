@@ -85,6 +85,16 @@ Result<DocStatePtr> applyReplace(const DocState& before, std::string_view argsJs
     auto next = std::make_shared<DocState>(before);
     const auto at = static_cast<std::size_t>(it - before.features.begin());
     next->features[at].propsJson = std::move(**propsJson);
+    // B17: an STL body that is (or is no longer) a closed solid is marked as the new file makes it.
+    if (props->format == ImportFormat::Stl) {
+        for (const ImportBody& imported : *props->bodies) {
+            for (Body& body : next->bodies) {
+                if (body.id == imported.id && features::isMeshBody(body))
+                    body.extraJson =
+                        std::string(imported.open ? features::kOpenMeshBodyExtra : features::kMeshBodyExtra);
+            }
+        }
+    }
     return DocStatePtr(std::move(next));
 }
 
@@ -279,8 +289,15 @@ Result<PreparedReplace> prepareReplaceImport(const DocState& state, const IObjec
             request.format ? request.format : features::formatFromPath(request.path);
         if (!format) {
             return failure(ErrorCode::InvalidArgument,
-                           "'" + newFile + "' is not a STEP (.step, .stp) or IGES (.iges, .igs) file.");
+                           "'" + newFile + "' is not a STEP (.step, .stp), IGES (.iges, .igs) or STL (.stl) file.");
         }
+        if ((*format == ImportFormat::Stl) != (old->format == ImportFormat::Stl)) {
+            return failure(ErrorCode::InvalidArgument,
+                           old->format == ImportFormat::Stl
+                               ? "'" + it->name + "' is an STL mesh; only another STL file can replace it."
+                               : "'" + it->name + "' is exact geometry; an STL mesh cannot replace it.");
+        }
+        const UnitSystem stlUnits = request.stlUnits.value_or(old->stlUnits.value_or(UnitSystem::Metric));
         auto cannot = [&](const Error& e) {
             return failure(e.code, "Cannot replace with '" + newFile + "': " + e.message);
         };
@@ -321,7 +338,7 @@ Result<PreparedReplace> prepareReplaceImport(const DocState& state, const IObjec
                                                            "there is nothing to replace.");
         }
         JobContext importCtx{ctx.cancel, ctx.progress.sub(0.47)};
-        auto imported = features::importSourceFile(request.path, *format, old->options, importCtx);
+        auto imported = features::importSourceFile(request.path, *format, old->options, importCtx, stlUnits);
         if (!imported) {
             return cannot(imported.error());
         }
@@ -385,6 +402,7 @@ Result<PreparedReplace> prepareReplaceImport(const DocState& state, const IObjec
         props.format = *format;
         props.fileHash = *hashBefore;
         props.sourceUnits = imported->sourceUnits;
+        props.stlUnits = *format == ImportFormat::Stl ? std::optional<UnitSystem>(stlUnits) : std::nullopt;
         props.warnings = imported->warnings;
         Progress matchProgress = ctx.progress.sub(0.47);
         for (std::size_t i = 0; i < n; ++i) {
@@ -405,6 +423,7 @@ Result<PreparedReplace> prepareReplaceImport(const DocState& state, const IObjec
             std::vector<std::byte> mapBytes = rematched.map.serialize();
             body.blob = features::objectHash(stored->bytes);
             body.names = features::objectHash(mapBytes);
+            body.open = *format == ImportFormat::Stl && stored->shape.count(kernel::SubKind::Solid) == 0;
             out.objects.emplace_back(body.blob, std::move(stored->bytes));
             out.objects.emplace_back(*body.names, std::move(mapBytes));
 

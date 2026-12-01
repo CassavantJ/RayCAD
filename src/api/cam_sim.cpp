@@ -1,6 +1,9 @@
 // The simulation program of a setup, and the simulator that carries stock between setups (ray_api/cam_sim.h, T-075).
+#include <ray_api/cam_control_motion.h>
 #include <ray_api/cam_parts.h>
 #include <ray_api/cam_sim.h>
+
+#include "json.h"
 
 #include <algorithm>
 #include <new>
@@ -56,6 +59,41 @@ Status appendSoup(const kernel::Shape& shape, const Xform* xf, kernel::TriSoup& 
         out.indices.push_back(static_cast<std::uint32_t>(base + v));
     }
     return {};
+}
+
+// `path` as the control runs it (ProgramOptions::controlCompensation and machineRapids); `source` gets, for every move
+// of the result, the move of `path` it comes from (left empty when the result is `path`).
+std::shared_ptr<const cam::Toolpath> asTheControlRuns(const std::shared_ptr<const cam::Toolpath>& path,
+                                                      const cam::Operation& op, const lib::Tool& tool,
+                                                      const lib::MachineDef& machine, const ProgramOptions& options,
+                                                      std::vector<std::uint32_t>& source)
+{
+    source.clear();
+    if (!path)
+        return path;
+    std::shared_ptr<const cam::Toolpath> out = path;
+    if (options.controlCompensation &&
+        std::any_of(path->moves.begin(), path->moves.end(), [](const cam::Move& m) { return m.compensation != 0; })) {
+        const auto params = json::parse(op.paramsJson);
+        if (params && params->isObject() && params->stringOr("compensation", "computer") == "control") {
+            const std::string& dialect =
+                options.compensationDialect.empty() ? machine.controlDialect : options.compensationDialect;
+            out = std::make_shared<const cam::Toolpath>(
+                cam_control::compensate(*out, tool.diameter / 2, cam_control::cornerStyleOf(dialect), &source));
+        }
+    }
+    if (options.machineRapids) {
+        std::vector<std::uint32_t> rapids;
+        out = std::make_shared<const cam::Toolpath>(
+            cam_control::expandRapids(*out, machine, cam_control::rapidModeOf(machine), &rapids));
+        if (!rapids.empty()) {
+            if (!source.empty())
+                for (std::uint32_t& r : rapids)
+                    r = source[r]; // through the compensation's moves to the toolpath's
+            source = std::move(rapids);
+        }
+    }
+    return out;
 }
 
 } // namespace
@@ -149,7 +187,7 @@ Result<SimProgramData> buildSimProgram(const cam::CamSnapshot& snapshot, const n
                 holder = &h->second.item;
             }
             p.ops.push_back(&o);
-            p.toolpaths.push_back(path);
+            p.toolpaths.push_back(path); // as the control runs it: below, once the parts are laid out
             p.tools.push_back(sim::makeToolShape(tool->second.item, holder, o.tool.stickOut));
             p.toolDefs.push_back(&tool->second.item);
         }
@@ -180,7 +218,25 @@ Result<SimProgramData> buildSimProgram(const cam::CamSnapshot& snapshot, const n
             }
         }
         // Gap 6: the program over every part of the setup, each part's stock and part solid moved to its place.
-        if (options.parts && cam_parts::partCount(setup) > 1) {
+        if (options.parts && options.laidOut && cam_parts::partCount(setup) > 1) {
+            const auto moved = [](const kernel::TriSoup& soup, double dx, double dy, kernel::TriSoup& into) {
+                const auto base = static_cast<std::uint32_t>(into.positions.size() / 3);
+                for (std::size_t i = 0; i + 2 < soup.positions.size(); i += 3) {
+                    into.positions.push_back(soup.positions[i] + dx);
+                    into.positions.push_back(soup.positions[i + 1] + dy);
+                    into.positions.push_back(soup.positions[i + 2]);
+                }
+                for (const std::uint32_t k : soup.indices)
+                    into.indices.push_back(base + k);
+            };
+            const kernel::TriSoup stock = p.stockSolid, part = p.partSolid;
+            for (const cam::PartInstance& pi : cam::partInstances(setup)) {
+                if (pi.dx == 0 && pi.dy == 0)
+                    continue;
+                moved(stock, toMm(pi.dx), toMm(pi.dy), p.stockSolid);
+                moved(part, toMm(pi.dx), toMm(pi.dy), p.partSolid);
+            }
+        } else if (options.parts && cam_parts::partCount(setup) > 1) {
             std::vector<int> numbers;
             for (const cam::Operation* o : p.ops)
                 numbers.push_back(o->tool.toolNumber);
@@ -213,6 +269,16 @@ Result<SimProgramData> buildSimProgram(const cam::CamSnapshot& snapshot, const n
                 moved(one.stockSolid, dx, dy, p.stockSolid);
                 moved(one.partSolid, dx, dy, p.partSolid);
             }
+        }
+        // Each toolpath as the control runs it (ProgramOptions::controlCompensation, machineRapids), the toolpath as
+        // given kept beside it (SimProgramData::programmed, sourceMove).
+        out.programmed = p.toolpaths;
+        out.sourceMove.assign(p.toolpaths.size(), {});
+        for (std::size_t i = 0; i < p.toolpaths.size(); ++i) {
+            if (p.ops[i] == nullptr || p.toolDefs[i] == nullptr)
+                continue;
+            p.toolpaths[i] =
+                asTheControlRuns(p.toolpaths[i], *p.ops[i], *p.toolDefs[i], *p.machine, options, out.sourceMove[i]);
         }
         resolved.stockSolid = kernel::Shape{};
         resolved.carriedStock.reset();

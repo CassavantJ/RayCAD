@@ -13,6 +13,7 @@
 #include "cam/nc_program.h"
 #include "cam/post_tool.h"
 #include "cam/setup_tree.h"
+#include "drawing/drawing_model.h"
 #include "files.h"
 #include "model/feature_tree.h"
 #include "model/replace_import.h"
@@ -596,9 +597,10 @@ void walkFeatures(Window& w, const Check& check)
     check(w, "fillet tool");
     escape(w);
     // Feature gap 7: the mirror, pattern, shell, draft and split tools' panels.
-    for (const char* tool : {"model.tool.mirror", "model.tool.linearPattern", "model.tool.circularPattern",
-                             "model.tool.shell", "model.tool.draft", "model.tool.splitBody", "model.tool.datumAxis",
-                             "model.tool.datumPoint"}) { // feature gap B9
+    for (const char* tool :
+         {"model.tool.mirror", "model.tool.linearPattern", "model.tool.circularPattern", "model.tool.shell",
+          "model.tool.draft", "model.tool.splitBody", "model.tool.datumAxis", "model.tool.datumPoint", "model.tool.rib",
+          "model.tool.sweep", "model.tool.loft"}) { // feature gap B9; rib, sweep and loft
         show(w, tool, "featurePanel");
         check(w, tool);
         escape(w);
@@ -682,6 +684,35 @@ void walkFeatures(Window& w, const Check& check)
     QTest::qWait(300);
     check(w, "NC program view");
     ncModel->close();
+
+    // B10: a second document open: the tab strip under the top bar.
+    {
+        const std::size_t before = w.host->app()->documents().size();
+        w.host->files()->newPart();
+        REQUIRE(QTest::qWaitFor([&] { return w.host->app()->documents().size() == before + 1; }, 10000));
+        QQuickItem* tabs = nullptr;
+        REQUIRE(QTest::qWaitFor(
+            [&] { return (tabs = w.find(QStringLiteral("documentTabs"))) != nullptr && tabs->isVisible(); }, 5000));
+        QTest::qWait(200);
+        check(w, "document tabs");
+        w.host->files()->close(); // the new, empty document: nothing to ask
+        REQUIRE(QTest::qWaitFor([&] { return w.host->app()->documents().size() == before; }, 10000));
+    }
+
+    // 2D drawings: a drawing of the part over the view area, a view selected (its property panel shown).
+    auto* drawings = w.singleton<ui::DrawingModel>("Drawings");
+    REQUIRE(w.run("drawings.new"));
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            QQuickItem* v = w.find(QStringLiteral("drawingView"));
+            return v != nullptr && v->isVisible() && drawings->views().size() == 4 && drawings->staleCount() == 0 &&
+                   !drawings->busy();
+        },
+        kTimeoutMs));
+    drawings->setSelectedView(drawings->views().front().toMap().value(QStringLiteral("id")).toString());
+    QTest::qWait(300);
+    check(w, "drawing view, a view selected");
+    drawings->close();
 }
 
 // The recovery prompt (a crashed session's journals) and the notice of a document another session holds.
@@ -702,8 +733,32 @@ void walkDocuments(Window& w, const Check& check)
         },
         5000));
 
-    // A part saved, then held by another session: it opens read-only, and says so.
+    // The STL units prompt (feature gap B17), then cancelled: nothing opens.
     QTemporaryDir work;
+    {
+        const QString stl = QDir(work.path()).filePath(QStringLiteral("mesh.stl"));
+        QFile f(stl);
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write("solid m\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\n"
+                "endsolid m\n");
+        f.close();
+        REQUIRE(w.host->files()->open(stl));
+        QQuickItem* units = nullptr;
+        REQUIRE(QTest::qWaitFor(
+            [&] { return (units = w.find(QStringLiteral("stlUnitsDialog"))) && units->isVisible(); }, 10000));
+        QTest::qWait(300);
+        check(w, "STL units dialog", "stlUnitsDialog");
+        QMetaObject::invokeMethod(w.find(QStringLiteral("stlUnitsCancel")), "click");
+        REQUIRE(QTest::qWaitFor(
+            [&] {
+                QQuickItem* d = w.find(QStringLiteral("stlUnitsDialog"));
+                return d == nullptr || !d->isVisible();
+            },
+            5000));
+        CHECK_FALSE(w.host->session()->hasDocument());
+    }
+
+    // A part saved, then held by another session: it opens read-only, and says so.
     const QString raycad = QDir(work.path()).filePath(QStringLiteral("held part.raycad"));
     w.open(kPlate);
     w.host->files()->saveAs(raycad);

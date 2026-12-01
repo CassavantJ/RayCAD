@@ -304,6 +304,9 @@ Value toValue(const MachineDef& m)
     if (m.peckClearance != 0) { // optional: written only when known
         control.push_back({"peckClearance", num(m.peckClearance)});
     }
+    if (!m.rapidMode.empty()) { // optional: written only when known (feature B14)
+        control.push_back({"rapidMode", str(m.rapidMode)});
+    }
     return finish(
         {
             {"schema", num(kFormatVersion)},
@@ -569,6 +572,10 @@ Result<MachineDef> decodeMachine(const Value& v)
     m.maxBlockNumber = intOr(control, "maxBlockNumber");
     m.maxProgramNameLength = intOr(control, "maxProgramNameLength");
     m.peckClearance = numberOr(control, "peckClearance");
+    m.rapidMode = stringOr(control, "rapidMode");
+    if (!m.rapidMode.empty() && m.rapidMode != "dogleg" && m.rapidMode != "straight") {
+        return bad("/control/rapidMode: must be \"dogleg\" or \"straight\"");
+    }
     const Value& options = objectOr(v, "options");
     m.throughSpindleCoolant = boolOr(options, "throughSpindleCoolant");
     m.hasProbe = boolOr(options, "probe");

@@ -1,6 +1,9 @@
 // The "fillet" and "chamfer" feature types (task T-096), private to src/doc and its tests.
 //
 // Props: fillet {"edges": [<TopoRef of an edge>, ...], "radius": <length>}
+//        (additive) "radius2": <length>: a variable fillet, `radius` at the start of each edge's run, `radius2` at its
+//        end (kernel::filletVariable); "faces1": [<face>, ...], "faces2": [<face>, ...] instead of "edges": a face
+//        fillet, rounding every edge between the two sets as the faces are at the rebuild.
 //        chamfer {"edges": [...], "distance": <length>}
 // Every edge reference is resolved on the body as it is just before the feature (naming::IResolver). Exact, Split
 // (every piece is blended) and Merged (the whole edge that now holds the picked one is blended) are used; Split and

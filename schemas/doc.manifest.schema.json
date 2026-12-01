@@ -80,6 +80,11 @@
         "machines": { "$ref": "#/$defs/hashes" },
         "materials": { "$ref": "#/$defs/hashes" }
       }
+    },
+    "drawings": {
+      "type": "array",
+      "description": "The document's 2D drawings, one object each in the order they were made, named by hash (src/doc/commands/drawing_json.h has their form). Written only when the document has drawings.",
+      "items": { "$ref": "#/$defs/hash" }
     }
   },
   "$defs": {

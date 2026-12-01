@@ -95,6 +95,10 @@ json::Value toJson(const std::vector<cam::SketchChainRef>&);
 // {"mode":"pattern","order",...,"countX","countY","pitchX","pitchY"}; a setup writes it only for more than one part.
 Result<cam::PartInstances> readParts(const json::Value&, const Source&, std::string_view field);
 json::Value toJson(const cam::PartInstances&);
+// Gap row 2.10: Operation::pattern, {"mode":"linear","countX","countY","pitchX","pitchY"} or
+// {"mode":"circular","count","angle","centerX","centerY"} (degrees, mm); an operation writes it only when it has one.
+Result<cam::OpPattern> readPattern(const json::Value&, const Source&, std::string_view field);
+json::Value toJson(const cam::OpPattern&);
 
 // ---------- Whole objects ----------
 json::Value toJson(const cam::Setup&);

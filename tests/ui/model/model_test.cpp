@@ -1547,6 +1547,91 @@ TEST_CASE("Project takes an edge of an imported STEP body into a new sketch", "[
     CHECK(w.status(w.tree()->count() - 1) != QStringLiteral("failed"));
 }
 
+// B10: copy and paste between two open documents: a feature with the sketch it is made from, and sketch entities.
+TEST_CASE("features and sketch entities copy from one open document and paste into another", "[model][b10]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.newDocument();
+    firstExtrude(w, "10 mm");
+    w.commit();
+    const std::string first = w.host->app()->active()->id;
+    // The extrude (the tree's last row) with its sketch.
+    w.tree()->setCurrentIndex(w.tree()->count() - 1);
+    REQUIRE(w.run("model.feature.copy"));
+    // A second document, in a tab of its own: the paste makes the same block.
+    w.newDocument();
+    REQUIRE(w.host->app()->documents().size() == 2);
+    REQUIRE(w.host->app()->active()->id != first);
+    REQUIRE(w.run("model.feature.paste"));
+    REQUIRE(QTest::qWaitFor([&] { return w.document()->state()->features.size() == 2; }, kTimeoutMs));
+    w.settle();
+    CHECK(w.featureTypes() == std::vector<std::string>{"sketch", "extrude"});
+    REQUIRE(w.host->scene()->bodyCount() == 1);
+    CHECK(w.volume() == Approx(40.0 * 25 * 10).epsilon(1e-6));
+
+    // Sketch entities: the first document's rectangle, copied in its sketch, pasted into a new sketch here.
+    REQUIRE(w.host->session()->activate(QString::fromStdString(first)));
+    w.settle();
+    const FeatureId sketchA = w.document()->state()->features.front().id;
+    REQUIRE(w.sketch()->editFeature(QString::fromStdString(sketchA.value.toString())));
+    REQUIRE(QTest::qWaitFor([&] { return w.sketch()->active(); }, kTimeoutMs));
+    std::vector<SketchEntId> lines;
+    for (const sketch::Entity& e : w.sketch()->model().entities) {
+        if (std::holds_alternative<sketch::Line>(e.geom))
+            lines.push_back(e.id);
+    }
+    REQUIRE(lines.size() == 4);
+    w.sketch()->selectEntities(lines);
+    REQUIRE(w.sketch()->copySelection());
+    w.sketch()->finish();
+    REQUIRE(QTest::qWaitFor([&] { return !w.sketch()->active(); }, kTimeoutMs));
+    REQUIRE(w.run("document.next"));
+    REQUIRE(QTest::qWaitFor([&] { return w.host->app()->active()->id != first; }, 5000));
+    w.settle();
+    w.sketch()->newSketch();
+    REQUIRE(w.sketch()->placing());
+    w.sketch()->placeOn(QStringLiteral("xy"));
+    REQUIRE(QTest::qWaitFor([&] { return w.sketch()->active(); }, kTimeoutMs));
+    REQUIRE(w.sketch()->paste());
+    REQUIRE(QTest::qWaitFor([&] { return w.sketch()->entityCount() >= 8; }, kTimeoutMs)); // 4 lines, 4 corners
+    // While a sketch is open, the document shown cannot be switched (the sketch works on it): the tab stays.
+    const std::string second = w.host->app()->active()->id;
+    CHECK_FALSE(w.host->session()->activate(QString::fromStdString(first)));
+    CHECK(w.host->app()->active()->id == second);
+    w.sketch()->finish();
+    REQUIRE(QTest::qWaitFor([&] { return !w.sketch()->active(); }, kTimeoutMs));
+    w.settle();
+    CHECK(w.featureTypes() == std::vector<std::string>{"sketch", "extrude", "sketch"});
+
+    // A cut, copied in the first document, pasted here: it cuts this document's only body (it had no such body id).
+    REQUIRE(w.host->session()->activate(QString::fromStdString(first)));
+    w.settle();
+    const FeatureId cutSketch = rectangleSketch(w, 10, 10);
+    const std::string body = w.document()->state()->bodies.front().id.value.toString();
+    const std::string cutId = Uuid::generate().toString();
+    REQUIRE(
+        w.invoke("feature.extrude.add", R"({"id":")" + cutId + R"(","props":{"sketch":")" + cutSketch.value.toString() +
+                                            R"(","distance":"5 mm","operation":"cut","target":")" + body + R"("}})"));
+    w.settle();
+    REQUIRE(w.volume() == Approx(10000 - 500).epsilon(1e-6));
+    w.tree()->setCurrentIndex(w.tree()->count() - 1);
+    REQUIRE(w.run("model.feature.copy"));
+    REQUIRE(w.host->session()->activate(QString::fromStdString(second)));
+    w.settle();
+    REQUIRE(w.run("model.feature.paste"));
+    REQUIRE(QTest::qWaitFor([&] { return w.document()->state()->features.size() == 5; }, kTimeoutMs));
+    w.settle();
+    CHECK(w.volume() == Approx(10000 - 500).epsilon(1e-6));
+    for (int i = 0; i < w.tree()->count(); ++i)
+        CHECK(w.status(i) != QStringLiteral("failed"));
+    // Into a document with no body: refused with a message, nothing added.
+    w.newDocument();
+    (void)w.run("model.feature.paste");
+    QTest::qWait(300);
+    CHECK(w.document()->state()->features.empty());
+}
+
 TEST_CASE("datum planes are drawn in the view, hidden by their eye, and picked where a plane is asked for",
           "[model][datum]")
 {
@@ -1633,6 +1718,88 @@ TEST_CASE("datum planes are drawn in the view, hidden by their eye, and picked w
     w.shot("sketch_on_datum_plane");
     w.sketch()->finish();
     REQUIRE(QTest::qWaitFor([&] { return !w.sketch()->active(); }, kTimeoutMs));
+    w.checkNoWarnings();
+}
+
+TEST_CASE("datum axes and points are picked by clicking them in the view where a tool asks for one", "[model][datum]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.newDocument();
+    firstExtrude(w, "10 mm");
+    w.commit();
+    // A datum axis along Z (the XZ and YZ planes), and two datum points above the block.
+    openTool(w, "model.tool.datumAxis", "datum_axis");
+    w.tool()->setValue(QStringLiteral("mode"), QStringLiteral("planes"));
+    w.previewed();
+    w.commit();
+    const FeatureId axis = w.document()->state()->features.back().id;
+    std::vector<FeatureId> points;
+    for (const Vec3& p : {Vec3{40, 0, 20}, Vec3{40, 25, 20}}) {
+        openTool(w, "model.tool.datumPoint", "datum_point");
+        w.tool()->setValue(QStringLiteral("mode"), QStringLiteral("xyz"));
+        w.tool()->setValue(QStringLiteral("x"), QStringLiteral("%1 mm").arg(p.x));
+        w.tool()->setValue(QStringLiteral("y"), QStringLiteral("%1 mm").arg(p.y));
+        w.tool()->setValue(QStringLiteral("z"), QStringLiteral("%1 mm").arg(p.z));
+        w.previewed();
+        w.commit();
+        points.push_back(w.document()->state()->features.back().id);
+    }
+    const auto key = [](const FeatureId& id) {
+        return QStringLiteral("datum:") + QString::fromStdString(id.value.toString());
+    };
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            return !w.tree()->busy() && w.tree()->datumLines().has(key(axis) + QStringLiteral(":axis")) &&
+                   w.tree()->datumLines().has(key(points[1]) + QStringLiteral(":point"));
+        },
+        kTimeoutMs));
+    w.view()->setStandardView(QStringLiteral("iso"));
+    w.view()->fitAll();
+    w.settle();
+    const QPointF onAxis = w.view()->mapFromScene(w.sceneOf(Vec3{0, 0, 15}));
+    // Nothing asks for an axis: a click there picks nothing.
+    CHECK(!w.tree()->pickDatumAt(onAxis.x(), onAxis.y()));
+
+    // The circular pattern asks for an axis: a click on the datum axis makes it the pattern's axis.
+    openTool(w, "model.tool.circularPattern", "circular_pattern");
+    CHECK(w.tool()->datumWanted() == QStringLiteral("axis"));
+    w.settle();
+    // Below the block, clear of the panel.
+    const Vec3 below{0, 0, -15};
+    QQuickItem* panel = w.find(QStringLiteral("featurePanel"));
+    REQUIRE(!panel->mapRectToScene(QRectF(0, 0, panel->width(), panel->height())).contains(w.sceneOf(below)));
+    w.clickScene(w.sceneOf(below));
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->values().value(QStringLiteral("axis")).toString() == key(axis); },
+                            5000));
+    w.tool()->cancel();
+    w.settle();
+
+    // A datum axis through two points: clicks on the datum points pick them, a second click unpicks.
+    openTool(w, "model.tool.datumAxis", "datum_axis");
+    w.tool()->setValue(QStringLiteral("mode"), QStringLiteral("points"));
+    CHECK(w.tool()->datumWanted() == QStringLiteral("point"));
+    const Vec3 first{40, 0, 20};
+    panel = w.find(QStringLiteral("featurePanel"));
+    const QRectF panelRect = panel->mapRectToScene(QRectF(0, 0, panel->width(), panel->height()));
+    REQUIRE(!panelRect.contains(w.sceneOf(first)));
+    REQUIRE(!panelRect.contains(w.sceneOf(Vec3{40, 25, 20})));
+    w.clickScene(w.sceneOf(first));
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->datumPoints().size() == 1; }, 5000));
+    w.clickScene(w.sceneOf(first));
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->datumPoints().isEmpty(); }, 5000));
+    w.clickScene(w.sceneOf(first));
+    w.clickScene(w.sceneOf(Vec3{40, 25, 20}));
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->datumPoints().size() == 2; }, 5000));
+    CHECK(w.tool()->datumPoints() == QStringList{key(points[0]), key(points[1])});
+    CHECK(w.tool()->pickText() == QStringLiteral("2 datum points"));
+    const auto props = w.tool()->propsJson();
+    REQUIRE(props.has_value());
+    CHECK(props->find(points[0].value.toString()) != std::string::npos);
+    w.previewed();
+    w.commit();
+    w.settle();
+    CHECK(w.document()->state()->features.back().type == "datum_axis");
     w.checkNoWarnings();
 }
 

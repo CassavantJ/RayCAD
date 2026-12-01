@@ -37,6 +37,7 @@
 #include "scene_controller.h"
 #include "selection_model.h"
 #include "session.h"
+#include "settings.h"
 #include "theme_object.h"
 #include "viewport_item.h"
 #include "viewport_navigation.h"
@@ -73,6 +74,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -647,6 +649,15 @@ TEST_CASE("a setup is posted from the CAM tree: post, properties, notice, folder
     CHECK(bytes.contains("O01001"));
     CHECK(bytes.contains("G187 P3")); // the property changed in the dialog
     CHECK(bytes.contains("G83"));
+    // Feature B14: the written program is verified at once (the setting cam.verifyAfterPost, on by default), and the
+    // result shown in the dialog; no warning when it matches.
+    CHECK(w.host->settings()->value(QStringLiteral("cam.verifyAfterPost")).toBool());
+    REQUIRE(QTest::qWaitFor(
+        [&] { return p->verifyState() != QStringLiteral("running") && !p->verifyState().isEmpty(); }, kTimeoutMs));
+    INFO(p->verifyText().toStdString());
+    CHECK(p->verifyState() == QStringLiteral("matches"));
+    CHECK(w.shown(QStringLiteral("postVerifyReport"))->isVisible());
+    CHECK_FALSE(w.find(QStringLiteral("postVerifyWarning"))->isVisible());
     CHECK(bytes.contains("\r\n"));
     // Byte for byte what the post produced: the viewer holds the same text.
     REQUIRE(w.gcode()->hasProgram());
@@ -689,6 +700,63 @@ TEST_CASE("verify posted program: read back, compared and simulated, nothing wri
     CHECK(w.shown(QStringLiteral("postVerifyReport"))->property("text").toString() == p->verifyText());
     CHECK(QDir(w.out.path()).entryList(QDir::Files).isEmpty());
 }
+TEST_CASE("verify after posting: a post that writes the wrong depth is a warning, not a pass", "[cam][post][verify]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    drillSetup(w);
+    std::string userRoot;
+    for (const lib::LibraryStack::RootInfo& r : w.host->app()->libraries()->roots()) {
+        if (r.writable)
+            userRoot = r.dir;
+    }
+    REQUIRE_FALSE(userRoot.empty());
+    const QString posts = QDir(QString::fromStdString(userRoot)).filePath(QStringLiteral("posts"));
+    REQUIRE(QDir().mkpath(posts));
+    QString text;
+    {
+        QFile f(QStringLiteral(RAY_SHIPPED_POSTS_DIR "/haas-ngc.post.js"));
+        REQUIRE(f.open(QIODevice::ReadOnly));
+        text = QString::fromUtf8(f.readAll());
+    }
+    // A post bug: every drilling cycle 1 mm (or 1 inch) short of its depth.
+    const QString right = QStringLiteral("{ Z: out.word(\"Z\", c.bottom), Q:");
+    REQUIRE(text.count(right) == 1);
+    text.replace(right, QStringLiteral("{ Z: out.word(\"Z\", c.bottom + 1), Q:"));
+    {
+        QFile f(QDir(posts).filePath(QStringLiteral("shop-short.post.js")));
+        REQUIRE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(text.toUtf8());
+    }
+    openFromRow(w);
+    PostToolModel* p = w.post();
+    w.postRead();
+    REQUIRE(QTest::qWaitFor([&] { return p->posts().contains(QStringLiteral("shop-short")); }, kTimeoutMs));
+    p->setPost(QStringLiteral("shop-short"));
+    REQUIRE(QTest::qWaitFor(
+        [&] { return p->postState() == QLatin1String("ok") && p->postId() == QLatin1String("shop-short"); },
+        kTimeoutMs));
+    p->setValue(QStringLiteral("directory"), QDir::toNativeSeparators(w.out.path()));
+    REQUIRE(QTest::qWaitFor([&] { return p->canPost(); }, kTimeoutMs));
+    REQUIRE(p->post());
+    w.posted("done");
+    REQUIRE(QTest::qWaitFor(
+        [&] { return p->verifyState() != QStringLiteral("running") && !p->verifyState().isEmpty(); }, kTimeoutMs));
+    INFO(p->verifyText().toStdString());
+    CHECK(p->verifyState() == QStringLiteral("differs"));
+    CHECK(p->verifyFirstLine() >= 0);
+    CHECK(p->verifyText().contains(QStringLiteral("The program differs from its toolpaths")));
+    QQuickItem* warning = w.shown(QStringLiteral("postVerifyWarning"));
+    CHECK(warning->property("text").toString().startsWith(QStringLiteral("Warning: the program does not match")));
+    // Turned off, nothing is verified after the next post.
+    w.host->settings()->set(QStringLiteral("cam.verifyAfterPost"), false);
+    p->setValue(QStringLiteral("overwrite"), QStringLiteral("replace"));
+    REQUIRE(p->post());
+    w.posted("done");
+    CHECK(p->verifyState().isEmpty());
+    w.host->settings()->set(QStringLiteral("cam.verifyAfterPost"), true);
+}
+
 TEST_CASE("the notice: every post unproven unless its own file says otherwise; a replaced shipped post is named",
           "[cam][post][notice]")
 {
@@ -1057,6 +1125,31 @@ TEST_CASE("the G-code viewer: colours, find, copy, keys; a line highlights its m
         [&] { return (row = w.find(QStringLiteral("gcodeLine.%1").arg(moveLine))) && row->isVisible(); }, 5000));
     w.clickScene(w.centreOf(row));
     REQUIRE(QTest::qWaitFor([&] { return g->currentLine() == moveLine && g->highlighted(); }, kTimeoutMs));
+    // Back at the top: the rows kept for reuse from down there do not lie, shown, over the rows now shown (the layout
+    // audit at 250 % found such a pair).
+    {
+        QMetaObject::invokeMethod(list, "positionViewAtBeginning");
+        w.settle();
+        std::vector<QQuickItem*> rows;
+        std::function<void(QQuickItem*)> collect = [&](QQuickItem* item) {
+            if (item->objectName().startsWith(QStringLiteral("gcodeLine.")) && item->isVisible())
+                rows.push_back(item);
+            for (QQuickItem* c : item->childItems())
+                collect(c);
+        };
+        collect(list);
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            for (std::size_t j = i + 1; j < rows.size(); ++j) {
+                const QRectF a = rows[i]->mapRectToScene(QRectF(0, 0, rows[i]->width(), rows[i]->height()));
+                const QRectF b = rows[j]->mapRectToScene(QRectF(0, 0, rows[j]->width(), rows[j]->height()));
+                const QRectF both = a.intersected(b);
+                INFO(rows[i]->objectName().toStdString() << " and " << rows[j]->objectName().toStdString());
+                CHECK_FALSE((both.width() > 2 && both.height() > 2));
+            }
+        }
+        QMetaObject::invokeMethod(list, "positionViewAtIndex", Q_ARG(int, moveLine), Q_ARG(int, 4 /* Contain */));
+        w.settle();
+    }
     const auto hit = g->highlightedHit();
     REQUIRE(hit);
     const camui::MoveRef move = *index.moveOf(static_cast<std::size_t>(moveLine));

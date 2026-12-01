@@ -1056,6 +1056,84 @@ Result<cam::Setup> readSetup(const Value& value, const Source& source)
     return s;
 }
 
+// ---------- A pattern of an operation (gap row 2.10) ----------
+
+namespace {
+constexpr std::pair<const char*, cam::OpPattern::Mode> kPatternModes[] = {{"linear", cam::OpPattern::Mode::Linear},
+                                                                          {"circular", cam::OpPattern::Mode::Circular},
+                                                                          {"mirror", cam::OpPattern::Mode::Mirror}};
+constexpr std::pair<const char*, cam::OpPattern::Axis> kMirrorAxes[] = {{"x", cam::OpPattern::Axis::X},
+                                                                        {"y", cam::OpPattern::Axis::Y}};
+constexpr int kMaxPatternCopies = 1000; // cam/pattern.h
+} // namespace
+
+Value toJson(const cam::OpPattern& p)
+{
+    Value::Object members{{"mode", text(nameOf(p.mode, kPatternModes))}};
+    if (p.mode == cam::OpPattern::Mode::Linear) {
+        members.push_back({"countX", Value::number(p.countX)});
+        members.push_back({"countY", Value::number(p.countY)});
+        members.push_back({"pitchX", Value::number(p.pitchX)});
+        members.push_back({"pitchY", Value::number(p.pitchY)});
+    } else if (p.mode == cam::OpPattern::Mode::Mirror) {
+        members.push_back({"axis", text(nameOf(p.mirrorAxis, kMirrorAxes))});
+        members.push_back({"at", Value::number(p.mirrorAt)});
+    } else {
+        members.push_back({"angle", Value::number(p.angleDeg)});
+        members.push_back({"centerX", Value::number(p.centerX)});
+        members.push_back({"centerY", Value::number(p.centerY)});
+        members.push_back({"count", Value::number(p.count)});
+    }
+    return Value::object(std::move(members));
+}
+
+Result<cam::OpPattern> readPattern(const Value& value, const Source& source, std::string_view field)
+{
+    RAY_CAMJSON_TRY(o, Obj::of(value, source, std::string(field)));
+    RAY_CAMJSON_CHECK(o->only(
+        {"angle", "at", "axis", "centerX", "centerY", "count", "countX", "countY", "mode", "pitchX", "pitchY"}));
+    cam::OpPattern p;
+    RAY_CAMJSON_TRY(mode, enumOf(*o, "mode", kPatternModes, std::optional(cam::OpPattern::Mode::Linear)));
+    p.mode = *mode;
+    RAY_CAMJSON_TRY(countX, o->integer("countX", 1, 1, kMaxPatternCopies));
+    RAY_CAMJSON_TRY(countY, o->integer("countY", 1, 1, kMaxPatternCopies));
+    RAY_CAMJSON_TRY(pitchX, o->number("pitchX", 0.0));
+    RAY_CAMJSON_TRY(pitchY, o->number("pitchY", 0.0));
+    RAY_CAMJSON_TRY(count, o->integer("count", 1, 1, kMaxPatternCopies));
+    RAY_CAMJSON_TRY(angle, o->number("angle", 0.0));
+    RAY_CAMJSON_TRY(centerX, o->number("centerX", 0.0));
+    RAY_CAMJSON_TRY(centerY, o->number("centerY", 0.0));
+    p.countX = *countX;
+    p.countY = *countY;
+    p.pitchX = *pitchX;
+    p.pitchY = *pitchY;
+    p.count = *count;
+    p.angleDeg = *angle;
+    p.centerX = *centerX;
+    p.centerY = *centerY;
+    RAY_CAMJSON_TRY(axis, enumOf(*o, "axis", kMirrorAxes, std::optional(cam::OpPattern::Axis::X)));
+    RAY_CAMJSON_TRY(at, o->number("at", 0.0));
+    p.mirrorAxis = *axis;
+    p.mirrorAt = *at;
+    if (p.mode == cam::OpPattern::Mode::Mirror) {
+        if (std::abs(p.mirrorAt) > 1e5)
+            return o->error("at", "must be within 100 m");
+    } else if (p.mode == cam::OpPattern::Mode::Linear) {
+        if (p.countX * p.countY > kMaxPatternCopies)
+            return o->error("countY", "makes more than " + std::to_string(kMaxPatternCopies) + " copies");
+        if (std::abs(p.pitchX) > 1e5 || std::abs(p.pitchY) > 1e5)
+            return o->error("pitchX", "and pitchY must be within 100 m");
+        if ((p.countX > 1 && p.pitchX == 0) || (p.countY > 1 && p.pitchY == 0))
+            return o->error("pitchX", "and pitchY must not be 0 along a direction with more than one copy");
+    } else {
+        if (std::abs(p.angleDeg) > 360)
+            return o->error("angle", "must be within 360 degrees");
+        if (std::abs(p.centerX) > 1e5 || std::abs(p.centerY) > 1e5)
+            return o->error("centerX", "and centerY must be within 100 m");
+    }
+    return p;
+}
+
 Value toJson(const cam::Operation& op)
 {
     Value params = Value::object({});
@@ -1081,6 +1159,10 @@ Value toJson(const cam::Operation& op)
     // Gap B7: written only when there are sketch curves, so every other operation keeps its bytes.
     if (!op.sketchGeometry.empty()) {
         members.push_back({"sketchGeometry", toJson(op.sketchGeometry)});
+    }
+    // Gap row 2.10: written only when set, so every other operation keeps its bytes.
+    if (op.pattern) {
+        members.push_back({"pattern", toJson(*op.pattern)});
     }
     Value known = Value::object(std::move(members));
     return withExtras(std::move(known), op.extraJson);
@@ -1128,6 +1210,10 @@ Result<cam::Operation> readOperation(const Value& value, const Source& source)
     if (const Value* sketches = o->get("sketchGeometry")) { // gap B7
         RAY_CAMJSON_TRY(readS, readSketchGeometry(*sketches, source, "sketchGeometry"));
         op.sketchGeometry = std::move(*readS);
+    }
+    if (const Value* pattern = o->get("pattern"); pattern != nullptr && !pattern->isNull()) { // gap row 2.10
+        RAY_CAMJSON_TRY(readPat, readPattern(*pattern, source, "pattern"));
+        op.pattern = *readPat;
     }
     op.extraJson = extrasOf(value, toJson(op));
     return op;

@@ -87,6 +87,12 @@ constexpr UiCommand kGeneralCommands[] = {
     {"view.toggleProjection", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Perspective Projection"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "View"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Switches between perspective and orthographic projection"), "", CommandContext::Global, ""},
+    {"document.next", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Next Document"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "File"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shows the next open document (its tab)"), "Ctrl+Tab", CommandContext::Global, ""},
+    {"document.previous", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Previous Document"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "File"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shows the previous open document (its tab)"), "Ctrl+Shift+Tab", CommandContext::Global, ""},
     {"view.toggleOrigin", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model Origin"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "View"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shows or hides the model origin (0, 0, 0) and its X, Y and Z axes in this workspace"), "", CommandContext::Global, ""},
@@ -170,6 +176,7 @@ constexpr const char* kStandardViews = QT_TRANSLATE_NOOP("ray::ui::CommandCatalo
 constexpr const char* kPatterns = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Mirror and Pattern");
 constexpr const char* kBodyTools = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shell, Draft and Split");
 constexpr const char* kReference = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Reference Geometry");
+constexpr const char* kSweeps = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Rib, Sweep and Loft");
 constexpr ContextEntry kContextMenu[] = {
     {"view.fitAll", kNothing, 0, nullptr, false},
     {"view.front", kNothing, 0, kStandardViews, false},
@@ -236,17 +243,27 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"file", "file.import", 0},
     {"file", "replaceImport.open", 0}, // T-084
     {"file", "nc.open", 0},            // feature gap 9: an outside NC program
+    {"file", "drawings.new", 0},       // 2D drawings
+    {"file", "drawings.open", 0},
     {"file", "file.save", 1},
     {"file", "file.saveAs", 1},
     {"file", "file.exportStep", 2},
     {"file", "file.exportIges", 2},
     {"file", "file.exportStl", 2},
+    {"file", "drawings.exportPdf", 2}, // 2D drawings
+    {"file", "drawings.exportDxf", 2},
+    {"file", "drawings.print", 2},
+    {"file", "drawings.close", 3},
     {"file", "file.close", 3},
+    {"file", "document.next", 3}, // B10
+    {"file", "document.previous", 3},
     // Edit: undo, the deletes, the selection, the clipboard, then settings.
     {"edit", "edit.undo", 0},
     {"edit", "edit.redo", 0},
     {"edit", "directEdit.deleteFaces", 1, nullptr, kDesign},
     {"edit", "model.feature.delete", 1, nullptr, kDesign},
+    {"edit", "model.feature.copy", 1, nullptr, kDesign}, // B10
+    {"edit", "model.feature.paste", 1, nullptr, kDesign},
     {"edit", "cam.tree.delete", 1, nullptr, kCam},
     {"edit", "cam.tree.cut", 1, nullptr, kCam}, // gap 5
     {"edit", "cam.tree.copy", 1, nullptr, kCam},
@@ -309,6 +326,9 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"model", "model.tool.datumPlane", 1, kReference},
     {"model", "model.tool.datumAxis", 1, kReference},
     {"model", "model.tool.datumPoint", 1, kReference},
+    {"model", "model.tool.rib", 1, kSweeps},
+    {"model", "model.tool.sweep", 1, kSweeps},
+    {"model", "model.tool.loft", 1, kSweeps},
     {"model", "directEdit.pushPull", 2}, // T-083
     {"model", "directEdit.resizeHole", 2},
     {"model", "model.feature.edit", 3},
@@ -591,6 +611,8 @@ const std::vector<UiCommand>& allUiCommands()
         out.insert(out.end(), replaceImport.begin(), replaceImport.end());
         const std::span<const UiCommand> nc = ncUiCommands(); // feature gap 9
         out.insert(out.end(), nc.begin(), nc.end());
+        const std::span<const UiCommand> drawings = drawingUiCommands(); // 2D drawings
+        out.insert(out.end(), drawings.begin(), drawings.end());
         return out;
     }();
     return all;
@@ -877,6 +899,12 @@ QString CommandCatalog::uiReason(const QString& id) const
         return QFileInfo(licenceFolder()).isDir() ? QString()
                                                   : trc("This build has no licence folder (the installed app has one)");
     }
+    if (id == QLatin1String("document.next") || id == QLatin1String("document.previous")) { // B10
+        api::IApp* app = context_ ? context_->app() : nullptr;
+        if (app == nullptr || app->documents().size() < 2)
+            return trc("Only one document is open");
+        return context_->documentSwitchBlocked();
+    }
     const int count = selection_ ? selection_->count() : 0;
     if (SectionModel::handles(id)) { // T-023
         return section_ ? section_->commandReason(id) : trc("There is no 3D view");
@@ -1148,6 +1176,20 @@ bool CommandCatalog::runUi(const QString& id)
     }
     if (id == QLatin1String("help.licenses")) {
         return QDesktopServices::openUrl(QUrl::fromLocalFile(licenceFolder()));
+    }
+    if (id == QLatin1String("document.next") || id == QLatin1String("document.previous")) { // B10
+        api::IApp* app = context_ ? context_->app() : nullptr;
+        if (app == nullptr)
+            return false;
+        const std::vector<api::OpenDocument*> docs = app->documents();
+        if (docs.size() < 2)
+            return false;
+        const auto it = std::find(docs.begin(), docs.end(), app->active());
+        const long long n = static_cast<long long>(docs.size());
+        const long long at = it == docs.end() ? 0 : static_cast<long long>(it - docs.begin());
+        const long long step = id == QLatin1String("document.next") ? 1 : -1;
+        app->setActive(docs[static_cast<std::size_t>(((at + step) % n + n) % n)]);
+        return true;
     }
     std::vector<int> bodies;
     if (selection_) {

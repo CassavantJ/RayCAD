@@ -197,6 +197,27 @@ struct SketchChainRef {
     std::vector<Uuid> entities;
 };
 
+// Gap row 2.10 (pattern of operations; also in docs/interfaces/cam.h): an operation's toolpath repeated where the part
+// has the same feature again, as Mastercam's transform and Fusion's pattern do. The type generates the first copy from
+// the geometry as always; the CAM engine then adds the others (cam/pattern.h), each moved (Linear) or turned about a
+// centre (Circular) in the WCS, linked by a rapid up to the highest point of the toolpath, across, and down to the next
+// copy's start. The copies are not checked against the part and the fixtures by the type (the simulation does).
+// Mirror (added after the first two): the toolpath, then a second one the type generates again on its geometry (the
+// part, the fixtures, the picks, the stock) reflected in the vertical plane through mirrorAt across mirrorAxis (X: the
+// plane x = mirrorAt of the WCS; Y: y = mirrorAt), linked the same way. A reflected toolpath is never made: the type
+// cuts the reflected feature in the direction its parameters ask (climb stays climb) and sets G41 or G42 for it.
+struct OpPattern {
+    enum class Mode : std::uint8_t { Linear, Circular, Mirror } mode = Mode::Linear;
+    enum class Axis : std::uint8_t { X, Y };
+    int countX = 1, countY = 1;         // Linear: copies along WCS X and Y, the first included (>= 1 each)
+    double pitchX = 0, pitchY = 0;      // Linear: mm between copies (either sign)
+    int count = 1;                      // Circular: copies round the centre, the first included (>= 1)
+    double angleDeg = 0;                // Circular: degrees between copies, counter-clockwise; 0: 360 / count
+    double centerX = 0, centerY = 0;    // Circular: the centre in the WCS, mm
+    Axis mirrorAxis = Axis::X;          // Mirror: the coordinate the reflection changes
+    double mirrorAt = 0;                // Mirror: where the plane crosses that axis in the WCS, mm
+    int copies() const { return mode == Mode::Linear ? countX * countY : mode == Mode::Circular ? count : 2; }
+};
 struct Operation {
     OperationId id;
     std::string type;          // "face","contour2d","pocket2d","adaptive2d","slot","chamfer2d","engrave",
@@ -213,6 +234,8 @@ struct Operation {
     std::string extraJson;                     // unknown keys, kept and written back (document.h)
     // Gap B7: sketch curves machined like picked edges (after `geometry`, in this order; resolveSetupGeometry).
     std::vector<SketchChainRef> sketchGeometry = {};
+    // Gap row 2.10: the toolpath repeated (OpPattern); nullopt in every document written before this member.
+    std::optional<OpPattern> pattern = {};
 };
 
 // A library item embedded in the document (PLAN.md 3.1 "embedded", libraries.h): the copy its operations and setups

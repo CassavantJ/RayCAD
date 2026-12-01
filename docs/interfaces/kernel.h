@@ -16,6 +16,8 @@
 // Amended by T-080 round 5: comments only: calls on the same Shape at once are safe; OCCT's pool is never resized.
 // Amended by feature gap 7 (mirror, pattern, shell, draft): mirrored() and fuse() added, the conventions of shell() and
 // draft() written down (both now implemented). Additive.
+// Amended for rib, sweep and loft: PathCurve, sweep(), loft() and selectSolids(). Additive.
+// Amended for the variable-radius fillet: filletVariable(). Additive.
 //
 // Contract:
 //  - Shape is an immutable value handle. Every operation returns a new Shape plus a ShapeHistory.
@@ -41,6 +43,7 @@
 //  - OCCT internal parallelism is OFF for anything that produces geometry (determinism); meshing is the
 //    one exception above, and CI compares its hashes against a single-threaded run.
 // Amended for gap B7 (machining sketch curves): profileEdges. Additive.
+// Amended by feature gap B17 (STL import): importStl. Additive.
 #pragma once
 #include "core.h"
 
@@ -134,6 +137,13 @@ struct ImportedBody { Shape shape; std::string name; std::array<float, 4> color;
 struct ImportResult { std::vector<ImportedBody> bodies; UnitSystem sourceUnits; std::vector<std::string> warnings; };
 Result<ImportResult> importStep(const std::string& path, const ImportOptions&, JobContext&);
 Result<ImportResult> importIges(const std::string& path, const ImportOptions&, JobContext&);
+// STL (ASCII or binary; feature gap B17): ONE body, a faceted reference mesh named after the ASCII solid name or the
+// file. STL has no units: every coordinate is multiplied by scaleToMm (1 for millimetres, 25.4 for inches; sourceUnits
+// says which). Shared corners are merged; a closed, consistently oriented mesh is a solid with positive volume, an open
+// or non-manifold one stays a shell with a warning (it cannot be stock). Coplanar triangles are merged into one face
+// for meshes of up to 20,000 triangles. Warns above 100,000 triangles; refuses more than 2,000,000 (InvalidArgument).
+// Runs on a kernel thread like importStep. Errors: NotFound / IoError, FormatError, InvalidArgument, Cancelled.
+Result<ImportResult> importStl(const std::string& path, double scaleToMm, JobContext&);
 Status exportStep(const std::string& path, std::span<const Shape>, JobContext&);   // AP214
 Status exportIges(const std::string& path, std::span<const Shape>, JobContext&);
 Status exportStl (const std::string& path, std::span<const Shape>, double chordTol, JobContext&);
@@ -190,6 +200,20 @@ Result<OpResult> splitBody(const Shape&, Plane, JobContext&);                   
 //   solids of one compound (boolean(Union) refuses those).
 Result<OpResult> mirrored(const Shape&, Plane);
 Result<OpResult> fuse(std::span<const Shape>, JobContext&);
+// Rib, sweep and loft (additive): a path for sweep() is curves in the model end to end, in order (each may run
+// either way): Line pts = {start, end}; Arc pts = {start, end, a point on the arc between}; Bspline pts = control
+// points (clamped, uniform, degree min(3, n - 1)). sweep() moves the profile along it (corrected Frenet); loft() goes
+// through the sections' outer loops (no holes), smooth or ruled; both report SweepFaceOrigins as extrude() does (a
+// loft's sides from its first section's curves). selectSolids() keeps some solids of a shape (same sub-shapes; kept
+// elements Modified to themselves, the rest Deleted).
+struct PathCurve { enum class Kind { Line, Arc, Bspline } kind; std::vector<Vec3> pts; };
+Result<SweepResult> sweep(const Profile&, std::span<const PathCurve> path, JobContext&);
+Result<SweepResult> loft(std::span<const Profile> sections, bool ruled, JobContext&);
+Result<OpResult>    selectSolids(const Shape&, std::span<const std::uint32_t> solids);
+// A fillet whose radius runs linearly from radiusStart at the start of each picked edge's contour (the tangent chain
+// OCCT extends it along) to radiusEnd at its end (additive; otherwise as fillet()).
+Result<OpResult> filletVariable(const Shape&, std::span<const SubId> edges, double radiusStart, double radiusEnd,
+                                JobContext&);
 
 // ---------- Direct editing (works on history-free imported solids) ----------
 // Built as measured in spike S9 (spikes/s9-directedit/REPORT.md). BRepOffset_MakeOffset is NOT used.

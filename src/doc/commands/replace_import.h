@@ -48,6 +48,9 @@ struct ReplaceRequest {
     FeatureId feature;                  // the import feature
     std::string path;                   // the new revision, UTF-8
     std::optional<ImportFormat> format; // nullopt: from the extension
+    // STL only (feature gap B17): the unit of the new file's numbers; nullopt keeps the part's ("stlUnits"). An STL
+    // mesh is replaced only by an STL file, and a STEP or IGES part only by a STEP or IGES file.
+    std::optional<UnitSystem> stlUnits;
 };
 
 // What became of an element.
