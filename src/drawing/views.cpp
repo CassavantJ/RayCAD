@@ -251,7 +251,26 @@ Result<std::vector<kernel::Shape>> cutShapes(const ViewInput& in, std::vector<Lo
             if (cut.error().code == ErrorCode::Cancelled) {
                 return tl::unexpected(cut.error());
             }
-            continue; // the plane misses the body (a no-op cut fails): the body is not in the section
+            // The plane misses the body (a no-op cut fails): a body wholly behind the plane is seen beyond the cut,
+            // whole; one wholly on the removed side is gone. Its vertices say which side it is on (a body with none,
+            // a sphere, by its box's centre).
+            double side = 0;
+            const std::uint32_t vertices = s.count(kernel::SubKind::Vertex);
+            for (std::uint32_t v = 0; v < vertices && std::abs(side) <= 1e-6; ++v) {
+                if (auto p = kernel::vertexPoint(s, kernel::SubId{kernel::SubKind::Vertex, v})) {
+                    side = dot({p->x - in.planePoint.x, p->y - in.planePoint.y, p->z - in.planePoint.z}, n);
+                }
+            }
+            if (vertices == 0) {
+                const Box3 b = kernel::bounds(s);
+                side = dot({(b.min.x + b.max.x) / 2 - in.planePoint.x, (b.min.y + b.max.y) / 2 - in.planePoint.y,
+                            (b.min.z + b.max.z) / 2 - in.planePoint.z},
+                           n);
+            }
+            if (side < 0) {
+                out.push_back(s);
+            }
+            continue;
         }
         out.push_back(cut->shape);
         for (std::uint32_t f = 0; f < cut->shape.count(kernel::SubKind::Face); ++f) {
@@ -331,7 +350,7 @@ Result<ViewGeometryPtr> makeViewGeometry(const ViewInput& in, JobContext& ctx)
         out->anchor = {(box->min.x + box->max.x) / 2, (box->min.y + box->max.y) / 2};
     }
     std::vector<kernel::Shape> shapes = in.shapes;
-    if (in.kind == ViewKind::Section) {
+    if (in.kind == ViewKind::Section || (in.kind == ViewKind::Detail && dot(in.planeNormal, in.planeNormal) > 0.5)) {
         auto cut = cutShapes(in, out->hatch, ctx);
         if (!cut) {
             return tl::unexpected(cut.error());
@@ -383,15 +402,18 @@ SheetInputs sheetInputs(const Sheet& sheet, const std::vector<std::pair<BodyId, 
                 in.bodies.push_back(id);
             }
         }
-        if (v.kind == ViewKind::Section) {
-            const View* parent = v.parent ? findView(sheet, *v.parent) : nullptr;
+        // A section, and a detail of a section (it shows the section's cut too): the plane and the bodies of the
+        // view the section was cut from.
+        const View* section = v.kind == ViewKind::Section ? &v : source->kind == ViewKind::Section ? source : nullptr;
+        if (section != nullptr) {
+            const View* parent = section->parent ? findView(sheet, *section->parent) : nullptr;
             if (parent == nullptr) {
                 out.errors.emplace(v.id, Error{ErrorCode::InvalidArgument, "The section has no parent view", {}});
                 continue;
             }
             const ViewFrame pf = frames->at(parent->id);
             const Vec3 r = pf.right();
-            in.planePoint = plus(scaled(v.cutA.x, r), scaled(v.cutA.y, pf.up));
+            in.planePoint = plus(scaled(section->cutA.x, r), scaled(section->cutA.y, pf.up));
             in.planeNormal = scaled(-1, in.frame.dir); // the material between the eye and the plane goes
             in.shapes.clear();
             in.bodies.clear();
@@ -402,7 +424,8 @@ SheetInputs sheetInputs(const Sheet& sheet, const std::vector<std::pair<BodyId, 
                     in.bodies.push_back(id);
                 }
             }
-        } else if (v.kind == ViewKind::Detail) {
+        }
+        if (v.kind == ViewKind::Detail) {
             in.detailCentre = v.detailCentre;
             in.detailRadius = v.detailRadius;
         }

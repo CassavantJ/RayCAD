@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <numbers>
 
 namespace ray::drawing {
@@ -15,7 +16,6 @@ constexpr double kCentreOvershoot = 2.5; // mm on the sheet past a hole or an ax
 constexpr double kHatchSpacing = 2.5;    // mm on the sheet
 constexpr double kArrowLength = 3.5, kArrowWidth = 1.2;
 constexpr double kLabelHeight = 3.5;
-constexpr double kCellLabelHeight = 1.8;
 
 double dot3(Vec3 a, Vec3 b)
 {
@@ -141,6 +141,27 @@ std::vector<std::pair<Vec2, Vec2>> hatchLines(const std::vector<Loop>& loops, do
     return out;
 }
 
+// The part of segment a-b inside the circle (c, r), in place; false when none is.
+bool clipToCircle(Vec2& a, Vec2& b, Vec2 c, double r)
+{
+    const double dx = b.x - a.x, dy = b.y - a.y;
+    const double fx = a.x - c.x, fy = a.y - c.y;
+    const double A = dx * dx + dy * dy, B = 2 * (fx * dx + fy * dy), C = fx * fx + fy * fy - r * r;
+    const double disc = B * B - 4 * A * C;
+    if (A <= 0 || disc <= 0) {
+        return false;
+    }
+    const double s = std::sqrt(disc);
+    const double t0 = std::max(0.0, (-B - s) / (2 * A)), t1 = std::min(1.0, (-B + s) / (2 * A));
+    if (t1 <= t0) {
+        return false;
+    }
+    const Vec2 p{a.x + t0 * dx, a.y + t0 * dy}, q{a.x + t1 * dx, a.y + t1 * dy};
+    a = p;
+    b = q;
+    return true;
+}
+
 // The kernel's arc (start and end points, direction) as a sheet arc.
 void addCurve(std::vector<Prim>& out, const kernel::HlrCurve& c, const Placement& at, Pen pen, const ViewId& view,
               Box3& box)
@@ -252,32 +273,33 @@ const char* penLayer(Pen pen)
     return "0";
 }
 
-TitleTemplate defaultTitleTemplate()
+std::string noteText(const std::string& field, DimStandard standard, UnitSystem units)
 {
-    TitleTemplate t;
-    t.name = "RayCAD default";
-    t.width = 180;
-    t.height = 40;
-    t.margin = 10;
-    t.cells = {
-        {0, 30, 180, 10, "Company", "company", 3.5, false},
-        {0, 20, 125, 10, "Title", "title", 5, false},
-        {125, 20, 25, 10, "Units", "units", 3.5, false},
-        {150, 20, 30, 10, "Tolerances", "tolerance", 2.5, false},
-        {0, 10, 70, 10, "Material", "material", 3.5, false},
-        {70, 10, 55, 10, "Part number", "partNumber", 3.5, false},
-        {125, 10, 25, 10, "Revision", "revision", 3.5, false},
-        {150, 0, 30, 20, "Projection", "", 3.5, true},
-        {0, 0, 40, 10, "Drawn by", "drawnBy", 3.5, false},
-        {40, 0, 30, 10, "Date", "date", 3.5, false},
-        {70, 0, 25, 10, "Scale", "scale", 3.5, false},
-        {95, 0, 30, 10, "Sheet", "sheet", 3.5, false},
-        {125, 0, 25, 10, "Size", "size", 3.5, false},
-    };
-    return t;
+    const bool inch = units == UnitSystem::Inch;
+    const bool asme = standard == DimStandard::Asme;
+    if (field == "unitsNote") {
+        return inch ? "DIMENSIONS IN INCHES" : "DIMENSIONS IN MM";
+    }
+    if (field == "toleranceNote") {
+        if (asme) {
+            return inch ? "TOLERANCES: .XX ±.01, .XXX ±.005, ANGULAR ±0.5°"
+                        : "TOLERANCES: X.X ±0.2, X.XX ±0.1, ANGULAR ±0.5°";
+        }
+        return inch ? "TOLERANCES: LINEAR ±0.005, ANGULAR ±0.5°" : "TOLERANCES: LINEAR ±0.1, ANGULAR ±0.5°";
+    }
+    if (field == "edgeNote") {
+        return "BREAK SHARP EDGES";
+    }
+    if (field == "finishNote") {
+        return asme && inch ? "SURFACE FINISH Ra 125 µin" : "SURFACE FINISH Ra 3.2";
+    }
+    if (field == "standardNote") {
+        return asme ? "DIMENSIONING AND TOLERANCING PER ASME Y14.5" : "TOLERANCING PER ISO 8015";
+    }
+    return {};
 }
 
-std::string fieldText(const Drawing& d, std::size_t sheetIndex, const std::string& field)
+std::string fieldText(const Drawing& d, std::size_t sheetIndex, const std::string& field, const Fields& fromDocument)
 {
     if (auto it = d.fields.find(field); it != d.fields.end() && !it->second.empty()) {
         return it->second;
@@ -288,6 +310,15 @@ std::string fieldText(const Drawing& d, std::size_t sheetIndex, const std::strin
     }
     if (field == "units") {
         return d.units == UnitSystem::Inch ? "in" : "mm";
+    }
+    if (field == "revision") {
+        return d.revisions.empty() ? std::string() : d.revisions.back().rev;
+    }
+    if (std::string note = noteText(field, d.style.standard, d.units); !note.empty()) {
+        return note;
+    }
+    if (auto it = fromDocument.find(field); it != fromDocument.end()) {
+        return it->second;
     }
     if (sheet == nullptr) {
         return {};
@@ -307,19 +338,45 @@ std::string fieldText(const Drawing& d, std::size_t sheetIndex, const std::strin
     return {};
 }
 
+AlignAxis alignment(const Sheet& sheet, const View& view)
+{
+    if (!view.parent || findView(sheet, *view.parent) == nullptr) {
+        return AlignAxis::Free;
+    }
+    if (view.kind == ViewKind::Projected) {
+        const Side side = placementSide(view.side, sheet.projection);
+        return side == Side::Left || side == Side::Right ? AlignAxis::X : AlignAxis::Y;
+    }
+    if (view.kind == ViewKind::Section) {
+        // Through a horizontal cut the section looks up or down: its x is its parent's (model.cpp's frame keeps the
+        // parent's right); through a vertical one it looks sideways and keeps the parent's up.
+        const double dx = std::abs(view.cutB.x - view.cutA.x), dy = std::abs(view.cutB.y - view.cutA.y);
+        if (dy <= 1e-9 * std::max(dx, 1.0)) {
+            return AlignAxis::Y;
+        }
+        if (dx <= 1e-9 * std::max(dy, 1.0)) {
+            return AlignAxis::X;
+        }
+    }
+    return AlignAxis::Free;
+}
+
 Vec2 alignedPosition(const Sheet& sheet, const View& view)
 {
     Vec2 p = view.position;
-    if (view.kind != ViewKind::Projected || !view.parent) {
+    const AlignAxis axis = alignment(sheet, view);
+    if (axis == AlignAxis::Free) {
         return p;
     }
-    const View* parent = findView(sheet, *view.parent);
-    if (parent == nullptr) {
+    // A cycle of parents has no frames (viewFrames refuses it); the depth guard keeps this from recursing for ever.
+    static thread_local int depth = 0;
+    if (depth > 64) {
         return p;
     }
-    const Vec2 pp = alignedPosition(sheet, *parent);
-    const Side side = placementSide(view.side, sheet.projection);
-    if (side == Side::Left || side == Side::Right) {
+    ++depth;
+    const Vec2 pp = alignedPosition(sheet, *findView(sheet, *view.parent));
+    --depth;
+    if (axis == AlignAxis::X) {
         p.y = pp.y;
     } else {
         p.x = pp.x;
@@ -365,39 +422,270 @@ void projectionSymbol(ProjectionAngle angle, Vec2 at, double size, std::vector<P
     out.push_back(line(Pen::Centre, {circleX, at.y - big - 1.5}, {circleX, at.y + big + 1.5}));
 }
 
+namespace {
+
+Box3 boxOf(double x0, double y0, double x1, double y1)
+{
+    return Box3{{std::min(x0, x1), std::min(y0, y1), 0}, {std::max(x0, x1), std::max(y0, y1), 0}};
+}
+
+// A zone's letter: A to Z without I and O, then AA, AB, ...
+std::string zoneLetter(int index)
+{
+    static const char* letters = "ABCDEFGHJKLMNPQRSTUVWXYZ"; // 24
+    std::string s;
+    int n = index;
+    do {
+        s.insert(s.begin(), letters[n % 24]);
+        n = n / 24 - 1;
+    } while (n >= 0);
+    return s;
+}
+
+void composeZones(const TitleTemplate& t, Vec2 size, std::vector<Prim>& out)
+{
+    const ZoneMarkers& z = *t.zones;
+    const Margins& m = t.margins;
+    const double x0 = m.left, x1 = size.x - m.right, y0 = m.bottom, y1 = size.y - m.top;
+    if (!(x1 > x0) || !(y1 > y0) || !(z.size > 0)) {
+        return;
+    }
+    const bool fromTopLeft = z.from == ZoneMarkers::From::TopLeft;
+    // Columns along the top and bottom: numbers; rows along the sides: letters.
+    const int cols = std::max(1, static_cast<int>(std::lround((x1 - x0) / z.size)));
+    const int rows = std::max(1, static_cast<int>(std::lround((y1 - y0) / z.size)));
+    const double cw = (x1 - x0) / cols, rh = (y1 - y0) / rows;
+    for (int k = 0; k < cols; ++k) {
+        const double xa = x0 + k * cw;
+        if (k > 0) {
+            out.push_back(line(Pen::Thin, {xa, y1}, {xa, y1 + m.top * 0.5}));
+            out.push_back(line(Pen::Thin, {xa, y0}, {xa, y0 - m.bottom * 0.5}));
+        }
+        const std::string label = std::to_string(fromTopLeft ? k + 1 : cols - k);
+        if (m.top >= z.textHeight) {
+            out.push_back(text(label, {xa + cw / 2, y1 + m.top / 2}, z.textHeight, HAlign::Centre, VAlign::Middle));
+        }
+        if (m.bottom >= z.textHeight) {
+            out.push_back(text(label, {xa + cw / 2, y0 - m.bottom / 2}, z.textHeight, HAlign::Centre, VAlign::Middle));
+        }
+    }
+    for (int k = 0; k < rows; ++k) {
+        const double ya = y1 - k * rh; // the top of the k-th row from the top
+        if (k > 0) {
+            out.push_back(line(Pen::Thin, {x0, ya}, {x0 - m.left * 0.5, ya}));
+            out.push_back(line(Pen::Thin, {x1, ya}, {x1 + m.right * 0.5, ya}));
+        }
+        const std::string label = zoneLetter(fromTopLeft ? k : rows - 1 - k);
+        if (m.left >= z.textHeight) {
+            out.push_back(text(label, {x0 - m.left / 2, ya - rh / 2}, z.textHeight, HAlign::Centre, VAlign::Middle));
+        }
+        if (m.right >= z.textHeight) {
+            out.push_back(text(label, {x1 + m.right / 2, ya - rh / 2}, z.textHeight, HAlign::Centre, VAlign::Middle));
+        }
+    }
+}
+
+void composeRevisions(const Drawing& d, const TitleTemplate& t, Vec2 size, double tx, double ty, SheetGraphics& g)
+{
+    const RevisionTable& r = *t.revisions;
+    std::vector<Prim>& out = g.prims;
+    if (r.columns.empty() || (d.revisions.empty() && !r.showEmpty)) {
+        return;
+    }
+    const double w = r.width(), rh = r.rowHeight;
+    const auto maxRows = static_cast<std::size_t>(std::max(r.maxRows, 1));
+    const std::size_t first = d.revisions.size() > maxRows ? d.revisions.size() - maxRows : 0;
+    const std::size_t shown = d.revisions.size() - first;
+    const bool up = r.anchor == RevisionTable::Anchor::AboveTitle;
+    // The table's right edge and the edge it grows from (the title block's top, or the border's top).
+    const double x1 = up ? tx + t.width : size.x - t.margins.right;
+    const double x0 = x1 - w;
+    const double from = up ? ty + t.height : size.y - t.margins.top;
+    const double dir = up ? 1 : -1;
+    // Rows away from the anchor: the header, then the revisions (oldest first); the title last going up, first going
+    // down.
+    double at = from;
+    auto row = [&](double& edge) {
+        const double a = edge, b = edge + dir * rh;
+        edge = b;
+        return std::pair<double, double>{std::min(a, b), std::max(a, b)};
+    };
+    auto cellText = [&](const std::string& s, double cx0, double cx1, double ya, bool left) {
+        if (s.empty()) {
+            return;
+        }
+        const double y = (ya + ya + rh) / 2;
+        out.push_back(left ? text(s, {cx0 + 1.5, y}, r.textHeight, HAlign::Left, VAlign::Middle)
+                           : text(s, {(cx0 + cx1) / 2, y}, r.textHeight, HAlign::Centre, VAlign::Middle));
+    };
+    auto columns = [&](double ya, const std::function<std::string(RevisionColumn)>& value, bool header) {
+        double cx = x0;
+        for (const RevisionTableColumn& c : r.columns) {
+            rect(out, Pen::Thin, cx, ya, cx + c.width, ya + rh);
+            cellText(value(c.key), cx, cx + c.width, ya, !header && c.key == RevisionColumn::Description);
+            cx += c.width;
+        }
+    };
+    auto titleRow = [&] {
+        if (r.title.empty()) {
+            return;
+        }
+        const auto [ya, yb] = row(at);
+        rect(out, Pen::Thin, x0, ya, x1, yb);
+        cellText(r.title, x0, x1, ya, false);
+    };
+    if (!up) {
+        titleRow();
+    }
+    {
+        const auto [ya, yb] = row(at);
+        columns(
+            ya,
+            [&](RevisionColumn k) {
+                for (const RevisionTableColumn& c : r.columns) {
+                    if (c.key == k) {
+                        return c.title;
+                    }
+                }
+                return std::string();
+            },
+            true);
+    }
+    for (std::size_t i = first; i < first + shown; ++i) {
+        const Revision& rev = d.revisions[i];
+        const auto [ya, yb] = row(at);
+        columns(
+            ya,
+            [&](RevisionColumn k) {
+                switch (k) {
+                case RevisionColumn::Rev:
+                    return rev.rev;
+                case RevisionColumn::Description:
+                    return rev.description;
+                case RevisionColumn::Date:
+                    return rev.date;
+                case RevisionColumn::Approved:
+                    return rev.approved;
+                }
+                return std::string();
+            },
+            false);
+        PlacedTitleCell pc;
+        pc.box = boxOf(x0, ya, x1, yb);
+        pc.revision = static_cast<int>(i);
+        g.titleCells.push_back(std::move(pc));
+    }
+    if (up) {
+        titleRow();
+    }
+    rect(out, Pen::Border, x0, std::min(from, at), x1, std::max(from, at));
+}
+
+void composeNotes(const Drawing& d, std::size_t sheetIndex, const Fields& fromDocument, const TitleTemplate& t,
+                  double tx, double ty, SheetGraphics& g)
+{
+    const NotesBlock& n = *t.notes;
+    struct Line {
+        std::string text, field;
+    };
+    std::vector<Line> lines;
+    for (const NoteLine& l : n.lines) {
+        if (l.field.empty()) {
+            lines.push_back({l.text, {}});
+            continue;
+        }
+        const std::string value = fieldText(d, sheetIndex, l.field, fromDocument);
+        if (!value.empty()) {
+            lines.push_back({l.text + value, l.field});
+        }
+    }
+    if (lines.empty()) {
+        return;
+    }
+    const double pitch = n.textHeight * n.lineSpacing, pad = n.textHeight * 0.6;
+    const double x0 = tx + n.x, y0 = ty + n.y;
+    const double height = 2 * pad + n.textHeight + static_cast<double>(lines.size() - 1) * pitch;
+    const double top = y0 + height;
+    for (std::size_t k = 0; k < lines.size(); ++k) {
+        const double y = top - pad - static_cast<double>(k) * pitch;
+        g.prims.push_back(text(lines[k].text, {x0 + pad, y}, n.textHeight, HAlign::Left, VAlign::Top));
+        if (!lines[k].field.empty()) {
+            PlacedTitleCell pc;
+            pc.box = boxOf(x0, y - pitch + (pitch - n.textHeight) / 2, x0 + n.width, y + (pitch - n.textHeight) / 2);
+            pc.field = lines[k].field;
+            g.titleCells.push_back(std::move(pc));
+        }
+    }
+    if (n.frame) {
+        rect(g.prims, Pen::Thin, x0, y0, x0 + n.width, top);
+    }
+}
+
+void composeTitleBlock(const Drawing& drawing, std::size_t sheetIndex, const Fields& fromDocument,
+                       const TitleTemplate& title, SheetGraphics& g)
+{
+    std::vector<Prim>& out = g.prims;
+    const Margins& m = title.margins;
+    const Sheet& sheet = drawing.sheets[sheetIndex];
+    rect(out, Pen::Border, m.left, m.bottom, g.size.x - m.right, g.size.y - m.top);
+    if (title.zones) {
+        composeZones(title, g.size, out);
+    }
+    const double tx = g.size.x - m.right - title.width, ty = m.bottom;
+    for (const TitleCell& c : title.cells) {
+        rect(out, c.lineWeight == LineWeight::Thick ? Pen::Border : Pen::Thin, tx + c.x, ty + c.y, tx + c.x + c.w,
+             ty + c.y + c.h);
+        if (!c.label.empty()) {
+            out.push_back(text(c.label, {tx + c.x + 1, ty + c.y + c.h - 1}, c.labelHeight, HAlign::Left, VAlign::Top));
+        }
+        const double body = c.h - (c.label.empty() ? 0 : c.labelHeight + 1);
+        if (c.projectionSymbol) {
+            projectionSymbol(sheet.projection, {tx + c.x + c.w / 2, ty + c.y + body / 2},
+                             std::min(body * 0.6, c.w * 0.3), out);
+            continue;
+        }
+        const std::string s = !c.field.empty() ? fieldText(drawing, sheetIndex, c.field, fromDocument) : c.text;
+        if (!s.empty()) {
+            const double x = c.align == TextAlign::Left     ? tx + c.x + 2
+                             : c.align == TextAlign::Centre ? tx + c.x + c.w / 2
+                                                            : tx + c.x + c.w - 2;
+            const HAlign h = c.align == TextAlign::Left     ? HAlign::Left
+                             : c.align == TextAlign::Centre ? HAlign::Centre
+                                                            : HAlign::Right;
+            out.push_back(text(s, {x, ty + c.y + body / 2}, c.textHeight, h, VAlign::Middle));
+        }
+        if (!c.field.empty()) {
+            PlacedTitleCell pc;
+            pc.box = boxOf(tx + c.x, ty + c.y, tx + c.x + c.w, ty + c.y + c.h);
+            pc.field = c.field;
+            g.titleCells.push_back(std::move(pc));
+        }
+    }
+    rect(out, Pen::Border, tx, ty, tx + title.width, ty + title.height);
+    if (title.revisions) {
+        composeRevisions(drawing, title, g.size, tx, ty, g);
+    }
+    if (title.notes) {
+        composeNotes(drawing, sheetIndex, fromDocument, title, tx, ty, g);
+    }
+}
+
+} // namespace
+
 SheetGraphics composeSheet(const Drawing& drawing, std::size_t sheetIndex, const SheetState& state,
-                           const TitleTemplate& title)
+                           const TitleTemplate* titlePtr)
 {
     SheetGraphics g;
     if (sheetIndex >= drawing.sheets.size()) {
         return g;
     }
     const Sheet& sheet = drawing.sheets[sheetIndex];
+    const TitleTemplate& title = titlePtr != nullptr ? *titlePtr : titleTemplateOf(drawing, sheetIndex);
     g.size = sheetSizeMm(sheet);
     std::vector<Prim>& out = g.prims;
 
-    // Border and title block.
-    const double m = title.margin;
-    rect(out, Pen::Border, m, m, g.size.x - m, g.size.y - m);
-    const double tx = g.size.x - m - title.width, ty = m;
-    for (const TitleCell& c : title.cells) {
-        rect(out, Pen::Thin, tx + c.x, ty + c.y, tx + c.x + c.w, ty + c.y + c.h);
-        if (!c.label.empty()) {
-            out.push_back(
-                text(c.label, {tx + c.x + 1, ty + c.y + c.h - 1}, kCellLabelHeight, HAlign::Left, VAlign::Top));
-        }
-        const double body = c.h - (c.label.empty() ? 0 : kCellLabelHeight + 1);
-        if (c.projectionSymbol) {
-            projectionSymbol(sheet.projection, {tx + c.x + c.w / 2, ty + c.y + body / 2},
-                             std::min(body * 0.6, c.w * 0.3), out);
-        } else if (!c.field.empty()) {
-            const std::string s = fieldText(drawing, sheetIndex, c.field);
-            if (!s.empty()) {
-                out.push_back(text(s, {tx + c.x + 2, ty + c.y + body / 2}, c.textHeight, HAlign::Left, VAlign::Middle));
-            }
-        }
-    }
-    rect(out, Pen::Border, tx, ty, tx + title.width, ty + title.height);
+    // Border, zones and title block.
+    composeTitleBlock(drawing, sheetIndex, state.fromDocument, title, g);
 
     auto frames = viewFrames(sheet);
     // The placement of each view that has geometry.
@@ -457,7 +745,11 @@ SheetGraphics composeSheet(const Drawing& drawing, std::size_t sheetIndex, const
                     out.push_back(line(Pen::Centre, a, b, v.id));
                 }
             }
-            for (const auto& [a, b] : hatchLines(geo->hatch, kHatchSpacing / at.scale)) {
+            for (auto [a, b] : hatchLines(geo->hatch, kHatchSpacing / at.scale)) {
+                // A detail of a section: the hatching inside its circle only.
+                if (v.kind == ViewKind::Detail && !clipToCircle(a, b, v.detailCentre, v.detailRadius)) {
+                    continue;
+                }
                 out.push_back(line(Pen::Hatch, at.map(a), at.map(b), v.id));
             }
             if (v.kind == ViewKind::Detail) {
@@ -473,22 +765,25 @@ SheetGraphics composeSheet(const Drawing& drawing, std::size_t sheetIndex, const
                 grow(pv.box, {at.position.x + c.radius, at.position.y + c.radius});
             }
         }
-        // The label under the view: a section's or detail's name, and the scale when it is not the sheet's.
-        std::vector<std::string> lines;
-        if (v.kind == ViewKind::Section) {
-            lines.push_back("SECTION " + v.label + "-" + v.label);
-        } else if (v.kind == ViewKind::Detail) {
-            lines.push_back("DETAIL " + v.label);
+        // The label under the view (a section's or detail's by default, any view's when asked), and the scale when it
+        // is not the sheet's: the same for every kind of view.
+        std::vector<std::pair<std::string, double>> lines; // text, height
+        if (labelShown(v)) {
+            if (const std::string caption = viewCaption(v); !caption.empty()) {
+                lines.emplace_back(caption, kLabelHeight);
+            }
         }
         const Scale vs = viewScale(sheet, v);
-        if (vs != sheet.scale) {
-            lines.push_back("SCALE " + scaleText(vs));
+        if (vs != sheet.scale && v.showScale) {
+            lines.emplace_back("SCALE " + scaleText(vs), lines.empty() ? kLabelHeight : 2.5);
         }
         if (!lines.empty()) {
-            const double below = pv.box.min.x <= pv.box.max.x ? pv.box.min.y - 4 : at.position.y - 10;
-            for (std::size_t i = 0; i < lines.size(); ++i) {
-                out.push_back(text(lines[i], {at.position.x, below - static_cast<double>(i) * (kLabelHeight + 2)},
-                                   i == 0 ? kLabelHeight : 2.5, HAlign::Centre, VAlign::Top, v.id));
+            // Under the box, or under the position before the view has lines.
+            const bool hasBox = pv.box.min.x <= pv.box.max.x;
+            double y = hasBox ? pv.box.min.y - 4 : at.position.y - 10;
+            for (const auto& [s, h] : lines) {
+                out.push_back(text(s, {at.position.x, y}, h, HAlign::Centre, VAlign::Top, v.id));
+                y -= kLabelHeight + 2;
             }
         }
         g.views.push_back(std::move(pv));

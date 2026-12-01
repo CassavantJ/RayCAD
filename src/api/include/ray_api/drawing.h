@@ -44,17 +44,41 @@ struct NewDrawingOptions {
     bool iso = true; // an isometric view as well
     // Ids are made from this seed (a drawing made twice from the same seed is the same); a nil seed makes random ids.
     Uuid seed{};
+    // The title block template; nullopt: the default (ray_drawing/titleblock.h) for a metric drawing, the ANSI style
+    // one for an inch drawing. The default is not stored in the drawing (Drawing::titleBlock stays empty).
+    std::optional<ray::drawing::TitleTemplate> titleBlock;
 };
 // A drawing of the document's part: one sheet with a front view, the views from the top and the right (projected,
 // placed by the projection angle), and an isometric view, at the largest standard scale (1:1, 1:2, 1:5, 1:10, ...,
-// or 2:1, 5:1, 10:1) whose views fit the sheet above the title block. Fields: the title and part name from the
-// first part body's name, the material from the document, the date and drawn-by given. InvalidArgument when the
+// or 2:1, 5:1, 10:1) whose views fit the sheet clear of the title block, its notes and a revision table in the top
+// corner. Fields: the title and part number from the first part body's name, the date and drawn-by given (the
+// material is not stored: documentFields fills it in until the drawing is given its own). InvalidArgument when the
 // build has no part body.
 Result<Drawing> newDrawing(const doc::DocState&, const doc::BuildResult&, const NewDrawingOptions&);
+
+// The title block fields the document fills in while the drawing has none of its own (SheetState::fromDocument):
+// "material", the name of the document's material, when it has one.
+ray::drawing::Fields documentFields(const doc::DocState&);
 
 // The command that adds or replaces a drawing: {"drawing": ...} for drawing.add / drawing.set.
 doc::Command addCommand(const Drawing&, const std::string& label);
 doc::Command setCommand(const Drawing&, const std::string& label);
+
+// ---------- The title block ----------
+// The commands that edit it (drawing_commands.cpp), each a change applied to the drawing as it is when it runs: one
+// field's text ("" makes it automatic again), the template of the drawing (nullopt: the default; the sheets' own are
+// dropped) or of one sheet (nullopt: the drawing's), and the revision rows.
+doc::Command titleFieldCommand(const DrawingId&, const std::string& key, const std::string& text,
+                               const std::string& label);
+doc::Command titleTemplateCommand(const DrawingId&, const std::optional<ray::drawing::TitleTemplate>&,
+                                  const std::optional<ray::drawing::SheetId>& sheet, const std::string& label);
+doc::Command revisionAddCommand(const DrawingId&, const ray::drawing::Revision&, const std::string& label);
+doc::Command revisionEditCommand(const DrawingId&, std::size_t index, const ray::drawing::Revision&,
+                                 const std::string& label);
+// One member of a row ("rev", "description", "date" or "approved"); the others stay as they are when it runs.
+doc::Command revisionFieldCommand(const DrawingId&, std::size_t index, const std::string& field,
+                                  const std::string& text, const std::string& label);
+doc::Command revisionRemoveCommand(const DrawingId&, std::size_t index, const std::string& label);
 
 // ---------- View geometry ----------
 // Thread-safe. Keeps the geometry of recent keys and, per view, the newest geometry it was given (shown while that

@@ -13,6 +13,7 @@
 
 #include <ray/core.h>
 #include <ray/naming.h>
+#include <ray_drawing/titleblock.h>
 
 #include <array>
 #include <map>
@@ -72,7 +73,9 @@ struct View {
     std::optional<ViewId> parent;
     Side side = Side::Right; // Projected: which side of the parent it shows
     // Where the view is: the sheet point the view's anchor lands on (the projection of the centre of the bodies'
-    // box). A projected view keeps the parent's y (Left, Right) or x (Top, Bottom) whatever is stored.
+    // box). A projected view keeps the parent's y (Left, Right) or x (Top, Bottom) whatever is stored; so does a
+    // section view whose cut is vertical (its parent's y) or horizontal (its parent's x) on the parent (sheet.h
+    // alignment).
     Vec2 position{};
     // The view's own scale; nullopt: the sheet's (a projected or section view: its parent's).
     std::optional<Scale> scale;
@@ -88,13 +91,31 @@ struct View {
     // Detail: the circle on the parent view (parent view coordinates, model mm).
     Vec2 detailCentre{};
     double detailRadius = 10;
+    // The label under the view (viewCaption): shown or not (nullopt: a section's and a detail's are, other views'
+    // are not), its text (empty: "SECTION A-A", "DETAIL B" or the view's name in capitals), and the scale note under
+    // it when the view's scale is not the sheet's ("SCALE 2:1"; showScale false leaves it out).
+    std::optional<bool> showLabel;
+    std::string caption;
+    bool showScale = true;
     std::string extraJson;
 };
 
 // ---------- Title block fields ----------
-// The text of the title block, by field key ("company", "partName", "material", "drawnBy", "date", "revision", ...).
-// Keys the template does not show are kept. "scale", "sheet" and "title" are filled in by the sheet when absent.
+// The text of the title block, by field key ("company", "title", "partNumber", "material", "drawnBy", "checkedBy",
+// "date", "revision", "toleranceNote", ...). Keys the template does not show are kept. A field the drawing has no
+// text for is filled in automatically where it can be (sheet.h fieldText): "title" (the drawing's name), "scale",
+// "sheet" ("1 of 2"), "size", "units", "projection", "material" (the document's), "revision" (the newest revision
+// row's) and the notes ("unitsNote", "toleranceNote", "edgeNote", "finishNote", "standardNote": from the dimension
+// standard and the units); it stays automatic until it is given text.
 using Fields = std::map<std::string, std::string>;
+
+// A row of the revision table (titleblock.h RevisionTable), oldest first.
+struct Revision {
+    std::string rev; // "A", "B", "01"
+    std::string description, date, approved;
+    std::string extraJson;
+    bool operator==(const Revision&) const = default;
+};
 
 // ---------- Dimension style ----------
 // One per drawing. Lengths are sheet mm. Values are written in the drawing's units (Drawing::units: mm or inches).
@@ -230,6 +251,8 @@ struct Sheet {
     ProjectionAngle projection = ProjectionAngle::Third;
     std::vector<View> views;
     std::vector<Annotation> annotations; // each on a view of this sheet
+    // The sheet's own title block template (a copy), when it does not use the drawing's.
+    std::optional<TitleTemplate> titleBlock;
     std::string extraJson;
 };
 
@@ -240,6 +263,10 @@ struct Drawing {
     DimStyle style;
     Fields fields;
     std::vector<Sheet> sheets;
+    // The title block template (a copy, so the drawing looks the same on any PC; titleblock.h); nullopt:
+    // defaultTitleTemplate().
+    std::optional<TitleTemplate> titleBlock;
+    std::vector<Revision> revisions; // the revision table's rows, oldest first
     std::string extraJson;
 };
 
@@ -268,8 +295,18 @@ Result<std::map<ViewId, ViewFrame>> viewFrames(const Sheet&);
 // The scale a view is drawn at: its own, else its parent's (projected and section views), else the sheet's.
 Scale viewScale(const Sheet&, const View&);
 const View* findView(const Sheet&, const ViewId&);
+// The title block template a sheet is drawn with: its own, else the drawing's, else defaultTitleTemplate() (a static:
+// the reference stays valid while the drawing does).
+const TitleTemplate& titleTemplateOf(const Drawing&, std::size_t sheetIndex);
 const Annotation* findAnnotation(const Sheet&, const AnnotationId&);
 // "1:2", "2:1", "1:1".
 std::string scaleText(Scale);
+// Whether the view's label is drawn (View::showLabel, else on for section and detail views), and its text
+// (View::caption, else "SECTION A-A", "DETAIL B", or the view's name in capitals).
+bool labelShown(const View&);
+std::string viewCaption(const View&);
+// The first letter no section or detail view of the drawing uses (any sheet), from A to Z without I, O and Q (they
+// read as numbers); then AA, AB, ...
+std::string nextViewLetter(const Drawing&);
 
 } // namespace ray::drawing

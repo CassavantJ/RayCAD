@@ -4,8 +4,9 @@ A drawing is a shop print of your part: views on a sheet with a border and a tit
 It lives inside the `.raycad` file, next to the model and the CAM program, and it follows the model: change the part
 and the views are made again.
 
-It has views, sheets, the title block, dimensions and annotations (notes, hole callouts, tolerances, surface finish,
-datums and feature control frames), and output. The title block's fields cannot be edited from the window yet.
+It has views (base, projected, section and detail views), one or more sheets, the title block (with a revision table
+and general notes), dimensions and annotations (notes, hole callouts, tolerances, surface finish, datums and feature
+control frames), and output.
 
 ## Make a drawing
 
@@ -21,8 +22,9 @@ RayCAD lays out one sheet:
   then written under it.
 - **Projection:** third angle (the view from the top goes above the front view, the view from the right goes to its
   right). The projection symbol in the title block says which.
-- **Title block:** the part's name as the title and part number, the material set on the document, today's date,
-  the scale, "Sheet 1 of 1", the sheet size and the units.
+- **Title block:** RayCAD's metric template for a metric document, its inch (ANSI style) template for an inch one
+  (see "The title block" below). The part's name as the title and part number, the material set on the document,
+  today's date, the scale, "1 of 1", the sheet size and the units.
 
 Making the drawing is one step on the Edit menu's undo list, like any other change.
 
@@ -33,14 +35,227 @@ Making the drawing is one step on the Edit menu's undo list, like any other chan
 - **Move a view:** drag it. A projected view stays lined up with the view it was projected from: the side views move
   only left and right, the top and bottom views only up and down. The arrow keys move the selected view 1 mm (10 mm
   with Shift). Delete removes it, with every view projected from it.
-- **The toolbar** changes the sheet size (A4 to A0, ANSI A to E), the sheet scale and the projection angle (first
-  angle moves the projected views to the other side), adds a projected view of the selected view (pick the side) or an
-  isometric view, and exports or prints.
-- **The view's panel** sets its own scale and whether it shows hidden edges (dashed), tangent edges (thin lines where
-  round faces meet flat ones) and centre lines (holes and round bosses: a cross seen end on, a chain line seen from the
-  side).
+- **The toolbar** changes the sheet size (A4 to A0, ANSI A to E, or Custom), the sheet scale and the projection angle
+  (first angle moves the projected views to the other side), opens the sheet's settings, adds a projected view of the
+  selected view (pick the side) or an isometric view, and exports or prints.
+- **The view's panel** sets its name, its own scale and whether it shows hidden edges (dashed), tangent edges (thin
+  lines where round faces meet flat ones) and centre lines (holes and round bosses: a cross seen end on, a chain line
+  seen from the side). It also sets the view's label and scale note (see below).
 
 Every change is undoable.
+
+## Section views
+
+Choose **Section View** (S, on the toolbar or in **Edit > Drawing Views and Sheets**):
+
+1. Click the view to cut (a view that is selected when you start the tool is taken straight away).
+2. Click one end of the cutting line, then the other. The ends snap to the part's vertices, edge midpoints, circle
+   centres and edges in that view. The line stays horizontal or vertical; hold **Ctrl** for a line at any angle. The
+   line may run past the part: it only says where the cut is.
+3. Click where the section view goes. Through a horizontal or vertical cut the section lines up with its view like a
+   projected view (it moves only up and down, or only left and right, and follows its view when that moves).
+
+The section looks the way the projection angle puts a view on that side: placed above the view in third angle, it
+looks down at what is below the cut. **Shift+F** (or **Look the other way** in the panel) turns it round, while you
+place it or afterwards with the section selected. The material between you and the cut is removed, the cut faces are
+hatched at 45 degrees, and a part that lies wholly beyond the cut is shown whole.
+
+On the view it was cut from, the cutting line is a thin chain line with thick ends and arrows that point the way the
+section looks, each with the section's letter. Under the section is its label, `SECTION A-A`. Letters run A, B, C,
+... over the whole drawing, without I, O and Q.
+
+To change the cut, select the section: its cutting line gets a square grip at each end on the view it was cut from.
+Drag one; it stays level with the other end unless you hold Ctrl.
+
+## Detail views
+
+Choose **Detail View** (E):
+
+1. Click the view to take the detail from (a base, projected or section view).
+2. Click the centre of the detail's circle (it snaps like the cutting line), then click its radius, or press at the
+   centre and drag the radius out.
+3. Click where the detail view goes.
+
+The detail shows what is inside the circle at twice its view's scale until you choose another in its panel. A detail
+of a section shows the cut and its hatching. The circle is drawn on its view with the letter beside it, and the
+detail is labelled `DETAIL B` with `SCALE 2:1` (or whatever its scale is) under it. Select the detail to move its
+circle by the grip at its centre, or resize it by the grip on its rim; the panel also takes the radius as a number.
+
+## Labels and scale notes
+
+Every view can have a label under it: sections and details have one by default (`SECTION A-A`, `DETAIL B`), other
+views do not (switched on, it is the view's name in capitals). In the view's panel:
+
+- **Label under the view** switches it on or off, and the text field under it replaces its words (empty: the
+  default).
+- **Letter** changes a section's or detail's letter; a name that was the default for the old letter follows.
+- **Scale under it when not the sheet's** writes `SCALE 2:1` under any view whose scale is not the sheet's (on by
+  default).
+
+The words are the same for ISO and ASME drawings.
+
+## Sheets
+
+The tabs under the sheet show the drawing's sheets: click one to show it, **+** adds a sheet (or **Add Drawing
+Sheet** in the Edit menu) with the size, scale and projection of the one shown. The title block's "Sheet 1 of 2"
+counts them.
+
+The **sheet settings** button on the toolbar (or a double-click on a tab) opens the sheet's panel: its name, size,
+orientation (landscape or portrait), scale and projection, the arrows that move it left or right among the sheets,
+and **Delete sheet**, which deletes it with its views and annotations (a drawing keeps at least one sheet).
+
+**Custom** size takes a width and height in the drawing's units (millimetres, or inches for an inch drawing), from
+10 mm to 10 m a side. Orientation swaps a custom sheet's width and height.
+
+A base view moves to another sheet with the **Sheet** choice in its panel, together with the views made from it and
+the dimensions on them. Views made from another view stay on its sheet.
+
+## The title block
+
+The **title block** button on the drawing's toolbar opens the title block's panel. A double-click on a cell of the
+title block on the sheet opens it at that field; a double-click on a row of the revision table opens it at that row.
+
+- **Template:** the layout of the border and title block. The list has RayCAD's own templates and every template
+  file in your library folders (see "Make your own template"). **For this sheet only** gives just the sheet shown
+  that template; otherwise every sheet uses it. **Read the libraries again** picks up files added or changed since.
+- **Fields:** every field the template shows, in its order. Type the text and press Enter or Tab. A field left empty
+  fills itself in where RayCAD can (the grey text shows what): the title (the drawing's name), the material (the
+  one set on the document, until you type another), the scale, the sheet ("1 of 2"), the size, the units, the
+  revision (the newest row of the revision table) and the general notes. Empty a field again to go back to the
+  automatic text.
+- **Revisions:** **Add revision** adds a row with the next letter (A, B, ... without I, O and Q, or the next number)
+  dated today. Each row has its letter, date, who approved it and what changed. The trash button deletes a row.
+- **Save the template to a library:** writes the sheet's template, under the name you give, into one of your
+  library folders RayCAD can write to (your own library or a shared one) as a file. The button says **Replace in
+  library** when a file of that name is there already.
+
+Every change is one undo step named after it: "Edit Title Block Material", "Add Revision B", "Edit Revision B",
+"Delete Revision B", "Title Block RayCAD inch (ANSI style)", "Sheet Title Block Shop A3".
+
+The drawing keeps its own copy of its template inside the `.raycad` file, so it looks the same on a PC that does not
+have the template file, and a later change to the file does not change it. Choose the template again to take a
+changed file.
+
+### RayCAD's templates
+
+RayCAD's templates were drawn for RayCAD; they are not copies of any other program's or of a published standard sheet.
+
+- **RayCAD metric (ISO style)**, `raycad-metric`: a 180 x 40 mm block in a 10 mm border: company, title, units,
+  tolerances, material, part number, revision, the projection symbol, drawn by, date, scale, sheet and size. Once the
+  drawing has revisions, a revision table (Rev, Description, Date, Approved) grows up from the top of the block. A
+  drawing made before templates existed uses this one and looks as it did.
+- **RayCAD inch (ANSI style)**, `raycad-ansi`: zone markers in the margin (numbers along the top and bottom counted
+  from the right, letters up the sides), a 180 x 48 mm block (company, title, drawing number, material, drawn,
+  checked, size, revision, date, approved, scale, sheet, units, projection), the revision table in the top-right
+  corner (shown even when empty) and the general notes left of the block:
+
+  ```
+  UNLESS OTHERWISE SPECIFIED:
+  DIMENSIONS IN INCHES
+  TOLERANCES: .XX ±.01, .XXX ±.005, ANGULAR ±0.5°
+  BREAK SHARP EDGES
+  SURFACE FINISH Ra 125 µin
+  DIMENSIONING AND TOLERANCING PER ASME Y14.5
+  ```
+
+  The notes follow the drawing's dimension standard and units until you type your own text for a line:
+
+  | Field | ISO | ASME |
+  | --- | --- | --- |
+  | `unitsNote` | DIMENSIONS IN MM (or INCHES) | the same |
+  | `toleranceNote` | TOLERANCES: LINEAR ±0.1, ANGULAR ±0.5° (inches: ±0.005) | TOLERANCES: X.X ±0.2, X.XX ±0.1, ANGULAR ±0.5° (inches: .XX ±.01, .XXX ±.005) |
+  | `edgeNote` | BREAK SHARP EDGES | the same |
+  | `finishNote` | SURFACE FINISH Ra 3.2 | the same in millimetres; SURFACE FINISH Ra 125 µin in inches |
+  | `standardNote` | TOLERANCING PER ISO 8015 | DIMENSIONING AND TOLERANCING PER ASME Y14.5 |
+
+  These are common starting values, not your shop's: check them, and type your own where they differ.
+
+A new drawing of a metric document gets the metric template, of an inch document the inch one.
+
+### Make your own template
+
+A template is a small JSON text file, `<name>.titleblock.json`, in the `titleblocks` folder of a library folder
+(RayCAD's built-in library, a shared folder or your own library; [library-sharing.md](library-sharing.md) says where
+they are). The quickest start: choose the RayCAD template closest to what you want, **Save the template to a
+library** under your shop's name, then open the file in a text editor, change it, and choose it again in the panel.
+RayCAD's own are in `resources\library\titleblocks` in the program folder; do not edit those (an update replaces
+them), copy them.
+
+A file with the same `id` as one in a lower library replaces it in the list (your own library over the shared ones,
+the shared ones over RayCAD's), as library items do.
+
+The format (`schemas/titleblock.schema.json` has it as a JSON Schema). All lengths are millimetres, also for inch
+drawings. Cell positions are from the title block's lower-left corner; the block sits in the bottom-right corner of
+the border.
+
+```json
+{
+  "schema": 1,
+  "id": "shop-a3",
+  "name": "Shop A3",
+  "comment": "Anything you like",
+  "margins": { "left": 20, "bottom": 10, "right": 10, "top": 10 },
+  "zones": { "size": 50, "textHeight": 3.5, "from": "topLeft" },
+  "block": {
+    "width": 180, "height": 40,
+    "cells": [
+      { "x": 0, "y": 30, "width": 180, "height": 10, "field": "company", "textHeight": 5, "align": "centre",
+        "lineWeight": "thick" },
+      { "x": 0, "y": 20, "width": 125, "height": 10, "label": "Title", "field": "title", "textHeight": 5 },
+      { "x": 125, "y": 20, "width": 55, "height": 10, "label": "Checked by", "field": "checkedBy" },
+      { "x": 0, "y": 0, "width": 40, "height": 20, "text": "SHOP COPY", "align": "centre" },
+      { "x": 150, "y": 0, "width": 30, "height": 20, "label": "Projection", "projectionSymbol": true }
+    ]
+  },
+  "revisions": {
+    "anchor": "aboveTitle", "title": "REVISIONS", "rowHeight": 6, "textHeight": 2.5, "maxRows": 8, "showEmpty": false,
+    "columns": [
+      { "key": "rev", "title": "Rev", "width": 15 },
+      { "key": "description", "title": "Description", "width": 95 },
+      { "key": "date", "title": "Date", "width": 30 },
+      { "key": "approved", "title": "Approved", "width": 40 }
+    ]
+  },
+  "notes": {
+    "x": -110, "y": 0, "width": 105, "textHeight": 2.5, "lineSpacing": 1.6, "frame": true,
+    "lines": [
+      { "text": "UNLESS OTHERWISE SPECIFIED:" },
+      { "field": "toleranceNote" },
+      { "text": "MATERIAL: ", "field": "material" }
+    ]
+  }
+}
+```
+
+- `schema` is 1. `id` is the file's name without `.titleblock.json` (letters, digits, `-`, `_` and `.`); `name` is
+  what the list shows. `comment` is free text (cells and notes lines may have one too).
+- `margins`: the border's distance from each sheet edge (10 each if left out). `zones` (optional): the border divided
+  into equal zones about `size` wide and tall, numbered along the top and bottom and lettered (A to Z without I and O)
+  up the sides, counted from the `topLeft` or `bottomRight` corner, written in the margin.
+- `block`: the title block's `width` and `height` and its `cells`. A cell is `x`, `y`, `width`, `height`, and
+  optionally a small `label` at its top left (`labelHeight`, default 1.8), the `field` it shows or fixed `text` (not
+  both; `textHeight`, default 3.5; `align` `left`, `centre` or `right`), `lineWeight` `thin` (0.25 mm, the default)
+  or `thick` (0.7 mm), or `"projectionSymbol": true` for the first or third angle symbol. A company name is a cell
+  showing the `company` field; logos are not supported.
+- Fields: `company`, `title`, `partNumber`, `material`, `drawnBy`, `checkedBy`, `approvedBy`, `date`, `revision`,
+  `tolerance`, `scale`, `sheet`, `size`, `units`, `projection`, the notes' `unitsNote`, `toleranceNote`, `edgeNote`,
+  `finishNote` and `standardNote`, or a name of your own (a letter, then letters, digits, `_`, `.` or `-`): it shows
+  in the panel under the cell's label and is filled in there.
+- `revisions` (optional): `anchor` `aboveTitle` (on the title block, right edges lined up, growing up, the newest at
+  the top) or `topRight` (in the border's top-right corner, growing down, the newest at the bottom); an optional
+  `title` row; up to four `columns` (`rev`, `description`, `date`, `approved`, each once) with their header text and
+  width; `rowHeight`; `maxRows` (only the newest rows are drawn); `showEmpty` (draw the header with no revisions).
+- `notes` (optional): the general notes, its lower-left corner at `x`, `y` from the title block's lower-left corner
+  (a negative `x` is left of it), `width`, one line per entry from the top: fixed `text`, or a `field` with optional
+  `text` before it (a line whose field is empty is left out). The block grows up as lines are added.
+
+RayCAD reads a template strictly. A file with a mistake (an unknown key such as `"lable"`, a cell outside the block,
+a negative width, a field name with a space, a newer `schema`) shows as "cannot be used" in the list; choosing it says
+what is wrong and where ("cell 3: 'width' must be a number above 0"), and the drawing keeps the template it had.
+
+On PDF and DXF the title block is drawn like the rest of the sheet: cell lines on the THIN layer (thick ones and the
+outlines of the block and the revision table on BORDER), all text on TEXT, the projection symbol on VISIBLE and
+CENTER.
 
 ## Dimensions and annotations
 
@@ -49,7 +264,7 @@ command palette. Their keys work while a drawing is open:
 
 | Tool | Key | What you pick |
 | --- | --- | --- |
-| Smart Dimension | D | A circle (diameter), an arc (radius), a line (its length), two lines that cross (the angle) or two points (the distance), then where the text goes |
+| Smart Dimension (Drawing Dimension in the command palette) | D | A circle (diameter), an arc (radius), a line (its length), two lines that cross (the angle) or two points (the distance), then where the text goes |
 | Horizontal, Vertical, Aligned | H, V, A | A line, or two points, then the text |
 | Diameter, Radius | Shift+D, R | A circle or an arc, then the text |
 | Angle | Shift+A | Two lines, then the text (the angle is the one on the side of the text) |
@@ -87,7 +302,7 @@ attention. **Show** selects the next one; its panel says why, and offers **Re-at
 the rest of it is kept) and **Delete**. On PDF and paper a broken dimension is drawn dashed with its `?`.
 
 Every change is one undo step named after what it changed: "Add Dimension 40", "Move View Front", "Edit Note",
-"Sheet Scale 1:2".
+"Sheet Scale 1:2", "Add View Section A-A", "Move Cutting Line A-A", "Add Sheet 2".
 
 ## When the model changes
 
@@ -103,7 +318,10 @@ the model is still rebuilding.
 
 - **Export PDF:** a vector PDF, one page per sheet, the page exactly the sheet's size, black on white. Line widths
   follow ISO 128: visible edges 0.5 mm, the border 0.7 mm, everything else 0.25 mm.
-- **Export DXF:** an R2000 DXF of the sheet at full size (millimetres, or inches for an inch drawing), one layer per
+- **Export DXF:** a DXF file holds one sheet. With one sheet the **DXF** button writes it; with several it asks:
+  **The sheet shown** writes that one, **Every sheet, one file each** writes `name-Sheet1.dxf`, `name-Sheet2.dxf`,
+  ... next to the name you choose (also **File > Export All Drawing Sheets as DXF**). Each is an R2000 DXF of the
+  sheet at full size (millimetres, or inches for an inch drawing), one layer per
   kind of line: VISIBLE, HIDDEN, TANGENT, CENTER, HATCH, CUTTING, THIN, BORDER and TEXT, with the HIDDEN and CENTER
   line types and the line weights set per layer. Text is plain TEXT entities; a diameter sign is written as `%%c`.
   Dimensions and annotations are on the DIMENSION layer (broken ones on BROKEN), written as plain lines, arrowheads
@@ -114,6 +332,7 @@ the model is still rebuilding.
 
 - Dimensions on section views, a decimals setting per dimension, and dragging a dimension's line apart from its
   text.
-- Section and detail views from the window (the file format and the sheet already have them).
-- More than one sheet from the window, custom sheet sizes, and editing the title block's fields or making your own
-  title block.
+- Auxiliary views (looking square onto a slanted face) and broken views (a long part with its middle left out).
+- A section or detail on another sheet than the view it was taken from.
+- An editor for title block templates in the window (edit the file; see "Make your own template"), logos and
+  pictures in the title block, and text that wraps inside a cell.

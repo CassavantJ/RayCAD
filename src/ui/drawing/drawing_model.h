@@ -26,8 +26,20 @@
 //              Selected annotations are edited (editAnnotation), moved (moveAnnotation), re-attached (reattach: their
 //              references picked again) and deleted, one undo step each, named "Add Dimension 40", "Edit Note", ...
 //              The drawing's dimension style (dimStyle) is edited through drawing.set.
+//   Views      (drawing_views.cpp) the section and detail view tools (startTool "section", "detail"; drawings.tool.*):
+//              the view to work on, a section's cutting line (snapped, horizontal or vertical unless freed) or a
+//              detail's circle, then where it goes; grips on the parent edit them; the views' names, letters, labels
+//              and scale notes. Sheets: tabs, added, renamed, deleted, reordered, sized (standard or custom, landscape
+//              or portrait); the sheet shown follows its id through undo and redo.
+//   Title      (drawing_titleblock.cpp) the title block's fields (titleFields: the template's, each with its own text
+//   or
+//              the automatic one), the revision rows, the template from the libraries' titleblocks folders or
+//              RayCAD's own (for the drawing or one sheet), the sheet's template saved to a library folder; one undo
+//              step each ("Edit Title Block Material", "Add Revision B", "Title Block <name>"). A double-click on the
+//              title block asks the view for the field (titleEditRequested).
 //   Close      the view closes with the drawing (an undo of its creation, a deleted drawing) and with the document.
-//   Exports    PDF (every sheet, one page each, sheet_painter.h) and DXF (the sheet shown, drawing::exportSheetDxf, in
+//   Exports    PDF (every sheet, one page each, sheet_painter.h) and DXF (the sheet shown, or every sheet to its own
+//              file "<name>-Sheet1.dxf", ..., drawing::exportSheetDxf, in
 //              the drawing's units), written on a worker by api::drawing::makeSheet, which makes any view that is out
 //              of date first: an export never holds older lines than the model. While the model is still rebuilding
 //              an export is refused and says so. The result shows in the shell's message banner.
@@ -51,6 +63,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -75,15 +88,27 @@ class DrawingModel : public QObject {
     Q_PROPERTY(QVariantList drawings READ drawings NOTIFY drawingsChanged)
     Q_PROPERTY(int sheetIndex READ sheetIndex WRITE setSheetIndex NOTIFY drawingChanged)
     Q_PROPERTY(int sheetCount READ sheetCount NOTIFY drawingChanged)
+    // The drawing's sheets, in order (the sheet tabs): [{id, name}].
+    Q_PROPERTY(QVariantList sheets READ sheets NOTIFY drawingChanged)
+    Q_PROPERTY(QString sheetName READ sheetName NOTIFY drawingChanged)
     Q_PROPERTY(QSizeF sheetSize READ sheetSize NOTIFY drawingChanged) // mm
     Q_PROPERTY(QString sheetSizeName READ sheetSizeName NOTIFY drawingChanged)
-    Q_PROPERTY(QStringList sheetSizeNames READ sheetSizeNames CONSTANT)
+    Q_PROPERTY(QStringList sheetSizeNames READ sheetSizeNames CONSTANT) // the standard sizes, then "Custom"
+    Q_PROPERTY(QString sheetOrientation READ sheetOrientation NOTIFY drawingChanged) // "landscape" | "portrait"
+    // The sheet's width and height in the drawing's units (`unit`: "mm" | "in").
+    Q_PROPERTY(double sheetWidth READ sheetWidth NOTIFY drawingChanged)
+    Q_PROPERTY(double sheetHeight READ sheetHeight NOTIFY drawingChanged)
+    Q_PROPERTY(QString unit READ unit NOTIFY drawingChanged)
     Q_PROPERTY(QString sheetScale READ sheetScale NOTIFY drawingChanged) // "1:2"
     Q_PROPERTY(QStringList scaleChoices READ scaleChoices CONSTANT)
     Q_PROPERTY(QString projection READ projection NOTIFY drawingChanged) // "third" | "first"
-    // [{id, name, kind ("base", "projected", "section", "detail"), scale ("1:2"), ownScale, x, y, width, height (the
-    // box in sheet mm, width 0 before it has lines), posX, posY, stale, missing, error, showHidden, showTangent,
-    // showCentreLines, parent ("" none), axis ("free", "x": moves along x only, "y": along y only)}]
+    // [{id, name, kind ("base", "projected", "section", "detail"), scale ("1:2"), ownScale, defaultScale (the scale
+    // it takes without its own: the sheet's, its parent's, or twice its parent's for a detail), x, y, width, height
+    // (the box in sheet mm, width 0 before it has lines), posX, posY, stale, missing, error, showHidden, showTangent,
+    // showCentreLines, parent ("" none), axis ("free", "x": moves along x only, "y": along y only), letter (a section's
+    // or detail's), showLabel, caption (its own text, "" the default), defaultCaption, showScale, scaleDiffers, flip
+    // (a section), radius (a detail's circle, drawing units), canMove (a base view: it can go to another sheet with
+    // the views made from it)}]
     Q_PROPERTY(QVariantList views READ views NOTIFY sheetChanged)
     Q_PROPERTY(QString selectedView READ selectedView WRITE setSelectedView NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectionChanged) // the selected view's entry of `views`, {}
@@ -118,6 +143,10 @@ class DrawingModel : public QObject {
     Q_PROPERTY(QString toolPrompt READ toolPrompt NOTIFY toolChanged)
     Q_PROPERTY(bool toolCanFinish READ toolCanFinish NOTIFY toolChanged)
     Q_PROPERTY(bool toolTyping READ toolTyping NOTIFY toolChanged)
+    // The section and detail view tools: 0 picking the view, 1 the first point, 2 the second (the radius), 3 where
+    // the view goes; canFlip: Shift+F (flip()) turns the section being placed, or the selected one, round.
+    Q_PROPERTY(int toolStage READ toolStage NOTIFY toolChanged)
+    Q_PROPERTY(bool canFlip READ canFlip NOTIFY toolChanged)
     Q_PROPERTY(QVariantMap toolOptions READ toolOptions NOTIFY toolOptionsChanged)
     // [{id, title, icon, command}] the tools, in the toolbar's order.
     Q_PROPERTY(QVariantList tools READ tools CONSTANT)
@@ -125,6 +154,24 @@ class DrawingModel : public QObject {
     // The drawing's dimension style: {standard ("iso" | "asme"), decimals, angleDecimals, textHeight, arrowLength, unit
     // (the drawing's: "mm" | "in")}.
     Q_PROPERTY(QVariantMap dimStyle READ dimStyle NOTIFY drawingChanged)
+    // ---- the title block (drawing_titleblock.cpp) ----
+    // The fields the sheet's title block template shows, in its order: [{key, label, value (the drawing's own text,
+    // "" none), automatic (the text it shows without one, "" none), shown (the text on the sheet)}].
+    Q_PROPERTY(QVariantList titleFields READ titleFields NOTIFY drawingChanged)
+    // The revision rows, oldest first: [{index, rev, description, date, approved}].
+    Q_PROPERTY(QVariantList revisions READ revisions NOTIFY drawingChanged)
+    // The sheet's template: {id, name, sheetOwn (the sheet has one of its own), hasRevisions (the template has a
+    // revision table)}.
+    Q_PROPERTY(QVariantMap titleTemplate READ titleTemplate NOTIFY drawingChanged)
+    // The templates to choose from: RayCAD's own and every library's titleblocks/*.titleblock.json (a later library
+    // replaces an earlier one's of the same id): [{key, id, name, library, path, error ("" when it can be used)}].
+    // Read on a worker by refreshTitleTemplates().
+    Q_PROPERTY(QVariantList titleTemplates READ titleTemplates NOTIFY titleTemplatesChanged)
+    // The library folders a template can be saved into (the writable ones): [{index, name, dir}].
+    Q_PROPERTY(QVariantList templateFolders READ templateFolders NOTIFY titleTemplatesChanged)
+    // Why the last template chosen could not be used ("" when it could).
+    Q_PROPERTY(QString titleTemplateError READ titleTemplateError NOTIFY titleTemplatesChanged)
+    Q_PROPERTY(bool titleTemplatesLoading READ titleTemplatesLoading NOTIFY titleTemplatesChanged)
 
 public:
     DrawingModel(AppContext* context, Session* session, QObject* parent = nullptr);
@@ -139,9 +186,15 @@ public:
     int sheetIndex() const { return static_cast<int>(sheet_); }
     void setSheetIndex(int index);
     int sheetCount() const;
+    QVariantList sheets() const;
+    QString sheetName() const;
     QSizeF sheetSize() const;
     QString sheetSizeName() const;
     QStringList sheetSizeNames() const;
+    QString sheetOrientation() const;
+    double sheetWidth() const;
+    double sheetHeight() const;
+    QString unit() const;
     QString sheetScale() const;
     QStringList scaleChoices() const;
     QString projection() const;
@@ -165,21 +218,50 @@ public:
     // The view whose box holds the sheet point (x, y) mm, "" none (the smallest box wins).
     Q_INVOKABLE QString viewAt(double x, double y) const;
     // Edits (each one undo step).
-    Q_INVOKABLE bool moveView(const QString& id, double x, double y);                  // the anchor's new sheet point
-    Q_INVOKABLE bool setViewOption(const QString& id, const QString& option, bool on); // hidden|tangent|centreLines
-    Q_INVOKABLE bool setViewScale(const QString& id, const QString& scale);            // "1:2", "" the sheet's
+    Q_INVOKABLE bool moveView(const QString& id, double x, double y); // the anchor's new sheet point
+    // hidden | tangent | centreLines | label (its label shown) | scaleNote (its scale written when not the sheet's)
+    Q_INVOKABLE bool setViewOption(const QString& id, const QString& option, bool on);
+    Q_INVOKABLE bool setViewScale(const QString& id, const QString& scale); // "1:2", "" the sheet's
     Q_INVOKABLE bool setSheetScale(const QString& scale);
-    Q_INVOKABLE bool setSheetSize(const QString& name);                              // "A3", "ANSI B", ...
+    Q_INVOKABLE bool setSheetSize(const QString& name);                              // "A3", "ANSI B", ..., "Custom"
     Q_INVOKABLE bool setProjection(const QString& angle);                            // "third" | "first"
     Q_INVOKABLE bool addProjectedView(const QString& parentId, const QString& side); // right|left|top|bottom
     Q_INVOKABLE bool addIsoView();
     Q_INVOKABLE bool removeView(const QString& id);
+    // ---- views and sheets (drawing_views.cpp) ----
+    // The view's name, its letter (a section or detail: its name follows when it was the default), its label's
+    // own text ("" the default), a section's direction, a detail's radius (drawing units).
+    Q_INVOKABLE bool setViewName(const QString& id, const QString& name);
+    Q_INVOKABLE bool setViewLetter(const QString& id, const QString& letter);
+    Q_INVOKABLE bool setViewCaption(const QString& id, const QString& text);
+    Q_INVOKABLE bool flipSection(const QString& id);
+    Q_INVOKABLE bool setDetailRadius(const QString& id, double radius);
+    // The grips of the selected section or detail view, on its parent (sheet mm): a cut line's end (0 or 1) to a
+    // sheet point (kept horizontal or vertical unless `free`), a detail circle's centre to one, its radius through
+    // one.
+    Q_INVOKABLE bool moveCutEnd(const QString& id, int end, double x, double y, bool free);
+    Q_INVOKABLE bool moveDetailCircle(const QString& id, double x, double y);
+    Q_INVOKABLE bool resizeDetailCircle(const QString& id, double x, double y);
+    // Sheets: added after the last (the current sheet's size, scale and projection) and shown; renamed; deleted with
+    // their views and annotations (never the last); moved to another place in the order. A base view goes to another
+    // sheet with the views made from it and their annotations.
+    Q_INVOKABLE bool addSheet();
+    Q_INVOKABLE bool renameSheet(int index, const QString& name);
+    Q_INVOKABLE bool removeSheet(int index);
+    Q_INVOKABLE bool moveSheet(int index, int to);
+    Q_INVOKABLE bool setSheetOrientation(const QString& orientation); // "landscape" | "portrait" (standard sizes)
+    Q_INVOKABLE bool setSheetCustomSize(double width, double height); // drawing units; the size becomes Custom
+    Q_INVOKABLE bool moveViewToSheet(const QString& id, int sheetIndex);
     // Exports (on a worker; the result in the banner and exportFinished).
     Q_INVOKABLE bool exportPdf(const QVariant& pathOrUrl);
-    Q_INVOKABLE bool exportDxf(const QVariant& pathOrUrl);
+    // The sheet shown; `allSheets`: every sheet, one file each, named after the path given with "-Sheet1",
+    // "-Sheet2", ... before ".dxf".
+    Q_INVOKABLE bool exportDxf(const QVariant& pathOrUrl, bool allSheets = false);
     Q_INVOKABLE void chooseExportPdf(); // exportDialogRequested
-    Q_INVOKABLE void chooseExportDxf();
+    Q_INVOKABLE void chooseExportDxf(bool allSheets = false);
     Q_INVOKABLE bool print();
+    // The files exportDxf(path, true) writes for this drawing.
+    QStringList dxfSheetPaths(const QString& path) const;
 
     // ---- dimensions and annotations (drawing_annotate.cpp) ----
     QVariantList annotations() const;
@@ -193,6 +275,7 @@ public:
     QString toolPrompt() const;
     bool toolCanFinish() const;
     bool toolTyping() const { return tool_.typing; }
+    int toolStage() const;
     QVariantMap toolOptions() const { return toolOptions_; }
     QVariantList tools() const;
     QStringList gdtNames() const;
@@ -223,6 +306,36 @@ public:
     Q_INVOKABLE void dragPreview(const QString& id, double dx, double dy);
     Q_INVOKABLE void endDragPreview();
 
+    // ---- the title block (drawing_titleblock.cpp) ----
+    QVariantList titleFields() const;
+    QVariantList revisions() const;
+    QVariantMap titleTemplate() const;
+    QVariantList titleTemplates() const;
+    QVariantList templateFolders() const;
+    QString titleTemplateError() const { return titleTemplateError_; }
+    bool titleTemplatesLoading() const { return templatesLoading_; }
+    // A field's text ("" makes it automatic again where it can be); one undo step "Edit Title Block <its label>".
+    Q_INVOKABLE bool setTitleField(const QString& key, const QString& text);
+    // Revision rows: one added after the last (the next letter, today's date), one field of one changed (rev,
+    // description, date, approved), one deleted; one undo step each ("Add Revision B", "Edit Revision B", ...).
+    Q_INVOKABLE bool addRevision();
+    Q_INVOKABLE bool editRevision(int index, const QString& field, const QString& text);
+    Q_INVOKABLE bool removeRevision(int index);
+    // Reads the templates of the libraries again (a worker; titleTemplatesChanged when done).
+    Q_INVOKABLE void refreshTitleTemplates();
+    // Uses a template of `titleTemplates` (its key): its file is read again and checked; a bad file is refused with
+    // what is wrong (titleTemplateError) and the drawing keeps its own copy. `sheetOnly`: only the sheet shown gets
+    // it; else the whole drawing (the sheets' own templates are dropped). One undo step.
+    Q_INVOKABLE bool useTitleTemplate(const QString& key, bool sheetOnly);
+    // Writes the sheet's template, named `name`, to <folder>/titleblocks/<id>.titleblock.json (folder: an index of
+    // templateFolders; the id made from the name). An existing file is replaced only with `replace`.
+    Q_INVOKABLE bool saveTitleTemplate(const QString& name, int folder, bool replace);
+    Q_INVOKABLE QString titleTemplatePath(const QString& name, int folder) const;
+    Q_INVOKABLE bool titleTemplateFileExists(const QString& name, int folder) const;
+    // What of the title block is at sheet point (x, y) mm: {field} for a cell or a notes line, {revision: index} for
+    // a row of the revision table, {} for nothing.
+    Q_INVOKABLE QVariantMap titleCellAt(double x, double y) const;
+
     // ---- C++ (the sheet item, tests) ----
     std::shared_ptr<const drawing::SheetGraphics> graphics() const { return graphics_; }
     const drawing::Drawing* drawing() const; // in the document's current state
@@ -236,6 +349,29 @@ public:
     std::optional<drawing::AnnotationId> previewOf() const { return previewOf_; }
     // Whether a pick or a commit of the tool is still on its way (tests wait for none).
     bool toolBusy() const;
+    // The view tools (section, detail; drawing_views.cpp): Ctrl held frees a cut line from horizontal and vertical;
+    // whether a press dragged and released clicks where it is released (a detail's radius).
+    void setToolFree(bool free);
+    bool toolTakesDrag() const;
+    // Shift+F: the section being placed, or the selected section view, looks the other way.
+    bool canFlip() const;
+    Q_INVOKABLE void flip();
+    // The grips of the selected section or detail view, on its parent, in sheet mm; what dragging one to a sheet
+    // point makes (the sheet item draws it while dragging), and the edit on release (one undo step).
+    struct Grip {
+        enum class Kind : std::uint8_t { CutA, CutB, DetailCentre, DetailRim } kind = Kind::CutA;
+        drawing::ViewId view;
+        Vec2 at{};
+    };
+    struct GripShape {
+        bool circle = false;
+        Vec2 a{}, b{}; // the cut line
+        Vec2 centre{}; // the circle
+        double radius = 0;
+    };
+    std::vector<Grip> grips() const;
+    std::optional<GripShape> gripPreview(const Grip& grip, Vec2 sheetPoint, bool free) const;
+    bool dropGrip(const Grip& grip, Vec2 sheetPoint, bool free);
 
 signals:
     void openChanged();
@@ -255,6 +391,10 @@ signals:
     void previewChanged();
     // A double-click on an annotation: the view focuses its first field.
     void editRequested(const QString& id);
+    // A double-click on the title block: the view opens the title block panel at that field (or revision row, -1
+    // none).
+    void titleEditRequested(const QString& field, int revision);
+    void titleTemplatesChanged();
 
 private:
     // What a refresh made on a worker: the sheet, what it was made from (the snapshot picks and previews use), and
@@ -296,6 +436,13 @@ private:
         bool typing = false;        // a note: placed, its text being typed
         Vec2 textAt{};              // a note being typed: where its text goes
         std::optional<Vec2> cursor; // the pointer's last sheet point
+        // The view tools: the view picked (stage 1 on), the cut line's ends or the circle's centre (a) and radius
+        // (parent view coordinates, model mm), and whether the section looks the other way than placed.
+        int stage = 0; // 0 the parent, 1 the first point, 2 the second point (the radius), 3 where it goes
+        std::optional<drawing::ViewId> parent;
+        Vec2 a{}, b{};
+        double radius = 0;
+        bool flipped = false;
     };
     struct PendingClick {
         Vec2 at{};
@@ -332,6 +479,19 @@ private:
     void updateAnnotationState();
     drawing::View* findViewIn(drawing::Drawing& d, const QString& id) const;
     QVariantMap viewEntry(const drawing::PlacedView& placed) const;
+    // drawing_views.cpp
+    bool isViewTool() const;
+    bool startViewTool(const QString& name);
+    QString viewToolPrompt() const;
+    void viewToolHover(Vec2 at, double toleranceMm);
+    void applyViewClick(const PendingClick& click);
+    void viewToolPreview();
+    std::optional<drawing::View> buildToolView(Vec2 at) const;
+    const drawing::PlacedView* placedView(const drawing::ViewId& id) const;
+    std::optional<Vec2> toParent(const drawing::ViewId& parent, Vec2 sheetPoint) const; // sheet -> view coords
+    std::optional<Vec2> toSheet(const drawing::ViewId& parent, Vec2 viewPoint) const;   // view coords -> sheet
+    bool editView(const QString& id, const std::function<bool(drawing::View&)>& change, const QString& label);
+    void syncSheet(); // the sheet shown follows its id through edits, undo and redo
     bool startExport(const QString& kind, const QString& path, bool openAfter);
     void showMessage(const QString& text, bool error);
     QString exportFolder() const;
@@ -348,6 +508,10 @@ private:
 
     std::optional<drawing::DrawingId> drawing_;
     std::size_t sheet_ = 0;
+    std::optional<drawing::SheetId> sheetId_;   // the sheet shown, by id
+    std::optional<drawing::SheetId> showSheet_; // a sheet just added: shown once it is in the document
+    QString pendingSelect_;                     // a view just added: selected once it is on the sheet
+    bool toolFree_ = false;                     // Ctrl held: a cut line at any angle
     QString selected_;
     std::shared_ptr<api::drawing::ViewCache> cache_;
     std::shared_ptr<const drawing::SheetGraphics> graphics_;
@@ -391,6 +555,19 @@ private:
     // A dragged annotation's preview stays until the sheet shows it moved there (or a moment passes).
     std::optional<std::pair<drawing::AnnotationId, Vec2>> pendingMove_;
     int commitsPending_ = 0;
+
+    // The title block's templates (drawing_titleblock.cpp).
+    struct TemplateEntry {
+        QString key, id, name, library, path, error;
+        std::optional<drawing::TitleTemplate> value;
+    };
+    QString fieldLabel(const std::string& key) const;
+    std::optional<drawing::TitleTemplate> loadTemplate(const TemplateEntry& e, QString* error) const;
+    std::vector<TemplateEntry> templates_;
+    QString titleTemplateError_;
+    bool templatesLoading_ = false;
+    JobHandle<std::vector<TemplateEntry>> templatesJob_;
+    std::uint64_t templatesSerial_ = 0;
 };
 
 } // namespace ray::ui

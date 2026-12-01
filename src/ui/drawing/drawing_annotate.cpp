@@ -128,6 +128,16 @@ constexpr const char* kGdtNames[] = {
 // clang-format on
 constexpr int kGdtCount = static_cast<int>(std::size(kGdtNames));
 
+struct ViewToolSpec {
+    const char* id;
+    const char* title;
+    const char* icon;
+};
+constexpr ViewToolSpec kViewTools[] = {
+    {"section", QT_TRANSLATE_NOOP("ray::ui::Drawings", "Section View"), "view-section"},
+    {"detail", QT_TRANSLATE_NOOP("ray::ui::Drawings", "Detail View"), "view-detail"},
+};
+
 const ToolSpec* findTool(const QString& name)
 {
     for (const ToolSpec& t : kTools) {
@@ -316,6 +326,12 @@ Result<Composed> composeOne(const doc::DocState& state, const doc::BuildResult& 
 QVariantList DrawingModel::tools() const
 {
     QVariantList out;
+    // The view tools (drawing_views.cpp) first.
+    for (const auto& [id, title, icon] : kViewTools)
+        out << QVariantMap{{QStringLiteral("id"), QString::fromLatin1(id)},
+                           {QStringLiteral("title"), tr(title)},
+                           {QStringLiteral("icon"), QString::fromLatin1(icon)},
+                           {QStringLiteral("command"), QStringLiteral("drawings.tool.") + QString::fromLatin1(id)}};
     for (const ToolSpec& t : kTools)
         out << QVariantMap{{QStringLiteral("id"), QString::fromLatin1(t.id)},
                            {QStringLiteral("title"), tr(t.title)},
@@ -766,6 +782,10 @@ bool DrawingModel::setDimStyle(const QString& field, const QVariant& value)
 // ---------- the tools ----------
 QString DrawingModel::toolTitle() const
 {
+    for (const auto& [id, title, icon] : kViewTools) {
+        if (tool_.name == QLatin1String(id))
+            return tr(title);
+    }
     const ToolSpec* t = findTool(tool_.name);
     if (t == nullptr)
         return {};
@@ -779,6 +799,8 @@ bool DrawingModel::toolBusy() const
 
 bool DrawingModel::startTool(const QString& name)
 {
+    if (name == QLatin1String("section") || name == QLatin1String("detail"))
+        return startViewTool(name);
     const ToolSpec* t = findTool(name);
     if (t == nullptr || !isOpen())
         return false;
@@ -869,6 +891,27 @@ void DrawingModel::cancelTool()
 {
     if (tool_.name.isEmpty())
         return;
+    if (isViewTool()) {
+        // Back to picking the view; from there, the tool ends.
+        if (tool_.stage == 0 && clicks_.empty()) {
+            endTool();
+            return;
+        }
+        ++toolSerial_;
+        clicks_.clear();
+        const QString name = tool_.name;
+        const auto cursor = tool_.cursor;
+        tool_ = ToolState{};
+        tool_.name = name;
+        tool_.cursor = cursor;
+        if (snap_) {
+            snap_.reset();
+            emit snapChanged();
+        }
+        emit toolChanged();
+        viewToolPreview();
+        return;
+    }
     if (tool_.picks.empty() && !tool_.typing && !tool_.leadersDone && clicks_.empty()) {
         endTool();
         return;
@@ -902,6 +945,8 @@ void DrawingModel::setToolOption(const QString& key, const QVariant& value)
 
 QString DrawingModel::toolPrompt() const
 {
+    if (isViewTool())
+        return viewToolPrompt();
     const ToolSpec* t = findTool(tool_.name);
     if (t == nullptr)
         return {};
@@ -1141,18 +1186,24 @@ void DrawingModel::startPick(PendingClick* click, Vec2 at, double tol)
     api::IApp* a = app();
     const ToolSpec* t = findTool(tool_.name);
     const std::shared_ptr<const Refreshed> snapshot = shown_;
-    if (a == nullptr || t == nullptr || !snapshot || !snapshot->build) {
+    // A view tool snaps its points (stages 1 and 2) in the view it works on; picking the view, and placing it, need
+    // no pick.
+    const bool viewPoint = isViewTool() && (tool_.stage == 1 || tool_.stage == 2);
+    if (a == nullptr || (t == nullptr && !viewPoint) || !snapshot || !snapshot->build) {
         click->picked = std::make_shared<Picked>();
         return;
     }
-    Accept accept = t->accept;
+    Accept accept = t != nullptr ? t->accept : Accept::Any;
     std::optional<ViewId> only;
-    if (!tool_.picks.empty())
+    if (viewPoint)
+        only = tool_.parent;
+    else if (!tool_.picks.empty())
         only = tool_.picks.front().view;
     const std::uint64_t serial = toolSerial_;
+    const bool makeRefs = !viewPoint; // a view tool takes the point, not a reference
     JobHandle<std::shared_ptr<const Picked>> job = a->jobs().submit<std::shared_ptr<const Picked>>(
         JobInfo{"Picking on the drawing", JobPriority::Interactive, false},
-        [snapshot, at, tol, accept, only](JobContext&) -> Result<std::shared_ptr<const Picked>> {
+        [snapshot, at, tol, accept, only, makeRefs](JobContext&) -> Result<std::shared_ptr<const Picked>> {
             auto out = std::make_shared<Picked>();
             const Drawing* d =
                 snapshot->state->drawings ? snapshot->state->drawings->find(snapshot->drawingId) : nullptr;
@@ -1166,7 +1217,7 @@ void DrawingModel::startPick(PendingClick* click, Vec2 at, double tol)
                     break;
                 }
             }
-            if (out->chosen) {
+            if (out->chosen && makeRefs) {
                 auto ref = api::drawing::makeReference(*snapshot->build, *out->chosen);
                 if (!ref) {
                     out->error = ref.error().message;
@@ -1240,6 +1291,10 @@ void DrawingModel::processClicks()
 
 void DrawingModel::applyClick(const PendingClick& click)
 {
+    if (isViewTool()) {
+        applyViewClick(click);
+        return;
+    }
     const ToolSpec* t = findTool(tool_.name);
     if (t == nullptr || tool_.typing)
         return;
@@ -1403,6 +1458,10 @@ void DrawingModel::toolHover(double x, double y, double tol)
         canPick = false;
     if (original != nullptr && t != nullptr && !(t->minRefs != t->maxRefs && t->maxRefs < 0))
         canPick = n < original->refs.size();
+    // A view tool snaps its cut line's ends and its circle's centre (not a radius: that is where the pointer is).
+    const bool viewTool = isViewTool();
+    if (viewTool)
+        canPick = tool_.parent && (tool_.stage == 1 || (tool_.stage == 2 && tool_.name == QLatin1String("section")));
     api::IApp* a = app();
     const std::shared_ptr<const Refreshed> snapshot = shown_;
     if (!canPick || a == nullptr || !snapshot || !snapshot->build) {
@@ -1413,9 +1472,11 @@ void DrawingModel::toolHover(double x, double y, double tol)
     } else {
         hoverJob_.cancel();
         const std::uint64_t serial = ++hoverSerial_;
-        const Accept accept = t->accept;
+        const Accept accept = t != nullptr ? t->accept : Accept::Any;
         std::optional<ViewId> only;
-        if (n > 0)
+        if (viewTool)
+            only = tool_.parent;
+        else if (n > 0)
             only = tool_.picks.front().view;
         const Vec2 at{x, y};
         hoverJob_ = a->jobs().submit<std::shared_ptr<const Picked>>(
@@ -1452,13 +1513,20 @@ void DrawingModel::toolHover(double x, double y, double tol)
             }
         });
     }
-    requestPreview();
+    if (viewTool)
+        viewToolPreview();
+    else
+        requestPreview();
 }
 
 void DrawingModel::requestPreview()
 {
     if (tool_.name.isEmpty())
         return;
+    if (isViewTool()) {
+        viewToolPreview();
+        return;
+    }
     const ToolSpec* t = findTool(tool_.name);
     std::optional<Annotation> a;
     if (t != nullptr && (tool_.typing || tool_.cursor)) {
