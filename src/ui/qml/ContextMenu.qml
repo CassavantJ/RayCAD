@@ -18,6 +18,10 @@ Item {
 
     // The ModelTree, or null in the viewport.
     property Item treeRoot: null
+    // Gap 5: a menu of Commands.menuEntries (kMenuBar) to show instead of the selection's entries ("camTree": the CAM
+    // tree's context menu); aboutToOpen lets the area pick what the click was on first.
+    property string menuName: ""
+    signal aboutToOpen(real x, real y)
     readonly property alias menuLoader: menuLoader
 
     function findItem(item, name) {
@@ -42,9 +46,10 @@ Item {
             if (row && row.isBody && !Selection.isBodySelected(row.rowBody))
                 Selection.selectBody(row.rowBody, 0)
         }
+        root.aboutToOpen(x, y)
         menuLoader.active = true
         const menu = menuLoader.item.menu
-        rebuild(menu, Commands.contextEntries())
+        rebuild(menu, root.menuName !== "" ? Commands.menuEntries(root.menuName) : Commands.contextEntries())
         if (menu.count > 0)
             menu.popup(root, x, y)
     }

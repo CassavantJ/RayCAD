@@ -285,18 +285,27 @@ definePost({
         this.maxRpm + " rpm");
     }
     const tapRigid = t.type === "tap" && this.tapping === "rigidM29";
+    // Gap 6: the work offset of this section's part (the setup's own when it has one part).
+    this.wcs = this.wcsCode(section.workOffset, out);
     out.comment(section.name);
-    if (section.toolChanged || !this.toolLoaded) {
-      if (!this.toolLoaded) {
+    const changeTool = section.toolChanged || !this.toolLoaded;
+    if (changeTool || section.workOffsetChanged) {
+      if (!changeTool) {
+        // Gap 6: the next part at another work offset with the same tool. onSectionEnd took Z up and stopped the
+        // spindle as for a tool change; every mode is restated below as after one, with the new offset.
+        out.comment("Work offset " + this.wcs);
+      } else if (!this.toolLoaded) {
         // The first tool change: Z is wherever the last program or the operator left it.
         this.retract(p.toolChangeRetract, out);
       } else if (p.optionalStop) {
         out.block("M1");
       }
-      // Tool change [F1, unverified: builder's M6 macro]: T and M6 in one block, the next tool pre-selected.
-      out.comment("T" + t.number + " " + t.description + (t.holderDescription !== "" ? " in " + t.holderDescription : ""));
-      out.block("T" + t.number, "M6");
-      if (p.toolPreselect && section.nextTool !== null) out.block("T" + section.nextTool.number);
+      if (changeTool) {
+        // Tool change [F1, unverified: builder's M6 macro]: T and M6 in one block, the next tool pre-selected.
+        out.comment("T" + t.number + " " + t.description + (t.holderDescription !== "" ? " in " + t.holderDescription : ""));
+        out.block("T" + t.number, "M6");
+        if (p.toolPreselect && section.nextTool !== null) out.block("T" + section.nextTool.number);
+      }
       this.toolLoaded = true;
       this.spindle = null;
       this.h = null;
@@ -407,14 +416,16 @@ definePost({
     }
     const next = ctx.sections[section.index + 1];
     const last = next === undefined;
-    if (!last && !next.toolChanged) return;
+    if (!last && !next.toolChanged && !next.workOffsetChanged) return;
     const p = ctx.properties;
     // Up to the higher of this operation's clearance plane and the next one's before the retract: a reference return
     // may move X and Y too (see retract), and the next operation's plane is the height its tool travels at.
     if (!last && next.clearanceZ > this.clearanceZ) this.clearanceZ = next.clearanceZ;
     // Tool change or program end: Z up first (unless toolChangeRetract is none: the builder's M6 macro retracts),
-    // then spindle and coolant off [F1, unverified].
-    this.retract(last ? p.endRetract : p.toolChangeRetract, out);
+    // then spindle and coolant off [F1, unverified]. Gap 6: a work offset change without a tool change has no M6 to
+    // take Z up, so it retracts as the program end does when toolChangeRetract is none.
+    const offsetOnly = !last && !next.toolChanged;
+    this.retract(last || (offsetOnly && p.toolChangeRetract === "none") ? p.endRetract : p.toolChangeRetract, out);
     out.block("M5");
     this.spindle = null;
     this.coolantOff(out);

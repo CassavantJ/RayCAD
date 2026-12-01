@@ -107,3 +107,30 @@ file:
 
 Report what you find as described under "Reporting a result" above; the answers to the "Questions" section of the
 post's document help as much as the findings.
+
+## Several parts per setup (gap 6): what to check
+
+A setup can run its program on several copies of the part (the setup panel's Parts row). Not run on any control yet.
+
+- **Several work offsets.** Each part has its own offset, set by the operator. Between two parts machined by the same
+  tool, every post writes what it writes before a tool change, without the tool change, and after it what it writes
+  after one, with the new offset:
+  - FANUC, Mazak Smooth, Mazak Matrix: `G0 Z<clearance>` (only when below it), `G91 G28 Z0.`, `G90`, `M5`, `M9`
+    (if coolant was on), a comment `(<OPERATION> - PART n OF m)` and `(WORK OFFSET G55)`, `G21` (or `G20`),
+    `G0 G90 G55 G17 X.. Y..`, `S.. M3`, `G43 Z.. H..`, `M8`. With the property `toolChangeRetract` = G53:
+    `G0 G53 Z0.` instead of the G28 pair.
+  - Haas NGC and classic: `G00 G53 G49 Z0.`, `M05`, `M09`, the comments, `G21`, `G00 G90 G55 G17 X.. Y..`,
+    `S.. M03`, `G43 H.. Z..`, `M08`.
+  - Generic ISO: `G0 G53 Z0.` (or the G28 form), `M5`, `M9`, the comments, `G21`, `G0 G90 G55 G17 X.. Y..`, `S.. M3`,
+    `G43 Z.. H..`, `M8`. Only G54-G59 for several parts.
+  - With `toolChangeRetract` = none, the offset change uses `endRetract` (there is no M6 to lift Z).
+  - Offsets 7 and up use each post's existing extended form (FANUC and Mazak `G54.1 P..`, Haas `G110`-`G129` and
+    `G154 P..`); none of them is verified.
+- **A grid of parts.** One offset; the program is moved by the spacing in X and Y in the G-code. Between parts the
+  tool rises to the next operation's clearance plane before it moves in X and Y, as between two operations of one
+  tool today.
+- **Order.** "Each tool on every part" runs each run of operations with the same tool on every part before the next
+  tool change; "whole program per part" runs everything on one part, then the next (one tool change per operation and
+  part).
+- Check on the machine: that G28 (or G53) Z alone moves only Z, that the length offset and spindle restart after the
+  offset change as after a tool change, and that every offset in the program is set.

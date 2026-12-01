@@ -661,6 +661,72 @@ TEST_CASE("a setup on an imported part in four interactions", "[cam][e2e]")
     w.checkNoWarnings();
 }
 
+TEST_CASE("several parts in the setup panel; duplicate, copy and paste in the CAM tree (gaps 5 and 6)",
+          "[cam][e2e][parts]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.open(kPlate);
+    const Element top = topFace(w);
+    w.toWorkspace(ui::kCamWorkspace);
+    w.click("camTreeEmptyNewSetup");
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->active(); }, 5000));
+    w.previewed();
+    w.clickScene(topPoint(w, top.at.z));
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->hasZFace(); }, kTimeoutMs));
+    // Gap 6: two more parts at G55 and G56, each tool on every part.
+    w.tool()->setValue(QStringLiteral("partsMode"), QStringLiteral("offsets"));
+    w.shown(QStringLiteral("setupInput.partOffsets"));
+    w.shown(QStringLiteral("setupCombo.partsOrder"));
+    w.typeInto(QStringLiteral("partOffsets"), QStringLiteral("G55 G56"));
+    w.typeInto(QStringLiteral("partSpacing"), QStringLiteral("150"));
+    w.previewed();
+    const std::size_t undoBefore = w.undoCount();
+    INFO("message '" << w.tool()->message().toStdString() << "' field '" << w.tool()->messageField().toStdString()
+                     << "' canCommit " << w.tool()->canCommit());
+    REQUIRE(w.tool()->canCommit());
+    REQUIRE(w.tool()->commit()); // OK (the panel may need scrolling to it with the parts rows shown)
+    REQUIRE(QTest::qWaitFor([&] { return !w.tool()->active() && w.undoCount() == undoBefore + 1; }, kTimeoutMs));
+    w.settle();
+    const cam::Setup* s = w.setup();
+    REQUIRE(s != nullptr);
+    REQUIRE(s->parts.copies.size() == 2);
+    CHECK(s->parts.copies[0].workOffset == 2);
+    CHECK(s->parts.copies[1].workOffset == 3);
+    CHECK(s->parts.copies[1].x == Approx(300));
+    CHECK(s->parts.order == cam::PartInstances::Order::ByTool);
+    REQUIRE(QTest::qWaitFor([&] { return w.tree()->setupCount() == 1; }, 5000));
+    CHECK(w.tree()->get(0).value(QStringLiteral("rowDetail")).toString().contains(QStringLiteral("3 parts")));
+    // A triad at each part placed apart.
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->wcsLines().has(QStringLiteral("wcs.2.x")); }, kTimeoutMs));
+    w.shot("gap6_parts");
+
+    // Gap 5: the setup copied and pasted (Ctrl+C, Ctrl+V in the tree), then duplicated (Ctrl+D): one undo step each.
+    w.clickRow(QStringLiteral("setupRow.0"));
+    REQUIRE(w.tree()->currentIndex() == 0);
+    QTest::keyClick(w.window(), Qt::Key_C, Qt::ControlModifier);
+    REQUIRE(QTest::qWaitFor([&] { return w.tree()->canPaste(); }, 5000));
+    QTest::keyClick(w.window(), Qt::Key_V, Qt::ControlModifier);
+    REQUIRE(QTest::qWaitFor([&] { return w.tree()->setupCount() == 2; }, kTimeoutMs));
+    CHECK(w.setup(1)->name == "Setup 1 (2)");
+    CHECK(w.setup(1)->parts.copies.size() == 2);
+    CHECK(w.undoCount() == undoBefore + 2);
+    w.clickRow(QStringLiteral("setupRow.0"));
+    QTest::keyClick(w.window(), Qt::Key_D, Qt::ControlModifier);
+    REQUIRE(QTest::qWaitFor([&] { return w.tree()->setupCount() == 3; }, kTimeoutMs));
+    CHECK(w.undoCount() == undoBefore + 3);
+    // The tree's context menu lists the clipboard commands.
+    const QVariantList menu = w.host->commands()->menuEntries(QStringLiteral("camTree"));
+    QStringList ids;
+    for (const QVariant& e : menu)
+        ids << e.toMap().value(QStringLiteral("id")).toString();
+    CHECK(ids.contains(QStringLiteral("cam.tree.paste")));
+    CHECK(ids.contains(QStringLiteral("cam.tree.duplicate")));
+    w.undo();
+    REQUIRE(QTest::qWaitFor([&] { return w.tree()->setupCount() == 2; }, kTimeoutMs));
+    w.checkNoWarnings();
+}
+
 TEST_CASE("the live preview, picks, flips, editing, Esc, workspaces, undo and redo", "[cam][e2e]")
 {
     RAY_REQUIRE_RHI();

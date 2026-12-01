@@ -56,7 +56,33 @@
           "post": { "type": "string", "description": "Post script file stem, e.g. haas-ngc." },
           "programNumber": { "type": "integer", "minimum": 0 },
           "programComment": { "type": "string" },
-          "operations": { "type": "array", "description": "Operation ids in machining order.", "items": { "type": "string" } }
+          "operations": { "type": "array", "description": "Operation ids in machining order.", "items": { "type": "string" } },
+          "parts": {
+            "type": "object",
+            "description": "Gap 6: copies of the part the setup's program runs on. Written only for more than one part; absent: one part. Not in any input hash.",
+            "required": ["mode", "order"],
+            "properties": {
+              "mode": { "enum": ["offsets", "pattern"], "description": "offsets: each copy at a work offset of its own; pattern: one work offset, the program moved to each place on a grid." },
+              "order": { "enum": ["byPart", "byTool"] },
+              "copies": {
+                "type": "array",
+                "description": "offsets: the parts after the first (which is wcs.workOffset).",
+                "items": {
+                  "type": "object",
+                  "required": ["workOffset", "x", "y"],
+                  "properties": {
+                    "workOffset": { "type": "integer", "minimum": 1, "description": "1 is G54." },
+                    "x": { "type": "number", "description": "mm from the first part's zero along WCS X, for the view and simulation only." },
+                    "y": { "type": "number" }
+                  }
+                }
+              },
+              "countX": { "type": "integer", "minimum": 1 },
+              "countY": { "type": "integer", "minimum": 1 },
+              "pitchX": { "type": "number", "description": "mm along WCS X between parts." },
+              "pitchY": { "type": "number" }
+            }
+          }
         }
       }
     },

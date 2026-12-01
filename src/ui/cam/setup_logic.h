@@ -85,7 +85,21 @@ struct SetupInput {
     QJsonObject libraryMachine;  // the machine to embed in the same step (library file format), empty if embedded
     QString material;            // the stock material's id, empty for none
     QJsonObject libraryMaterial; // the material to embed in the same step, as the machine
+    // Gap 6: several parts (cam::Setup::parts). partsMode "single" (or empty), "offsets" or "pattern"; partsOrder
+    // "byPart" or "byTool"; partOffsets the other parts' work offsets as text ("G55 G56", "2 3", "G54.1 P1"); the
+    // grid's counts; the lengths partPitchX, partPitchY (pattern) and partSpacing (offsets: how far apart along X the
+    // copies are drawn, view only) are in `lengths`.
+    QString partsMode;
+    QString partsOrder;
+    QString partOffsets;
+    int partCountX = 1, partCountY = 1;
+    bool clearParts = false; // an edit of a setup that has several parts, back to one: "parts" says one part
 };
+// Gap 6: work offsets as text, one per word: 1..99 (1 is G54), G54..G59, or G54.1 P1..P48 (7..54); nullopt with the
+// reason in *error when a word is none of them.
+std::optional<std::vector<int>> parseWorkOffsets(const QString& text, QString* error);
+// The other way: "G55 G56 G54.1 P1".
+QString workOffsetsText(const std::vector<int>& offsets);
 // A field's text to millimetres, or nullopt with the reason in *error.
 using LengthFn = std::function<std::optional<double>(const QString& text, QString* error)>;
 struct ArgsResult {

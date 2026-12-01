@@ -18,6 +18,8 @@
 // always read it); capabilities.rigidTap removed: the host never acted on it (a post that still declares it is
 // accepted, and the value is only reported in PostInfo::caps); the comments of Section.clearanceZ, CycleMove.first,
 // ProgramContext.date, Writer.comment, Writer.axis and FormatSpec corrected.
+// Gap 6 (several parts per setup): Section.workOffset, workOffsetChanged, part and partCount. Additive; a setup of one
+// part gives every section the setup's work offset, workOffsetChanged false and part 1 of 1.
 
 declare function definePost(post: PostDefinition): void;
 
@@ -110,6 +112,12 @@ interface Section {
   start: MoveXYZ; clearanceZ: number; minZ: number; maxZ: number;   // clearanceZ: the operation's clearance plane, a
                                                                    // Z in work coordinates (where the toolpath starts)
   cutDistance: number; estimatedSeconds: number;
+  // Gap 6 (several parts per setup; always present, additive): the work offset this section runs at (1 => G54; the
+  // setup's own, ProgramContext.workOffset, unless the setup runs parts at several offsets), whether it differs from
+  // the previous section's (false for the first), and which part of how many it machines (1 of 1 for one part; the
+  // name then ends " - part n of m"). A post changes the work offset only with the tool clear of the parts: retract,
+  // then restate the modes as after a tool change.
+  workOffset: number; workOffsetChanged: boolean; part: number; partCount: number;
 }
 interface ProgramContext {
   programNumber: number; programComment: string; documentName: string; setupName: string; userName: string;

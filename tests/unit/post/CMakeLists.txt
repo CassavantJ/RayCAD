@@ -9,6 +9,7 @@ add_executable(ray_post_tests
     engine_test.cpp
     host_additions_test.cpp
     shipped_posts_test.cpp
+    parts_test.cpp # several parts per setup (gap 6): offset changes and patterns in every shipped post
     bench_test.cpp
     setupsheet_test.cpp) # T-076: the setup sheet's HTML and its goldens (tests/golden/setupsheet)
 # ray_cam for Toolpath::deserialize: the shipped-post matrix (T-040, T-041) posts the drilling operation's golden

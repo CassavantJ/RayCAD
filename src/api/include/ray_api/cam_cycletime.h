@@ -29,7 +29,12 @@ struct SetupInput {
     // its JSON, which `same` compares.
     lib::MachineDef machine;
     std::string machineJson;
-    // The same toolpaths (by identity), tool numbers and machine: an estimate of one is the estimate of the other.
+    // Gap 6: the setup's parts and work offset (cam::Setup::parts): estimate() times the program over every part, each
+    // operation's part of it summed over the parts (so CycleTime::operations stays parallel to `operations`).
+    cam::PartInstances parts;
+    int workOffset = 1;
+    // The same toolpaths (by identity), tool numbers, parts and machine: an estimate of one is the estimate of the
+    // other.
     bool same(const SetupInput& other) const;
 };
 
