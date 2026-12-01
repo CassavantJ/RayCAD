@@ -47,6 +47,10 @@ void addCycleLengths(const Move& m, Nm fromZ, double& feed, double& rapid)
         feed += 2 * (r - z);
         rapid += ret - r;
         break;
+    case MoveKind::CycleBackBore: // feature gap 10: down to z, feed up to the top, out to the initial level
+        rapid += (r - z) + (ret - static_cast<double>(m.cycleTop));
+        feed += static_cast<double>(m.cycleTop) - z;
+        break;
     default:
         feed += r - z;
         rapid += ret - z;
@@ -137,7 +141,9 @@ Toolpath drillToolpath(const DrillPlan& plan)
         m.cycleTop = ph.top;
         m.cycleClearance = plan.clearance;
         const bool pecks = plan.kind == MoveKind::CyclePeck || plan.kind == MoveKind::CycleChipBreak;
-        m.cyclePeck = pecks ? plan.peck : 0;
+        // Feature gap 10: fine and back boring carry their shift (Q) in cyclePeck (cam.h).
+        const bool shifts = plan.kind == MoveKind::CycleFineBore || plan.kind == MoveKind::CycleBackBore;
+        m.cyclePeck = pecks || shifts ? plan.peck : 0;
         m.cyclePeckClearance = pecks ? plan.peckClearance : 0;
         path.moves.push_back(m);
 

@@ -37,7 +37,7 @@
 //
 // G AND M WORDS THIS POST CAN WRITE (for the independent G-code reader, T-043)
 //  G0 G1 G2 G3 G4 G17 G18 G19 G20 G21 G28 G40 G41 G42 G43 G49 G53 G54..G59 G54.1 G73 G74 G80 G81 G82 G83 G84 G84.2
-//  G84.3 G85 G89 G90 G91 G94 G98 G99, and with highSpeedMode G61.1 G64 G05 (G05 P2 / G05 P0); M1 M3 M4 M5 M6 M29 M30
+//  G84.3 G85 G89 G76 G87 (feature gap 10) G90 G91 G94 G98 G99, and with highSpeedMode G61.1 G64 G05 (G05 P2 / G05 P0); M1 M3 M4 M5 M6 M29 M30
 //  and the codes of coolantCodes (default M8 M9). Other words: N O T S F H D X Y Z I J K R Q P, comments in ( ), "%".
 
 "use strict";
@@ -129,7 +129,7 @@ definePost({
     // Arcs are split into pieces of at most 180 degrees: whether the control takes a full circle in one IJK block
     // is [unverified]; two halves are correct on any control that takes IJK arcs [N 3.5.3.2].
     maxArcDegrees: 180,
-    cannedCycles: ["drill", "peck", "chipBreak", "tap", "bore", "ream"],
+    cannedCycles: ["drill", "peck", "chipBreak", "tap", "bore", "ream", "fineBore", "backBore"],
     rigidTap: true,
     cutterComp: true,
     arcPlanes: ["XY", "XZ", "YZ"], // G17 G18 G19 [N 3.5.6; unverified]
@@ -527,6 +527,21 @@ definePost({
         break;
       case "bore":
       case "ream": code = dwell ? "G89" : "G85"; break;
+      // Feature gap 10: G76 fine boring and G87 back boring in the FANUC-compatible EIA/ISO form, "G76 X Y Z R Q P F"
+      // and "G87 X Y Z R Q P F", Q the shift after the oriented spindle stop in the direction a parameter sets; for G87
+      // R is the low start point under the part and Z the top of the cut [unverified: the Mazak EIA/ISO programming
+      // manual was not read for this post].
+      case "fineBore": code = "G76"; break;
+      case "backBore": code = "G87"; break;
+    }
+    if (code === "G76" || code === "G87") {
+      if (!(c.peck > 0)) out.fail(name + ": " + code + " needs a shift (Q) greater than 0");
+      peckWord = out.word("Q", c.peck);
+      if (c.first) {
+        this.warnOnce(out, name + ": " + code + " on the " + CONTROL + " control is posted in the FANUC form [unverified]; " +
+          "it stops the spindle oriented and shifts the tool by Q in the direction a parameter sets: set the boring bar " +
+          "to match and prove the first hole single block");
+      }
     }
     if (code === "G83" || code === "G73") {
       peckWord = out.word("Q", c.peck);
@@ -537,7 +552,7 @@ definePost({
     }
     let dwellWord = null;
     if (dwell) {
-      if (code === "G82" || code === "G89" || code === "G84" || code === "G74") {
+      if (code === "G82" || code === "G89" || code === "G84" || code === "G74" || code === "G76" || code === "G87") {
         dwellWord = this.dwellWord(c.dwellSeconds, out);
       } else {
         this.warnOnce(out, name + ": " + code + " is posted without a dwell word (whether it takes P is [unverified]); " +
@@ -549,7 +564,9 @@ definePost({
     } else {
       this.needSpindle("drilling cycle", out);
     }
-    const words = { Z: out.word("Z", c.bottom), R: out.word("R", c.retract), Q: peckWord, P: dwellWord };
+    const words = code === "G87"
+      ? { Z: out.word("Z", c.top), R: out.word("R", c.bottom), Q: peckWord, P: dwellWord }
+      : { Z: out.word("Z", c.bottom), R: out.word("R", c.retract), Q: peckWord, P: dwellWord };
     // Feed-out cycles never with G98 (they may feed all the way up to the initial level [N 3.5.16.5-.10]): G99, then
     // G80 and a rapid up to the clearance after the hole.
     const feedOut = c.kind === "tap" || code === "G85" || code === "G89";

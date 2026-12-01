@@ -89,6 +89,10 @@ const char* cycleWord(DrillCycle c)
         return "boring";
     case DrillCycle::Ream:
         return "reaming";
+    case DrillCycle::FineBore: // feature gap 10
+        return "fine boring";
+    case DrillCycle::BackBore:
+        return "back boring";
     }
     return "drilling";
 }
@@ -141,6 +145,9 @@ bool madeFor(DrillCycle c, lib::ToolType t)
         return t == T::BoringBar;
     case DrillCycle::Ream:
         return t == T::Reamer;
+    case DrillCycle::FineBore: // feature gap 10
+    case DrillCycle::BackBore:
+        return t == T::BoringBar;
     }
     return false;
 }
@@ -159,6 +166,9 @@ const char* madeForWords(DrillCycle c)
         return "a boring bar";
     case DrillCycle::Ream:
         return "a reamer";
+    case DrillCycle::FineBore: // feature gap 10
+    case DrillCycle::BackBore:
+        return "a boring bar";
     }
     return "a drill";
 }
@@ -205,6 +215,7 @@ struct Params {
     double dwell = 0;
     bool selectionOrder = false;
     bool allowOtherTools = false;
+    double shift = 0, backBoreDepth = 0, backBoreBelow = 0; // feature gap 10
 };
 
 const OpSchema* drillSchema()
@@ -229,10 +240,11 @@ Result<Params> readParams(std::string_view paramsJson)
     }
     Params out;
     static const std::map<std::string, DrillCycle, std::less<>> cycles = {
-        {"spot", DrillCycle::Spot}, {"drill", DrillCycle::Drill},
-        {"peck", DrillCycle::Peck}, {"chipBreak", DrillCycle::ChipBreak},
-        {"tap", DrillCycle::Tap},   {"bore", DrillCycle::Bore},
-        {"ream", DrillCycle::Ream}};
+        {"spot", DrillCycle::Spot},        {"drill", DrillCycle::Drill},
+        {"peck", DrillCycle::Peck},        {"chipBreak", DrillCycle::ChipBreak},
+        {"tap", DrillCycle::Tap},          {"bore", DrillCycle::Bore},
+        {"ream", DrillCycle::Ream},        {"fineBore", DrillCycle::FineBore},
+        {"backBore", DrillCycle::BackBore}}; // feature gap 10
     out.cycle = cycles.at(p->text("cycle")); // the schema's enum lists exactly these
     out.depthFromValue = p->text("depthFrom") == "value";
     out.depth = p->number("depth");
@@ -247,6 +259,9 @@ Result<Params> readParams(std::string_view paramsJson)
     out.dwell = p->number("dwell");
     out.selectionOrder = p->text("holeOrder") == "selection";
     out.allowOtherTools = p->flag("allowOtherTools");
+    out.shift = p->number("shift"); // feature gap 10
+    out.backBoreDepth = p->number("backBoreDepth");
+    out.backBoreBelow = p->number("backBoreBelow");
     return out;
 }
 
@@ -372,6 +387,19 @@ private:
             break;
         case DrillCycle::Ream:
             plan_.kind = MoveKind::CycleReam;
+            break;
+        case DrillCycle::FineBore: // feature gap 10: the shift travels in the peck field (cam.h)
+        case DrillCycle::BackBore:
+            plan_.kind = p_.cycle == DrillCycle::FineBore ? MoveKind::CycleFineBore : MoveKind::CycleBackBore;
+            if (!(p_.shift > 0)) {
+                return invalid(std::string("Give ") + cycleWord(p_.cycle) +
+                               " a shift: how far the tool moves off the wall after the oriented spindle stop (Q)");
+            }
+            plan_.peck = toNm(p_.shift);
+            plan_.warnings.push_back(std::string("The ") + cycleWord(p_.cycle) +
+                                     " cycle stops the spindle oriented and shifts the tool by " + mmText(p_.shift) +
+                                     " mm in a direction the control's settings give, not the program: set the bar so "
+                                     "its tip points away from that direction, and prove the first hole single block");
             break;
         }
         return {};
@@ -500,6 +528,9 @@ private:
 
     Status depthOf(PlannedHole& ph)
     {
+        if (p_.cycle == DrillCycle::BackBore) {
+            return backBoreOf(ph); // feature gap 10
+        }
         const RecognizedHole& h = ph.hole;
         const lib::Tool& t = tool();
         const HoleSegment& bore = h.segments[h.bore];
@@ -585,6 +616,51 @@ private:
         const double stickOut = in_.op.tool.stickOut;
         if (stickOut > 0 && toNm(stickOut) < deep + toNm(kHolderClearanceMm)) {
             return invalid("At " + at + " the tool goes " + mmText(deep) + " mm deep, but it sticks out only " +
+                           mmText(stickOut) + " mm: the holder needs " + mmText(kHolderClearanceMm) +
+                           " mm above the hole top");
+        }
+        return {};
+    }
+
+    // Feature gap 10: back boring (cam.h CycleBackBore). The hole must go through; the tool goes down through it to
+    // backBoreBelow under its exit (tip, the cycle's z) and cuts up backBoreDepth into it (top, the cycle's cycleTop).
+    // The retract level is set to the clearance in levels().
+    Status backBoreOf(PlannedHole& ph)
+    {
+        const RecognizedHole& h = ph.hole;
+        const lib::Tool& t = tool();
+        const HoleSegment& bore = h.segments[h.bore];
+        const std::string at = where(h);
+        if (h.bottom != HoleBottom::Through) {
+            return invalid("Back boring needs a through hole: " + at + " has a bottom");
+        }
+        if (!(p_.backBoreDepth > 0) || !(p_.backBoreBelow > 0)) {
+            return invalid("Back boring needs a bore height above the exit and a distance below it to start from");
+        }
+        ph.tip = h.zBottom - toNm(p_.backBoreBelow);
+        ph.top = h.zBottom + toNm(p_.backBoreDepth);
+        ph.retract = h.zTop + toNm(in_.op.heights.retract);
+        if (ph.top >= h.zTop) {
+            return invalid("At " + at + " the back bore (" + mmText(p_.backBoreDepth) +
+                           " mm up from the exit) would reach the hole's top: bore it from above instead");
+        }
+        if (t.diameter <= bore.diameter - kDiameterTolMm) {
+            plan_.warnings.push_back("At " + at + " the " + mmText(t.diameter) + " mm tool is smaller than the " +
+                                     mmText(bore.diameter) +
+                                     " mm hole: it cuts no back counterbore larger than the hole");
+        }
+        plan_.warnings.push_back(
+            "At " + at + " the " + mmText(t.diameter) + " mm bar goes down through the " + mmText(bore.diameter) +
+            " mm hole and " + mmText(p_.backBoreBelow) +
+            " mm below its exit with the spindle oriented and shifted: the simulation does not "
+            "check those passes. Check that the bar's cross-section passes the hole with the shift, "
+            "and that nothing (fixture, parallels, table) is under the exit");
+        const Nm deep = h.zTop - ph.tip;
+        const double stickOut = in_.op.tool.stickOut;
+        if (stickOut > 0 && toNm(stickOut) < deep + toNm(kHolderClearanceMm)) {
+            return invalid("At " + at + " the tool goes " + mmText(deep) +
+                           " mm below the hole top, but it sticks out "
+                           "only " +
                            mmText(stickOut) + " mm: the holder needs " + mmText(kHolderClearanceMm) +
                            " mm above the hole top");
         }
@@ -691,6 +767,11 @@ private:
             PlannedHole& ph = plan_.holes[i];
             const bool last = i + 1 == plan_.holes.size();
             ph.ret = !last && ph.retract >= plan_.safeTravelZ ? CycleReturn::RPlane : CycleReturn::Initial;
+            if (p_.cycle == DrillCycle::BackBore) {
+                // Feature gap 10 (cam.h): no upper R plane; the cycle starts and ends at the initial level.
+                ph.retract = plan_.clearance;
+                ph.ret = CycleReturn::Initial;
+            }
         }
         return {};
     }

@@ -13,7 +13,8 @@ namespace {
 constexpr std::array<std::byte, 4> kMagic = {std::byte{'R'}, std::byte{'C'}, std::byte{'T'}, std::byte{'P'}};
 constexpr std::size_t kHeaderBytes = 88;
 constexpr std::size_t kMoveBytes = 112;
-constexpr std::uint8_t kMoveKindCount = static_cast<std::uint8_t>(MoveKind::CycleCancel) + 1;
+constexpr std::uint8_t kMoveKindCount =
+    static_cast<std::uint8_t>(MoveKind::CycleBackBore) + 1; // feature gap 10: the last kind
 constexpr std::uint8_t kMoveRoleCount = static_cast<std::uint8_t>(MoveRole::Approach) + 1;
 constexpr std::uint8_t kArcPlaneCount = static_cast<std::uint8_t>(ArcPlane::YZ) + 1;
 constexpr std::uint8_t kCycleReturnCount = static_cast<std::uint8_t>(CycleReturn::Initial) + 1;

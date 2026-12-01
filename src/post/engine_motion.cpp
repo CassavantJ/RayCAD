@@ -472,6 +472,22 @@ private:
                                           "(capabilities.cannedCycles); tapping needs spindle reversal and is never "
                                           "expanded into plain moves"));
         }
+        // Feature gap 10: both need an oriented spindle stop and a shift whose direction only the control knows (a
+        // parameter and the tool's orientation), so no plain-move expansion is safe.
+        if (kind == CycleKind::FineBore) {
+            return tl::unexpected(failure(moveLabel(index) +
+                                          " is a fine boring cycle (G76), which this post does not declare "
+                                          "(capabilities.cannedCycles): it needs the control's oriented spindle stop "
+                                          "and shift, so it is never expanded into plain moves. Use boring (G85/G89) "
+                                          "for this control"));
+        }
+        if (kind == CycleKind::BackBore) {
+            return tl::unexpected(failure(moveLabel(index) +
+                                          " is a back boring cycle, which this post does not declare "
+                                          "(capabilities.cannedCycles): the tool passes through the hole only with "
+                                          "the spindle oriented and shifted, so it is never expanded into plain "
+                                          "moves"));
+        }
         const Nm clearance = m.cycleClearance;
         const Nm retract = m.cycleRetract;
         const Nm bottom = m.z;
@@ -568,6 +584,10 @@ std::string_view cycleKindName(CycleKind kind)
         return "bore";
     case CycleKind::Ream:
         return "ream";
+    case CycleKind::FineBore: // feature gap 10
+        return "fineBore";
+    case CycleKind::BackBore:
+        return "backBore";
     }
     return "drill";
 }
@@ -598,6 +618,10 @@ std::optional<CycleKind> cycleKindOfMove(cam::MoveKind kind)
         return CycleKind::Bore;
     case MoveKind::CycleReam:
         return CycleKind::Ream;
+    case MoveKind::CycleFineBore: // feature gap 10
+        return CycleKind::FineBore;
+    case MoveKind::CycleBackBore:
+        return CycleKind::BackBore;
     default:
         return std::nullopt;
     }
@@ -656,6 +680,11 @@ SectionStats sectionStats(const cam::Toolpath& path, double rapidMmPerMin)
             continue;
         case MoveKind::CycleCancel:
             continue;
+        case MoveKind::CycleBackBore: // feature gap 10: the one feed is up from z to cycleTop
+            s.maxZ = std::max(s.maxZ, m.cycleClearance);
+            feedLength = static_cast<double>(m.cycleTop - m.z);
+            s.seconds += static_cast<double>(m.cycleDwellMs) / 1000.0;
+            break;
         default: // a cycle: in and out between the retract plane and the bottom
             s.maxZ = std::max({s.maxZ, m.cycleRetract, m.cycleClearance});
             feedLength = 2.0 * static_cast<double>(m.cycleRetract - m.z);

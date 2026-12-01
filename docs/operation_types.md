@@ -12,7 +12,7 @@ Nine types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin
 
 | Type | Task | Geometry it picks | What it does |
 |-|-|-|-|
-| `drill` | T-035 | holes | Spot drilling, drilling, peck drilling, chip breaking, tapping, boring and reaming as canned cycles |
+| `drill` | T-035 | holes | Spot drilling, drilling, peck drilling, chip breaking, tapping, boring and reaming as canned cycles; fine boring (G76) and back boring (G87, Haas G77) added by feature gap 10 |
 | `face` | T-052 | none | Faces the whole top of the stock flat with parallel strokes, zigzag or one way, at one or more depths |
 | `contour2d` | T-053 | edges and faces | Runs beside a chain of edges at one or more depths, with leads, roughing, finish and spring passes, tabs and cutter compensation |
 | `pocket2d` | T-054 | faces (floors), or edges (an area's outline) | Clears the area above each floor with offset rings, islands left standing, helix, ramp or pre-drilled entry |

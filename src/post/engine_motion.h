@@ -14,8 +14,9 @@
 namespace ray::post {
 
 enum class ArcOutput : std::uint8_t { IJK, R, None }; // capabilities.arcs
-enum class CycleKind : std::uint8_t { Drill, Peck, ChipBreak, Tap, Bore, Ream };
-constexpr std::size_t kCycleKindCount = 6;
+// FineBore (G76) and BackBore (G87, Haas G77) added by feature gap 10, at the end.
+enum class CycleKind : std::uint8_t { Drill, Peck, ChipBreak, Tap, Bore, Ream, FineBore, BackBore };
+constexpr std::size_t kCycleKindCount = 8;
 
 std::string_view cycleKindName(CycleKind kind);                    // "drill", "peck", "chipBreak", ...
 std::optional<CycleKind> cycleKindFromName(std::string_view name); // inverse; nullopt for anything else

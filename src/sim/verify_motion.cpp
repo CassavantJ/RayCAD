@@ -100,6 +100,8 @@ public:
             case MoveKind::CycleTap:
             case MoveKind::CycleBore:
             case MoveKind::CycleReam:
+            case MoveKind::CycleFineBore: // feature gap 10
+            case MoveKind::CycleBackBore:
                 cycle(mv);
                 break;
             case MoveKind::Dwell:
@@ -198,6 +200,15 @@ private:
             to({x, y, clearance}, true);
         }
         to({x, y, r}, true);
+        if (mv.kind == MoveKind::CycleBackBore) {
+            // Feature gap 10 (cam.h): the passes down and up through the hole are made with the spindle oriented and
+            // the tool shifted, which a revolved tool cannot show: they are not checked (the tool is moved, not swept).
+            // Only the feed up, the cut, is.
+            cur_ = {x, y, bottom};
+            to({x, y, clampNm(mv.cycleTop)}, false);
+            cur_ = {x, y, out};
+            return;
+        }
         const bool peck = mv.kind == MoveKind::CyclePeck || mv.kind == MoveKind::CycleChipBreak;
         const Nm q = clampNm(mv.cyclePeck);
         if (peck && q > 0 && bottom < r) {
