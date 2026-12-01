@@ -81,9 +81,11 @@ TEST_CASE("FeatureRegistry keeps the first type of a name and ignores null and u
 
     const auto builtin = ray::doc::builtinFeatureRegistry();
     REQUIRE(builtin);
-    CHECK(builtin->typeNames() == std::vector<std::string>{"chamfer", "datum_plane", "delete_face", "extrude", "fillet",
-                                                           "hole", "import", "offset_face", "resize_hole", "revolve",
-                                                           "sketch", "transform_body"});
+    // Feature gap 7: circular_pattern, draft, linear_pattern, mirror, shell, split_body.
+    CHECK(builtin->typeNames() ==
+          std::vector<std::string>{"chamfer", "circular_pattern", "datum_plane", "delete_face", "draft", "extrude",
+                                   "fillet", "hole", "import", "linear_pattern", "mirror", "offset_face", "resize_hole",
+                                   "revolve", "shell", "sketch", "split_body", "transform_body"});
 }
 
 TEST_CASE("an empty document rebuilds to an empty result; a null state is rejected", "[doc][rebuild]")

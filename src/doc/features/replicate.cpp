@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -18,9 +19,9 @@ using json::Value;
 // rebuilder records the reads as the pattern's.
 class SeedContext final : public RebuildContext, public detail::RebuildServices {
 public:
-    SeedContext(RebuildContext& outer, JobContext& job, BodyId body, kernel::Shape shape)
+    SeedContext(RebuildContext& outer, JobContext& job, BodyId body, kernel::Shape shape, bool nested)
         : RebuildContext(outer.state, outer.paramValues, outer.resolver, job), outer_(outer), body_(body),
-          shape_(std::move(shape))
+          shape_(std::move(shape)), nested_(nested)
     {
     }
     Result<kernel::Shape> shapeOf(BodyId id) const override
@@ -32,7 +33,8 @@ public:
     }
     const naming::ElementMap& mapOf(BodyId id) const override { return outer_.mapOf(id); }
     Result<std::vector<std::byte>> blob(const Hash256& hash) const override { return outer_.blob(hash); }
-    IJobSystem* jobSystem() const override { return detail::jobSystemOf(outer_); }
+    // Inside a parallel loop over the copies the seed runs on the calling worker (no nested parallel loop).
+    IJobSystem* jobSystem() const override { return nested_ ? nullptr : detail::jobSystemOf(outer_); }
     detail::ArtifactPtr artifactOf(const FeatureId& producer) const override
     {
         return detail::artifactOf(outer_, producer);
@@ -43,6 +45,7 @@ private:
     RebuildContext& outer_;
     BodyId body_;
     kernel::Shape shape_;
+    bool nested_ = false;
 };
 
 // Whether a move kept every SubId of the shape (each element Modified to the element of the same index).
@@ -284,25 +287,20 @@ Result<FeatureOutput> replicateFeatures(const Feature& self, std::string_view ro
             seeds.push_back(&f);
         }
     }
-    // The body carried back by each move, once for all seeds.
-    std::vector<kernel::Shape> backs;
-    for (std::size_t k = 0; k < moves.size(); ++k) {
-        auto back = applyMove(moves[k], before, true);
-        if (!back) {
-            return failed(back.error().code, where + ": " + ordinalOf(k) + ": " + back.error().message);
-        }
-        if (!keepsSubIds(*back, before)) {
-            return failed(ErrorCode::KernelFailure,
-                          where + ": " + ordinalOf(k) +
-                              ": the body's elements could not be followed through the move.");
-        }
-        backs.push_back(back->shape);
-    }
     FeatureOutput out;
     kernel::Shape shape = before;
     naming::ElementMap map = beforeMap;
     std::vector<naming::LineageEvent> lineage;
-    const double share = 1.0 / static_cast<double>(seeds.size() * (moves.size() + 1) + 1);
+    // The copies of a seed are independent of each other: they run in parallel chunks of one when the rebuilder offers
+    // a job system (each writes only its own slot, gathered in copy order, so the result never depends on the worker
+    // count), else one after another. Each costs a rebuild of the seed and a boolean on the whole body.
+    IJobSystem* jobs = detail::jobSystemOf(ctx);
+    const double share = 1.0 / static_cast<double>(seeds.size() + 1);
+    struct Copy {
+        std::optional<kernel::BoolOp> op; // empty: the copy changes nothing (warning)
+        Named image;
+        std::string warning;
+    };
     for (std::size_t s = 0; s < seeds.size(); ++s) {
         const Feature& seed = *seeds[s];
         const std::string seedLabel = "'" + featureLabel(seed) + "'";
@@ -312,22 +310,32 @@ Result<FeatureOutput> replicateFeatures(const Feature& self, std::string_view ro
         }
         const std::string role =
             (seed.type == "hole" ? "hole." : "") + std::string(roleBase) + ".s" + std::to_string(s);
-        std::map<kernel::BoolOp, std::vector<Named>> pieces;
-        for (std::size_t k = 0; k < moves.size(); ++k) {
+        std::vector<std::optional<Copy>> copies(moves.size());
+        const auto copyOne = [&](std::size_t k) -> Status {
             if (auto ok = ctx.job.cancel.check(); !ok) {
                 return tl::unexpected(ok.error());
             }
             const std::string what = where + ": " + ordinalOf(k) + " of " + seedLabel;
-            JobContext job{ctx.job.cancel, ctx.job.progress.sub(share)};
-            SeedContext seedCtx(ctx, job, body, backs[k]);
+            // The body carried back by the copy's move: the seed is rebuilt on it where it stands.
+            auto moved = applyMove(moves[k], before, true);
+            if (!moved) {
+                return failed(moved.error().code, what + ": " + moved.error().message);
+            }
+            if (!keepsSubIds(*moved, before)) {
+                return failed(ErrorCode::KernelFailure,
+                              what + ": the body's elements could not be followed through the move.");
+            }
+            const kernel::Shape back = moved->shape;
+            JobContext job{ctx.job.cancel, Progress()};
+            SeedContext seedCtx(ctx, job, body, back, jobs != nullptr);
             Result<FeatureOutput> built = type->rebuild(seed, seedCtx);
             if (!built) {
                 if (built.error().code == ErrorCode::Cancelled) {
                     return tl::unexpected(built.error());
                 }
                 if (noChangeMessage(built.error().message)) {
-                    out.warnings.push_back(what + " changes nothing where it lands and is left out.");
-                    continue;
+                    copies[k] = Copy{std::nullopt, {}, what + " changes nothing where it lands and is left out."};
+                    return {};
                 }
                 return failed(built.error().code, what + ": " + built.error().message);
             }
@@ -336,12 +344,11 @@ Result<FeatureOutput> replicateFeatures(const Feature& self, std::string_view ro
             if (update == built->bodies.end()) {
                 return failed(ErrorCode::Internal, what + ": the feature did not change the body.");
             }
-            const kernel::Shape& back = backs[k];
             const double vBack = volumeOf(back);
             const double vSeed = volumeOf(update->shape);
             if (std::abs(vSeed - vBack) <= 1e-9 * std::max(1.0, vBack)) {
-                out.warnings.push_back(what + " changes nothing where it lands and is left out.");
-                continue;
+                copies[k] = Copy{std::nullopt, {}, what + " changes nothing where it lands and is left out."};
+                return {};
             }
             const kernel::BoolOp op = vSeed > vBack ? kernel::BoolOp::Union : kernel::BoolOp::Cut;
             // What the seed added or removed, in the frame it was rebuilt in.
@@ -372,7 +379,40 @@ Result<FeatureOutput> replicateFeatures(const Feature& self, std::string_view ro
             if (!image) {
                 return tl::unexpected(image.error());
             }
-            pieces[op].push_back(std::move(*image));
+            copies[k] = Copy{op, std::move(*image), {}};
+            return {};
+        };
+        if (jobs != nullptr) {
+            JobContext loop{ctx.job.cancel, ctx.job.progress.sub(share)};
+            auto ran = jobs->parallelChunks(moves.size(), 1, loop,
+                                            [&](std::size_t, std::size_t begin, std::size_t end) -> Status {
+                                                for (std::size_t k = begin; k < end; ++k) {
+                                                    if (auto ok = copyOne(k); !ok) {
+                                                        return ok;
+                                                    }
+                                                }
+                                                return {};
+                                            });
+            if (!ran) {
+                return tl::unexpected(ran.error());
+            }
+        } else {
+            for (std::size_t k = 0; k < moves.size(); ++k) {
+                if (auto ok = copyOne(k); !ok) {
+                    return tl::unexpected(ok.error());
+                }
+            }
+        }
+        std::map<kernel::BoolOp, std::vector<Named>> pieces;
+        for (std::optional<Copy>& c : copies) {
+            if (!c) {
+                continue;
+            }
+            if (!c->op) {
+                out.warnings.push_back(std::move(c->warning));
+                continue;
+            }
+            pieces[*c->op].push_back(std::move(c->image));
         }
         // Joins first, then cuts (a seed does one or the other).
         for (const kernel::BoolOp op : {kernel::BoolOp::Union, kernel::BoolOp::Cut}) {

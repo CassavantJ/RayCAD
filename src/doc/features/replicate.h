@@ -9,7 +9,12 @@
 // stands, on B's SubIds, which B' shares. A seed that changes nothing for an instance (a mirror of a boss that lies on
 // the mirror plane) is skipped with a warning. Seeds that are defined by picked edges or faces (fillet, chamfer, the
 // direct edits) cannot be copied this way and are refused with a message; so is a seed that makes a new body (pattern
-// that body instead).
+// that body instead). The copies of a seed are independent and run in parallel chunks on the rebuilder's job system
+// (gathered in copy order, so the result does not depend on the worker count); the seed then gets no job system of its
+// own. Cost per copy: one rebuild of the seed and one boolean on the whole body (measured in Release on 4 workers: a
+// 10 x 10 pattern of a boss on a filleted plate in 2.8 s, 36 about an axis in 0.3 s;
+// tests/unit/doc/gap7_perf_test.cpp). "Changes nothing" is read from kernel::boolean's own words (pinned by
+// gap7_robustness_test.cpp).
 //
 // NAMING. The piece an instance adds or removes is named from the seed's own result map (its faces carry the seed's
 // names and B's), then carried by M with a history in which every element of the piece is Generated (not Modified) into

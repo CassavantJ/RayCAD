@@ -142,6 +142,30 @@ private:
             return failed(ErrorCode::ReferenceBroken, where + ": the body to split is not built.");
         }
         const naming::ElementMap& map = ctx.mapOf(props->body);
+        // A plane that clearly misses the body is told from the body's box in the plane's frame (z along the normal),
+        // before any boolean; one that only grazes it is told by the booleans' own messages below.
+        {
+            const Vec3 y = planeYDir(*plane);
+            Xform frame{};
+            const std::array<Vec3, 3> rows{plane->xDir, y, plane->normal};
+            for (int i = 0; i < 3; ++i) {
+                const Vec3 r = rows[static_cast<std::size_t>(i)];
+                frame.m[i * 4 + 0] = r.x;
+                frame.m[i * 4 + 1] = r.y;
+                frame.m[i * 4 + 2] = r.z;
+                frame.m[i * 4 + 3] = -vdot(r, plane->origin);
+            }
+            if (auto inPlane = kernel::boundsIn(*shape, frame)) {
+                constexpr double kClear = 1e-3;
+                if (inPlane->max.z < -kClear || inPlane->min.z > kClear) {
+                    return failed(ErrorCode::KernelFailure,
+                                  where + ": the plane does not cut the body: all of it lies " +
+                                      (inPlane->min.z > kClear ? "on the side the plane's normal points to"
+                                                               : "behind the plane") +
+                                      ". Move the plane through the body.");
+                }
+            }
+        }
         // The box on the normal side: a square on the plane around the body's centre, wider and deeper than the body.
         const Box3 box = kernel::bounds(*shape);
         const Vec3 centre = vmul(vadd(box.min, box.max), 0.5);
