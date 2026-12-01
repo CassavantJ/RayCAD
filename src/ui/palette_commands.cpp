@@ -12,11 +12,13 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QSaveFile>
 #include <QtCore/QVariant>
 #include <QtGui/QClipboard>
+#include <QtGui/QDesktopServices>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QKeyEvent>
 #include <QtGui/QKeySequence>
@@ -105,7 +107,16 @@ constexpr UiCommand kGeneralCommands[] = {
     {"selection.copyCoordinates", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copy Coordinates"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Selection"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copies the selected vertex's X, Y and Z in mm"), "", CommandContext::Global, ""},
+    {"help.licenses", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Licences and Notices"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Help"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the folder with RayCAD's licence, the licences of the libraries it ships with and their notices"), "", CommandContext::Global, ""},
 };
+
+// The licence folder the Windows package puts next to the program (packaging/windows/stage.py); a build tree has none.
+QString licenceFolder()
+{
+    return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("licenses"));
+}
 // clang-format on
 
 // ---------- What an action needs before it can run ----------
@@ -181,6 +192,127 @@ constexpr ContextEntry kContextMenu[] = {
     {"directEdit.deleteFaces", kFace, 7, nullptr, true},
     {"directEdit.pushPull", kFace, 7, nullptr, true},
     {"directEdit.resizeHole", kFace, 7, nullptr, true},
+};
+
+// ---------- The menu bar: which commands each menu lists ----------
+// Ids only, in the menu's order; a separator goes between groups, entries with the same submenu title are gathered
+// into one submenu (as in kContextMenu). Titles, shortcuts, enabled states and reasons are the catalog's (entry()).
+// `workspaces` says where an entry is listed (Edit's deletes: the faces in Design, a setup or operation in CAM).
+// Menus: file, edit, view, help, and the shown workspace's own: model (Design), cam, simulate.
+enum MenuWorkspaces : unsigned {
+    kDesign = 1u << 0,
+    kCam = 1u << 1,
+    kSim = 1u << 2,
+    kEverywhere = kDesign | kCam | kSim,
+};
+struct MenuBarEntry {
+    const char* menu;
+    const char* id;
+    int group;
+    const char* submenu = nullptr;
+    unsigned workspaces = kEverywhere;
+};
+constexpr MenuBarEntry kMenuBar[] = {
+    // File (T-019's File menu; Undo and Redo moved to Edit).
+    {"file", "file.new", 0},
+    {"file", "file.open", 0},
+    {"file", "file.import", 0},
+    {"file", "replaceImport.open", 0}, // T-084
+    {"file", "file.save", 1},
+    {"file", "file.saveAs", 1},
+    {"file", "file.exportStep", 2},
+    {"file", "file.exportIges", 2},
+    {"file", "file.exportStl", 2},
+    {"file", "file.close", 3},
+    // Edit: undo, the deletes, the selection, the clipboard, then settings.
+    {"edit", "edit.undo", 0},
+    {"edit", "edit.redo", 0},
+    {"edit", "directEdit.deleteFaces", 1, nullptr, kDesign},
+    {"edit", "model.feature.delete", 1, nullptr, kDesign},
+    {"edit", "cam.tree.delete", 1, nullptr, kCam},
+    {"edit", "selection.selectBody", 2},
+    {"edit", "selection.clear", 2},
+    {"edit", "selection.copyProperties", 3},
+    {"edit", "selection.copyCoordinates", 3},
+    {"edit", "measure.copyAll", 3},
+    {"edit", "ui.settings", 4},
+    {"edit", "ui.keyboardShortcuts", 4},
+    // View.
+    {"view", "view.fitAll", 0},
+    {"view", "view.fitSelection", 0},
+    {"view", "view.front", 1, kStandardViews},
+    {"view", "view.back", 1, kStandardViews},
+    {"view", "view.left", 1, kStandardViews},
+    {"view", "view.right", 1, kStandardViews},
+    {"view", "view.top", 1, kStandardViews},
+    {"view", "view.bottom", 1, kStandardViews},
+    {"view", "view.iso", 1, kStandardViews},
+    {"view", "view.toggleProjection", 1},
+    {"view", "view.section.toggle", 2}, // T-023
+    {"view", "view.draft.toggle", 2},
+    {"view", "view.hideSelectedBodies", 3},
+    {"view", "view.isolateSelectedBodies", 3},
+    {"view", "view.showAllBodies", 3},
+    // (The origin's show/hide command goes here, in group 3, when it lands.)
+    {"view", "ui.commandPalette", 4},
+    // Model: the Design workspace's menu (sketch, the feature tools, the direct edits, the model tree's feature).
+    {"model", "sketch.mode.new", 0},
+    {"model", "sketch.mode.finish", 0},
+    {"model", "model.tool.extrude", 1},
+    {"model", "model.tool.revolve", 1},
+    {"model", "model.tool.fillet", 1},
+    {"model", "model.tool.chamfer", 1},
+    {"model", "model.tool.hole", 1},
+    {"model", "model.tool.datumPlane", 1},
+    {"model", "directEdit.pushPull", 2}, // T-083
+    {"model", "directEdit.resizeHole", 2},
+    {"model", "model.feature.edit", 3},
+    {"model", "model.feature.rename", 3},
+    {"model", "model.feature.suppress", 3},
+    {"model", "model.rollback.here", 3},
+    {"model", "model.rollback.end", 3},
+    {"model", "model.parameters", 4},
+    {"model", "references.review", 4},
+    {"model", "measure.tool", 4}, // T-022
+    // CAM: the CAM workspace's menu.
+    {"cam", "cam.tool.newSetup", 0},
+    {"cam", "cam.opTool.new", 0},
+    {"cam", "cam.tree.edit", 1},
+    {"cam", "cam.tree.rename", 1},
+    {"cam", "cam.tree.suppress", 1},
+    {"cam", "cam.tree.moveUp", 1},
+    {"cam", "cam.tree.moveDown", 1},
+    {"cam", "cam.tree.generate", 2},
+    {"cam", "toolpaths.regenerateStale", 2},
+    {"cam", "references.review", 2},
+    {"cam", "cam.toolLibrary.open", 3},
+    {"cam", "cam.templates.open", 3},
+    {"cam", "cam.templates.saveFrom", 3},
+    {"cam", "cam.templates.reapply", 3},
+    {"cam", "cam.fixtures.open", 3},
+    {"cam", "cam.post.open", 4},
+    {"cam", "cam.post.gcode", 4},
+    {"cam", "cam.setupSheet.open", 4},
+    {"cam", "cam.sim.open", 5},
+    // Simulate: the Simulate workspace's menu (T-074).
+    {"simulate", "cam.sim.run", 0},
+    {"simulate", "cam.sim.play", 1},
+    {"simulate", "cam.sim.stepBack", 1},
+    {"simulate", "cam.sim.stepForward", 1},
+    {"simulate", "cam.sim.start", 1},
+    {"simulate", "cam.sim.end", 1},
+    {"simulate", "cam.sim.previousEvent", 2},
+    {"simulate", "cam.sim.nextEvent", 2},
+    {"simulate", "cam.sim.slower", 3},
+    {"simulate", "cam.sim.faster", 3},
+    {"simulate", "cam.sim.toggleStock", 4},
+    {"simulate", "cam.sim.toggleTool", 4},
+    {"simulate", "cam.sim.toggleHolder", 4},
+    {"simulate", "cam.sim.toggleFixtures", 4},
+    {"simulate", "cam.sim.toggleToolpath", 4},
+    // Help.
+    {"help", "help.licenses", 0},
+    {"help", "app.about", 1},
 };
 
 unsigned scopeOf(kernel::SubKind kind)
@@ -675,6 +807,10 @@ QString CommandCatalog::uiReason(const QString& id) const
     if (id.startsWith(QLatin1String("ui."))) {
         return {};
     }
+    if (id == QLatin1String("help.licenses")) {
+        return QFileInfo(licenceFolder()).isDir() ? QString()
+                                                  : trc("This build has no licence folder (the installed app has one)");
+    }
     const int count = selection_ ? selection_->count() : 0;
     if (SectionModel::handles(id)) { // T-023
         return section_ ? section_->commandReason(id) : trc("There is no 3D view");
@@ -757,6 +893,20 @@ QVariantMap CommandCatalog::entry(const Command& c) const
         marked = section_->commandMarked(c.id); // T-023
     }
     m.insert(QStringLiteral("marked"), marked);
+    // The menu bar's text: Undo and Redo name the step, as T-019's File menu did ("Undo Extrude 1").
+    QString label = c.title;
+    const bool undo = c.id == QLatin1String("edit.undo");
+    if (undo || c.id == QLatin1String("edit.redo")) {
+        api::IApp* app = context_ ? context_->app() : nullptr;
+        api::OpenDocument* active = app != nullptr ? app->active() : nullptr;
+        if (active != nullptr && active->document) {
+            const auto step = undo ? active->document->undoCommand() : active->document->redoCommand();
+            if (step && !step->label.empty()) {
+                label = (undo ? trc("Undo %1") : trc("Redo %1")).arg(qs(step->label));
+            }
+        }
+    }
+    m.insert(QStringLiteral("label"), label);
     return m;
 }
 
@@ -908,6 +1058,9 @@ bool CommandCatalog::runUi(const QString& id)
         emit settingsRequested();
         return true;
     }
+    if (id == QLatin1String("help.licenses")) {
+        return QDesktopServices::openUrl(QUrl::fromLocalFile(licenceFolder()));
+    }
     std::vector<int> bodies;
     if (selection_) {
         for (const SelectionEntry& e : selection_->entries()) {
@@ -1036,6 +1189,61 @@ QVariantList CommandCatalog::contextEntries() const
     return out;
 }
 
+QVariantList CommandCatalog::menuEntries(const QString& menu) const
+{
+    const int workspace = context_ ? context_->workspace() : 0;
+    const unsigned here = workspace == kCamWorkspace ? kCam : workspace == kSimWorkspace ? kSim : kDesign;
+    // The entries listed here and now, with their group and submenu.
+    struct Listed {
+        QVariantMap item;
+        int group;
+        const char* submenu;
+    };
+    std::vector<Listed> listed;
+    for (const MenuBarEntry& e : kMenuBar) {
+        if (menu != QLatin1String(e.menu) || (e.workspaces & here) == 0) {
+            continue;
+        }
+        const auto c = find(QString::fromLatin1(e.id));
+        if (!c || !inPalette(*c)) {
+            continue;
+        }
+        listed.push_back({entry(*c), e.group, e.submenu});
+    }
+    QVariantList out;
+    int lastGroup = -1;
+    for (std::size_t i = 0; i < listed.size(); ++i) {
+        const Listed& l = listed[i];
+        if (lastGroup >= 0 && l.group != lastGroup) {
+            out << QVariantMap{{QStringLiteral("kind"), QStringLiteral("separator")}};
+        }
+        lastGroup = l.group;
+        if (l.submenu == nullptr) {
+            out << l.item;
+            continue;
+        }
+        QVariantList items{l.item};
+        while (i + 1 < listed.size() && listed[i + 1].submenu == l.submenu) {
+            items << listed[++i].item;
+        }
+        out << QVariantMap{{QStringLiteral("kind"), QStringLiteral("menu")},
+                           {QStringLiteral("title"), trc(l.submenu)},
+                           {QStringLiteral("items"), items}};
+    }
+    return out;
+}
+
+QStringList CommandCatalog::menuIds(const QString& menu)
+{
+    QStringList out;
+    for (const MenuBarEntry& e : kMenuBar) {
+        if (menu.isEmpty() || menu == QLatin1String(e.menu)) {
+            out << QString::fromLatin1(e.id);
+        }
+    }
+    return out;
+}
+
 // ---------- right-click watching ----------
 void CommandCatalog::attachWindow(QQuickWindow* window)
 {
@@ -1073,6 +1281,8 @@ bool CommandCatalog::eventFilter(QObject* watched, QEvent* event)
     case QEvent::MouseButtonPress: {
         auto* e = static_cast<QMouseEvent*>(event);
         rightDown_ = false;
+        setAltHeld(false);
+        altAlone_ = false;
         if (e->button() != Qt::RightButton) {
             break;
         }
@@ -1086,11 +1296,35 @@ bool CommandCatalog::eventFilter(QObject* watched, QEvent* event)
         rightAt_ = at;
         break;
     }
+    case QEvent::KeyRelease:
+        if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Alt && !static_cast<QKeyEvent*>(event)->isAutoRepeat()) {
+            setAltHeld(false);
+            if (altAlone_) {
+                // After the release has been delivered (Qt's own menu bar may take the focus on it too).
+                QMetaObject::invokeMethod(this, [this] { emit menuBarFocusRequested(); }, Qt::QueuedConnection);
+            }
+            altAlone_ = false;
+        }
+        break;
+    case QEvent::FocusOut:
+        setAltHeld(false);
+        altAlone_ = false;
+        break;
     case QEvent::KeyPress: {
         // T-103: the Menu key and Shift+F10 open the context menu of what has the focus (the 3D view, a body row),
         // as a right-click there would; not while a popup is open.
         auto* e = static_cast<QKeyEvent*>(event);
         const Qt::KeyboardModifiers mods = e->modifiers() & ~Qt::KeypadModifier;
+        // The menu bar's access keys show while Alt alone is held (not AltGr, which is Ctrl+Alt on Windows).
+        // Alt pressed and released with nothing between moves the focus to the menu bar (menuBarFocusRequested).
+        // (Qt reports a synthetic Alt press with or without AltModifier; Ctrl+Alt is AltGr on Windows.)
+        if (e->key() == Qt::Key_Alt) {
+            const bool alone = (mods & ~Qt::AltModifier) == Qt::NoModifier && !e->isAutoRepeat();
+            altAlone_ = alone || (altAlone_ && e->isAutoRepeat());
+            setAltHeld(alone || altHeld_);
+        } else {
+            altAlone_ = false;
+        }
         const bool menuKey = (e->key() == Qt::Key_Menu && mods == Qt::NoModifier) ||
                              (e->key() == Qt::Key_F10 && mods == Qt::ShiftModifier);
         if (!menuKey || e->isAutoRepeat() || !popups().empty()) {
@@ -1127,6 +1361,14 @@ bool CommandCatalog::eventFilter(QObject* watched, QEvent* event)
     return QObject::eventFilter(watched, event);
 }
 
+void CommandCatalog::setAltHeld(bool held)
+{
+    if (held != altHeld_) {
+        altHeld_ = held;
+        emit altHeldChanged();
+    }
+}
+
 void CommandCatalog::setSectionView(SectionModel* section)
 {
     section_ = section;
@@ -1145,6 +1387,17 @@ void CommandCatalog::openShortcutSettings()
 void CommandCatalog::openSettings()
 {
     emit settingsRequested();
+}
+
+void CommandCatalog::menuBarKey(QQuickItem* bar, int key)
+{
+    if (bar == nullptr) {
+        return;
+    }
+    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+    QCoreApplication::sendEvent(bar, &press);
+    QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
+    QCoreApplication::sendEvent(bar, &release);
 }
 
 // ---------- use statistics ----------

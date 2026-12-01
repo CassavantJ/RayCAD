@@ -9,6 +9,9 @@
 //   - nothing is created before first use; disabled commands say why; long-running ones use the jobs list
 //   - with a document open the file, edit and export commands enable; a read-only one disables Save (Save As hint);
 //     file commands that need a path use the native file dialog instead of the form (T-019)
+//   - the menu bar: each menu's entries against the catalog (titles, shortcuts, states, every id of its table
+//     exists), with and without a document; a press, the pointer across, the arrow keys, Esc, Alt and Alt+letter;
+//     each menu in both themes (build/shots/menubar_*.png); the top bar at the window's minimum width
 #include "../scene_graph_probe.h"
 #include "../window_focus.h"
 #include "app_context.h"
@@ -38,6 +41,7 @@
 #include <QtGui/QGuiApplication>
 #include <QtGui/QImage>
 #include <QtGui/QMouseEvent>
+#include <QtGui/qpa/qwindowsysteminterface.h>
 #include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickWindow>
 #include <QtQuick/QSGRendererInterface>
@@ -47,6 +51,7 @@
 #include <catch2/catch_session.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <map>
@@ -958,6 +963,459 @@ TEST_CASE("the context menu at the cursor lists the actions for the current sele
     for (const QVariant& e : entries)
         showAll = showAll || e.toMap().value("id").toString() == QStringLiteral("view.showAllBodies");
     CHECK(showAll);
+    w.checkNoWarnings();
+}
+
+// ---------- The menu bar (ShellMenuBar.qml, CommandCatalog::menuEntries) ----------
+namespace {
+
+const QStringList kMenuKeys = {"file", "edit", "view", "model", "cam", "simulate", "help"};
+
+// The command ids of a menu's entries, submenus' entries in place.
+QStringList entryIds(const QVariantList& entries)
+{
+    QStringList out;
+    for (const QVariant& v : entries) {
+        const QVariantMap e = v.toMap();
+        if (e.value("kind") == QStringLiteral("menu"))
+            out << entryIds(e.value("items").toList());
+        else if (e.value("kind") == QStringLiteral("item"))
+            out << e.value("id").toString();
+    }
+    return out;
+}
+
+// The items (not separators, not submenus) of a menu's entries, submenus' items in place.
+QVariantList entryItems(const QVariantList& entries)
+{
+    QVariantList out;
+    for (const QVariant& v : entries) {
+        const QVariantMap e = v.toMap();
+        if (e.value("kind") == QStringLiteral("menu"))
+            out << entryItems(e.value("items").toList());
+        else if (e.value("kind") == QStringLiteral("item"))
+            out << e;
+    }
+    return out;
+}
+
+// The objectName ShellMenuBar.qml gives an entry of menu `key`: "<key>Menu.<id>", the key left off the id.
+QString menuItemName(const QString& key, const QString& id)
+{
+    const QString prefix = key + QLatin1Char('.');
+    return key + QStringLiteral("Menu.") + (id.startsWith(prefix) ? id.mid(prefix.size()) : id);
+}
+
+bool menuOpen(const Window& w, const char* menu)
+{
+    QObject* m = w.findObject(QString::fromLatin1(menu));
+    return m != nullptr && m->property("visible").toBool();
+}
+
+// Which of the bar's menus are open.
+QStringList openMenus(const Window& w)
+{
+    QStringList out;
+    for (const char* m : {"fileMenu", "editMenu", "viewMenu", "workspaceMenu", "helpMenu"}) {
+        if (menuOpen(w, m))
+            out << QString::fromLatin1(m);
+    }
+    return out;
+}
+
+// A press and release on a menu's title, as the pointer does it (moved there first).
+void pressTitle(const Window& w, const char* title)
+{
+    QQuickItem* item = w.find(QString::fromLatin1(title));
+    REQUIRE(item != nullptr);
+    const QPointF at = w.centreOf(item);
+    w.mouse(QEvent::MouseMove, at, Qt::NoButton, Qt::NoButton);
+    w.click(at);
+}
+
+void closeMenus(const Window& w)
+{
+    for (int i = 0; i < 3 && !openMenus(w).isEmpty(); ++i) {
+        QTest::keyClick(w.window(), Qt::Key_Escape);
+        QTest::qWait(50);
+    }
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w).isEmpty(); }, 3000));
+    // The pointer away from the bar.
+    w.mouse(QEvent::MouseMove, QPointF(w.window()->width() / 2.0, w.window()->height() / 2.0), Qt::NoButton,
+            Qt::NoButton);
+}
+
+// The open menu's entries as shown match what the catalog says now: text (Undo naming its step), shortcut, enabled.
+// (A submenu's entries are made with it, shown when it opens.)
+void checkShown(const Window& w, const QString& key)
+{
+    for (const QVariant& v : w.commands()->menuEntries(key)) {
+        const QVariantMap e = v.toMap();
+        if (e.value("kind") != QStringLiteral("item"))
+            continue;
+        const QString id = e.value("id").toString();
+        INFO(key.toStdString() << " " << id.toStdString());
+        QQuickItem* item = w.find(menuItemName(key, id));
+        REQUIRE(item != nullptr);
+        CHECK(item->property("text").toString() == e.value("label").toString());
+        CHECK(item->property("shortcutText").toString() == e.value("shortcut").toString());
+        CHECK(item->isEnabled() == e.value("enabled").toBool());
+        CHECK(item->property("marked").toBool() == e.value("marked").toBool());
+    }
+}
+
+void shotMenu(const Window& w, const QString& name)
+{
+    QDir().mkpath(QStringLiteral(RAY_SHOTS_DIR));
+    QTest::qWait(250);
+    const QString path = QDir(QStringLiteral(RAY_SHOTS_DIR)).filePath(name + QStringLiteral(".png"));
+    REQUIRE(w.grab().save(path, "PNG"));
+    UNSCOPED_INFO("screenshot " << path.toStdString());
+}
+
+} // namespace
+
+TEST_CASE("the menu bar's menus list the catalog's commands, with its titles, keys and states", "[menubar]")
+{
+    QTemporaryDir data;
+    Window w(data.path());
+    CommandCatalog& commands = *w.commands();
+    // Every command the table names exists (a renamed or removed command fails here, not in a user's menu).
+    const QStringList all = CommandCatalog::menuIds();
+    REQUIRE(all.size() > 40);
+    for (const QString& id : all) {
+        INFO(id.toStdString());
+        CHECK(commands.find(id).has_value());
+    }
+    for (const QString& key : kMenuKeys)
+        CHECK_FALSE(CommandCatalog::menuIds(key).isEmpty());
+    CHECK(CommandCatalog::menuIds(QStringLiteral("nonsense")).isEmpty());
+
+    // T-019's File menu, without Undo and Redo (now in Edit), with Replace (T-084) beside Import.
+    CHECK(entryIds(commands.menuEntries(QStringLiteral("file"))) ==
+          QStringList({"file.new", "file.open", "file.import", "replaceImport.open", "file.save", "file.saveAs",
+                       "file.exportStep", "file.exportIges", "file.exportStl", "file.close"}));
+    CHECK(entryIds(commands.menuEntries(QStringLiteral("help"))) == QStringList({"help.licenses", "app.about"}));
+
+    // In each workspace each menu's entries are the table's, listed where the palette lists them, with the catalog's
+    // title, shortcut, state and reason; separators only between entries.
+    for (const int workspace : {0, ray::ui::kCamWorkspace, ray::ui::kSimWorkspace}) {
+        w.context()->setWorkspace(workspace);
+        for (const QString& key : kMenuKeys) {
+            const QVariantList entries = commands.menuEntries(key);
+            INFO("workspace " << workspace << ", menu " << key.toStdString());
+            const QStringList table = CommandCatalog::menuIds(key);
+            int at = -1;
+            for (const QVariant& v : entryItems(entries)) {
+                const QVariantMap e = v.toMap();
+                const QString id = e.value("id").toString();
+                INFO(id.toStdString());
+                // In the table's order.
+                const int index = static_cast<int>(table.indexOf(id, at + 1));
+                CHECK(index > at);
+                at = std::max(at, index);
+                const auto c = commands.find(id);
+                REQUIRE(c.has_value());
+                CHECK(commands.inPalette(*c));
+                const QVariantMap info = commands.info(id);
+                for (const char* field : {"title", "shortcut", "enabled", "reason", "marked"})
+                    CHECK(e.value(field) == info.value(field));
+                if (id != QStringLiteral("edit.undo") && id != QStringLiteral("edit.redo"))
+                    CHECK(e.value("label") == info.value("title"));
+            }
+            for (qsizetype i = 0; i < entries.size(); ++i) {
+                if (entries[i].toMap().value("kind") != QStringLiteral("separator"))
+                    continue;
+                CHECK(i > 0);
+                CHECK(i + 1 < entries.size());
+                if (i + 1 < entries.size())
+                    CHECK(entries[i + 1].toMap().value("kind") != QStringLiteral("separator"));
+            }
+        }
+    }
+    const auto listed = [&](const char* key, const char* id) {
+        return entryIds(commands.menuEntries(QString::fromLatin1(key))).contains(QString::fromLatin1(id));
+    };
+    // Edit deletes what the workspace shown deletes.
+    w.context()->setWorkspace(0);
+    CHECK(listed("edit", "directEdit.deleteFaces"));
+    CHECK(listed("edit", "model.feature.delete"));
+    CHECK_FALSE(listed("edit", "cam.tree.delete"));
+    CHECK(listed("model", "model.tool.extrude"));
+    CHECK(listed("view", "view.front")); // in the Standard View submenu
+    w.context()->setWorkspace(ray::ui::kCamWorkspace);
+    CHECK(listed("edit", "cam.tree.delete"));
+    CHECK_FALSE(listed("edit", "directEdit.deleteFaces"));
+    CHECK_FALSE(listed("edit", "model.feature.delete"));
+    CHECK(listed("cam", "cam.tool.newSetup"));
+    w.context()->setWorkspace(ray::ui::kSimWorkspace);
+    CHECK(listed("simulate", "cam.sim.play"));
+    w.context()->setWorkspace(0);
+
+    // Without a document, what needs one is disabled with the catalog's reason.
+    const auto item = [&](const char* key, const char* id) {
+        for (const QVariant& v : entryItems(commands.menuEntries(QString::fromLatin1(key)))) {
+            if (v.toMap().value("id").toString() == QLatin1String(id))
+                return v.toMap();
+        }
+        FAIL("no entry " << id << " in " << key);
+        return QVariantMap();
+    };
+    for (const char* id : {"file.save", "file.saveAs", "file.exportStep", "file.close"}) {
+        INFO(id);
+        CHECK_FALSE(item("file", id).value("enabled").toBool());
+        CHECK(item("file", id).value("reason").toString() == QStringLiteral("Open or create a document first"));
+    }
+    CHECK(item("edit", "edit.undo").value("label").toString() == QStringLiteral("Undo"));
+    CHECK_FALSE(item("edit", "edit.undo").value("enabled").toBool());
+    for (const char* id : {"file.new", "file.open", "file.import"})
+        CHECK(item("file", id).value("enabled").toBool());
+    CHECK(item("help", "app.about").value("enabled").toBool());
+    // The licence folder ships with the installed app (packaging/windows/stage.py): enabled where it is.
+    const bool licences =
+        QFileInfo(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("licenses"))).isDir();
+    CHECK(item("help", "help.licenses").value("enabled").toBool() == licences);
+    // About tells the version.
+    REQUIRE(commands.trigger(QStringLiteral("app.about")));
+    REQUIRE(w.waitFinished(QStringLiteral("app.about")));
+    REQUIRE_FALSE(w.context()->version().isEmpty());
+    CHECK(w.context()->message().contains(w.context()->version()));
+    w.checkNoWarnings();
+}
+
+TEST_CASE("the menu bar opens like one: a press, the pointer across, the arrow keys, Esc, Alt", "[menubar][keyboard]")
+{
+    QTemporaryDir data;
+    Window w(data.path());
+    REQUIRE(ray::test::focusWindow(w.window()));
+    QQuickItem* bar = w.find(QStringLiteral("menuBar"));
+    REQUIRE(bar != nullptr);
+    CHECK(w.shown(QStringLiteral("brandName")) != nullptr); // room for everything at 1440 wide
+    // The titles, in the usual order, with their access keys.
+    QStringList titles, keys;
+    for (const char* t :
+         {"fileMenuButton", "editMenuButton", "viewMenuButton", "workspaceMenuButton", "helpMenuButton"}) {
+        QQuickItem* item = w.shown(QString::fromLatin1(t));
+        REQUIRE(item != nullptr);
+        titles << item->property("text").toString();
+        keys << item->property("accessKey").toString();
+    }
+    CHECK(titles == QStringList({"File", "Edit", "View", "Model", "Help"}));
+    CHECK(keys == QStringList({"F", "E", "V", "M", "H"}));
+    // The workspace's menu follows the workspace shown.
+    w.context()->setWorkspace(ray::ui::kCamWorkspace);
+    CHECK(w.find(QStringLiteral("workspaceMenuButton"))->property("text").toString() == QStringLiteral("CAM"));
+    w.context()->setWorkspace(ray::ui::kSimWorkspace);
+    CHECK(w.find(QStringLiteral("workspaceMenuButton"))->property("text").toString() == QStringLiteral("Simulate"));
+    w.context()->setWorkspace(0);
+
+    // A press on File's title opens File; its entries are the catalog's.
+    pressTitle(w, "fileMenuButton");
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w) == QStringList{"fileMenu"}; }, 3000));
+    w.grab();
+    checkShown(w, QStringLiteral("file"));
+    CHECK(w.shown(QStringLiteral("fileMenu.new"))->isEnabled());
+    CHECK_FALSE(w.shown(QStringLiteral("fileMenu.save"))->isEnabled());
+    // With it open, the pointer on View's title opens View instead.
+    w.mouse(QEvent::MouseMove, w.centreOf(w.find(QStringLiteral("viewMenuButton"))), Qt::NoButton, Qt::NoButton);
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w) == QStringList{"viewMenu"}; }, 3000));
+    // Right and Left go from menu to menu.
+    QTest::keyClick(w.window(), Qt::Key_Right);
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w) == QStringList{"workspaceMenu"}; }, 3000));
+    QTest::keyClick(w.window(), Qt::Key_Right);
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w) == QStringList{"helpMenu"}; }, 3000));
+    QTest::keyClick(w.window(), Qt::Key_Left);
+    QTest::keyClick(w.window(), Qt::Key_Left);
+    QTest::keyClick(w.window(), Qt::Key_Left);
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w) == QStringList{"editMenu"}; }, 3000));
+    // Down moves through the entries.
+    QObject* edit = w.findObject(QStringLiteral("editMenu"));
+    REQUIRE(edit != nullptr);
+    QTest::keyClick(w.window(), Qt::Key_Down);
+    const int first = edit->property("currentIndex").toInt();
+    CHECK(first >= 0);
+    QTest::keyClick(w.window(), Qt::Key_Down);
+    CHECK(edit->property("currentIndex").toInt() > first);
+    // Esc closes.
+    QTest::keyClick(w.window(), Qt::Key_Escape);
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w).isEmpty(); }, 3000));
+    closeMenus(w);
+
+    // Alt with a title's underlined letter opens that menu.
+    w.host->viewport()->forceActiveFocus();
+    QTest::keyClick(w.window(), Qt::Key_V, Qt::AltModifier);
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w) == QStringList{"viewMenu"}; }, 3000));
+    closeMenus(w);
+    // Alt pressed and released alone moves the focus to the bar with File highlighted; Down opens File.
+    w.host->viewport()->forceActiveFocus();
+    // (As Windows reports them: the press with Alt held, the release with no modifier.)
+    QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(w.window(), QEvent::KeyPress,
+                                                                                        Qt::Key_Alt, Qt::AltModifier);
+    CHECK(w.commands()->altHeld());
+    CHECK(w.find(QStringLiteral("fileMenuButton"))->property("showMnemonic").toBool());
+    QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(w.window(), QEvent::KeyRelease,
+                                                                                        Qt::Key_Alt, Qt::NoModifier);
+    CHECK_FALSE(w.commands()->altHeld());
+    REQUIRE(QTest::qWaitFor([&] { return bar->hasActiveFocus(); }, 3000));
+    CHECK(QTest::qWaitFor([&] { return w.find(QStringLiteral("fileMenuButton"))->property("highlighted").toBool(); },
+                          3000));
+    QTest::keyClick(w.window(), Qt::Key_Down);
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w) == QStringList{"fileMenu"}; }, 3000));
+    // Esc closes the menu (the bar keeps the focus), Esc again gives the focus back to the view.
+    QTest::keyClick(w.window(), Qt::Key_Escape);
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w).isEmpty(); }, 3000));
+    REQUIRE(QTest::qWaitFor([&] { return bar->hasActiveFocus(); }, 3000));
+    QTest::qWait(50);
+    QTest::keyClick(w.window(), Qt::Key_Escape);
+    REQUIRE(QTest::qWaitFor([&] { return w.host->viewport()->hasActiveFocus(); }, 3000));
+    QTest::qWait(50);
+    CHECK_FALSE(w.find(QStringLiteral("fileMenuButton"))->property("highlighted").toBool());
+    // Alt, Down, Enter: the entry runs and the focus goes back to the view.
+    w.host->viewport()->forceActiveFocus();
+    QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(w.window(), QEvent::KeyPress,
+                                                                                        Qt::Key_Alt, Qt::AltModifier);
+    QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(w.window(), QEvent::KeyRelease,
+                                                                                        Qt::Key_Alt, Qt::NoModifier);
+    REQUIRE(QTest::qWaitFor([&] { return bar->hasActiveFocus(); }, 3000));
+    QTest::qWait(50);
+    QTest::keyClick(w.window(), Qt::Key_Right); // Edit
+    QTest::keyClick(w.window(), Qt::Key_Right); // View
+    QTest::keyClick(w.window(), Qt::Key_Down);
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w) == QStringList{"viewMenu"}; }, 3000));
+    QObject* view = w.findObject(QStringLiteral("viewMenu"));
+    REQUIRE(view != nullptr);
+    const auto currentName = [&] {
+        QQuickItem* current = nullptr;
+        QMetaObject::invokeMethod(view, "itemAt", Q_RETURN_ARG(QQuickItem*, current),
+                                  Q_ARG(int, view->property("currentIndex").toInt()));
+        return current != nullptr ? current->objectName() : QString();
+    };
+    CHECK(view->property("currentIndex").toInt() == 0); // Down opened it at its first entry
+    for (int i = 0; i < 10 && currentName() != QLatin1String("viewMenu.toggleProjection"); ++i)
+        QTest::keyClick(w.window(), Qt::Key_Down);
+    REQUIRE(currentName() == QStringLiteral("viewMenu.toggleProjection"));
+    const bool wasPerspective = w.host->viewport()->perspective();
+    QTest::keyClick(w.window(), Qt::Key_Return);
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w).isEmpty(); }, 3000));
+    CHECK(w.host->viewport()->perspective() != wasPerspective);
+    REQUIRE(QTest::qWaitFor([&] { return w.host->viewport()->hasActiveFocus(); }, 3000));
+    // Reached by Tab (one stop for the bar): Enter opens the first menu.
+    bar->forceActiveFocus(Qt::TabFocusReason);
+    REQUIRE(bar->hasActiveFocus());
+    QTest::keyClick(w.window(), Qt::Key_Return);
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w) == QStringList{"fileMenu"}; }, 3000));
+    closeMenus(w);
+    // With the bar focused, the access key alone opens its menu.
+    bar->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(w.window(), Qt::Key_H);
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w) == QStringList{"helpMenu"}; }, 3000));
+    closeMenus(w);
+
+    // An entry runs its command: View, Perspective Projection.
+    const bool perspective = w.host->viewport()->perspective();
+    w.host->viewport()->forceActiveFocus();
+    pressTitle(w, "viewMenuButton");
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w) == QStringList{"viewMenu"}; }, 3000));
+    w.grab();
+    checkShown(w, QStringLiteral("view"));
+    QQuickItem* projection = w.shown(QStringLiteral("viewMenu.toggleProjection"));
+    REQUIRE(projection != nullptr);
+    CHECK(projection->property("marked").toBool() == perspective);
+    w.click(w.centreOf(projection));
+    REQUIRE(QTest::qWaitFor([&] { return w.host->viewport()->perspective() != perspective; }, 3000));
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w).isEmpty(); }, 3000));
+    // Used with the pointer, the bar takes no focus: the view has it again.
+    QTest::qWait(100);
+    CHECK(w.host->viewport()->hasActiveFocus());
+    CHECK_FALSE(bar->hasActiveFocus());
+    w.checkNoWarnings();
+}
+
+TEST_CASE("the menu bar with a document: Undo names its step, entries enable; each menu in both themes",
+          "[menubar][session]")
+{
+    QTemporaryDir data;
+    Window w(data.path());
+    openPart(w);
+    ui::Session& session = *w.host->session();
+    REQUIRE(session.canUndo());
+    REQUIRE_FALSE(session.undoText().isEmpty());
+    pressTitle(w, "editMenuButton");
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w) == QStringList{"editMenu"}; }, 3000));
+    w.grab();
+    checkShown(w, QStringLiteral("edit"));
+    QQuickItem* undo = w.shown(QStringLiteral("editMenu.undo"));
+    REQUIRE(undo != nullptr);
+    CHECK(undo->property("text").toString() == QStringLiteral("Undo %1").arg(session.undoText()));
+    CHECK(undo->isEnabled());
+    CHECK_FALSE(w.shown(QStringLiteral("editMenu.redo"))->isEnabled());
+    closeMenus(w);
+    pressTitle(w, "fileMenuButton");
+    REQUIRE(QTest::qWaitFor([&] { return openMenus(w) == QStringList{"fileMenu"}; }, 3000));
+    w.grab();
+    checkShown(w, QStringLiteral("file"));
+    for (const char* name : {"fileMenu.save", "fileMenu.saveAs", "fileMenu.exportStep", "fileMenu.close"}) {
+        INFO(name);
+        CHECK(w.shown(QString::fromLatin1(name))->isEnabled());
+    }
+    closeMenus(w);
+
+    // Each menu open, in the dark and the light theme, glass on and off (build/shots/menubar_*.png).
+    const QString was = w.host->theme()->mode();
+    for (const bool glass : {false, true}) {
+        w.context()->setGlass(glass);
+        for (const char* theme : {"dark", "light"}) {
+            REQUIRE(w.host->theme()->setMode(QString::fromLatin1(theme)));
+            for (const char* menu : {"file", "edit", "view", "workspace", "help"}) {
+                pressTitle(w, (std::string(menu) + "MenuButton").c_str());
+                const QString name = QString::fromLatin1(menu) + QStringLiteral("Menu");
+                REQUIRE(QTest::qWaitFor([&] { return openMenus(w) == QStringList{name}; }, 3000));
+                if (!glass || QString::fromLatin1(menu) == QLatin1String("view"))
+                    shotMenu(w, QStringLiteral("menubar_%1_%2%3")
+                                    .arg(QString::fromLatin1(menu), QString::fromLatin1(theme),
+                                         glass ? QStringLiteral("_glass") : QString()));
+                closeMenus(w);
+            }
+        }
+    }
+    w.host->theme()->setMode(was);
+    w.checkNoWarnings();
+}
+
+TEST_CASE("the top bar lays out at the window's minimum width", "[menubar][layout]")
+{
+    QTemporaryDir data;
+    Window w(data.path());
+    QQuickWindow* window = w.window();
+    window->resize(window->minimumWidth(), window->minimumHeight());
+    REQUIRE(QTest::qWaitFor([&] { return window->width() == window->minimumWidth(); }, 3000));
+    w.grab();
+    QQuickItem* topBar = w.find(QStringLiteral("topBar"));
+    REQUIRE(topBar != nullptr);
+    const auto rect = [&](const char* name) {
+        QQuickItem* item = w.find(QString::fromLatin1(name));
+        REQUIRE(item != nullptr);
+        return item->mapRectToItem(topBar, QRectF(0, 0, item->width(), item->height()));
+    };
+    const QRectF brand = rect("brand");
+    const QRectF bar = rect("menuBar");
+    const QRectF tabs = rect("workspaceTabs");
+    const QRectF tools = rect("viewTools");
+    INFO("window " << window->width() << ": brand " << brand.right() << ", menus " << bar.left() << "-" << bar.right()
+                   << ", tabs " << tabs.left() << "-" << tabs.right() << ", tools " << tools.left() << "-"
+                   << tools.right() << " of " << topBar->width());
+    CHECK(brand.right() <= bar.left());
+    CHECK(bar.right() <= tabs.left());
+    CHECK(tabs.right() <= tools.left());
+    CHECK(tools.right() <= topBar->width());
+    // Every title of the bar is shown in full.
+    for (const char* t :
+         {"fileMenuButton", "editMenuButton", "viewMenuButton", "workspaceMenuButton", "helpMenuButton"})
+        CHECK(w.shown(QString::fromLatin1(t)) != nullptr);
+    // What gave way: the command search (below its minimum width), then the product name.
+    WARN("at the minimum width " << window->width() << ": product name "
+                                 << (w.shown(QStringLiteral("brandName")) ? "shown" : "hidden") << ", command search "
+                                 << (w.shown(QStringLiteral("commandSearch")) ? "shown" : "hidden"));
     w.checkNoWarnings();
 }
 

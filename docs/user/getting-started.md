@@ -39,6 +39,9 @@ change **Units** in **Settings** (General).
 
 Turn the view with the cube at the top right, or **Fit**, **Iso** and **Persp** under it.
 
+Every command is in the menus at the top left (**File**, **Edit**, **View**, the workspace's own menu and **Help**;
+**Alt** with the underlined letter opens one) and in the command palette (**Ctrl+K**, or **Search commands**).
+
 ## 2. Go to the CAM workspace
 
 ![The CAM workspace with no setup yet](images/02-cam-workspace.png)

@@ -343,13 +343,26 @@ void walkMain(Window& w, const Check& check)
     QTest::keyClick(w.window(), Qt::Key_F10, Qt::ShiftModifier);
     check(w, "context menu (Shift+F10)", "contextItem.view.fitSelection", true);
     escape(w);
-    // The File menu.
+    // The menu bar's menus (ShellMenuBar.qml), each opened from its title as a press on it does.
     {
-        QQuickItem* file = w.find(QStringLiteral("fileMenuButton"));
-        REQUIRE(file != nullptr);
-        QMetaObject::invokeMethod(file, "click");
-        check(w, "file menu", "fileMenu.new", true);
-        escape(w);
+        const struct {
+            const char* title;
+            const char* state;
+            const char* entry;
+        } menus[] = {
+            {"fileMenuButton", "file menu", "fileMenu.new"},
+            {"editMenuButton", "edit menu", "editMenu.undo"},
+            {"viewMenuButton", "view menu", "viewMenu.fitAll"},
+            {"workspaceMenuButton", "model menu", "modelMenu.sketch.mode.new"},
+            {"helpMenuButton", "help menu", "helpMenu.app.about"},
+        };
+        for (const auto& m : menus) {
+            QQuickItem* title = w.find(QString::fromLatin1(m.title));
+            REQUIRE(title != nullptr);
+            QMetaObject::invokeMethod(title, "triggered");
+            check(w, m.state, m.entry, true);
+            escape(w);
+        }
         QQuickItem* options = w.find(QStringLiteral("viewOptions"));
         REQUIRE(options != nullptr);
         QMetaObject::invokeMethod(options, "click");

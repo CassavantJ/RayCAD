@@ -19,6 +19,11 @@
 // a table keyed by command id with the selection kinds each entry applies to (nothing selected, face, edge, vertex,
 // body). A proper api field for it is described there.
 //
+// The menu bar (menuEntries, ShellMenuBar.qml): File, Edit, View, the shown workspace's own menu (Model, CAM or
+// Simulate) and Help. Which commands each menu lists, in which order and groups, comes from kMenuBar in the .cpp, a
+// table of command ids only; every title, shortcut, enabled state and reason comes from the catalog, as in the
+// palette and the context menus, so the three cannot drift apart.
+//
 // Use counts for "recently used first" are kept per user in <IApp::userDataDir()>/palette-usage.json.
 #pragma once
 
@@ -35,6 +40,7 @@
 #include <QtCore/QVariantList>
 #include <QtCore/QVariantMap>
 #include <QtQml/QQmlEngine>
+#include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickWindow>
 
 #include <functional>
@@ -67,6 +73,8 @@ class CommandCatalog : public QObject {
 
     // Changes when the session changes (the set of commands may differ); QML re-reads what it shows.
     Q_PROPERTY(int revision READ revision NOTIFY commandsChanged)
+    // Alt is held down in the window (alone so far): the menu bar underlines its menus' access keys meanwhile.
+    Q_PROPERTY(bool altHeld READ altHeld NOTIFY altHeldChanged)
 
 public:
     using ViewportProvider = std::function<ViewportItem*()>;
@@ -125,13 +133,23 @@ public:
     // The context menu for the current selection: a list of { kind: "item" | "separator" | "menu", id, title,
     // shortcut, enabled, reason, marked, items (kind "menu") }.
     Q_INVOKABLE QVariantList contextEntries() const;
+    // A menu of the menu bar ("file", "edit", "view", "model", "cam", "simulate", "help"), as contextEntries; each item
+    // also has `label`: the text the menu shows (its title; Undo and Redo name the step, "Undo Extrude 1"). Entries
+    // for another workspace, and commands the palette does not list in the workspace shown (inPalette), are left out.
+    Q_INVOKABLE QVariantList menuEntries(const QString& menu) const;
+    // Every command id kMenuBar names for `menu` ("" for every menu), in order (the tests check each one exists).
+    static QStringList menuIds(const QString& menu = QString());
     Q_INVOKABLE void openPalette(const QString& text = QString());
     Q_INVOKABLE void openShortcutSettings();
     Q_INVOKABLE void openSettings(); // T-024: panels/Settings.qml (ui.settings, Ctrl+,)
+    // MenuBar.qml: a press and release of `key` delivered to the bar itself (Right highlights its first title when
+    // none is, Esc clears the highlight), the moves Qt's menu bar keeps to itself otherwise.
+    Q_INVOKABLE void menuBarKey(QQuickItem* bar, int key);
     Q_INVOKABLE QString localPath(const QUrl& url) const { return url.toLocalFile(); }
     Q_INVOKABLE QUrl fileUrl(const QString& path) const { return QUrl::fromLocalFile(path); }
 
     int revision() const { return revision_; }
+    bool altHeld() const { return altHeld_; }
 
     // Use statistics (persisted). recordUse is called by run().
     void recordUse(const QString& id);
@@ -157,6 +175,9 @@ signals:
     void finished(const QString& id, bool ok, const QString& message);
     // A right-click (press and release without dragging) at this window point; ContextMenu.qml opens there.
     void contextMenuRequested(const QPointF& scenePos);
+    void altHeldChanged();
+    // Alt was pressed and released with nothing between (Windows' way to the menu bar); emitted after the release.
+    void menuBarFocusRequested();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -185,6 +206,9 @@ private:
     QPointer<QQuickWindow> window_;
     bool rightDown_ = false;
     QPointF rightAt_;
+    bool altHeld_ = false;
+    bool altAlone_ = false; // Alt is down and nothing else happened since
+    void setAltHeld(bool held);
     int revision_ = 0;
     mutable bool usageLoaded_ = false;
     mutable std::map<QString, Usage> usage_;

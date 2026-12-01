@@ -82,6 +82,7 @@ set(RAY_UI_QML_FILES
     qml/CommandHost.qml
     qml/CommandPalette.qml
     qml/ContextMenu.qml
+    qml/ShellMenuBar.qml
     qml/panels/PanelBase.qml
     qml/panels/ModelTree.qml
     qml/panels/SelectionInfo.qml
@@ -94,7 +95,6 @@ set(RAY_UI_QML_FILES
     qml/dialogs/RecoveryDialog.qml
     qml/dialogs/ReadOnlyNotice.qml
     qml/dialogs/FileDialogs.qml
-    qml/dialogs/FileMenu.qml
     qml/panels/ShortcutSettings.qml
     qml/panels/Settings.qml
     qml/controls/icons.js
@@ -119,6 +119,8 @@ set(RAY_UI_QML_FILES
     qml/controls/Menu.qml
     qml/controls/MenuItem.qml
     qml/controls/MenuSeparator.qml
+    qml/controls/MenuBar.qml
+    qml/controls/MenuBarItem.qml
     qml/controls/ScrollBar.qml
     qml/controls/TreeRow.qml
     qml/controls/SplitterHandle.qml

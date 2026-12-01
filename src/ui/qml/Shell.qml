@@ -5,7 +5,8 @@
 //                     buttons and the axis triad (ViewCube.qml), the selection filter (SelectionFilterBar.qml) and
 //                     messageBanner. T-019: StartScreen.qml while no document is open, the read-only notice and
 //                     the jobs panel (panels/JobsPanel.qml).
-//   topBar            brand, the File menu (T-019), workspace tabs (AppContext.workspace), command search (T-021:
+//   topBar            brand, the menu bar (ShellMenuBar.qml: File as in T-019, Edit, View, the workspace's menu,
+//                     Help), workspace tabs (AppContext.workspace), command search (T-021:
 //                     opens the command palette), view toggles; the view options menu also picks the projection and
 //                     the navigation preset, and opens the palette and the keyboard shortcut settings.
 //   commandHost       T-021: CommandHost.qml, the palette and the shortcut settings (Loaders); ContextMenu.qml over
@@ -66,11 +67,6 @@ FocusScope {
         viewMenuLoader.active = true
         const menu = viewMenuLoader.item.menu
         menu.popup(viewOptions, viewOptions.width - menu.width, viewOptions.height + Theme.spacingXs)
-    }
-
-    function openFileMenu() {
-        fileMenuLoader.active = true
-        fileMenuLoader.item.menu.popup(fileMenuButton, 0, fileMenuButton.height + Theme.spacingXs)
     }
 
     // T-024: panels/Settings.qml, created on first use (view options menu, ui.settings, Ctrl+,).
@@ -567,30 +563,33 @@ FocusScope {
                     }
                 }
             }
+            // The name gives way first when the top bar is narrow (then the command search: it hides below its
+            // own minimum width); the menus, the workspace tabs and the view tools stay.
             Label {
+                id: brandName
+                objectName: "brandName"
                 anchors.verticalCenter: parent.verticalCenter
                 font: Theme.strongFont
                 text: qsTr("RayCAD")
+                visible: topBar.width >= Theme.spacingM + Theme.controlHeightSmall + 2 * Theme.spacingS
+                         + implicitWidth + menuBar.implicitWidth + Theme.spacingM + workspaceTabs.implicitWidth
+                         + Theme.spacingL + rightTools.implicitWidth + Theme.spacingS
             }
         }
 
-        // T-019: the File menu (dialogs/FileMenu.qml), created on first use.
-        ToolButton {
-            id: fileMenuButton
-            objectName: "fileMenuButton"
+        // The menu bar: File (T-019), Edit, View, the workspace's menu, Help (ShellMenuBar.qml). Its menus' entries
+        // are made as each opens.
+        ShellMenuBar {
+            id: menuBar
             anchors.left: brand.right
-            anchors.leftMargin: Theme.spacingM
+            anchors.leftMargin: Theme.spacingS
             anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("File")
-            enabled: AppContext.hasSession
-            toolTipText: qsTr("New, open, save, import and export")
-            onClicked: shell.openFileMenu()
         }
 
         TabBar {
             id: workspaceTabs
             objectName: "workspaceTabs"
-            anchors.left: fileMenuButton.right
+            anchors.left: menuBar.right
             anchors.leftMargin: Theme.spacingM
             anchors.verticalCenter: parent.verticalCenter
             currentIndex: AppContext.workspace
@@ -793,14 +792,6 @@ FocusScope {
                     }
                 }
             }
-        }
-    }
-
-    Loader {
-        id: fileMenuLoader
-        active: false
-        sourceComponent: Component {
-            FileMenu {}
         }
     }
 

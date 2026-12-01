@@ -14,7 +14,8 @@
 // name is more than its current value (it says what the box chooses).
 // Reachable by the keyboard: Tab, pressed from the window's first focus item until it comes round again, stops on the
 // control or on an item inside it; or on the keyboard-navigable list that holds it (a ListView and its kin, or an item
-// with the Accessible role List, Tree or Table that takes the focus: they move between their rows with the arrow keys).
+// with the Accessible role List, Tree, Table or MenuBar that takes the focus: they move between their rows, or a menu
+// bar between its menus' titles, with the arrow keys).
 // Exempt items are listed with their reason (a drag handle over the view whose value has a typed field, the 3D view
 // itself, ...): the report names them.
 #pragma once

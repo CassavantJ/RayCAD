@@ -341,13 +341,14 @@ A11yReport auditWindow(QQuickWindow* window, const A11yOptions& options)
         for (const QQuickItem* p = c->parentItem(); !reached && p != nullptr; p = p->parentItem()) {
             if (!stops.contains(p))
                 continue;
-            // A list view, or an item that says it is a list, tree or table and takes the focus: its rows by the
-            // arrow keys.
+            // A list view, or an item that says it is a list, tree, table or menu bar and takes the focus: its rows
+            // (a menu bar's titles) by the arrow keys.
             if (inherits(p, "QQuickItemView"))
                 reached = true;
             else if (QAccessibleInterface* pi = accessible(p); pi != nullptr) {
                 const QAccessible::Role r = pi->role();
-                reached = r == QAccessible::Tree || r == QAccessible::List || r == QAccessible::Table;
+                reached = r == QAccessible::Tree || r == QAccessible::List || r == QAccessible::Table ||
+                          r == QAccessible::MenuBar;
             }
         }
         if (!reached) {

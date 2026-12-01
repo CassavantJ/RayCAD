@@ -1,4 +1,4 @@
-# The command palette, keyboard shortcuts and context menus (task T-021): Catch2 driving real Qt Quick windows with
+# The command palette, keyboard shortcuts, context menus (task T-021) and the menu bar: Catch2 driving real Qt Quick windows with
 # the real application session (AppHost::startSession, T-019) and a temporary RAYCAD_USER_DATA_DIR per test. The
 # context-menu test opens a part in the viewport, so it needs a scene graph with QRhi (it skips with a message where
 # there is none).
@@ -14,6 +14,8 @@ target_link_libraries(ray_ui_palette_tests PRIVATE ray_ui ray_render ray_api ray
 # Session).
 target_include_directories(ray_ui_palette_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/ui")
 target_compile_definitions(ray_ui_palette_tests PRIVATE RAY_KERNEL_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/unit/kernel/data")
+# The menu bar test's screenshots of each menu in both themes: build/shots/menubar_*.png.
+target_compile_definitions(ray_ui_palette_tests PRIVATE RAY_SHOTS_DIR="${CMAKE_SOURCE_DIR}/build/shots")
 set_property(TARGET ray_ui_palette_tests PROPERTY FOLDER "tests")
 
 add_test(NAME ray_ui_palette_tests COMMAND ray_ui_palette_tests)
