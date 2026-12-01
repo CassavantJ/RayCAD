@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raycad.org/schemas/ops/waterline3d.schema.json",
+  "title": "3D waterline finishing",
+  "description": "Parameters of a 'waterline3d' operation (cam.h Operation::paramsJson; src/cam/ops/waterline3d/op.h): finishing of a 3D part with closed contours at Z levels one stepdown apart from the part's top down to its lowest point plus the axial stock to leave, each contour where the tool's true shape (flat, bull nose or ball end mill) touches the part with its stock to leave at that level, kept only where the part is steeper than the slope limit (shallow areas are left for parallel finishing). Every point and every move along a contour is checked against the part with a drop-cutter. With faces picked, the contours whose tool reaches those faces (their outline seen from above, grown by the tool's radius); with none, the whole part. Climb or conventional. From one level to the next the tool steps down where it is proven clear, else retracts. The part above the tool's flutes, shank or holder is left uncut, with a warning. Its heights are measured from the top of the stock: 'clearance', 'retract' and 'feedPlane' as for every milling operation; rapids never go below the stock top. Feeds: the cutting feed for the contours and the links, the plunge feed for the descents to a contour. Lengths are millimetres, angles degrees. Annotations for editors: 'x-unit' (length, angle), 'x-enumTitles' (labels of an enum, in order), 'x-enumDescriptions' (a detail line for each enum value), 'x-propertyOrder' (the order of the form), 'x-heightsUsed' (the members of the operation's heights this type reads, each with what it is measured from), 'x-cuttingUsed' (the members of its cutting data this type reads), 'x-geometry' (what the geometry picker selects: here faces, optional) and 'x-toolTypes' (the tools the picker offers); docs/operation_types.md defines each.",
+  "type": "object",
+  "additionalProperties": false,
+  "x-heightsUsed": { "clearance": "stockTop", "retract": "stockTop", "feedPlane": "stockTop" },
+  "x-cuttingUsed": ["rpm", "clockwise", "feedCut", "feedPlunge", "coolant"],
+  "x-geometry": { "kind": "face", "count": "any", "description": "Click the faces to finish, or pick none to finish the whole part." },
+  "x-toolTypes": ["ballEndMill", "bullEndMill", "flatEndMill"],
+  "x-propertyOrder": ["stepdown", "minSlope", "direction", "stockToLeaveRadial", "stockToLeaveAxial", "tolerance",
+                      "sampleStep", "boundaryOffset"],
+  "properties": {
+    "stepdown": {
+      "title": "Stepdown",
+      "description": "Height between levels (a constant step, not a constant scallop). On a wall at an angle a from vertical a ball leaves cusps about (stepdown tan a) squared over 8 times its radius deep.",
+      "type": "number",
+      "minimum": 0.001,
+      "maximum": 100,
+      "default": 0.5,
+      "x-unit": "length"
+    },
+    "minSlope": {
+      "title": "Steeper than",
+      "description": "Only where the part is at least this steep (0: everywhere, 90: vertical walls only). Shallower areas are left for parallel finishing, where contours at a constant stepdown lie far apart.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 90,
+      "default": 30,
+      "x-unit": "angle"
+    },
+    "direction": {
+      "title": "Direction",
+      "description": "Which way the tool runs round the part (a clockwise spindle).",
+      "enum": ["climb", "conventional"],
+      "x-enumTitles": ["Climb", "Conventional"],
+      "x-enumDescriptions": ["The part on the tool's right", "The part on the tool's left"],
+      "default": "climb"
+    },
+    "stockToLeaveRadial": {
+      "title": "Radial stock to leave",
+      "description": "Material left on the part sideways (walls, slopes) for a later operation.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 20,
+      "default": 0,
+      "x-unit": "length"
+    },
+    "stockToLeaveAxial": {
+      "title": "Axial stock to leave",
+      "description": "Material left on the part below the tool (flat faces, the tops of slopes) for a later operation.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 20,
+      "default": 0,
+      "x-unit": "length"
+    },
+    "tolerance": {
+      "title": "Tolerance",
+      "description": "How far off the part (with its stock to leave) a contour may run: a quarter for the part's mesh, half for keeping straight moves clear of round walls, a quarter for fitting arcs. Never into it.",
+      "type": "number",
+      "minimum": 0.001,
+      "maximum": 0.5,
+      "default": 0.01,
+      "x-unit": "length"
+    },
+    "sampleStep": {
+      "title": "Sample step",
+      "description": "Spacing of the grid of tool heights the contours are found on; each contour point is then found exactly. Smaller finds smaller features and costs more time.",
+      "type": "number",
+      "minimum": 0.01,
+      "maximum": 5,
+      "default": 0.25,
+      "x-unit": "length"
+    },
+    "boundaryOffset": {
+      "title": "Boundary offset",
+      "description": "Grows the area the contours are kept in (negative: shrinks it). 0: every contour whose tool touches the picked faces (or the part) from beside them.",
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "default": 0,
+      "x-unit": "length"
+    }
+  }
+}

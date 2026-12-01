@@ -6,7 +6,7 @@ first one and is the example throughout; the milling types (T-052 to T-056) foll
 
 ## The types
 
-Eleven types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin_ops.cpp`), each with its schema in
+Thirteen types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin_ops.cpp`), each with its schema in
 `schemas/ops/<type>.schema.json` (whose top `description` says what the type reads) and its rules in the header
 `src/cam/ops/<type>.h`:
 
@@ -22,6 +22,8 @@ Eleven types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/built
 | `engrave` | T-056 | edges (or none) | Engraves along edges projected onto a plane and text of one or more lines in the RayCAD Single Line font |
 | `threadmill` | T-056 | faces | Mills internal and external threads with a helix, single-form or multi-form tool, in one or more radial passes |
 | `adaptive3d` | gap B3 | faces (optional) | Roughs the stock round a 3D part level by level with adaptive2d's constant-engagement engine, keeping the radial and axial stock to leave from every part of the part above each level (curved, sloped and overhanging faces included), flat, bull nose or ball end mill, helix, ramp or open-edge entry, extra levels on flat faces, rest machining from earlier operations |
+| `parallel3d` | gap B3 | faces (optional) | "3D parallel finishing": straight passes at an angle one stepover apart (zigzag or one way, an optional cross pass at 90 degrees), the tip following the part as a drop-cutter finds it for the tool's true shape (flat, bull nose or ball end mill) with the radial and axial stock to leave, refined where the height changes fast so no move cuts below it; links stay down only where proven clear, else retract |
+| `waterline3d` | gap B3 | faces (optional) | "3D waterline finishing": closed contours at Z levels one stepdown apart from the top down, where the tool's true shape touches the part with its stock to leave, kept where the part is steeper than a slope limit (shallow areas are left to `parallel3d`), climb or conventional, every point and move checked with the drop-cutter, arcs fitted where they check free, stepping down from level to level where proven clear |
 | `helicalbore` | feature gap 10 | holes | "Bore (helical)": mills a round hole or its counterbore to size with an end mill on one helix to depth, a flat circle at the bottom and an optional finishing pass (out to the wall, a circle, a helix up), climb or conventional, compensation in the computer, the control or for wear. `pocket2d` was not used: it picks floors or outlines (a through hole has none) and clears in rings per step-down |
 
 Areas bounded by picked edges (added after T-104, gaps G1 and G2 of `docs/proving/parts.md`): a part's outside cut
@@ -65,9 +67,38 @@ radial stock and a margin for the mesh. The tool is taken as a cylinder of its r
 bull nose lies inside. Picked faces bound the area: the tool's centre stays within their outline grown by its radius,
 the stock and small allowances; with none picked it runs out past the stock's edge. Fixture bodies are kept clear like
 the part. The rules are in `src/cam/ops/adaptive3d/op.h`; the 3D base it stands on, the part as a mesh in the WCS with
-a BVH and the shadow of the mesh above a height, is `src/cam/ops/surface3d/` (for the finishing types to come: a
-drop-cutter against the BVH). Its test (`tests/unit/cam/adaptive3d_test.cpp`) runs a part with an overhanging sphere
+a BVH and the shadow of the mesh above a height, is `src/cam/ops/surface3d/` (the finishing types
+below add a drop-cutter against the BVH). Its test (`tests/unit/cam/adaptive3d_test.cpp`) runs a part with an overhanging sphere
 cap, a drafted boss and a pocket with a flat, a ball and a bull nose end mill through the invariant checker.
+
+3D finishing (gap B3): `parallel3d` ("3D parallel finishing") and `waterline3d` ("3D waterline finishing") stand on a
+drop-cutter (`src/cam/ops/surface3d/drop_cutter.h`): for the tool's axis at a point, the highest tip height at which the
+TRUE tool (a flat disc, a quarter torus and a cylinder upward without end: flat, bull nose and ball end mills alike)
+touches the part's mesh, found exactly against each triangle's vertices, facet (the tool's support point along the
+facet's normal) and edges (the corner's contact along a line is a concave function, maximised by bisection on its
+slope with an upper bound returned, or in closed form for a ball), over the mesh's BVH with pruning. What they share is
+`src/cam/ops/surface3d/finishing.h`: the part and the fixtures meshed at a quarter of the tolerance; the surface D the
+tip follows, which is the drop of the tool grown by the radial stock (a wider flat) plus the axial stock, raised by the
+mesh's chord and 1 um, never below the part's lowest point plus the axial stock; the boundary (the picked faces'
+outline seen from above, or the part's); the reach of the tool's body and holder (the part above the flutes beside the
+tool, a shank or neck wider than the cut, the holder: such points are left uncut with a warning); and linking: rapids
+only at or above the stock top (the feed plane or the stock top, whichever is higher), a descent to each pass at the
+plunge feed (a vertical move ending at or above D is free, as the tool is a cylinder upward), stay-down links of at most
+two tool diameters only where the tool grown by half the sample spacing is clear all along at the link's height (so the
+whole link is proven clear, not sampled), else a retract to the retract height (the clearance height when the rapid
+across is not proven clear there). `parallel3d` keeps the tool's centre within the outline grown by its boundary offset,
+samples each pass every sample step, inserts mid-points where the chord would cut below D or leave more than half the
+tolerance, makes a vertical wall or sharp edge a staircase proven by the grown tool, and merges points only while the
+merged move stays within the window at every point checked; its passes stay lines. `waterline3d` finds each level's
+contours by marching squares on a grid of drop-cutter heights, then places every point exactly on its grid edge with
+the drop-cutter, pushes it half the tolerance into the free side, measures the slope across the contour, keeps the
+steep points inside the outline grown by the tool's radius, and checks every move (fitted arcs, else the lines between
+points, pushed out where a check fails) against the drop-cutter at most a quarter of the sample step apart; levels are
+a constant stepdown (not a constant scallop). The rules are in `src/cam/ops/parallel3d/op.h` and
+`src/cam/ops/waterline3d/op.h`; the test (`tests/unit/cam/finish3d_test.cpp`) checks the drop-cutter against analytic
+planes, edges, vertices, a meshed sphere and cylinder and brute force, and runs both types with flat, ball and bull nose
+end mills, with and without stock to leave, on adaptive3d's part through the invariant checker and a second analytic
+check of every move, with the surface's finish measured on a flat face, the sphere cap and the boss's drafted walls.
 
 Known limits of the types as they are: `pocket2d` takes the walls as vertical (the footprint at the floor);
 `chamfer2d` and `engrave` take edges only (their generators refuse faces); geometry is picked on model faces and

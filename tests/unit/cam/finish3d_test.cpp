@@ -1,0 +1,888 @@
+// 3D finishing (gap B3): the drop-cutter (src/cam/ops/surface3d/drop_cutter.h) against analytic shapes and brute
+// force, and the two finishing types, parallel3d and waterline3d, on a part with an overhanging sphere cap, a drafted
+// boss and a round pocket, with flat, ball and bull nose end mills, stock to leave 0 and above 0. Every toolpath goes
+// through the independent invariant checker (tests/unit/cam/invariants: the tool as a solid of revolution, its ball or
+// torus corner exact, against the part meshed at 1 um and grown by the stock to leave, every feed move and every rapid)
+// and through a second independent check written here: the tool's lower surface sampled densely along every move
+// against the part's analytic top heights. Then: no rapid below the stock top; the surface is finished (the envelope
+// of the tool's lower surface over a flat face and the sphere cap; the waterline's distance to the boss's drafted
+// walls); and, hidden ("[.measure]"), the time of a 100 x 100 mm part at a 0.2 mm stepover.
+#include "pocket2d_test_util.h"
+
+#include "cam/ops/parallel3d/op.h"
+#include "cam/ops/surface3d/drop_cutter.h"
+#include "cam/ops/surface3d/finishing.h"
+#include "cam/ops/surface3d/part_mesh.h"
+#include "cam/ops/waterline3d/op.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <limits>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace ray::cam {
+namespace {
+
+namespace ct = test;
+namespace s3 = surface3d;
+using Catch::Matchers::ContainsSubstring;
+
+// ---------- Small meshes ----------
+
+struct Meshed {
+    s3::TriMesh mesh;
+    s3::Bvh bvh;
+};
+
+Meshed meshOf(const std::vector<std::array<Vec3, 3>>& tris)
+{
+    Meshed m;
+    for (const auto& t : tris) {
+        s3::Triangle tri;
+        for (std::size_t k = 0; k < 3; ++k) {
+            tri.v[k] = static_cast<std::uint32_t>(m.mesh.vertices.size());
+            m.mesh.vertices.push_back(t[k]);
+        }
+        m.mesh.triangles.push_back(tri);
+    }
+    JobContext ctx;
+    auto b = s3::Bvh::build(m.mesh, ctx);
+    REQUIRE(b);
+    m.bvh = std::move(*b);
+    return m;
+}
+
+Meshed meshOf(const kernel::Shape& s, double chord)
+{
+    Meshed m;
+    JobContext ctx;
+    const std::vector<kernel::Shape> shapes{s};
+    auto mesh = s3::meshShapes(shapes, Xform::identity(), chord, ctx);
+    REQUIRE(mesh);
+    m.mesh = std::move(*mesh);
+    auto b = s3::Bvh::build(m.mesh, ctx);
+    REQUIRE(b);
+    m.bvh = std::move(*b);
+    return m;
+}
+
+// The lower surface of a tool (flat radius f, corner c) at distance d from its axis, written here again from the
+// definition (a disc, then a quarter circle).
+double lower(double f, double c, double d)
+{
+    if (d <= f) {
+        return 0;
+    }
+    const double w = std::min(d - f, c);
+    return c - std::sqrt(std::max(0.0, c * c - w * w));
+}
+
+struct ToolShape {
+    const char* name;
+    double f, c;
+};
+const std::vector<ToolShape> kShapes = {{"flat", 3, 0}, {"ball", 0, 3}, {"bull", 2, 1}};
+
+kernel::Shape unite(const kernel::Shape& a, const kernel::Shape& b)
+{
+    JobContext ctx;
+    auto r = kernel::boolean(kernel::BoolOp::Union, a, b, ctx);
+    if (!r) {
+        FAIL("union failed: " << r.error().message);
+    }
+    return r->shape;
+}
+
+kernel::Shape sphereCap(double cx, double cy, double cz, double R, double z0)
+{
+    const double h0 = z0 - cz;
+    const double base = std::sqrt(R * R - h0 * h0);
+    const double top = cz + R - z0;
+    kernel::ProfileLoop loop;
+    loop.curves = {ct::lineC({0, 0}, {base, 0}), ct::arcC({base, 0}, {0, top}, {0, cz - z0}, R),
+                   ct::lineC({0, top}, {0, 0})};
+    const kernel::Profile p{kernel::Plane{Vec3{cx, cy, z0}, Vec3{0, -1, 0}, Vec3{1, 0, 0}}, {loop}};
+    JobContext ctx;
+    auto r = kernel::revolve(p, Vec3{cx, cy, z0}, Vec3{0, 0, 1}, 2 * ct::kPi, ctx);
+    if (!r) {
+        FAIL("revolve failed: " << r.error().message);
+    }
+    return r->op.shape;
+}
+
+kernel::Shape drafted(std::vector<kernel::ProfileLoop> loops, double z0, double height, double draftRad)
+{
+    const kernel::Profile p{kernel::Plane{Vec3{0, 0, z0}, Vec3{0, 0, 1}, Vec3{1, 0, 0}}, std::move(loops)};
+    JobContext ctx;
+    auto r = kernel::extrude(p, height, draftRad, ctx);
+    if (!r) {
+        FAIL("extrude failed: " << r.error().message);
+    }
+    return r->op.shape;
+}
+
+// ---------- The part ----------
+// adaptive3d_test.cpp's gouge part: a block x 0..60, y 0..50, Z -20..0; a sphere cap of radius 12 about (18, 25, 3)
+// (top Z 15, its equator at Z 3 overhangs its base circle of radius 11.62 at Z 0); a boss x 40..52, y 6..18 rising 8
+// mm with a 10 degree draft; a round pocket r 6 at (46, 37) down to Z -8.
+constexpr double kDraft = 10 * ct::kPi / 180;
+
+const kernel::Shape& bossAlone()
+{
+    static const kernel::Shape s = drafted({ct::roundedRect(40, 6, 52, 18, 0)}, 0, 8, kDraft);
+    return s;
+}
+
+const kernel::Shape& gougePart()
+{
+    static const kernel::Shape part = [] {
+        kernel::Shape s = ct::box(Vec3{0, 0, -20}, Vec3{60, 50, 0});
+        s = unite(s, sphereCap(18, 25, 3, 12, 0));
+        s = unite(s, bossAlone());
+        s = ct::cut(s, ct::prism({ct::circleLoop(46, 37, 6)}, -8, 1));
+        return s;
+    }();
+    return part;
+}
+
+// Whether the boss's draft leans in (its top smaller than its base), read from the kernel's own box of it.
+bool draftLeansIn()
+{
+    return kernel::bounds(bossAlone()).max.x < 52.5;
+}
+
+// The highest material over (x, y) of the gouge part, from its definition (not from any mesh); -inf: none.
+double partTop(double x, double y)
+{
+    double top = -std::numeric_limits<double>::infinity();
+    if (x >= 0 && x <= 60 && y >= 0 && y <= 50) {
+        top = std::hypot(x - 46, y - 37) < 6 ? -8 : 0;
+    }
+    const double rho = std::hypot(x - 18, y - 25);
+    if (rho <= 12) {
+        top = std::max(top, 3 + std::sqrt(144 - rho * rho));
+    }
+    if (x >= 40 && x <= 52 && y >= 6 && y <= 18) {
+        const double inset = std::min({x - 40, 52 - x, y - 6, 18 - y});
+        const double h = draftLeansIn() ? std::min(8.0, inset / std::tan(kDraft)) : 8.0;
+        top = std::max(top, h);
+    }
+    return top;
+}
+
+lib::Tool ballMill(double d, double flutes = 30)
+{
+    lib::Tool t = ct::endMill(d, flutes);
+    t.type = lib::ToolType::BallEndMill;
+    t.cornerRadius = d / 2;
+    return t;
+}
+
+Operation finishOp(const std::string& type, const std::string& params)
+{
+    Operation op = ct::pocketOp(params, 8000, 1500);
+    op.type = type;
+    op.name = type;
+    op.tool.stickOut = 60;
+    return op;
+}
+
+struct Run {
+    Toolpath path;
+    double seconds = 0;
+};
+
+Run generate(const IOperationType& type, const Operation& op, const lib::Tool& tool, const ResolvedGeometry& g)
+{
+    const lib::MachineDef m = ct::machine();
+    JobContext ctx;
+    const auto t0 = std::chrono::steady_clock::now();
+    auto p = type.generate(GenerateInput{op, tool, nullptr, m, g}, ctx);
+    const auto t1 = std::chrono::steady_clock::now();
+    if (!p) {
+        FAIL("generate failed: " << p.error().message);
+    }
+    return Run{*p, std::chrono::duration<double>(t1 - t0).count()};
+}
+
+std::size_t countKind(const Toolpath& p, MoveKind k)
+{
+    return static_cast<std::size_t>(
+        std::count_if(p.moves.begin(), p.moves.end(), [&](const Move& m) { return m.kind == k; }));
+}
+
+// The tool positions along a toolpath, every `step` mm along each move (arcs included), with the move's index.
+struct Pos {
+    double x, y, z;
+    std::size_t move;
+    bool rapid;
+};
+std::vector<Pos> positions(const Toolpath& p, double step)
+{
+    std::vector<Pos> out;
+    double cx = toMm(p.startX), cy = toMm(p.startY), cz = toMm(p.startZ);
+    for (std::size_t i = 0; i < p.moves.size(); ++i) {
+        const Move& m = p.moves[i];
+        const double ex = toMm(m.x), ey = toMm(m.y), ez = toMm(m.z);
+        const bool rapid = m.kind == MoveKind::Rapid;
+        if (m.kind == MoveKind::ArcCW || m.kind == MoveKind::ArcCCW) {
+            const double ix = toMm(m.i), iy = toMm(m.j);
+            const double r = std::hypot(cx - ix, cy - iy);
+            const double a0 = std::atan2(cy - iy, cx - ix);
+            double a1 = std::atan2(ey - iy, ex - ix);
+            double sweep = a1 - a0;
+            if (m.kind == MoveKind::ArcCCW) {
+                while (sweep <= 0) {
+                    sweep += 2 * ct::kPi;
+                }
+            } else {
+                while (sweep >= 0) {
+                    sweep -= 2 * ct::kPi;
+                }
+            }
+            const int n = std::max(1, static_cast<int>(std::ceil(std::abs(sweep) * r / step)));
+            for (int k = 0; k <= n; ++k) {
+                const double a = a0 + sweep * k / n;
+                out.push_back(Pos{ix + r * std::cos(a), iy + r * std::sin(a), cz + (ez - cz) * k / n, i, false});
+            }
+        } else {
+            const double len = std::sqrt((ex - cx) * (ex - cx) + (ey - cy) * (ey - cy) + (ez - cz) * (ez - cz));
+            const int n = std::max(1, static_cast<int>(std::ceil(len / step)));
+            for (int k = 0; k <= n; ++k) {
+                out.push_back(Pos{cx + (ex - cx) * k / n, cy + (ey - cy) * k / n, cz + (ez - cz) * k / n, i, rapid});
+            }
+        }
+        cx = ex;
+        cy = ey;
+        cz = ez;
+    }
+    return out;
+}
+
+// The second, independent gouge check: at tool positions every 0.05 mm along every move, the tool grown by the stock
+// to leave (flat + radial, corner c, tip lowered by axial) against the part's analytic top heights on a polar grid
+// round the axis. Returns the deepest penetration (mm, > 0 is a gouge) and where.
+struct Deepest {
+    double depth = -1e9;
+    Pos at{};
+};
+Deepest analyticGouge(const Toolpath& p, double f, double c, double radial, double axial)
+{
+    Deepest worst;
+    const double fg = f + radial, rg = fg + c;
+    for (const Pos& q : positions(p, 0.05)) {
+        for (int i = 0; i <= 16; ++i) {
+            const double d = rg * i / 16;
+            const int na = i == 0 ? 1 : 48;
+            for (int a = 0; a < na; ++a) {
+                const double ang = 2 * ct::kPi * a / na;
+                const double top = partTop(q.x + d * std::cos(ang), q.y + d * std::sin(ang));
+                // The checker's measure (checker.h): the smaller of the vertical and the horizontal depth of the
+                // column's top inside the tool (an overhang's rim at the tool's own radius only touches it).
+                const double g = top - (q.z - axial);
+                const double vertical = g - lower(fg, c, d);
+                const double radiusAtG =
+                    g >= c ? rg : (g < 0 ? -1e9 : fg + std::sqrt(std::max(0.0, c * c - (c - g) * (c - g))));
+                const double depth = std::min(vertical, radiusAtG - d);
+                if (depth > worst.depth) {
+                    worst.depth = depth;
+                    worst.at = q;
+                }
+            }
+        }
+    }
+    return worst;
+}
+
+// Every rapid stays at or above the stock top (its start and its end).
+std::size_t rapidsBelow(const Toolpath& p, Nm stockTop)
+{
+    std::size_t bad = 0;
+    Nm z = p.startZ;
+    for (const Move& m : p.moves) {
+        if (m.kind == MoveKind::Rapid && (std::min(z, m.z) < stockTop)) {
+            ++bad;
+        }
+        z = m.z;
+    }
+    return bad;
+}
+
+invariants::Claims claims(const Operation& op, const ResolvedGeometry& g, double radial, double axial)
+{
+    invariants::Claims k = invariants::claimsFor(op, g);
+    k.wcsInMachine = Vec3{100, 100, -400};
+    k.stockToLeaveWall = radial;
+    k.stockToLeaveFloor = axial;
+    k.direction = invariants::Direction::Any;
+    k.initialStock = invariants::InitialStock::Part; // finishing: the roughing left the part (and its stock)
+    // 0.02 mm, not the default 0.01: a finishing path touches the part everywhere, where the checker's measure reads
+    // a contact on a ball's flank up to 1 / sin(angle) deeper than it is and, on a sloped piece (splitSteep), reports
+    // its upper bound when undecided (seen: 0.0103 mm on the cap's 45 degree flank). The tight check is the analytic
+    // one (analyticGouge, 0.002 mm).
+    k.tolerance = 0.02;
+    return k;
+}
+
+struct ToolCase {
+    const char* name;
+    lib::Tool tool;
+    double f, c; // its shape, mm
+};
+std::vector<ToolCase> toolCases()
+{
+    return {{"flat 8", ct::endMill(8, 30), 4, 0},
+            {"ball 8", ballMill(8), 0, 4},
+            {"bull 8 r1", ct::endMill(8, 30, 1), 3, 1}};
+}
+
+// The highest point of the envelope of the tool's lower surface above each grid point of a region (mm): the lowest
+// the tool reached over it along every feed move.
+struct Envelope {
+    double x0, y0, cell;
+    int nx, ny;
+    std::vector<double> z;
+    double at(int i, int j) const { return z[static_cast<std::size_t>(j * nx + i)]; }
+};
+Envelope envelope(const Toolpath& p, double f, double c, double x0, double y0, double x1, double y1, double cell)
+{
+    Envelope e{x0,
+               y0,
+               cell,
+               static_cast<int>(std::floor((x1 - x0) / cell)) + 1,
+               static_cast<int>(std::floor((y1 - y0) / cell)) + 1,
+               {}};
+    e.z.assign(static_cast<std::size_t>(e.nx * e.ny), std::numeric_limits<double>::infinity());
+    const double R = f + c;
+    for (const Pos& q : positions(p, 0.02)) {
+        if (q.rapid || q.x < x0 - R || q.x > x1 + R || q.y < y0 - R || q.y > y1 + R) {
+            continue;
+        }
+        const int i0 = std::max(0, static_cast<int>(std::floor((q.x - R - x0) / cell)));
+        const int i1 = std::min(e.nx - 1, static_cast<int>(std::ceil((q.x + R - x0) / cell)));
+        const int j0 = std::max(0, static_cast<int>(std::floor((q.y - R - y0) / cell)));
+        const int j1 = std::min(e.ny - 1, static_cast<int>(std::ceil((q.y + R - y0) / cell)));
+        for (int j = j0; j <= j1; ++j) {
+            for (int i = i0; i <= i1; ++i) {
+                const double d = std::hypot(x0 + i * cell - q.x, y0 + j * cell - q.y);
+                if (d <= R) {
+                    double& z = e.z[static_cast<std::size_t>(j * e.nx + i)];
+                    z = std::min(z, q.z + lower(f, c, d));
+                }
+            }
+        }
+    }
+    return e;
+}
+
+// A deterministic pseudo-random sequence (no library distribution: those differ between standard libraries).
+struct Lcg {
+    std::uint64_t s;
+    double next()
+    {
+        s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<double>(s >> 11) / 9007199254740992.0;
+    }
+    double in(double a, double b) { return a + (b - a) * next(); }
+};
+
+} // namespace
+
+// ================================== The drop-cutter ==================================
+
+TEST_CASE("drop-cutter: a level plane, its edge, a tilted plane", "[cam][finish3d][dropcutter]")
+{
+    const Meshed level = meshOf({{Vec3{-50, -50, 2}, Vec3{50, -50, 2}, Vec3{50, 50, 2}},
+                                 {Vec3{-50, -50, 2}, Vec3{50, 50, 2}, Vec3{-50, 50, 2}}});
+    const s3::DropCutter dl(level.mesh, level.bvh);
+    const double m = 0.5;
+    const Meshed tilted = meshOf({{Vec3{-50, -50, -50 * m}, Vec3{50, -50, 50 * m}, Vec3{50, 50, 50 * m}},
+                                  {Vec3{-50, -50, -50 * m}, Vec3{50, 50, 50 * m}, Vec3{-50, 50, -50 * m}}});
+    const s3::DropCutter dt(tilted.mesh, tilted.bvh);
+    for (const ToolShape& t : kShapes) {
+        INFO(t.name);
+        const s3::Cutter cutter{t.f, t.c};
+        CHECK(dl.drop(cutter, 0, 0) == 2);
+        CHECK(dl.drop(cutter, 49, -3) == 2);
+        // Beyond the edge x = 50 by u: the edge holds the tool at 2 less its lower surface at u.
+        for (const double u : {0.5, 1.5, 2.5, 2.9}) {
+            CHECK(std::abs(dl.drop(cutter, 50 + u, 7) - (2 - lower(t.f, t.c, u))) <= 1e-9);
+        }
+        CHECK(dl.drop(cutter, 53.5, 0) == s3::kNoContact);
+        // z = m x: the tip at m x + m flat + corner (sqrt(1 + m^2) - 1).
+        for (const double x : {-10.0, 0.0, 7.3}) {
+            const double want = m * x + m * t.f + t.c * (std::sqrt(1 + m * m) - 1);
+            CHECK(std::abs(dt.drop(cutter, x, 3) - want) <= 1e-9);
+        }
+    }
+}
+
+TEST_CASE("drop-cutter: a vertex, a level ridge and a sloped edge", "[cam][finish3d][dropcutter]")
+{
+    // A steep pyramid: only its apex (0, 0, 5) can hold the tool near it.
+    const Vec3 apex{0, 0, 5}, b0{-30, -30, -200}, b1{30, -30, -200}, b2{0, 40, -200};
+    const Meshed pyramid = meshOf({{apex, b0, b1}, {apex, b1, b2}, {apex, b2, b0}});
+    const s3::DropCutter dp(pyramid.mesh, pyramid.bvh);
+    // A steep roof with a level ridge along X at Z 3, and one whose ridge rises 0.1 per mm.
+    const Meshed ridge = meshOf({{Vec3{-30, 0, 3}, Vec3{30, 0, 3}, Vec3{30, 10, -100}},
+                                 {Vec3{-30, 0, 3}, Vec3{30, 10, -100}, Vec3{-30, 10, -100}},
+                                 {Vec3{-30, 0, 3}, Vec3{-30, -10, -100}, Vec3{30, -10, -100}},
+                                 {Vec3{-30, 0, 3}, Vec3{30, -10, -100}, Vec3{30, 0, 3}}});
+    const s3::DropCutter dr(ridge.mesh, ridge.bvh);
+    const Meshed sloped = meshOf({{Vec3{-30, 0, -3}, Vec3{30, 0, 3}, Vec3{30, 10, -100}},
+                                  {Vec3{-30, 0, -3}, Vec3{30, 10, -100}, Vec3{-30, 10, -100}},
+                                  {Vec3{-30, 0, -3}, Vec3{-30, -10, -100}, Vec3{30, -10, -100}},
+                                  {Vec3{-30, 0, -3}, Vec3{30, -10, -100}, Vec3{30, 0, 3}}});
+    const s3::DropCutter ds(sloped.mesh, sloped.bvh);
+    for (const ToolShape& t : kShapes) {
+        INFO(t.name);
+        const s3::Cutter cutter{t.f, t.c};
+        for (const double d : {0.0, 1.0, 2.5}) {
+            CHECK(std::abs(dp.drop(cutter, d * 0.6, d * 0.8) - (5 - lower(t.f, t.c, d))) <= 1e-9);
+            CHECK(std::abs(dr.drop(cutter, 1.7, d) - (3 - lower(t.f, t.c, d))) <= 1e-9);
+        }
+    }
+    // A ball of radius c against the line through the origin along (1, 0, 0.1): its centre at distance c from the
+    // line, so with the axis at (0, e) the centre's height is sqrt(1.01 (c^2 - e^2)).
+    const s3::Cutter ball{0, 3};
+    for (const double e : {0.0, 1.0, 2.0, 2.9}) {
+        const double want = std::sqrt(1.01 * (9 - e * e)) - 3;
+        const double got = ds.drop(ball, 0, e);
+        CHECK(got >= want - 1e-12);
+        CHECK(got <= want + 1e-9);
+    }
+}
+
+TEST_CASE("drop-cutter: a meshed sphere and cylinder, within the chord below the true contact",
+          "[cam][finish3d][dropcutter]")
+{
+    const double chord = 0.001;
+    // A sphere of radius 10 about the origin (the cap above Z -5).
+    const Meshed sphere = meshOf(sphereCap(0, 0, 0, 10, -5), chord);
+    const s3::DropCutter ds(sphere.mesh, sphere.bvh);
+    struct Case {
+        s3::Cutter cutter;
+        double rho, want;
+    };
+    const std::vector<Case> cases = {
+        {{0, 3}, 0, 10},                        // ball: centre on the sphere of radius 13
+        {{0, 3}, 2, std::sqrt(169.0 - 4) - 3},  //
+        {{0, 3}, 5, std::sqrt(169.0 - 25) - 3}, //
+        {{3, 0}, 5, std::sqrt(100.0 - 4)},      // flat: the rim's nearest point, 2 from the axis
+        {{2, 1}, 5, std::sqrt(121.0 - 9) - 1},  // bull: the tube's centre circle 3 from the axis, at 11
+    };
+    for (const Case& c : cases) {
+        for (const double ang : {0.0, 0.7, 2.1, 4.0}) {
+            const double got = ds.drop(c.cutter, c.rho * std::cos(ang), c.rho * std::sin(ang));
+            INFO("flat " << c.cutter.flat << " corner " << c.cutter.corner << " rho " << c.rho << " angle " << ang);
+            CHECK(got <= c.want + 1e-9);
+            CHECK(got >= c.want - chord - 1e-6);
+        }
+    }
+    // A cylinder of radius 5 along X, its axis at Z 0.
+    auto cyl = kernel::makeCylinder(Vec3{-20, 0, 0}, Vec3{1, 0, 0}, 5, 40);
+    REQUIRE(cyl);
+    const Meshed cm = meshOf(*cyl, chord);
+    const s3::DropCutter dc(cm.mesh, cm.bvh);
+    for (const double y : {0.0, 2.0, 4.0, 6.5}) {
+        const double ballWant = std::sqrt(64 - y * y) - 3;
+        const double ballGot = dc.drop(s3::Cutter{0, 3}, 1.3, y);
+        CHECK(ballGot <= ballWant + 1e-9);
+        CHECK(ballGot >= ballWant - chord - 1e-6);
+    }
+    const double flatWant = std::sqrt(25.0 - 1); // flat r 3 at y 4: the rim reaches y 1
+    const double flatGot = dc.drop(s3::Cutter{3, 0}, 0.4, 4);
+    CHECK(flatGot <= flatWant + 1e-9);
+    CHECK(flatGot >= flatWant - chord - 1e-6);
+}
+
+TEST_CASE("drop-cutter: random triangles, never below brute force", "[cam][finish3d][dropcutter]")
+{
+    Lcg rng{12345};
+    std::size_t contacts = 0;
+    double worstAbove = 0;
+    for (int n = 0; n < 300; ++n) {
+        std::array<Vec3, 3> tri;
+        for (Vec3& v : tri) {
+            v = Vec3{rng.in(-5, 5), rng.in(-5, 5), rng.in(-3, 3)};
+        }
+        const ToolShape& shape = kShapes[static_cast<std::size_t>(n) % kShapes.size()];
+        const double scale = rng.in(0.3, 1.5);
+        const s3::Cutter cutter{shape.f * scale, shape.c * scale};
+        const double R = cutter.radius();
+        const double x = rng.in(-4, 4), y = rng.in(-4, 4);
+        const double got = s3::triangleContact(cutter, x, y, tri[0], tri[1], tri[2]);
+        // Brute force: vertices, 4000 points on each edge, a 150 x 150 barycentric grid.
+        double brute = s3::kNoContact;
+        const auto at = [&](const Vec3& p) {
+            const double d = std::hypot(p.x - x, p.y - y);
+            if (d <= R) {
+                brute = std::max(brute, p.z - lower(cutter.flat, cutter.corner, d));
+            }
+        };
+        for (int e = 0; e < 3; ++e) {
+            const Vec3& a = tri[static_cast<std::size_t>(e)];
+            const Vec3& b = tri[static_cast<std::size_t>((e + 1) % 3)];
+            for (int k = 0; k <= 4000; ++k) {
+                const double s = k / 4000.0;
+                at(Vec3{a.x + (b.x - a.x) * s, a.y + (b.y - a.y) * s, a.z + (b.z - a.z) * s});
+            }
+        }
+        for (int i = 0; i <= 150; ++i) {
+            for (int j = 0; i + j <= 150; ++j) {
+                const double u = i / 150.0, v = j / 150.0, w = 1 - u - v;
+                at(Vec3{u * tri[0].x + v * tri[1].x + w * tri[2].x, u * tri[0].y + v * tri[1].y + w * tri[2].y,
+                        u * tri[0].z + v * tri[1].z + w * tri[2].z});
+            }
+        }
+        INFO("triangle " << n << " " << shape.name << " got " << got << " brute " << brute);
+        if (brute == s3::kNoContact) {
+            continue; // nothing sampled within reach (it may still graze an edge between samples)
+        }
+        ++contacts;
+        CHECK(got >= brute - 1e-9);
+        CHECK(got <= brute + 0.05);
+        worstAbove = std::max(worstAbove, got - brute);
+    }
+    std::printf("drop-cutter random triangles: %zu contacts, largest excess over brute force %.6f mm\n", contacts,
+                worstAbove);
+    CHECK(contacts > 150);
+}
+
+TEST_CASE("drop-cutter: the BVH walk gives the maximum over every triangle", "[cam][finish3d][dropcutter]")
+{
+    const Meshed m = meshOf(gougePart(), 0.0025);
+    const s3::DropCutter dc(m.mesh, m.bvh);
+    Lcg rng{777};
+    for (int n = 0; n < 200; ++n) {
+        const ToolShape& shape = kShapes[static_cast<std::size_t>(n) % kShapes.size()];
+        const s3::Cutter cutter{shape.f, shape.c};
+        const double x = rng.in(-5, 65), y = rng.in(-5, 55);
+        double all = s3::kNoContact;
+        for (const s3::Triangle& t : m.mesh.triangles) {
+            all = std::max(all, s3::triangleContact(cutter, x, y, m.mesh.vertices[t.v[0]], m.mesh.vertices[t.v[1]],
+                                                    m.mesh.vertices[t.v[2]]));
+        }
+        // Equal up to the rounding of a pruning bound (a node is skipped when box top - h(distance) is not above the
+        // best so far; a contact computed a few ulps above that bound may be skipped, its true value is not above it).
+        INFO("at " << x << ", " << y << " " << shape.name);
+        const double walk = dc.drop(cutter, x, y);
+        CHECK((walk == all || std::abs(walk - all) <= 1e-12));
+    }
+}
+
+// ================================== The operation types ==================================
+
+TEST_CASE("finish3d: registered with their schemas, and their refusals", "[cam][finish3d]")
+{
+    OperationRegistry registry;
+    registerBuiltinOperationTypes(registry);
+    const ResolvedGeometry g = ct::geometryOn(gougePart(), {}, 3);
+    const lib::MachineDef m = ct::machine();
+    for (const char* name : {"parallel3d", "waterline3d"}) {
+        INFO(name);
+        const IOperationType* t = registry.find(name);
+        REQUIRE(t != nullptr);
+        CHECK(t->paramsSchemaJson() ==
+              ct::readText(std::string(RAY_SCHEMA_DIR) + "/ops/" + std::string(name) + ".schema.json"));
+        const Operation op = finishOp(name, "{}");
+        CHECK(t->validate(GenerateInput{op, ballMill(8), nullptr, m, g}));
+        lib::Tool drill = ct::endMill(6);
+        drill.type = lib::ToolType::Drill;
+        auto st = t->validate(GenerateInput{op, drill, nullptr, m, g});
+        REQUIRE_FALSE(st);
+        CHECK_THAT(st.error().message, ContainsSubstring("flat, bull nose or ball end mill"));
+        ResolvedGeometry ge = g;
+        ge.selected = {kernel::SubId{kernel::SubKind::Edge, 0}};
+        ge.selectedShapeIndex = {0};
+        st = t->validate(GenerateInput{op, ballMill(8), nullptr, m, ge});
+        REQUIRE_FALSE(st);
+        CHECK_THAT(st.error().message, ContainsSubstring("is not a face"));
+        Operation low = op;
+        low.heights.retract = -1;
+        low.heights.feedPlane = -2;
+        st = t->validate(GenerateInput{low, ballMill(8), nullptr, m, g});
+        REQUIRE_FALSE(st);
+        CHECK_THAT(st.error().message, ContainsSubstring("below the top of the stock"));
+    }
+}
+
+namespace {
+
+// The same motion with every straight, not vertical, feed move that changes Z by more than 0.01 mm cut into pieces
+// that change it by at most that (the points rounded to the nanometre on the line). For the checker: its bound for one
+// piece pairs the piece's lowest tip with its nearest distance to the part, which on a long steep piece beside a wall
+// never meets the lower bound, and at its finest square it then reports the upper bound "on the side of safety"
+// (checker.h): a steep climb past a sloped wall read as a 0.2 mm gouge that a brute-force evaluation of the checker's
+// own measure along the move puts at -0.003 mm. Short pieces let its bounds meet.
+Toolpath splitSteep(const Toolpath& p)
+{
+    Toolpath out = p;
+    out.moves.clear();
+    Nm x = p.startX, y = p.startY, z = p.startZ;
+    for (const Move& m : p.moves) {
+        const Nm dz = m.z - z;
+        if (m.kind == MoveKind::Linear && std::abs(dz) > 10'000 && (m.x != x || m.y != y)) {
+            const auto n = static_cast<int>((std::abs(dz) + 9'999) / 10'000);
+            for (int k = 1; k < n; ++k) {
+                Move piece = m;
+                piece.x = x + static_cast<Nm>(std::llround(static_cast<double>(m.x - x) * k / n));
+                piece.y = y + static_cast<Nm>(std::llround(static_cast<double>(m.y - y) * k / n));
+                piece.z = z + static_cast<Nm>(std::llround(static_cast<double>(dz) * k / n));
+                out.moves.push_back(piece);
+            }
+        }
+        out.moves.push_back(m);
+        x = m.x;
+        y = m.y;
+        z = m.z;
+    }
+    return out;
+}
+
+// The checks every finishing toolpath gets (the gouge tests).
+void checkFinish(const char* what, const Toolpath& p, const Operation& op, const ResolvedGeometry& g,
+                 const ToolCase& tc, double radial, double axial, double seconds)
+{
+    const lib::MachineDef machine = ct::machine();
+    const auto t0 = std::chrono::steady_clock::now();
+    const Toolpath split = splitSteep(p);
+    const auto found =
+        invariants::check(invariants::CheckInput{split, g, tc.tool, nullptr, &machine, claims(op, g, radial, axial)});
+    const double checkSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    INFO(invariants::describe(found));
+    CHECK(found.empty());
+    const Deepest deep = analyticGouge(p, tc.f, tc.c, radial, axial);
+    INFO("deepest analytic penetration " << deep.depth << " mm at move " << deep.at.move << " (" << deep.at.x << ", "
+                                         << deep.at.y << ", " << deep.at.z << ")");
+    CHECK(deep.depth <= 0.002);
+    CHECK(rapidsBelow(p, toNm(g.stockBounds.max.z)) == 0);
+    std::size_t links = 0, retracts = 0;
+    for (const Move& m : p.moves) {
+        links += m.role == MoveRole::Link && m.kind != MoveKind::Rapid ? 1 : 0;
+        retracts += m.role == MoveRole::Retract && m.kind == MoveKind::Rapid ? 1 : 0;
+    }
+    std::printf("%s %s stock %.2f/%.2f: %zu moves (%zu arcs), cut %.1f mm, rapid %.1f mm, %zu feed links, %zu rapid "
+                "retracts, generate %.2f s, check %.2f s, analytic depth %.4f mm, %zu warnings\n",
+                what, tc.name, radial, axial, p.moves.size(),
+                countKind(p, MoveKind::ArcCW) + countKind(p, MoveKind::ArcCCW), p.stats.cutLengthMm,
+                p.stats.rapidLengthMm, links, retracts, seconds, checkSeconds, deep.depth, p.warnings.size());
+    for (const std::string& w : p.warnings) {
+        std::printf("  warning: %s\n", w.c_str());
+    }
+}
+
+} // namespace
+
+TEST_CASE("parallel3d: gouge free on a sphere cap, a drafted boss and a pocket, flat, ball and bull nose",
+          "[cam][finish3d][parallel3d][gouge]")
+{
+    const ResolvedGeometry g = ct::geometryOn(gougePart(), {}, 3);
+    const auto type = ops::makeParallel3dOperationType();
+    for (const ToolCase& tc : toolCases()) {
+        for (const auto& [radial, axial] : {std::pair{0.0, 0.0}, std::pair{0.3, 0.2}}) {
+            DYNAMIC_SECTION(tc.name << " stock " << radial << "/" << axial)
+            {
+                const Operation op = finishOp("parallel3d", R"({"stepover":1,"angle":30,"stockToLeaveRadial":)" +
+                                                                std::to_string(radial) + R"(,"stockToLeaveAxial":)" +
+                                                                std::to_string(axial) + "}");
+                const Run run = generate(*type, op, tc.tool, g);
+                CHECK(run.path.moves.size() > 100);
+                CHECK(run.path.stats.minZ >= -20 + axial - 1e-9);
+                checkFinish("parallel3d", run.path, op, g, tc, radial, axial, run.seconds);
+            }
+        }
+    }
+}
+
+TEST_CASE("waterline3d: gouge free on a sphere cap, a drafted boss and a pocket, flat, ball and bull nose",
+          "[cam][finish3d][waterline3d][gouge]")
+{
+    const ResolvedGeometry g = ct::geometryOn(gougePart(), {}, 3);
+    const auto type = ops::makeWaterline3dOperationType();
+    for (const ToolCase& tc : toolCases()) {
+        for (const auto& [radial, axial] : {std::pair{0.0, 0.0}, std::pair{0.3, 0.2}}) {
+            DYNAMIC_SECTION(tc.name << " stock " << radial << "/" << axial)
+            {
+                const Operation op =
+                    finishOp("waterline3d", R"({"stepdown":1,"stockToLeaveRadial":)" + std::to_string(radial) +
+                                                R"(,"stockToLeaveAxial":)" + std::to_string(axial) + "}");
+                const Run run = generate(*type, op, tc.tool, g);
+                CHECK(run.path.moves.size() > 100);
+                // Every cut is at one height per pass (a contour at a level).
+                std::size_t sloped = 0;
+                Nm z = run.path.startZ;
+                for (const Move& m : run.path.moves) {
+                    sloped += m.role == MoveRole::Cut && m.z != z ? 1 : 0;
+                    z = m.z;
+                }
+                CHECK(sloped == 0);
+                checkFinish("waterline3d", run.path, op, g, tc, radial, axial, run.seconds);
+            }
+        }
+    }
+}
+
+TEST_CASE("parallel3d: the flat top and the sphere cap are finished", "[cam][finish3d][parallel3d]")
+{
+    const ResolvedGeometry g = ct::geometryOn(gougePart(), {}, 3);
+    const auto type = ops::makeParallel3dOperationType();
+    const double stepover = 0.5;
+    const Operation op = finishOp("parallel3d", R"({"stepover":0.5})");
+    for (const ToolCase& tc : toolCases()) {
+        SECTION(tc.name)
+        {
+            const Run run = generate(*type, op, tc.tool, g);
+            // The ridge a corner of radius c leaves between passes on a flat face (0 while the flat overlaps).
+            const double half = stepover / 2;
+            const double ridge = half <= tc.f ? 0 : tc.c - std::sqrt(tc.c * tc.c - (half - tc.f) * (half - tc.f));
+            // A strip of the block's top clear of the cap, the boss, the pocket and the edges.
+            const Envelope top = envelope(run.path, tc.f, tc.c, 2, 44, 36, 48, 0.1);
+            double worstTop = -1e9;
+            for (int j = 0; j < top.ny; ++j) {
+                for (int i = 0; i < top.nx; ++i) {
+                    worstTop = std::max(worstTop, top.at(i, j));
+                }
+            }
+            CHECK(worstTop <= ridge + 0.0101);
+            CHECK(worstTop >= -0.0011);
+            // The cap within 8 mm of its axis (at most 42 degrees steep), for the round tools: above the sphere by at
+            // most the ridge on that slope (spacing stepover / cos a across the passes, the curvature of the tool's
+            // corner and of the sphere) measured vertically, plus the tolerance.
+            double worstCap = -1e9;
+            if (tc.c > 0) {
+                const Envelope cap = envelope(run.path, tc.f, tc.c, 10, 17, 26, 33, 0.1);
+                for (int j = 0; j < cap.ny; ++j) {
+                    for (int i = 0; i < cap.nx; ++i) {
+                        const double x = cap.x0 + i * cap.cell, y = cap.y0 + j * cap.cell;
+                        const double rho = std::hypot(x - 18, y - 25);
+                        if (rho > 8) {
+                            continue;
+                        }
+                        const double surface = 3 + std::sqrt(144 - rho * rho);
+                        const double cosA = std::sqrt(144 - rho * rho) / 12;
+                        const double spacing = stepover / cosA;
+                        const double ridgeHere = spacing * spacing / 8 * (1 / tc.c + 1.0 / 12) / cosA;
+                        const double above = cap.at(i, j) - surface;
+                        CHECK(above >= -0.0011);
+                        CHECK(above <= 1.5 * ridgeHere + 0.0101);
+                        worstCap = std::max(worstCap, above - 1.5 * ridgeHere);
+                    }
+                }
+            }
+            std::printf("parallel3d finish %s: top strip up to %.4f mm above (ridge %.4f), cap up to %.4f mm above "
+                        "1.5 x its ridge\n",
+                        tc.name, worstTop, ridge, worstCap);
+        }
+    }
+}
+
+TEST_CASE("waterline3d: the drafted boss's walls are finished at every level", "[cam][finish3d][waterline3d]")
+{
+    REQUIRE(draftLeansIn());
+    const ResolvedGeometry g = ct::geometryOn(gougePart(), {}, 3);
+    const auto type = ops::makeWaterline3dOperationType();
+    for (const ToolCase& tc : toolCases()) {
+        for (const auto& [radial, axial] : {std::pair{0.0, 0.0}, std::pair{0.3, 0.2}}) {
+            DYNAMIC_SECTION(tc.name << " stock " << radial << "/" << axial)
+            {
+                const Operation op =
+                    finishOp("waterline3d", R"({"stepdown":0.5,"stockToLeaveRadial":)" + std::to_string(radial) +
+                                                R"(,"stockToLeaveAxial":)" + std::to_string(axial) + "}");
+                const Run run = generate(*type, op, tc.tool, g);
+                // The wall x = 52 - h tan(10 deg) (y 6..18), its outward normal n = (cos, sin) in XZ: the tool grown by
+                // the stock (tube centre circle flat + radial at height tip - axial + c) touches it when its tube
+                // centre is c from the plane: (x - flat - radial - 52) cos + (z - axial + c) sin - c = 0.
+                const double cs = std::cos(kDraft), sn = std::sin(kDraft);
+                const double fg = tc.f + radial;
+                std::map<Nm, std::pair<double, double>> perLevel; // level: smallest and largest distance
+                for (const Pos& q : positions(run.path, 0.05)) {
+                    if (q.rapid || q.y < 9 || q.y > 15 || q.x < 52 || q.x > 52 + fg + tc.c + 1) {
+                        continue;
+                    }
+                    const Move& m = run.path.moves[q.move];
+                    if (m.role != MoveRole::Cut) {
+                        continue;
+                    }
+                    const double contactZ = q.z - axial + tc.c - tc.c * sn;
+                    if (contactZ < 0.2 || contactZ > 7.8 || q.z - axial < 0.05) {
+                        continue;
+                    }
+                    const double dist = (q.x - fg - 52) * cs + (q.z - axial + tc.c) * sn - tc.c;
+                    auto it = perLevel.find(m.z);
+                    if (it == perLevel.end()) {
+                        perLevel[m.z] = {dist, dist};
+                    } else {
+                        it->second.first = std::min(it->second.first, dist);
+                        it->second.second = std::max(it->second.second, dist);
+                    }
+                }
+                // Levels every 0.5 mm whose contact lies on the wall: at least a handful, each one finished.
+                CHECK(perLevel.size() >= 4);
+                double lo = 1e9, hi = -1e9;
+                for (const auto& [z, d] : perLevel) {
+                    INFO("level Z" << toMm(z) << ": distance " << d.first << " .. " << d.second);
+                    CHECK(d.first >= -0.0011);
+                    CHECK(d.second <= 0.0151);
+                    lo = std::min(lo, d.first);
+                    hi = std::max(hi, d.second);
+                }
+                std::printf(
+                    "waterline3d boss wall %s stock %.1f/%.1f: %zu levels on the wall, distance %.4f .. %.4f mm\n",
+                    tc.name, radial, axial, perLevel.size(), lo, hi);
+            }
+        }
+    }
+}
+
+TEST_CASE("finish3d: a 100 x 100 mm part at a 0.2 mm stepover", "[cam][finish3d][.measure]")
+{
+    kernel::Shape s = ct::box(Vec3{0, 0, -30}, Vec3{100, 100, 0});
+    s = unite(s, sphereCap(35, 50, -10, 30, 0));
+    s = unite(s, drafted({ct::roundedRect(70, 15, 90, 45, 0)}, 0, 15, 8 * ct::kPi / 180));
+    s = ct::cut(s, ct::prism({ct::roundedRect(65, 60, 92, 90, 4)}, -12, 1));
+    const ResolvedGeometry g = ct::geometryOn(s, {}, 5);
+    const lib::Tool tool = ballMill(10, 40);
+    const lib::MachineDef m = ct::machine();
+    {
+        const Operation op = finishOp("parallel3d", R"({"stepover":0.2})");
+        JobContext ctx;
+        const auto t0 = std::chrono::steady_clock::now();
+        auto plan = ops::planParallel3d(GenerateInput{op, tool, nullptr, m, g}, ctx);
+        REQUIRE(plan);
+        auto path = s3::linkFinishing(plan->passes, plan->setup, *plan->surface, plan->warnings, ctx);
+        REQUIRE(path);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("parallel3d 100 x 100 at 0.2 mm, 10 mm ball: %zu lines, %zu drops, %zu staircases, %zu mesh "
+                    "triangles, %zu moves, cut %.1f mm, %.2f s, %zu warnings\n",
+                    plan->lines, plan->drops, plan->staircases, plan->surface->triangleCount(), path->moves.size(),
+                    path->stats.cutLengthMm, seconds, path->warnings.size());
+        CHECK(seconds < 120);
+    }
+    {
+        const Operation op = finishOp("waterline3d", R"({"stepdown":0.2})");
+        JobContext ctx;
+        const auto t0 = std::chrono::steady_clock::now();
+        auto plan = ops::planWaterline3d(GenerateInput{op, tool, nullptr, m, g}, ctx);
+        REQUIRE(plan);
+        auto path = s3::linkFinishing(plan->passes, plan->setup, *plan->surface, plan->warnings, ctx);
+        REQUIRE(path);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("waterline3d 100 x 100 at 0.2 mm, 10 mm ball: %zu levels, %zu grid nodes, %zu drops, %zu pushed, "
+                    "%zu fitted, %zu refused, %zu moves, cut %.1f mm, %.2f s, %zu warnings\n",
+                    plan->levels.size(), plan->gridNodes, plan->drops, plan->pushed, plan->arcsFitted,
+                    plan->arcsRefused, path->moves.size(), path->stats.cutLengthMm, seconds, path->warnings.size());
+        CHECK(seconds < 120);
+    }
+}
+
+} // namespace ray::cam

@@ -1,0 +1,489 @@
+// The "parallel3d" operation type (op.h): parameters, the lines across the boundary, sampling along them with adaptive
+// refinement against the drop-cutter, simplification, reach, and the IOperationType.
+#include "op.h"
+
+#include "../op_params.h"
+
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <limits>
+#include <map>
+#include <new>
+#include <utility>
+
+namespace ray::cam::ops {
+
+namespace {
+
+namespace s3 = surface3d;
+using geom2d::Pt;
+using geom2d::Regions;
+
+tl::unexpected<Error> failure(ErrorCode code, std::string message)
+{
+    return tl::unexpected(Error{code, std::move(message), {}});
+}
+
+struct Params {
+    double stepover = 0.5, angle = 0, sampleStep = 0.1, boundaryOffset = 0;
+    bool crossPass = false, zigzag = true;
+    s3::FinishParams finish;
+};
+
+const OpSchema* schema()
+{
+    static const std::shared_ptr<const OpSchema> s = [] {
+        auto loaded = OpSchema::load(embeddedOpSchema("parallel3d"));
+        return loaded ? *loaded : std::shared_ptr<const OpSchema>();
+    }();
+    return s.get();
+}
+
+Result<Params> readParams(std::string_view json)
+{
+    const OpSchema* sc = schema();
+    if (sc == nullptr) {
+        return failure(ErrorCode::Internal, "The 3D parallel finishing operation's parameter schema does not load");
+    }
+    auto p = sc->read(json);
+    if (!p) {
+        return tl::unexpected(p.error());
+    }
+    Params out;
+    out.stepover = p->number("stepover");
+    out.angle = p->number("angle");
+    out.crossPass = p->flag("crossPass");
+    out.zigzag = p->text("direction") != "oneWay";
+    out.sampleStep = p->number("sampleStep");
+    out.boundaryOffset = p->number("boundaryOffset");
+    out.finish.tolerance = p->number("tolerance");
+    out.finish.radial = p->number("stockToLeaveRadial");
+    out.finish.axial = p->number("stockToLeaveAxial");
+    return out;
+}
+
+// One evaluated point along a segment: a sample (may be kept) or a check point (op.h ALONG A SEGMENT).
+struct Sample {
+    double t = 0; // nm along the line
+    Pt xy;
+    Nm z = 0;
+    bool sample = true;
+    bool hard = false; // kept, never merged across (a staircase)
+};
+
+class Planner {
+public:
+    Planner(const GenerateInput& in, JobContext& ctx) : in_(in), ctx_(ctx) {}
+
+    Result<Parallel3dPlan> run(Parallel3dStage stage)
+    {
+        auto params = readParams(in_.op.paramsJson);
+        if (!params) {
+            return tl::unexpected(params.error());
+        }
+        p_ = *params;
+        auto setup = s3::checkFinishing(in_, p_.finish, "3D parallel finishing");
+        if (!setup) {
+            return tl::unexpected(setup.error());
+        }
+        plan_.setup = std::move(*setup);
+        stepover_ = toNm(p_.stepover);
+        step_ = toNm(p_.sampleStep);
+        if (stepover_ < 1000 || step_ < 1000) {
+            return failure(ErrorCode::InvalidArgument, "The stepover and the sample step must be at least 0.001 mm");
+        }
+        tolFit_ = std::max<Nm>(toNm(p_.finish.tolerance / 2), 1);
+        if (stage == Parallel3dStage::Checks) {
+            return std::move(plan_);
+        }
+        {
+            Progress part = ctx_.progress.sub(0.05);
+            JobContext sub{ctx_.cancel, part};
+            auto surface = s3::FinishSurface::build(in_, plan_.setup, sub);
+            if (!surface) {
+                return tl::unexpected(surface.error());
+            }
+            plan_.surface = std::move(*surface);
+        }
+        surf_ = plan_.surface.get();
+        Regions b = surf_->outline();
+        if (p_.boundaryOffset != 0) {
+            auto grown = geom2d::offset(b, toNm(p_.boundaryOffset), ctx_);
+            if (!grown) {
+                return tl::unexpected(grown.error());
+            }
+            b = std::move(*grown);
+        }
+        if (b.empty()) {
+            return failure(ErrorCode::InvalidArgument,
+                           "The boundary offset (" + s3::mmText(p_.boundaryOffset) +
+                               " mm) leaves nothing of the outline to finish: make it larger");
+        }
+        plan_.boundary = b;
+        polygons(b);
+        std::vector<double> angles{p_.angle};
+        if (p_.crossPass) {
+            angles.push_back(p_.angle + 90);
+        }
+        Progress lines = ctx_.progress.sub(0.9);
+        for (std::size_t a = 0; a < angles.size(); ++a) {
+            Progress one = lines.sub(1.0 / static_cast<double>(angles.size()));
+            if (auto st = linesAt(angles[a], one); !st) {
+                return tl::unexpected(st.error());
+            }
+        }
+        for (const auto& [what, w] : blocked_) {
+            plan_.warnings.push_back(std::to_string(w.count) + " point" + (w.count == 1 ? "" : "s") +
+                                     " of the passes left uncut where the part reaches the tool's " + what +
+                                     " (the first near " + s3::atText(w.at) + " Z" + s3::mmText(w.z) +
+                                     "): use a longer tool, or pick the faces it reaches");
+        }
+        if (plan_.passes.empty()) {
+            plan_.warnings.push_back("Nothing to finish: no pass lies within the boundary");
+        }
+        return std::move(plan_);
+    }
+
+private:
+    void polygons(const Regions& b)
+    {
+        for (const geom2d::Region& r : b) {
+            polys_.push_back(geom2d::polygonize(r.outer, 100));
+            for (const geom2d::Path& h : r.holes) {
+                polys_.push_back(geom2d::polygonize(h, 100));
+            }
+        }
+    }
+
+    Pt pointAt(double t, double y) const
+    {
+        return Pt{geom2d::roundNm(t * c_ - y * s_), geom2d::roundNm(t * s_ + y * c_)};
+    }
+
+    Sample sampleAt(double t, double y)
+    {
+        Sample q;
+        q.t = t;
+        q.xy = pointAt(t, y);
+        q.z = surf_->tipAt(q.xy, &hint_);
+        ++plan_.drops;
+        return q;
+    }
+
+    // op.h ALONG A SEGMENT, ADAPTIVE REFINEMENT: everything after a (the last point of `out`) up to and with b.
+    void refine(const Sample& a, const Sample& b, double y, std::vector<Sample>& out)
+    {
+        const double len = b.t - a.t;
+        Sample m = sampleAt(a.t + len / 2, y);
+        m.sample = false;
+        const double l = static_cast<double>(a.z) + static_cast<double>(b.z - a.z) * ((m.t - a.t) / len);
+        const bool unsafe = static_cast<double>(m.z - s3::kFinishEpsNm) > l;
+        const bool loose = l - static_cast<double>(m.z) > static_cast<double>(tolFit_);
+        if ((unsafe || loose) && len > static_cast<double>(kMinStepNm)) {
+            m.sample = true;
+            refine(a, m, y, out);
+            refine(m, b, y, out);
+            return;
+        }
+        if (unsafe) {
+            // STAIRCASE: proven by the grown tool at the mid-point.
+            const Nm grow = static_cast<Nm>(std::ceil(len / 2)) + 2;
+            const Nm h = std::max({surf_->tipAtGrown(m.xy, grow), a.z, b.z});
+            ++plan_.drops;
+            ++plan_.staircases;
+            out.back().hard = true;
+            if (h > a.z) {
+                out.push_back(Sample{a.t, a.xy, h, true, true});
+            }
+            if (h > b.z) {
+                out.push_back(Sample{b.t, b.xy, h, true, true});
+            }
+            Sample end = b;
+            end.hard = true;
+            out.push_back(end);
+            return;
+        }
+        out.push_back(m);
+        out.push_back(b);
+    }
+
+    // op.h SIMPLIFICATION: indices into `all` of the points kept.
+    std::vector<std::size_t> simplify(const std::vector<Sample>& all) const
+    {
+        std::vector<std::size_t> keep{0};
+        std::size_t i = 0;
+        const double eps = static_cast<double>(s3::kFinishEpsNm), tol = static_cast<double>(tolFit_);
+        while (i + 1 < all.size()) {
+            const Sample& a = all[i];
+            double lo = -std::numeric_limits<double>::infinity(), hi = std::numeric_limits<double>::infinity();
+            std::size_t best = i + 1;
+            while (best < all.size() && !all[best].sample) {
+                ++best; // the first sample after i (a check point is never last)
+            }
+            for (std::size_t k = i + 1; k < all.size(); ++k) {
+                const Sample& q = all[k];
+                const double dt = q.t - a.t;
+                if (!(dt > 0)) {
+                    break; // a vertical move: only the next point
+                }
+                if (q.sample) {
+                    const double s = static_cast<double>(q.z - a.z) / dt;
+                    if (s >= lo && s <= hi) {
+                        best = k;
+                    }
+                    if (q.hard) {
+                        break;
+                    }
+                }
+                lo = std::max(lo, (static_cast<double>(q.z) - eps - static_cast<double>(a.z)) / dt);
+                hi = std::min(hi, (static_cast<double>(q.z) + tol - static_cast<double>(a.z)) / dt);
+                if (lo > hi) {
+                    break;
+                }
+            }
+            if (best >= all.size()) {
+                break;
+            }
+            keep.push_back(best);
+            i = best;
+        }
+        return keep;
+    }
+
+    Status linesAt(double angleDeg, Progress& progress)
+    {
+        const double rad = angleDeg * 3.14159265358979323846 / 180.0;
+        c_ = dmath::cos(rad);
+        s_ = dmath::sin(rad);
+        // The polygons turned by -angle.
+        std::vector<std::vector<std::pair<double, double>>> turned;
+        double ymin = std::numeric_limits<double>::infinity(), ymax = -ymin;
+        for (const auto& poly : polys_) {
+            auto& tp = turned.emplace_back();
+            for (const Pt& q : poly) {
+                const double x = static_cast<double>(q.x), y = static_cast<double>(q.y);
+                const double u = x * c_ + y * s_, v = -x * s_ + y * c_;
+                tp.emplace_back(u, v);
+                ymin = std::min(ymin, v);
+                ymax = std::max(ymax, v);
+            }
+        }
+        if (!(ymax > ymin)) {
+            return {};
+        }
+        const double width = ymax - ymin;
+        const auto n =
+            std::max<std::int64_t>(1, static_cast<std::int64_t>(std::ceil(width / static_cast<double>(stepover_))));
+        const double inset = std::min(1000.0, width / 2);
+        std::size_t cut = 0;
+        for (std::int64_t k = 0; k <= n; ++k) {
+            if (auto st = ctx_.cancel.check(); !st) {
+                return st;
+            }
+            progress.set(static_cast<double>(k) / static_cast<double>(n + 1));
+            const double y =
+                std::clamp(ymin + width * static_cast<double>(k) / static_cast<double>(n), ymin + inset, ymax - inset);
+            std::vector<double> xs;
+            for (const auto& tp : turned) {
+                for (std::size_t i = 0; i < tp.size(); ++i) {
+                    const auto& p = tp[i];
+                    const auto& q = tp[(i + 1) % tp.size()];
+                    if ((p.second <= y && y < q.second) || (q.second <= y && y < p.second)) {
+                        xs.push_back(p.first + (y - p.second) * (q.first - p.first) / (q.second - p.second));
+                    }
+                }
+            }
+            std::sort(xs.begin(), xs.end());
+            std::vector<std::pair<double, double>> segs;
+            for (std::size_t i = 0; i + 1 < xs.size(); i += 2) {
+                if (xs[i + 1] - xs[i] >= 1000.0) {
+                    segs.emplace_back(xs[i], xs[i + 1]);
+                }
+            }
+            if (segs.empty()) {
+                continue;
+            }
+            ++plan_.lines;
+            const bool reversed = p_.zigzag && (cut % 2) == 1;
+            ++cut;
+            if (reversed) {
+                std::reverse(segs.begin(), segs.end());
+            }
+            for (const auto& [x0, x1] : segs) {
+                ++plan_.segments;
+                segment(x0, x1, y, reversed);
+            }
+        }
+        return {};
+    }
+
+    void segment(double x0, double x1, double y, bool reversed)
+    {
+        const double len = x1 - x0;
+        const auto n =
+            std::max<std::int64_t>(1, static_cast<std::int64_t>(std::ceil(len / static_cast<double>(step_))));
+        std::vector<Sample> all;
+        Sample prev = sampleAt(x0, y);
+        all.push_back(prev);
+        for (std::int64_t i = 1; i <= n; ++i) {
+            const double t = i == n ? x1 : x0 + len * static_cast<double>(i) / static_cast<double>(n);
+            const Sample next = sampleAt(t, y);
+            refine(prev, next, y, all);
+            prev = all.back();
+        }
+        const std::vector<std::size_t> keep = simplify(all);
+        std::vector<link::Pt3> pts;
+        for (const std::size_t k : keep) {
+            pts.push_back(link::Pt3{all[k].xy.x, all[k].xy.y, all[k].z});
+        }
+        if (reversed) {
+            std::reverse(pts.begin(), pts.end());
+        }
+        emit(pts);
+    }
+
+    struct Blocked {
+        std::size_t count = 0;
+        Pt at;
+        Nm z = 0;
+    };
+
+    // REACH, then the passes.
+    void emit(const std::vector<link::Pt3>& pts)
+    {
+        if (pts.size() < 2) {
+            return;
+        }
+        geom2d::Bounds b;
+        b.empty = false;
+        b.min = b.max = Pt{pts[0].x, pts[0].y};
+        Nm minZ = pts[0].z;
+        for (const link::Pt3& q : pts) {
+            b.min = Pt{std::min(b.min.x, q.x), std::min(b.min.y, q.y)};
+            b.max = Pt{std::max(b.max.x, q.x), std::max(b.max.y, q.y)};
+            minZ = std::min(minZ, q.z);
+        }
+        std::vector<bool> ok(pts.size(), true);
+        if (!surf_->reachClear(b, minZ)) {
+            for (std::size_t i = 0; i < pts.size(); ++i) {
+                const s3::FinishSurface::Zone* z = surf_->blocked(Pt{pts[i].x, pts[i].y}, pts[i].z);
+                if (z != nullptr) {
+                    ok[i] = false;
+                    Blocked& w = blocked_[z->what];
+                    if (w.count++ == 0) {
+                        w.at = Pt{pts[i].x, pts[i].y};
+                        w.z = pts[i].z;
+                    }
+                }
+            }
+        }
+        std::size_t i = 0;
+        while (i < pts.size()) {
+            if (!ok[i]) {
+                ++i;
+                continue;
+            }
+            std::size_t j = i;
+            while (j + 1 < pts.size() && ok[j + 1]) {
+                ++j;
+            }
+            if (j > i) {
+                s3::FinishPass pass;
+                pass.start = pts[i];
+                for (std::size_t k = i + 1; k <= j; ++k) {
+                    Move m{};
+                    m.kind = MoveKind::Linear;
+                    m.role = MoveRole::Cut;
+                    const bool down = pts[k].x == pts[k - 1].x && pts[k].y == pts[k - 1].y && pts[k].z < pts[k - 1].z;
+                    m.feedMicronPerMin = down ? plan_.setup.feedPlunge : plan_.setup.feedCut;
+                    m.x = pts[k].x;
+                    m.y = pts[k].y;
+                    m.z = pts[k].z;
+                    pass.moves.push_back(m);
+                }
+                plan_.passes.push_back(std::move(pass));
+            }
+            i = j + 1;
+        }
+    }
+
+    const GenerateInput& in_;
+    JobContext& ctx_;
+    Params p_;
+    Parallel3dPlan plan_;
+    const s3::FinishSurface* surf_ = nullptr;
+    Nm stepover_ = 0, step_ = 0, tolFit_ = 0;
+    double c_ = 1, s_ = 0;
+    std::vector<std::vector<Pt>> polys_;
+    std::map<std::string, Blocked> blocked_;
+    std::uint32_t hint_ = s3::kNoHint; // the last drop's triangle (drop_cutter.h HINT)
+};
+
+class Parallel3dOperation final : public IOperationType {
+public:
+    std::string_view typeName() const override { return "parallel3d"; }
+    std::string_view paramsSchemaJson() const override { return embeddedOpSchema("parallel3d"); }
+
+    Status validate(const GenerateInput& in) const override
+    {
+        JobContext ctx;
+        auto plan = planParallel3d(in, ctx, Parallel3dStage::Checks);
+        if (!plan) {
+            return tl::unexpected(plan.error());
+        }
+        return {};
+    }
+
+    Result<std::vector<std::string>> check(const GenerateInput& in) const override
+    {
+        JobContext ctx;
+        auto plan = planParallel3d(in, ctx, Parallel3dStage::Checks);
+        if (!plan) {
+            return tl::unexpected(plan.error());
+        }
+        return std::move(plan->warnings);
+    }
+
+    Result<Toolpath> generate(const GenerateInput& in, JobContext& ctx) const override
+    {
+        Progress planning = ctx.progress.sub(0.95);
+        JobContext planCtx{ctx.cancel, planning};
+        auto plan = planParallel3d(in, planCtx, Parallel3dStage::Full);
+        if (!plan) {
+            return tl::unexpected(plan.error());
+        }
+        Progress linking = ctx.progress.sub(0.05);
+        JobContext linkCtx{ctx.cancel, linking};
+        try {
+            auto path =
+                s3::linkFinishing(plan->passes, plan->setup, *plan->surface, std::move(plan->warnings), linkCtx);
+            if (!path) {
+                return tl::unexpected(path.error());
+            }
+            path->operation = in.op.id;
+            ctx.progress.set(1.0);
+            return path;
+        } catch (const std::bad_alloc&) {
+            return failure(ErrorCode::Internal, "Out of memory while linking the 3D parallel finishing");
+        }
+    }
+};
+
+} // namespace
+
+Result<Parallel3dPlan> planParallel3d(const GenerateInput& in, JobContext& ctx, Parallel3dStage stage)
+{
+    try {
+        return Planner(in, ctx).run(stage);
+    } catch (const std::bad_alloc&) {
+        return failure(ErrorCode::Internal, "Out of memory while planning the 3D parallel finishing");
+    }
+}
+
+std::unique_ptr<IOperationType> makeParallel3dOperationType()
+{
+    return std::make_unique<Parallel3dOperation>();
+}
+
+} // namespace ray::cam::ops

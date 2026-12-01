@@ -180,6 +180,7 @@ Item {
                             id: row
                             required property int index
                             required property string rowKind
+                            required property string rowType // gap B3: an operation's type, for its icon
                             required property string rowId
                             required property string rowName
                             required property string rowDetail
@@ -285,7 +286,10 @@ Item {
                                     id: icon
                                     x: Theme.spacingXs + Theme.spacingS + Theme.spacingL * (row.rowDepth + 1)
                                     anchors.verticalCenter: parent.verticalCenter
-                                    name: row.isSetup ? "cube" : "sliders"
+                                    // Gap B3: the 3D types have icons of their own (icons.js "op-<type>").
+                                    name: row.isSetup ? "cube"
+                                          : ["adaptive3d", "parallel3d", "waterline3d"].indexOf(row.rowType) >= 0
+                                            ? "op-" + row.rowType : "sliders"
                                     color: row.bad ? Theme.error : Theme.textSecondary
                                 }
                                 Text {

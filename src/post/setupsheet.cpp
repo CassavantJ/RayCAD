@@ -311,6 +311,12 @@ std::string operationWords(const cam::Operation& op, const std::map<std::string,
         return "Thread milling";
     if (t == "helicalbore") // feature gap 10
         return "Helical boring";
+    if (t == "adaptive3d") // gap B3
+        return "3D adaptive roughing";
+    if (t == "parallel3d") // gap B3
+        return "3D parallel finishing";
+    if (t == "waterline3d") // gap B3
+        return "3D waterline finishing";
     if (t == "drill") {
         const std::string cycle = stringOf(params, "cycle");
         if (cycle == "spot")

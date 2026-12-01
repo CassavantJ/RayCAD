@@ -1,6 +1,7 @@
 // Private to src/cam (3D operations, first used by adaptive3d): the part as a triangle mesh in the setup's WCS, with a
 // bounding-volume hierarchy over its triangles. The shared 3D base of the surface operations: 3D roughing reads the
-// mesh (shadow.h); parallel finishing and waterline will run a drop-cutter (flat, bull nose, ball) against the BVH.
+// mesh (shadow.h); 3D finishing (parallel3d, waterline3d) runs a drop-cutter (drop_cutter.h: flat, bull nose, ball)
+// against the BVH.
 //
 // THE MESH (meshShapes). kernel::tessellate of each shape with the operation's own chord tolerance and kMeshAngleRad
 // (never the tier's: the options are the caller's), so every triangle keeps the face it lies on (a face's kind tells
@@ -20,7 +21,8 @@
 // THE BVH (Bvh). A binary tree of axis-aligned boxes over the triangles: each leaf holds at most kBvhLeafSize
 // triangles; a node is split at the median of its triangles' box centres along the longest axis of those centres'
 // box, ties broken by triangle index, so the tree is deterministic. visit() calls back every triangle whose box meets
-// a query box (boxes touching count). Built once, read-only afterwards: any number of threads may query it at once.
+// a query box (boxes touching count); nodes(), order() and boxes() give the tree itself to a walk that prunes by more
+// than a box (the drop-cutter). Built once, read-only afterwards: any number of threads may query it at once.
 //
 // DETERMINISM. Integer indices, std::sort with total orders; no clock, no unordered containers. CANCEL: ctx.cancel is
 // polled per shape, per face and while the tree is built.
@@ -114,12 +116,17 @@ public:
                a.min.z <= b.max.z && b.min.z <= a.max.z;
     }
 
-private:
+    // The tree as it is (for walks that prune by more than a box, drop_cutter.h): node 0 is the root.
     struct Node {
         Box3 box{};
-        std::uint32_t first = 0; // leaf: first index into order_; inner: index of the left child (right = first + 1)
+        std::uint32_t first = 0; // leaf: first index into order(); inner: index of the left child (right = first + 1)
         std::uint32_t count = 0; // leaf: number of triangles; inner: 0
     };
+    const std::vector<Node>& nodes() const { return nodes_; }
+    const std::vector<std::uint32_t>& order() const { return order_; }
+    const std::vector<Box3>& boxes() const { return boxes_; }
+
+private:
     std::vector<Node> nodes_;
     std::vector<std::uint32_t> order_; // triangle indices, leaves' ranges
     std::vector<Box3> boxes_;          // per triangle (by index)

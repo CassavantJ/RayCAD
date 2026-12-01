@@ -10,8 +10,10 @@
 #include "adaptive2d/op.h" // T-061
 #include "adaptive3d/op.h" // gap B3
 #include "chamfer2d.h"
+#include "parallel3d/op.h" // gap B3: 3D finishing
 #include "pocket2d.h"
 #include "slot.h"
+#include "waterline3d/op.h" // gap B3: 3D finishing
 
 namespace ray::cam {
 
@@ -26,9 +28,11 @@ void registerBuiltinOperationTypes(OperationRegistry& registry)
     // T-055: slot and chamfer2d
     registry.add(ops::makeSlotOperationType());
     registry.add(ops::makeChamfer2dOperationType());
-    registry.add(ops::makePocket2dOperationType());   // T-054
-    registry.add(ops::makeAdaptive2dOperationType()); // T-061
-    registry.add(ops::makeAdaptive3dOperationType()); // gap B3: 3D adaptive roughing
+    registry.add(ops::makePocket2dOperationType());    // T-054
+    registry.add(ops::makeAdaptive2dOperationType());  // T-061
+    registry.add(ops::makeAdaptive3dOperationType());  // gap B3: 3D adaptive roughing
+    registry.add(ops::makeParallel3dOperationType());  // gap B3: 3D parallel finishing
+    registry.add(ops::makeWaterline3dOperationType()); // gap B3: 3D waterline finishing
 }
 
 } // namespace ray::cam

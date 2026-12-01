@@ -312,6 +312,23 @@ target_compile_definitions(ray_cam_adaptive3d_tests PRIVATE RAY_SCHEMA_DIR="${CM
 set_property(TARGET ray_cam_adaptive3d_tests PROPERTY FOLDER "tests")
 add_test(NAME ray_cam_adaptive3d_tests COMMAND ray_cam_adaptive3d_tests)
 ray_test_runtime_path(ray_cam_adaptive3d_tests)
+# Gap B3: 3D finishing, parallel3d and waterline3d, and their drop-cutter (src/cam/ops/surface3d/drop_cutter.h):
+# the drop-cutter against analytic shapes, meshed spheres and cylinders and brute force; registration and refusals;
+# the gouge tests (flat, ball and bull nose on the adaptive3d part, stock to leave 0 and above 0) through the
+# independent invariant checker and an analytic sampled check of every move; rapids above the stock top; the surface
+# finished. "[.measure]": a 100 mm part's generation time at a 0.2 mm stepover, run by hand.
+add_executable(ray_cam_finish3d_tests
+    finish3d_test.cpp
+    pocket2d_test_util.h
+    toolpath_dump.h
+)
+target_link_libraries(ray_cam_finish3d_tests PRIVATE ray_cam_invariants ray_cam ray_naming ray_kernel ray_lib ray_core
+    Catch2::Catch2WithMain)
+target_include_directories(ray_cam_finish3d_tests PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_compile_definitions(ray_cam_finish3d_tests PRIVATE RAY_SCHEMA_DIR="${CMAKE_SOURCE_DIR}/schemas")
+set_property(TARGET ray_cam_finish3d_tests PROPERTY FOLDER "tests")
+add_test(NAME ray_cam_finish3d_tests COMMAND ray_cam_finish3d_tests)
+ray_test_runtime_path(ray_cam_finish3d_tests)
 # The constant-engagement engine of adaptive clearing (task T-060): its contract and refusals, determinism (repeats,
 # 1 to 32 concurrent runs, 20 processes of the probe, the integer goldens in tests/golden/adaptive2d), and the
 # acceptance numbers measured on spike S5's pockets by the independent sweep checker (tests/tools/sweepcheck). The

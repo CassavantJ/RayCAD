@@ -98,6 +98,16 @@ add_library(ray_cam STATIC
     ops/surface3d/part_mesh.h
     ops/surface3d/shadow.cpp
     ops/surface3d/shadow.h
+    # gap B3: 3D finishing, "parallel3d" (raster) and "waterline3d" (Z-level contours), on a drop-cutter against the
+    # part mesh's BVH and what the two share (checks, the surface with its stock, reach, linking)
+    ops/parallel3d/op.cpp
+    ops/parallel3d/op.h
+    ops/surface3d/drop_cutter.cpp
+    ops/surface3d/drop_cutter.h
+    ops/surface3d/finishing.cpp
+    ops/surface3d/finishing.h
+    ops/waterline3d/op.cpp
+    ops/waterline3d/op.h
 )
 ray_module(ray_cam DETERMINISTIC)
 target_link_libraries(ray_cam PRIVATE ray_core ray_kernel ray_naming ray_lib)
@@ -116,6 +126,7 @@ list(APPEND RAY_CAM_OP_SCHEMAS slot chamfer2d) # T-055
 list(APPEND RAY_CAM_OP_SCHEMAS pocket2d) # T-054
 list(APPEND RAY_CAM_OP_SCHEMAS adaptive2d) # T-061
 list(APPEND RAY_CAM_OP_SCHEMAS adaptive3d) # gap B3
+list(APPEND RAY_CAM_OP_SCHEMAS parallel3d waterline3d) # gap B3: 3D finishing
 list(APPEND RAY_CAM_OP_SCHEMAS helicalbore) # feature gap 10
 set(_entries "")
 set(_arrays "")

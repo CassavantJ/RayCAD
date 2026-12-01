@@ -155,7 +155,15 @@ var paths = {
     "pushPull": { d: "M 1.75 9.75 L 4.5 6.5 H 14.25 L 11.5 9.75 Z M 8 5 V 1.5 M 6.25 3.25 L 8 1.5 L 9.75 3.25 "
                      + "M 8 11.25 V 14.5 M 6.25 12.75 L 8 14.5 L 9.75 12.75" },
     "resizeHole": { d: "M 10.5 8 A 2.5 2.5 0 1 1 5.5 8 A 2.5 2.5 0 1 1 10.5 8 Z M 1.75 8 H 4 M 12 8 H 14.25 "
-                       + "M 3 6.75 L 1.75 8 L 3 9.25 M 13 6.75 L 14.25 8 L 13 9.25" }
+                       + "M 3 6.75 L 1.75 8 L 3 9.25 M 13 6.75 L 14.25 8 L 13 9.25" },
+    // Gap B3: the 3D operation types, a dome on a base seen from the side ("op-" and the type name: the CAM tree and
+    // the operation panel show these for those types, and the slider icon for every other type). Roughing: level lines
+    // across the dome; parallel finishing: passes dropping onto it from above; waterline: contours beside its flanks.
+    "op-adaptive3d": { d: "M 1.75 13.5 H 14.25 M 3 13.5 C 3 5.5 13 5.5 13 13.5 M 4 10.75 H 12 M 5.5 8.25 H 10.5" },
+    "op-parallel3d": { d: "M 1.75 13.5 H 14.25 M 3 13.5 C 3 5.5 13 5.5 13 13.5 "
+                          + "M 5.5 2.5 V 7 M 8 1.75 V 6.25 M 10.5 2.5 V 7" },
+    "op-waterline3d": { d: "M 1.75 13.5 H 14.25 M 3 13.5 C 3 5.5 13 5.5 13 13.5 "
+                           + "M 1.5 11 H 3 M 13 11 H 14.5 M 3.25 8.5 H 4.75 M 11.25 8.5 H 12.75" }
 };
 
 function path(name) {

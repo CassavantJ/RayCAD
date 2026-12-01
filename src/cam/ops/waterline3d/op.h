@@ -1,0 +1,100 @@
+// The "waterline3d" operation type (gap B3 of docs/reports/feature-gaps.md, "3D waterline finishing"), private to
+// src/cam and its tests: closed contours at Z levels from the top down, each the boundary of where the tool's tip may
+// stand at that level without touching the part with its stock to leave, kept where the part is steeper than a slope
+// limit (shallow areas are left to parallel3d). Parameters: schemas/ops/waterline3d.schema.json. What it shares with
+// parallel3d (checks, the surface D, reach, linking) is ../surface3d/finishing.h.
+//
+// THE TOOL. A flat, bull nose or ball end mill, its true shape (drop_cutter.h THE TOOL).
+//
+// THE FREE AREA at level z: F(z) = {p : D(p) <= z} (finishing.h THE SURFACE: D is the drop-cutter's lowest tip height
+// with the stock to leave, raised for the mesh). Its boundary is the waterline: the tool at z on it touches the part
+// (with its stock) and is free of it.
+//
+// THE BOUNDARY. B = the outline (finishing.h) grown by R + radial + kReachMarginMm + `boundaryOffset`: the contours
+// whose tool reaches the picked faces (or the part) from beside them. Contour points outside B are left out.
+//
+// THE GRID. Nodes `sampleStep` apart over B's box grown by two steps; D at every node (the drop-cutter, exact). The
+// grid only finds where contours are: no emitted point and no chord relies on it for safety.
+//
+// LEVELS (constant stepdown, not constant scallop). Top: the highest D at a node inside B. Bottom: the part's lowest
+// point plus the axial stock (finishing.h FLOOR). z_i = top - i stepdown while above the bottom, then the bottom.
+// At most kWaterlineMaxLevels.
+//
+// AT EACH LEVEL:
+//   CONTOURS. Marching squares on the nodes (free: D <= z), saddles decided by D at the cell's centre; each crossing
+//     of a cell edge is found EXACTLY with the drop-cutter on that edge, keeping the free end (D <= z): two probes
+//     2 kBisectNm either side of where the nodes' heights interpolate to z, then bisection in the bracket that leaves,
+//     down to kBisectNm. A crossing in a cell whose grid gradient is under half the slope limit is SHALLOW: placed by
+//     interpolation, never kept (it only carries its loop's shape), and costs no drop. Segments are oriented with the
+//     free area on their left, joined into loops (open chains only at the grid's edge, which is free all round as
+//     nothing lies within the tool's reach there). Climb (an M3 spindle: the part on the right) is that orientation;
+//     conventional reverses each run at the end (every check below runs with the free side known).
+//   PUSH-OUT. Each point is moved mu = tolerance / 2 farther into the free area along the loop's left normal when D
+//     there is still <= z (else it stays where the bisection put it): chords between neighbours then stay out of a
+//     round obstacle's boundary (a chord of length l on a circle of radius rho sinks l^2 / (8 rho) into it).
+//   SLOPE. At each point, with n the left normal and h = sampleStep / 2: the larger of (D(p - h n) - z) / h (towards
+//   the
+//     part) and (z - D(p + h n)) / h (away from it), as an angle; steep when at least `minSlope`. One shallow point
+//     between steep ones counts as steep.
+//   KEPT: steep, inside B, and not blocked (finishing.h REACH; a loop whose box is reachClear is not tested point by
+//     point). Runs of kept points of at least 3 points (a whole loop when every point is kept) become passes; blocked
+//     points are counted in a warning per zone kind.
+//   ORDER. Levels top down; in a level, from where the tool is, the nearest run next (a closed loop is started at its
+//     point nearest the tool), ties by index.
+//   ARCS. Each run (3 points or more) is fitted with geom2d::fitArcs at mu / 2 (a closed loop as closed; arcs and
+//     lines); the fitted path is sampled at most sigma = min(sampleStep / 4, 0.05 mm) apart (every span, its ends
+//     included) and used when every sample has D <= z.
+//   CHORDS (when the fitted path is refused). Each chord of the run (and a closed loop's closing chord) is sampled at
+//     most sigma apart; a sample with D > z is pushed out along the chord's normal to the free side (bisection to the
+//     free area, out to at most 2 sampleStep, plus mu when that is free) and inserted, and both new chords are checked
+//     again, at most 10 deep. A sample that cannot be pushed out ends the run there (the chord is left out), counted
+//     in a warning. The run is then lines.
+//   So every emitted point has D <= z, and every move was checked against the exact drop-cutter at most sigma apart;
+//   nothing is inferred from the grid. NOT PROVEN between those samples: an obstacle narrower than sigma (a round
+//   obstacle's sagitta over sigma: sigma^2 / (8 rho), 0.06 um for sigma 0.0625 mm and rho 4 mm); stated, not checked.
+// LINKING (finishing.h LINKING): from one level to the next round the same feature the link is short and proven, so
+// the tool steps down without retracting.
+//
+// CHECKS (finishing.h checkFinishing, then the parameters: stepdown and sample step at least 1 um, the grid at most
+// kWaterlineMaxNodes). VALIDATE and CHECK run the checks only. DETERMINISM and CANCEL as finishing.h; cancel is polled
+// per grid row and per level. Progress: the mesh 5 %, the grid 25 %, the levels 65 %, linking 5 %.
+#pragma once
+
+#include "../surface3d/finishing.h"
+
+#include <ray/cam.h>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace ray::cam::ops {
+
+inline constexpr Nm kBisectNm = 500; // waterline3d CONTOURS: the bisection's last bracket
+inline constexpr std::size_t kWaterlineMaxLevels = 10'000;
+inline constexpr std::size_t kWaterlineMaxNodes = 16'000'000;
+
+enum class Waterline3dStage { Checks, Full };
+
+struct Waterline3dLevel {
+    Nm z = 0;
+    std::size_t loops = 0, runs = 0, points = 0;
+};
+
+struct Waterline3dPlan {
+    surface3d::FinishSetup setup;
+    std::unique_ptr<surface3d::FinishSurface> surface;
+    std::vector<surface3d::FinishPass> passes;
+    std::vector<std::string> warnings;
+    std::vector<Waterline3dLevel> levels;
+    geom2d::Regions boundary;
+    std::size_t gridNodes = 0, drops = 0, pushed = 0, arcsFitted = 0, arcsRefused = 0;
+    Nm top = 0, bottom = 0;
+};
+
+Result<Waterline3dPlan> planWaterline3d(const GenerateInput& in, JobContext& ctx,
+                                        Waterline3dStage stage = Waterline3dStage::Full);
+
+std::unique_ptr<IOperationType> makeWaterline3dOperationType();
+
+} // namespace ray::cam::ops
