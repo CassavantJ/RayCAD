@@ -3,6 +3,7 @@ add_executable(ray_cam_engine_tests
     clipboard_test.cpp # duplicate, copy and paste of operations and setups (gap 5)
     engine_api_test.cpp
     sketch_geometry_test.cpp # machining sketch curves directly (gap B7)
+    pattern_test.cpp # a pattern of an operation (gap row 2.10)
     sort_test.cpp # sorting a setup's operations by tool (gap B6)
     engine_directedit_test.cpp # operation references through the direct-edit features (T-082)
     engine_document_test.cpp
@@ -17,7 +18,7 @@ target_link_libraries(ray_cam_engine_tests PRIVATE ray_api ray_store ray_doc ray
 # tests/unit/core_jobs for the UI-thread double, src/api for its schema validator (schema.h; listed last, as its
 # json.h would otherwise shadow the doc one for the doc test headers).
 target_include_directories(ray_cam_engine_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/doc" "${CMAKE_SOURCE_DIR}/tests/unit/doc"
-    "${CMAKE_SOURCE_DIR}/tests/unit/core_jobs" "${CMAKE_SOURCE_DIR}/src/api")
+    "${CMAKE_SOURCE_DIR}/tests/unit/core_jobs" "${CMAKE_SOURCE_DIR}/src/api" "${CMAKE_SOURCE_DIR}/src") # src: cam/pattern.h
 target_compile_definitions(ray_cam_engine_tests PRIVATE RAY_DOC_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/unit/doc/golden"
     RAY_SCHEMA_DIR="${CMAKE_SOURCE_DIR}/schemas" RAY_DOC_KERNEL_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/unit/kernel/data")
 ray_add_test(ray_cam_engine_tests)
@@ -342,6 +343,27 @@ ray_test_runtime_path(ray_cam_finish3d_tests)
 add_test(NAME ray_cam_finish3d_slow COMMAND ray_cam_finish3d_tests "[slow]")
 ray_test_runtime_path(ray_cam_finish3d_slow)
 set_tests_properties(ray_cam_finish3d_slow PROPERTIES TIMEOUT 3600)
+# Gap B3: more 3D finishing (scallop3d, pencil3d, flatarea3d) and what it stands on beyond the drop-cutter
+# (src/cam/ops/surface3d/cl_grid.h, drape.h): the grid helpers against analytic fields and planes, the drape's moves
+# against the drop-cutter, registration and refusals, a light gouge case per type with the analytic check, and whether
+# each type did its job (the scallop on a ramp; the tool resting in the corners; the flat faces covered at their
+# heights). The [slow] cases are the gouge tests of every tool with stock to leave 0 and above 0 through
+# the invariant checker: ray_cam_finish3d_more_slow runs them (the slow tier, tests/tiers.cmake). "[.measure]": a
+# 100 mm part, run by hand.
+add_executable(ray_cam_finish3d_more_tests
+    finish3d_more_test.cpp
+    pocket2d_test_util.h
+)
+target_link_libraries(ray_cam_finish3d_more_tests PRIVATE ray_cam_invariants ray_cam ray_naming ray_kernel ray_lib
+    ray_core Catch2::Catch2WithMain)
+target_include_directories(ray_cam_finish3d_more_tests PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_compile_definitions(ray_cam_finish3d_more_tests PRIVATE RAY_SCHEMA_DIR="${CMAKE_SOURCE_DIR}/schemas")
+set_property(TARGET ray_cam_finish3d_more_tests PROPERTY FOLDER "tests")
+add_test(NAME ray_cam_finish3d_more_tests COMMAND ray_cam_finish3d_more_tests "~[slow]")
+ray_test_runtime_path(ray_cam_finish3d_more_tests)
+add_test(NAME ray_cam_finish3d_more_slow COMMAND ray_cam_finish3d_more_tests "[slow]")
+ray_test_runtime_path(ray_cam_finish3d_more_slow)
+set_tests_properties(ray_cam_finish3d_more_slow PROPERTIES TIMEOUT 3600)
 # The constant-engagement engine of adaptive clearing (task T-060): its contract and refusals, determinism (repeats,
 # 1 to 32 concurrent runs, 20 processes of the probe, the integer goldens in tests/golden/adaptive2d), and the
 # acceptance numbers measured on spike S5's pockets by the independent sweep checker (tests/tools/sweepcheck). The

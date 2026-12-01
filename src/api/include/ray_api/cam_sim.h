@@ -51,6 +51,21 @@ struct ProgramOptions {
     // part solids repeated at every part that has a place of its own. Fixture bodies stay as the document has them.
     // Off (the default; the carried stock between setups): the first part only, as before.
     bool parts = false;
+    // With `parts`: the toolpaths given are already laid out over the parts, in program order, each where its part is
+    // (the posted-program check, cam_verify_post.h); only the stock and part solids are repeated at the parts.
+    bool laidOut = false;
+    // Cutter compensation done by the control: the moves with Move::compensation of an operation whose params say
+    // "compensation": "control" are moved as the control moves them (cam_control_motion.h compensate, by the tool's
+    // radius), in the corner style of `compensationDialect` ("": the machine's controlDialect). Wear compensation
+    // ("wear": the path is the tool's centre; the control adds only the wear) and moves without the flag are left as
+    // they are. Off (the default): the programmed path for every move. The posted-program check turns it on for both
+    // of its sides; the simulation panel leaves it off for now, as the moves added at corners would shift the move
+    // numbers its timeline and G-code links use.
+    bool controlCompensation = false;
+    std::string compensationDialect;
+    // Rapids as the machine runs them (cam_control_motion.h expandRapids by MachineDef::rapidMode, dogleg when it is
+    // not known). Off (the default): straight.
+    bool machineRapids = false;
 };
 
 struct SimProgramData {

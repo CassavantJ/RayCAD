@@ -21,14 +21,19 @@
 #include <ray_api/feature_edit.h>
 #include <ray_api/sketch_edit.h>
 
+#include <ray/sketch.h>
+
 #include <QtCore/QCoreApplication>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QLocale>
 #include <QtCore/QRegularExpression>
+#include <QtGui/QMouseEvent>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <map>
 #include <set>
 #include <utility>
 
@@ -124,6 +129,96 @@ bool sameRecord(const std::optional<cam::CalculatedFeeds>& a, const std::optiona
     return camui::calculatedJson(*a) == camui::calculatedJson(*b);
 }
 
+// Gap B7: points along a sketch curve of kind Bspline as kernel::profileEdges builds it (clamped, uniform knots, degree
+// min(3, poles - 1)), 8 per knot span, for drawing it in the view (de Boor).
+std::vector<Vec2> sampleSpline(const std::vector<Vec2>& poles)
+{
+    const int n = static_cast<int>(poles.size());
+    if (n < 2)
+        return poles;
+    const int d = std::min(3, n - 1);
+    const int spans = n - d;
+    std::vector<double> knots;
+    for (int i = 0; i <= d; ++i)
+        knots.push_back(0);
+    for (int i = 1; i < spans; ++i)
+        knots.push_back(static_cast<double>(i) / spans);
+    for (int i = 0; i <= d; ++i)
+        knots.push_back(1);
+    std::vector<Vec2> out;
+    const int steps = 8 * spans;
+    for (int s = 0; s <= steps; ++s) {
+        const double u = static_cast<double>(s) / steps;
+        int span = d;
+        while (span < n - 1 && u >= knots[static_cast<std::size_t>(span + 1)])
+            ++span;
+        std::vector<Vec2> p(poles.begin() + (span - d), poles.begin() + span + 1);
+        for (int r = 1; r <= d; ++r) {
+            for (int j = d; j >= r; --j) {
+                const int i = span - d + j;
+                const double lo = knots[static_cast<std::size_t>(i)];
+                const double hi = knots[static_cast<std::size_t>(i + d - r + 1)];
+                const double a = hi > lo ? (u - lo) / (hi - lo) : 0.0;
+                const Vec2& q0 = p[static_cast<std::size_t>(j - 1)];
+                const Vec2& q1 = p[static_cast<std::size_t>(j)];
+                p[static_cast<std::size_t>(j)] = Vec2{q0.x + a * (q1.x - q0.x), q0.y + a * (q1.y - q0.y)};
+            }
+        }
+        out.push_back(p[static_cast<std::size_t>(d)]);
+    }
+    return out;
+}
+
+// Gap row 2.10: the form of an operation's pattern (cam.h OpPattern; the command's "pattern", cam_json.h readPattern).
+constexpr const char* kPatternFormSchema = R"json({
+  "type": "object",
+  "x-propertyOrder": ["mode", "countX", "pitchX", "countY", "pitchY", "count", "angle", "centerX", "centerY"],
+  "properties": {
+    "mode": { "type": "string", "title": "Repeat the toolpath", "enum": ["none", "linear", "circular"],
+      "x-enumTitles": ["None", "Grid", "Circular"], "default": "none",
+      "x-enumDescriptions": ["The toolpath once", "Copies on a grid along X and Y",
+        "Copies turned about a centre"],
+      "description": "Repeats the toolpath where the part has the same feature again. The operation checks the first copy only: simulate the setup to check the others" },
+    "countX": { "type": "integer", "title": "Copies along X", "minimum": 1, "maximum": 1000, "default": 1,
+      "x-relevantWhen": { "mode": ["linear"] } },
+    "pitchX": { "type": "number", "title": "Spacing along X", "minimum": -100000, "maximum": 100000, "default": 0,
+      "x-unit": "length", "x-relevantWhen": { "mode": ["linear"] } },
+    "countY": { "type": "integer", "title": "Copies along Y", "minimum": 1, "maximum": 1000, "default": 1,
+      "x-relevantWhen": { "mode": ["linear"] } },
+    "pitchY": { "type": "number", "title": "Spacing along Y", "minimum": -100000, "maximum": 100000, "default": 0,
+      "x-unit": "length", "x-relevantWhen": { "mode": ["linear"] } },
+    "count": { "type": "integer", "title": "Copies", "minimum": 1, "maximum": 1000, "default": 4,
+      "x-relevantWhen": { "mode": ["circular"] } },
+    "angle": { "type": "number", "title": "Angle between copies", "minimum": -360, "maximum": 360, "default": 0,
+      "x-unit": "angle", "description": "Counter-clockwise; 0 spreads the copies over a whole turn",
+      "x-relevantWhen": { "mode": ["circular"] } },
+    "centerX": { "type": "number", "title": "Centre X", "minimum": -100000, "maximum": 100000, "default": 0,
+      "x-unit": "length", "description": "In the setup's WCS", "x-relevantWhen": { "mode": ["circular"] } },
+    "centerY": { "type": "number", "title": "Centre Y", "minimum": -100000, "maximum": 100000, "default": 0,
+      "x-unit": "length", "description": "In the setup's WCS", "x-relevantWhen": { "mode": ["circular"] } }
+  }
+})json";
+
+// An operation's pattern as the form's values.
+QJsonObject patternFormValues(const cam::OpPattern& p)
+{
+    QJsonObject o;
+    if (p.mode == cam::OpPattern::Mode::Linear) {
+        o.insert(QStringLiteral("mode"), QStringLiteral("linear"));
+        o.insert(QStringLiteral("countX"), p.countX);
+        o.insert(QStringLiteral("countY"), p.countY);
+        o.insert(QStringLiteral("pitchX"), p.pitchX);
+        o.insert(QStringLiteral("pitchY"), p.pitchY);
+    } else {
+        o.insert(QStringLiteral("mode"), QStringLiteral("circular"));
+        o.insert(QStringLiteral("count"), p.count);
+        o.insert(QStringLiteral("angle"), p.angleDeg);
+        o.insert(QStringLiteral("centerX"), p.centerX);
+        o.insert(QStringLiteral("centerY"), p.centerY);
+    }
+    return o;
+}
+
 } // namespace
 
 std::span<const UiCommand> camOperationUiCommands()
@@ -135,9 +230,16 @@ std::span<const UiCommand> camOperationUiCommands()
 OperationToolModel::OperationToolModel(SceneController* scene, SelectionModel* selection, Session* session,
                                        AppContext* context, QObject* parent)
     : QObject(parent), scene_(scene), selection_(selection), session_(session), context_(context),
-      form_(new SchemaFormModel(this))
+      form_(new SchemaFormModel(this)), patternForm_(new SchemaFormModel(this))
 {
     form_->setExprFn(exprFn());
+    // Gap row 2.10: the pattern form (a schema of its own; the toolpath repeated by the CAM engine, cam/pattern.h).
+    patternForm_->setSchemaJson(QString::fromLatin1(kPatternFormSchema));
+    patternForm_->setExprFn(exprFn());
+    connect(patternForm_, &SchemaFormModel::edited, this, [this](const QString&) {
+        if (active())
+            schedulePreview();
+    });
     connect(form_, &SchemaFormModel::edited, this, [this](const QString&) {
         if (!active())
             return;
@@ -183,6 +285,8 @@ OperationToolModel::OperationToolModel(SceneController* scene, SelectionModel* s
 OperationToolModel::~OperationToolModel()
 {
     *alive_ = false;
+    if (view_)
+        view_->removeEventFilter(this);
     if (api::IApp* a = app(); a != nullptr && a->libraries() == stackSubscribed_ && stackListener_ != 0)
         stackSubscribed_->unsubscribe(stackListener_);
     if (commands_) {
@@ -566,9 +670,12 @@ void OperationToolModel::open(const SetupId& setup, const std::optional<Operatio
     fullText_.clear();
     form_->setLengthUnit(inch() ? QStringLiteral("in") : QStringLiteral("mm"));
     form_->setExprFn(exprFn());
+    patternForm_->setLengthUnit(inch() ? QStringLiteral("in") : QStringLiteral("mm"));
+    patternForm_->setExprFn(exprFn());
     if (units_) {
         QPointer<UnitsObject> units = units_;
         form_->setLengthFormat([units](double mm) { return units ? units->formatLength(mm) : QString(); });
+        patternForm_->setLengthFormat([units](double mm) { return units ? units->formatLength(mm) : QString(); });
     }
     applyType(type, false);
     subscribeLibrary();
@@ -801,6 +908,7 @@ void OperationToolModel::defaults(const doc::DocState& state)
     values_[QStringLiteral("stickOut")] = QString();
     values_[QStringLiteral("toolNumber")] = QString();
     form_->load({});
+    patternForm_->load({});
 }
 
 void OperationToolModel::loadOperation(const doc::DocState& state, const cam::Operation& op)
@@ -831,6 +939,7 @@ void OperationToolModel::loadOperation(const doc::DocState& state, const cam::Op
     toolId_ = idText(op.tool.tool.value);
     holderId_ = op.tool.holder.value == Uuid{} ? QString() : idText(op.tool.holder.value);
     form_->load(jsonObject(op.paramsJson));
+    patternForm_->load(op.pattern ? patternFormValues(*op.pattern) : QJsonObject{});
     record_ = op.calculated;
     loadedRecord_ = op.calculated;
     if (op.calculated && op.calculated->material.value != Uuid{}) {
@@ -1981,6 +2090,24 @@ std::optional<QJsonObject> OperationToolModel::arguments(QString* error, QString
         return fail(trs("%1: %2").arg(f ? f->title : bad->first, bad->second), QStringLiteral("params/") + bad->first);
     }
     in.params = form_->params();
+    // Gap row 2.10: the pattern, or none.
+    if (const auto bad = patternForm_->firstError()) {
+        const camui::FormField* f = nullptr;
+        for (const camui::FormField& x : patternForm_->schema().fields) {
+            if (x.key == bad->first)
+                f = &x;
+        }
+        return fail(trs("%1: %2").arg(f ? f->title : bad->first, bad->second), QStringLiteral("pattern/") + bad->first);
+    }
+    {
+        QJsonObject p = patternForm_->params();
+        const QString mode = p.value(QStringLiteral("mode")).toString();
+        if (mode == QLatin1String("linear") || mode == QLatin1String("circular")) {
+            in.pattern = p;
+        } else if (editing_) {
+            in.pattern = QJsonValue(QJsonValue::Null);
+        }
+    }
     // The record of "Use calculated", when it changed.
     if (!sameRecord(record_, loadedRecord_))
         in.calculated = record_ ? QJsonValue(camui::calculatedJson(*record_)) : QJsonValue(QJsonValue::Null);
@@ -2313,15 +2440,27 @@ QVariantList OperationToolModel::sketchPicks() const
         const QJsonObject r = sketchRefs_.at(i).toObject();
         const QString id = r.value(QStringLiteral("sketch")).toString();
         QString name = id;
+        // Its standalone points (drill places) counted apart from its curves.
+        std::set<QString> pointIds;
         if (state) {
             for (const doc::Feature& f : state->features) {
-                if (idText(f.id.value) == id)
-                    name = qs(f.name);
+                if (idText(f.id.value) != id)
+                    continue;
+                name = qs(f.name);
+                if (auto model = api::sketch_edit::modelOf(*state, f.id)) {
+                    for (const auto& [e, p] : api::cam_sketch::pointsOf(*model))
+                        pointIds.insert(idText(e));
+                }
             }
         }
-        const int n = static_cast<int>(r.value(QStringLiteral("entities")).toArray().size());
-        out << QVariantMap{{QStringLiteral("index"), i},
-                           {QStringLiteral("text"), trs("%1: %2 curves").arg(name).arg(n)}};
+        int curves = 0, points = 0;
+        for (const QJsonValue& e : r.value(QStringLiteral("entities")).toArray())
+            ++(pointIds.count(e.toString()) != 0 ? points : curves);
+        const QString pointText = points == 1 ? trs("1 point") : trs("%1 points").arg(points);
+        const QString text = points == 0   ? trs("%1: %2 curves").arg(name).arg(curves)
+                             : curves == 0 ? trs("%1: %2").arg(name, pointText)
+                                           : trs("%1: %2 curves, %3").arg(name).arg(curves).arg(pointText);
+        out << QVariantMap{{QStringLiteral("index"), i}, {QStringLiteral("text"), text}};
     }
     return out;
 }
@@ -2369,7 +2508,12 @@ void OperationToolModel::setView(QObject* view)
     for (const auto& c : viewConnections_)
         disconnect(c);
     viewConnections_.clear();
+    if (view_)
+        view_->removeEventFilter(this);
+    setSketchHover(-1);
     view_ = item;
+    if (view_)
+        view_->installEventFilter(this);
     if (auto* v = qobject_cast<ViewportItem*>(item)) {
         const auto moved = [this] {
             if (sketchPicking_)
@@ -2384,6 +2528,7 @@ void OperationToolModel::setView(QObject* view)
 
 void OperationToolModel::loadSketchItems()
 {
+    setSketchHover(-1);
     sketchItems_.clear();
     doc::Document* d = liveDoc();
     const doc::DocStatePtr state = d ? d->state() : nullptr;
@@ -2414,19 +2559,51 @@ void OperationToolModel::loadSketchItems()
         };
         const QString sketchId = idText(s.id.value);
         const auto curves = api::cam_sketch::curvesOf(*model);
+        // An ellipse's pieces are one item (picked together).
+        std::map<Uuid, Uuid> pieceOf;
+        for (const sketch::Entity& en : model->entities) {
+            if (std::holds_alternative<sketch::Ellipse>(en.geom)) {
+                for (int k = 0; k < api::cam_sketch::kEllipsePieces; ++k)
+                    pieceOf[api::cam_sketch::ellipseCurveId(en.id.value, k)] = en.id.value;
+            }
+        }
+        std::map<Uuid, std::size_t> ellipseItem;
         for (const Uuid& e : s.curves) {
             const auto it = curves.find(e);
             if (it == curves.end())
                 continue;
             const kernel::ProfileCurve& c = it->second;
+            using K = kernel::ProfileCurve::Kind;
+            if (const auto piece = pieceOf.find(e); piece != pieceOf.end()) {
+                std::vector<Vec3> poly;
+                for (const Vec2& p : sampleSpline(c.pts))
+                    poly.push_back(at(p));
+                if (const auto known = ellipseItem.find(piece->second); known != ellipseItem.end()) {
+                    SketchItem& whole = sketchItems_[known->second];
+                    whole.more << idText(e);
+                    whole.poly.insert(whole.poly.end(), poly.begin() + 1, poly.end());
+                    continue;
+                }
+                SketchItem item;
+                item.sketch = sketchId;
+                item.entity = idText(e);
+                item.text = trs("%1: an ellipse").arg(qs(s.name));
+                item.poly = std::move(poly);
+                item.mark = item.poly.front(); // the end of its major axis
+                ellipseItem[piece->second] = sketchItems_.size();
+                sketchItems_.push_back(std::move(item));
+                continue;
+            }
             SketchItem item;
             item.sketch = sketchId;
             item.entity = idText(e);
             std::vector<Vec2> pts;
-            using K = kernel::ProfileCurve::Kind;
-            if (c.kind == K::Line || c.kind == K::Bspline) {
+            if (c.kind == K::Line) {
                 pts = c.pts;
                 item.text = trs("%1: a line").arg(qs(s.name));
+            } else if (c.kind == K::Bspline) {
+                pts = sampleSpline(c.pts);
+                item.text = trs("%1: a spline").arg(qs(s.name));
             } else if (c.kind == K::Arc || c.kind == K::Circle) {
                 const Vec2 centre = c.kind == K::Arc ? c.pts[2] : c.pts[0];
                 const double r = c.kind == K::Arc ? std::hypot(c.pts[0].x - centre.x, c.pts[0].y - centre.y) : c.radius;
@@ -2498,6 +2675,8 @@ void OperationToolModel::setSketchPicking(bool on)
     if (on == sketchPicking_)
         return;
     sketchPicking_ = on;
+    sketchPressed_ = false;
+    setSketchHover(-1);
     if (on) {
         picking_ = false; // one kind of click at a time
         pointPickKey_.clear();
@@ -2519,6 +2698,19 @@ QVariantList OperationToolModel::sketchMarkers() const
         const auto p = nav::project(v->camera(), item.mark, v->width(), v->height());
         if (!p)
             continue;
+        if (!item.point) {
+            // A curve long enough on screen is clicked where it is drawn: no marker.
+            double length = 0;
+            std::optional<QPointF> last;
+            for (const Vec3& q : item.poly) {
+                const auto s = nav::project(v->camera(), q, v->width(), v->height());
+                if (s && last)
+                    length += std::hypot(s->x() - last->x(), s->y() - last->y());
+                last = s;
+            }
+            if (length >= kSketchMarkerPx)
+                continue;
+        }
         out << QVariantMap{{QStringLiteral("index"), static_cast<int>(i)},
                            {QStringLiteral("x"), p->x()},
                            {QStringLiteral("y"), p->y()},
@@ -2527,6 +2719,116 @@ QVariantList OperationToolModel::sketchMarkers() const
                            {QStringLiteral("text"), item.text}};
     }
     return out;
+}
+
+int OperationToolModel::sketchItemAt(double x, double y) const
+{
+    auto* v = qobject_cast<ViewportItem*>(view_.data());
+    if (!active() || !sketchPicking_ || v == nullptr)
+        return -1;
+    int best = -1;
+    double bestD = kSketchPickPx;
+    for (std::size_t i = 0; i < sketchItems_.size(); ++i) {
+        const SketchItem& item = sketchItems_[i];
+        std::optional<QPointF> last;
+        double d = std::numeric_limits<double>::infinity();
+        for (const Vec3& q : item.poly) {
+            const auto s = nav::project(v->camera(), q, v->width(), v->height());
+            if (s && !last)
+                d = std::min(d, std::hypot(s->x() - x, s->y() - y));
+            if (s && last) {
+                // The distance to the segment last..s.
+                const double ux = s->x() - last->x(), uy = s->y() - last->y();
+                const double len2 = ux * ux + uy * uy;
+                const double t =
+                    len2 > 0 ? std::clamp(((x - last->x()) * ux + (y - last->y()) * uy) / len2, 0.0, 1.0) : 0.0;
+                d = std::min(d, std::hypot(last->x() + t * ux - x, last->y() + t * uy - y));
+            }
+            last = s;
+        }
+        // A point wins over a curve through it at the same distance (it is drawn on top).
+        if (d < bestD || (d == bestD && item.point)) {
+            bestD = d;
+            best = static_cast<int>(i);
+        }
+    }
+    return best;
+}
+
+std::optional<QPointF> OperationToolModel::sketchItemPlace(int index) const
+{
+    auto* v = qobject_cast<ViewportItem*>(view_.data());
+    if (v == nullptr || index < 0 || static_cast<std::size_t>(index) >= sketchItems_.size())
+        return std::nullopt;
+    return nav::project(v->camera(), sketchItems_[static_cast<std::size_t>(index)].mark, v->width(), v->height());
+}
+
+QString OperationToolModel::sketchHoverText() const
+{
+    if (sketchHover_ < 0 || static_cast<std::size_t>(sketchHover_) >= sketchItems_.size())
+        return {};
+    const SketchItem& item = sketchItems_[static_cast<std::size_t>(sketchHover_)];
+    if (sketchPicked(item))
+        return trs("%1: click to take it away").arg(item.text);
+    return item.point ? trs("%1: click to add it").arg(item.text)
+                      : trs("%1: click to add it, Shift+click for its chain").arg(item.text);
+}
+
+void OperationToolModel::setSketchHover(int index)
+{
+    if (index == sketchHover_)
+        return;
+    sketchHover_ = index;
+    if (view_) {
+        if (index >= 0)
+            view_->setCursor(Qt::PointingHandCursor);
+        else
+            view_->unsetCursor();
+    }
+    drawSketchLines();
+    emit sketchHoverChanged();
+}
+
+// While sketch curves are picked in the view: the pointer over a drawn curve or point marks it, and a left click
+// (pressed and let go within 4 px) on it adds it or takes it away (Shift: its chain). The view gets every event as
+// well, so drags still turn and move it.
+bool OperationToolModel::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched != view_ || !sketchPicking_ || !active())
+        return QObject::eventFilter(watched, event);
+    switch (event->type()) {
+    case QEvent::HoverEnter:
+    case QEvent::HoverMove: {
+        const QPointF p = static_cast<QHoverEvent*>(event)->position();
+        setSketchHover(sketchItemAt(p.x(), p.y()));
+        break;
+    }
+    case QEvent::HoverLeave:
+        setSketchHover(-1);
+        break;
+    case QEvent::MouseButtonPress: {
+        auto* m = static_cast<QMouseEvent*>(event);
+        sketchPressed_ = m->button() == Qt::LeftButton;
+        sketchPressAt_ = m->position();
+        break;
+    }
+    case QEvent::MouseButtonRelease: {
+        auto* m = static_cast<QMouseEvent*>(event);
+        if (!sketchPressed_ || m->button() != Qt::LeftButton)
+            break;
+        sketchPressed_ = false;
+        const QPointF d = m->position() - sketchPressAt_;
+        if (std::hypot(d.x(), d.y()) >= 4)
+            break;
+        const int at = sketchItemAt(m->position().x(), m->position().y());
+        if (at >= 0)
+            toggleSketchItem(at, m->modifiers().testFlag(Qt::ShiftModifier));
+        break;
+    }
+    default:
+        break;
+    }
+    return QObject::eventFilter(watched, event);
 }
 
 void OperationToolModel::toggleSketchItem(int index, bool chain)
@@ -2565,16 +2867,17 @@ void OperationToolModel::toggleSketchItem(int index, bool chain)
         refIndex >= 0 ? sketchRefs_.at(refIndex).toObject() : QJsonObject{{QStringLiteral("sketch"), item.sketch}};
     QJsonArray entities = ref.value(QStringLiteral("entities")).toArray();
     for (const std::size_t k : group) {
-        const QString e = sketchItems_[k].entity;
-        int at = -1;
-        for (int i = 0; i < entities.size(); ++i) {
-            if (entities.at(i).toString() == e)
-                at = i;
+        for (const QString& e : QStringList{sketchItems_[k].entity} + sketchItems_[k].more) {
+            int at = -1;
+            for (int i = 0; i < entities.size(); ++i) {
+                if (entities.at(i).toString() == e)
+                    at = i;
+            }
+            if (remove && at >= 0)
+                entities.removeAt(at);
+            else if (!remove && at < 0)
+                entities.append(e);
         }
-        if (remove && at >= 0)
-            entities.removeAt(at);
-        else if (!remove && at < 0)
-            entities.append(e);
     }
     ref.insert(QStringLiteral("entities"), entities);
     if (refIndex >= 0 && entities.isEmpty())
@@ -2592,20 +2895,27 @@ void OperationToolModel::drawSketchLines()
 {
     if (!sketchLines_)
         return;
-    std::vector<Vec3> all, picked;
+    std::vector<Vec3> all, picked, hover;
     if (active() && sketchPicking_) {
-        for (const SketchItem& item : sketchItems_) {
+        for (std::size_t i = 0; i < sketchItems_.size(); ++i) {
+            const SketchItem& item = sketchItems_[i];
             if (item.point)
                 continue;
             std::vector<Vec3>& into = sketchPicked(item) ? picked : all;
             for (std::size_t k = 1; k < item.poly.size(); ++k) {
                 into.push_back(item.poly[k - 1]);
                 into.push_back(item.poly[k]);
+                if (static_cast<int>(i) == sketchHover_) {
+                    hover.push_back(item.poly[k - 1]);
+                    hover.push_back(item.poly[k]);
+                }
             }
         }
     }
     sketchLines_->set(QStringLiteral("sketch.all"), std::move(all), render::Token::AccentThinLine, 1.5f);
     sketchLines_->set(QStringLiteral("sketch.picked"), std::move(picked), render::Token::Accent, 3.0f);
+    // The curve under the pointer, on top and wider: what a click takes.
+    sketchLines_->set(QStringLiteral("sketch.hover"), std::move(hover), render::Token::Hover, 5.0f);
 }
 
 } // namespace ray::ui

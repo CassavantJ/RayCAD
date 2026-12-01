@@ -7,9 +7,9 @@
 //   export    the file.exportStep / file.exportIges / file.exportStl actions with the path from a save dialog.
 //   close     IApp::close.  quit   closing the main window (AppHost forwards it here).
 //
-// The shell shows one document at a time: opening or creating one replaces the current one, which is closed once
-// the new one is there. Whenever that, closing or quitting would lose unsaved changes, the unsaved-changes prompt
-// (dialogs/UnsavedChangesDialog.qml) asks first: Save, Discard or Cancel.
+// B10: every open document has a tab (DocumentTabs.qml); opening, creating or recovering one adds a tab and leaves the
+// others open. Whenever closing a tab or quitting would lose unsaved changes, the unsaved-changes prompt
+// (dialogs/UnsavedChangesDialog.qml) asks first, one document at a time: Save, Discard or Cancel.
 //
 // Menus, shortcuts and the command palette (T-021) run these through AppContext::invoke: handleAction() takes the
 // file actions that need a dialog or the prompt, so `invoke("file.open")` with no path shows the Open dialog.
@@ -116,6 +116,8 @@ public:
     Q_INVOKABLE void requestExport(const QString& kind);
     Q_INVOKABLE void exportTo(const QString& kind, const QString& pathOrUrl);
     Q_INVOKABLE void close();
+    // B10: closes the open document id (its tab's close button), asking first when it has unsaved changes.
+    Q_INVOKABLE void closeTab(const QString& id);
     Q_INVOKABLE void requestQuit();
     // "save", "discard" or "cancel".
     Q_INVOKABLE void answerPrompt(const QString& choice);

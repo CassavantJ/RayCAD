@@ -23,6 +23,7 @@
 #include "app_host.h"
 #include "app_options.h"
 #include "files.h"
+#include "palette_commands.h"
 #include "scene_controller.h"
 #include "session.h"
 #include "session_recovery.h"
@@ -476,17 +477,17 @@ TEST_CASE("dropping files opens them; further STEP files are imported into the f
     CHECK(w.session()->documentTitle() == QStringLiteral("box_hole"));
     CHECK(w.scene()->bodyCount() == 1);
 
-    // Two files at once: a new document from the first, the second imported into it; the old document goes.
+    // Two files at once: a new document from the first, the second imported into it. B10: the open one stays open,
+    // in a tab of its own (box_hole has unsaved changes; nothing asks, nothing is lost).
     dragAndDrop(w, {QUrl::fromLocalFile(kAssembly), QUrl::fromLocalFile(kBoxHole)}, &accepted);
     CHECK(accepted);
-    // box_hole has unsaved changes (a STEP import is a new document): the prompt asks first.
-    REQUIRE(QTest::qWaitFor([&] { return w.files()->promptVisible(); }, 5000));
-    CHECK(w.files()->promptReason() == QStringLiteral("open"));
-    w.click("unsavedDiscard");
     REQUIRE(
         QTest::qWaitFor([&] { return w.session()->documentTitle() == QStringLiteral("assembly_mm"); }, kOpenTimeoutMs));
     REQUIRE(QTest::qWaitFor([&] { return w.settled() && w.scene()->features().size() == 2; }, kOpenTimeoutMs));
-    CHECK(w.app()->documents().size() == 1);
+    CHECK_FALSE(w.files()->promptVisible());
+    CHECK(w.app()->documents().size() == 2);
+    w.grab();
+    CHECK(w.shown("documentTabs"));
     CHECK(w.scene()->bodyCount() >= 3);
     w.checkNoWarnings();
 }
@@ -716,16 +717,22 @@ TEST_CASE("the dirty marker and the unsaved-changes prompt on close, open-over a
     REQUIRE(QTest::qWaitFor([&] { return w.session()->dirty(); }, 10000));
     CHECK(w.window()->title() == QStringLiteral("cover* - RayCAD"));
 
-    // Opening another file over it asks; Discard: the new one opens and the old one closes.
+    // B10: opening another file adds a tab; nothing asks. Closing the dirty document's tab asks about it; Discard
+    // closes it and leaves the other.
     REQUIRE(w.files()->open(kBoxHole));
-    REQUIRE(w.files()->promptVisible());
-    CHECK(w.files()->promptReason() == QStringLiteral("open"));
-    CHECK(w.files()->promptDocument() == QStringLiteral("cover"));
-    w.click("unsavedDiscard");
     REQUIRE(
         QTest::qWaitFor([&] { return w.session()->documentTitle() == QStringLiteral("box_hole"); }, kOpenTimeoutMs));
     w.waitSettled();
-    CHECK(w.app()->documents().size() == 1);
+    CHECK_FALSE(w.files()->promptVisible());
+    REQUIRE(w.app()->documents().size() == 2);
+    const QString coverId = QString::fromStdString(w.app()->documents().front()->id);
+    w.files()->closeTab(coverId);
+    REQUIRE(w.files()->promptVisible());
+    CHECK(w.files()->promptReason() == QStringLiteral("close"));
+    CHECK(w.files()->promptDocument() == QStringLiteral("cover"));
+    w.click("unsavedDiscard");
+    REQUIRE(QTest::qWaitFor([&] { return w.app()->documents().size() == 1; }, 10000));
+    CHECK(w.session()->documentTitle() == QStringLiteral("box_hole"));
 
     // Quit (closing the window) asks too; Cancel keeps the window, Discard closes it.
     REQUIRE(w.session()->dirty());
@@ -741,6 +748,112 @@ TEST_CASE("the dirty marker and the unsaved-changes prompt on close, open-over a
     w.click("unsavedDiscard");
     REQUIRE(QTest::qWaitFor([&] { return quit.count() == 1; }, 5000));
     REQUIRE(QTest::qWaitFor([&] { return !w.window()->isVisible(); }, 5000));
+    w.checkNoWarnings();
+}
+
+// B10: two documents with nothing to tell them apart but their ids (the same STEP file opened twice): showing the
+// other one still tells every listener (Session::documentChanged with the new id).
+TEST_CASE("switching between two look-alike documents announces the switch", "[tabs][b10]")
+{
+    Window w("dark");
+    const auto openNow = [&] {
+        JobHandle<api::OpenDocument*> job = w.app()->open(kBoxHole.toStdString());
+        REQUIRE(QTest::qWaitFor([&] { return job.done(); }, kOpenTimeoutMs));
+        auto r = job.wait();
+        REQUIRE(r);
+        return r;
+    };
+    auto first = openNow();
+    auto second = openNow();
+    w.waitSettled();
+    REQUIRE(w.app()->documents().size() == 2);
+    REQUIRE(w.session()->documentId() == QString::fromStdString((*second)->id));
+    QSignalSpy changed(w.session(), &Session::documentChanged);
+    w.app()->setActive(*first);
+    REQUIRE(QTest::qWaitFor([&] { return changed.count() > 0; }, 5000));
+    CHECK(w.session()->documentId() == QString::fromStdString((*first)->id));
+    w.checkNoWarnings();
+}
+
+// B10: tabs. Each document keeps its view: shown again, it is where it was left.
+TEST_CASE("document tabs switch documents and keep each one's view", "[tabs][b10]")
+{
+    Window w("dark");
+    w.open(kBoxHole);
+    const std::string boxId = w.app()->active()->id;
+    REQUIRE(w.host->viewport()->setStandardView(QStringLiteral("front")));
+    w.waitSettled();
+    const render::Camera boxView = w.host->viewport()->camera();
+    w.open(kAssembly);
+    REQUIRE(w.app()->documents().size() == 2);
+    w.grab();
+    REQUIRE(w.shown("documentTabs"));
+    CHECK(w.session()->documents().size() == 2);
+    // The first tab: box_hole again, seen from the front as it was left.
+    QQuickItem* tab = nullptr;
+    REQUIRE(QTest::qWaitFor([&] { return (tab = w.find("documentTab.0")) != nullptr && tab->isVisible(); }, 5000));
+    w.mouseClick(tab);
+    REQUIRE(QTest::qWaitFor([&] { return w.app()->active()->id == boxId; }, 5000));
+    w.waitSettled();
+    const render::Camera back = w.host->viewport()->camera();
+    CHECK(std::abs(back.eye.x - boxView.eye.x) < 1e-6);
+    CHECK(std::abs(back.eye.y - boxView.eye.y) < 1e-6);
+    CHECK(std::abs(back.eye.z - boxView.eye.z) < 1e-6);
+    // Next Document goes round.
+    REQUIRE(w.host->commands()->trigger(QStringLiteral("document.next")));
+    REQUIRE(QTest::qWaitFor([&] { return w.app()->active()->id != boxId; }, 5000));
+    w.checkNoWarnings();
+}
+
+// The data-loss trap of a second recovery: recovering one journal while a document recovered a moment ago has
+// unsaved changes must not close that document (closing it deletes its journal).
+TEST_CASE("recovering a second journal leaves the first recovered document open with its changes", "[recovery][b10]")
+{
+    QTemporaryDir work;
+    const QString one = QDir(work.path()).filePath(QStringLiteral("one.raycad"));
+    const QString two = QDir(work.path()).filePath(QStringLiteral("two.raycad"));
+    {
+        Window maker("dark");
+        makeRaycad(maker, kBoxHole, one);
+        makeRaycad(maker, kBoxHole, two);
+    }
+    auto fake = std::make_unique<FakeRecovery>();
+    FakeRecovery* source = fake.get();
+    ui::PendingRecovery a;
+    a.id = QStringLiteral("journal-a");
+    a.filePath = one;
+    a.title = QStringLiteral("one");
+    a.steps = 1;
+    ui::PendingRecovery b = a;
+    b.id = QStringLiteral("journal-b");
+    b.filePath = two;
+    b.title = QStringLiteral("two");
+    fake->items = {a, b};
+    Window w("dark", true, std::move(fake));
+    source->app = w.app();
+    REQUIRE(QTest::qWaitFor([&] { return w.shown("recoveryDialog"); }, 5000));
+    w.click("recoveryRestore.0");
+    REQUIRE(QTest::qWaitFor([&] { return w.session()->documentPath() == one; }, kOpenTimeoutMs));
+    w.waitSettled();
+    // The recovered document gets a change it alone holds.
+    REQUIRE(w.context()->invoke(QStringLiteral("param.set"), QString::fromStdString(paramArgs("width", "25 mm"))));
+    REQUIRE(QTest::qWaitFor([&] { return w.session()->dirty(); }, 10000));
+    api::OpenDocument* first = w.app()->active();
+    REQUIRE(first != nullptr);
+    const std::string firstId = first->id;
+    REQUIRE(first->journal != nullptr);
+    // The second recovery: a tab of its own; the first stays open, unsaved, with its journal; nothing asks.
+    source->items.erase(source->items.begin()); // the first one is recovered: no longer pending
+    w.session()->checkRecovery();
+    REQUIRE(QTest::qWaitFor([&] { return w.shown("recoveryRestore.0"); }, 5000));
+    w.click("recoveryRestore.0");
+    REQUIRE(QTest::qWaitFor([&] { return w.app()->documents().size() == 2; }, kOpenTimeoutMs));
+    w.waitSettled();
+    CHECK_FALSE(w.files()->promptVisible());
+    api::OpenDocument* still = w.app()->findDocument(firstId);
+    REQUIRE(still != nullptr);
+    CHECK(still->document->dirty());
+    CHECK(still->journal != nullptr);
     w.checkNoWarnings();
 }
 

@@ -227,7 +227,12 @@ public:
     QString projectSelection();
     void commitProjection(api::sketch_edit::Projection p);
     void refreshProjections(); // on entering a sketch: its projected geometry as the model is now
-
+    // B10: the sketch clipboard, shared by every open document: the selected entities (with the points their curves
+    // use) and the constraints among them. Paste adds copies with new ids (one undo step) and selects them; into the
+    // sketch they came from, 10 mm up and to the right. References to the origin go to this sketch's origin.
+    Q_INVOKABLE bool copySelection();
+    Q_INVOKABLE bool paste();
+    bool canPaste() const;
     // ---- input from the overlay (view item coordinates) ----
     void pointerMove(QPointF pos, Qt::KeyboardModifiers mods);
     void pointerPress(QPointF pos, Qt::KeyboardModifiers mods);

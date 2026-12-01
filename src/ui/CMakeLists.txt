@@ -62,7 +62,9 @@ add_library(ray_ui STATIC
     cam/sim_logic.h # T-074
     cam/sim_logic.cpp
     cam/sim_carried.h
-    cam/sim_carried.cpp)
+    cam/sim_carried.cpp
+    drawing/sheet_painter.h # 2D drawings: the sheet painted with QPainter (screen, PDF, print)
+    drawing/sheet_painter.cpp)
 ray_module(ray_ui)
 target_include_directories(ray_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 # ray_api brings ray_api/viewer.h: the viewer's kernel and naming queries (src/ui may link only api and render).
@@ -78,6 +80,7 @@ target_link_libraries(ray_ui PRIVATE ray_api ray_render Qt6::Core Qt6::Gui Qt6::
 set(RAY_UI_QML_FILES
     qml/Main.qml
     qml/Shell.qml
+    qml/DocumentTabs.qml
     qml/StartScreen.qml
     qml/Gallery.qml
     qml/Viewport.qml
@@ -161,7 +164,8 @@ set(RAY_UI_QML_FILES
     qml/cam/Fixtures.qml # T-077
     qml/cam/SimPanel.qml # T-074
     qml/cam/Timeline.qml
-    qml/cam/NcProgramView.qml) # feature gap 9
+    qml/cam/NcProgramView.qml # feature gap 9
+    qml/drawing/DrawingView.qml) # 2D drawings
 qt_add_qml_module(ray_ui
     URI RayCad.Ui
     VERSION 1.0
@@ -244,6 +248,10 @@ qt_add_qml_module(ray_ui
         cam/sim_tool.cpp
         cam/nc_program.h # feature gap 9: open, backplot and edit an outside NC program
         cam/nc_program.cpp
+        drawing/drawing_model.h # 2D drawings: the open drawing, its views, edits and exports
+        drawing/drawing_model.cpp
+        drawing/sheet_item.h
+        drawing/sheet_item.cpp
     QML_FILES ${RAY_UI_QML_FILES}
     DEPENDENCIES
         QtQuick
@@ -254,6 +262,7 @@ qt_add_qml_module(ray_ui
 target_include_directories(ray_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/sketch")
 target_include_directories(ray_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/model") # T-098, likewise
 target_include_directories(ray_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/cam")   # T-044, likewise
+target_include_directories(ray_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/drawing") # 2D drawings, likewise
 
 # The C++ that qmlcachegen generates from the QML is Qt's code, not ours: its warnings (MSVC C4702 "unreachable
 # code" inside Qt's inline headers) do not fail the build. Our own sources keep warnings as errors.

@@ -12,7 +12,16 @@
 namespace ray::sketch {
 
 // The alternatives of Entity::geom, in declaration order.
-enum class EntityKind { Point, Line, Arc, Circle, Spline, Slot, Ellipse }; // the variant order of Entity::geom
+enum class EntityKind {
+    Point,
+    Line,
+    Arc,
+    Circle,
+    Spline,
+    Slot,
+    Ellipse,
+    EllipseArc
+}; // the variant order of Entity::geom
 EntityKind kindOf(const Entity&);
 const char* kindName(EntityKind);
 const char* constraintTypeName(ConstraintType);

@@ -122,6 +122,12 @@ constexpr UiCommand kSketchCommands[] = {
     {"sketch.tool.text", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Text"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Writes text in a system font as sketch lines and curves (fixed geometry, for engraving or cutting)"), "", CommandContext::Sketch, ""},
+    {"sketch.edit.copy", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copy Sketch Entities"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copies the selected sketch geometry and the constraints among it (Ctrl+C in a sketch)"), "", CommandContext::Sketch, ""},
+    {"sketch.edit.paste", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Paste Sketch Entities"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Pastes copied sketch geometry into the sketch being edited, from this or another document (Ctrl+V in a sketch)"), "", CommandContext::Sketch, ""},
     {"sketch.tool.ellipse", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Ellipse"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Draws an ellipse from its centre, the end of its major axis and its minor radius"), "", CommandContext::Sketch, ""},
@@ -242,8 +248,8 @@ SketchModel::SketchModel(SceneController* scene, SelectionModel* selection, Sess
 SketchModel::~SketchModel()
 {
     if (commands_) {
-        for (const char* prefix :
-             {"sketch.tool.", "sketch.mode.", "sketch.file.", "feature.sketch.add", "view.toggleSketchGrid"})
+        for (const char* prefix : {"sketch.tool.", "sketch.mode.", "sketch.file.", "sketch.edit.", "feature.sketch.add",
+                                   "view.toggleSketchGrid"})
             commands_->setUiHandler(QString::fromLatin1(prefix), {});
         commands_->setContextProbe({});
     }
@@ -432,8 +438,8 @@ void SketchModel::setCommands(CommandCatalog* commands)
                                                             : trs("The sketch tools are not available");
                                             },
                                             [self](const QString& id) { return self && self->runCommand(id); }};
-    for (const char* prefix :
-         {"sketch.tool.", "sketch.mode.", "sketch.file.", "feature.sketch.add", "view.toggleSketchGrid"})
+    for (const char* prefix : {"sketch.tool.", "sketch.mode.", "sketch.file.", "sketch.edit.", "feature.sketch.add",
+                               "view.toggleSketchGrid"})
         commands_->setUiHandler(QString::fromLatin1(prefix), handler);
     // Which shortcuts work: the sketch tools' while a sketch is edited, the model tools' otherwise (ui_commands.h).
     commands_->setContextProbe(
@@ -823,6 +829,7 @@ void SketchModel::enter(FeatureId id, QString name, std::string planeJson, kerne
         }
     }
     engine_.setKind(pending ? su::ToolKind::Line : su::ToolKind::Select);
+    engine_.setChamferDefault(units_ && units_->system() == UnitSystem::Inch ? 0.03 * 25.4 : 0.5);
     setModel(std::move(model));
     if (!pending)
         refreshProjections();
@@ -1462,6 +1469,142 @@ void SketchModel::refreshProjections()
     });
 }
 
+namespace {
+
+struct SketchClip {
+    std::vector<sketch::Entity> entities;
+    std::vector<sketch::Constraint> constraints;
+    FeatureId from;
+    SketchEntId origin;
+};
+
+SketchClip& sketchClip()
+{
+    static SketchClip clip; // one for the whole app: copy in one document, paste in another
+    return clip;
+}
+
+template <class Fn>
+void forEachRef(sketch::Entity& e, Fn&& fn)
+{
+    std::visit(
+        [&](auto& g) {
+            using T = std::decay_t<decltype(g)>;
+            if constexpr (std::is_same_v<T, sketch::Line> || std::is_same_v<T, sketch::Slot>) {
+                fn(g.a);
+                fn(g.b);
+            } else if constexpr (std::is_same_v<T, sketch::Arc>) {
+                fn(g.center);
+                fn(g.start);
+                fn(g.end);
+            } else if constexpr (std::is_same_v<T, sketch::Circle>) {
+                fn(g.center);
+            } else if constexpr (std::is_same_v<T, sketch::Ellipse>) {
+                fn(g.center);
+                fn(g.majorEnd);
+            } else if constexpr (std::is_same_v<T, sketch::EllipseArc>) {
+                fn(g.center);
+                fn(g.majorEnd);
+                fn(g.start);
+                fn(g.end);
+            } else if constexpr (std::is_same_v<T, sketch::Spline>) {
+                for (SketchEntId& p : g.controlPoints)
+                    fn(p);
+            }
+        },
+        e.geom);
+}
+
+} // namespace
+
+bool SketchModel::canPaste() const
+{
+    return active_ && !sketchClip().entities.empty();
+}
+
+bool SketchModel::copySelection()
+{
+    if (!active_ || selected_.empty())
+        return false;
+    const sketch::Sketch shape = shownSolved().value_or(model_);
+    const SketchEntId origin = api::sketch_edit::originIdOf(feature_);
+    std::set<SketchEntId> take;
+    for (const sketch::Entity& e : shape.entities) {
+        if (selected_.count(e.id) == 0 || e.id == origin)
+            continue;
+        take.insert(e.id);
+        sketch::Entity copy = e;
+        forEachRef(copy, [&](SketchEntId& r) { take.insert(r); });
+    }
+    SketchClip clip;
+    clip.from = feature_;
+    clip.origin = origin;
+    for (const sketch::Entity& e : shape.entities) {
+        if (take.count(e.id) != 0 && e.id != origin)
+            clip.entities.push_back(e);
+    }
+    for (const sketch::Constraint& c : shape.constraints) {
+        if (c.id == api::sketch_edit::originFixIdOf(feature_))
+            continue;
+        const bool inside = std::all_of(c.refs.begin(), c.refs.end(),
+                                        [&](const SketchEntId& r) { return take.count(r) != 0 || r == origin; });
+        if (inside)
+            clip.constraints.push_back(c);
+    }
+    if (clip.entities.empty())
+        return false;
+    const std::size_t n = clip.entities.size();
+    sketchClip() = std::move(clip);
+    if (context_)
+        context_->setStatusText(trs("Copied %1 sketch entities").arg(n));
+    return true;
+}
+
+bool SketchModel::paste()
+{
+    const SketchClip& clip = sketchClip();
+    if (!active_ || clip.entities.empty())
+        return false;
+    // Into the sketch it came from: moved 10 mm, so the copy is seen (and constraints to the origin are left out,
+    // they would pull it back).
+    const bool sameSketch = !pending_ && clip.from == feature_;
+    const Vec2 offset = sameSketch ? Vec2{10, 10} : Vec2{0, 0};
+    const SketchEntId origin = api::sketch_edit::originIdOf(feature_);
+    std::map<SketchEntId, SketchEntId> ids;
+    ids[clip.origin] = origin;
+    for (const sketch::Entity& e : clip.entities)
+        ids[e.id] = SketchEntId{Uuid::generate()};
+    const auto map = [&](SketchEntId& r) {
+        const auto it = ids.find(r);
+        if (it != ids.end())
+            r = it->second;
+    };
+    su::Action add;
+    add.kind = su::Action::Kind::Add;
+    add.label = "Paste";
+    std::vector<SketchEntId> pasted;
+    for (sketch::Entity e : clip.entities) {
+        map(e.id);
+        forEachRef(e, map);
+        if (auto* p = std::get_if<sketch::Point>(&e.geom))
+            p->p = Vec2{p->p.x + offset.x, p->p.y + offset.y};
+        pasted.push_back(e.id);
+        add.batch.entities.push_back(std::move(e));
+    }
+    for (sketch::Constraint c : clip.constraints) {
+        const bool toOrigin = std::find(c.refs.begin(), c.refs.end(), clip.origin) != c.refs.end();
+        if (sameSketch && toOrigin)
+            continue;
+        c.id = Uuid::generate();
+        for (SketchEntId& r : c.refs)
+            map(r);
+        add.batch.constraints.push_back(std::move(c));
+    }
+    apply(add);
+    selectEntities(pasted);
+    return true;
+}
+
 void SketchModel::setPolygonSides(int sides)
 {
     if (sides == engine_.polygonSides())
@@ -2065,6 +2208,10 @@ bool SketchModel::wantsKey(const QKeyEvent* e) const
         return typing || engine_.busy() || engine_.kind() != su::ToolKind::Select || !selected_.empty();
     if ((key == Qt::Key_Delete || key == Qt::Key_Backspace) && !selected_.empty())
         return true;
+    // B10: Ctrl+C and Ctrl+V copy the sketch's selection and paste it, in this sketch or another document's.
+    if ((e->modifiers() & Qt::ControlModifier) && !typing &&
+        ((key == Qt::Key_C && !selected_.empty()) || (key == Qt::Key_V && canPaste())))
+        return true;
     return false;
 }
 
@@ -2077,6 +2224,8 @@ bool SketchModel::keyPress(QKeyEvent* e)
     const int key = e->key();
     const std::vector<su::FieldSpec> specs = engine_.fields();
     const bool typing = activeField_ >= 0;
+    if ((e->modifiers() & Qt::ControlModifier) && !typing && (key == Qt::Key_C || key == Qt::Key_V))
+        return key == Qt::Key_C ? copySelection() : paste();
     if (key == Qt::Key_Escape) {
         if (typing || !typedText_.empty()) {
             typedText_.clear();
@@ -2353,6 +2502,10 @@ QString SketchModel::commandReason(const QString& id) const
         return trs("Open a sketch first (New Sketch)");
     if (id == QLatin1String("sketch.mode.finish"))
         return {};
+    if (id == QLatin1String("sketch.edit.copy"))
+        return selected_.empty() ? trs("Select sketch geometry first") : QString();
+    if (id == QLatin1String("sketch.edit.paste"))
+        return canPaste() ? QString() : trs("Copy sketch geometry first");
     if (id.startsWith(QLatin1String("sketch.tool.")))
         return {};
     return trs("Unknown sketch command");
@@ -2380,6 +2533,10 @@ bool SketchModel::runCommand(const QString& id)
         finish();
         return true;
     }
+    if (id == QLatin1String("sketch.edit.copy"))
+        return copySelection();
+    if (id == QLatin1String("sketch.edit.paste"))
+        return paste();
     if (id == QLatin1String("sketch.file.importDxf")) {
         if (!files_)
             return false;

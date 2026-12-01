@@ -21,11 +21,13 @@ add_library(ray_kernel STATIC
     blend.cpp solid_ops.cpp profile_edges.cpp
     directedit_internal.h directedit_analysis.cpp directedit.cpp directedit_fault.cpp
     directedit_testing.h directedit_testing.cpp
-    slice_internal.h slice_curves.cpp slice.cpp slice_corner.cpp)
+    slice_internal.h slice_curves.cpp slice.cpp slice_corner.cpp
+    include/ray_kernel/hlr.h hlr.cpp)
 ray_module(ray_kernel DETERMINISTIC)
 target_link_libraries(ray_kernel PRIVATE ray_core ${RAY_OCCT_TOOLKITS})
 target_include_directories(ray_kernel SYSTEM PRIVATE ${OpenCASCADE_INCLUDE_DIR})
-# Seam headers for other modules of src/ (not contracts, which are in include/ray): ray_kernel/mesh_batch.h (T-100).
+# Seam headers for other modules of src/ (not contracts, which are in include/ray): ray_kernel/mesh_batch.h (T-100),
+# ray_kernel/hlr.h (the hidden-line projection of 2D drawings).
 target_include_directories(ray_kernel PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 list(JOIN RAY_OCCT_TOOLKITS "," _ray_occt_toolkits_csv)
 target_compile_definitions(ray_kernel PRIVATE RAY_OCCT_TOOLKITS="${_ray_occt_toolkits_csv}")

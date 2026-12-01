@@ -4,6 +4,9 @@ add_library(ray_doc STATIC
     commands/cam_commands.cpp
     commands/cam_json.cpp
     commands/command_json.cpp
+    commands/drawing_commands.cpp # 2D drawings: the drawing.* commands
+    commands/drawing_json.h
+    commands/drawing_json.cpp
     commands/model_commands.cpp
     commands/param_commands.cpp
     commands/registry.cpp
@@ -91,4 +94,4 @@ const std::size_t kScrewTableJsonSize = @RAY_SCREW_TABLE_SIZE@;
 } // namespace ray::doc::features::detail
 " @ONLY)
 target_sources(ray_doc PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/screw_table_data.cpp")
-target_link_libraries(ray_doc PRIVATE ray_core ray_kernel ray_naming ray_sketch ray_cam)
+target_link_libraries(ray_doc PRIVATE ray_core ray_kernel ray_naming ray_sketch ray_cam ray_drawing)

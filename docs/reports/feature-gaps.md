@@ -136,7 +136,7 @@ Repository paths are relative to the root.
 
 | Feature | SW | Fusion | MC | RayCAD | Confirmed in |
 |-|-|-|-|-|-|
-| 2D drawings with views, dimensions, title blocks, PDF and DXF output | Y (all tiers) | Y | P (wireframe dimensions) | Absent. Deliberately Later. | `BRIEF.md` CAD table and release scope |
+| 2D drawings with views, dimensions, title blocks, PDF and DXF output | Y (all tiers) | Y | P (wireframe dimensions) | Partial. Sheets A4-A0 and ANSI A-E, first and third angle; base, projected and isometric views from an exact hidden-line projection (hidden, tangent edges, centre marks and lines), kept associative with the model; section and detail views in the model and sheet but not yet placeable from the window; a default title block; vector PDF, layered DXF, print through the PDF viewer. No dimensions or annotations yet. | `src/drawing`, `ray_api/drawing.h`, `src/ui/drawing`, `docs/user/drawings.md` |
 | GD&T, PMI | NC-b | Y | NC | Absent. Deliberately v2. | `BRIEF.md` |
 
 ### 2.5 Import and export
@@ -158,7 +158,7 @@ Repository paths are relative to the root.
 | WCS from geometry, origin choice, G54 and up | NC-b | Y | NC-b | Present: Z from a face, X from an edge, stock corner, top centre or model point, flips, work-offset number | `Wcs` in `include/ray/cam.h` |
 | Multiple setups per part | NC-b | Y | NC-b | Present | `cam.setup.add`, `CamState::setups` |
 | In-process stock carried between setups | NC-b | Y | Y (Mill and up) | Present | `FromSetupStock`, `src/cam/stock.cpp` |
-| Several work offsets or parts in one setup | NC-b | NC-b | NC-b | Absent: one work offset per setup | `Wcs::workOffset` |
+| Several work offsets or parts in one setup | NC-b | NC-b | NC-b | Present (gap 6): work offsets or a pattern of parts, by part or by tool | `Setup::parts` in `include/ray/cam.h` |
 | Probing: WCS, in-process, tool setting | P (SWC-Pro) | Y (WCS probing in base; more in Ext) | P (paid add-on) | Absent. Deliberately v2; this shop has no probes. | `BRIEF.md` CAM table |
 | Machine definitions | Y | Y | Y | Present: four definitions marked unverified | `resources/library/machines/`, `schemas/machine.schema.json` |
 
@@ -221,10 +221,10 @@ operation types exist in `src/cam/ops/`.
 | Heights, retracts, stay-down links | NC-b | NC-b | Y | Present | `Heights`, `LinkOptions` in `include/ray/cam.h` |
 | Feed reduced where engagement rises | P (VoluMill) | Y (Optimal Load) | Y | Present (adaptive) | `adaptive2d.schema.json` `reducedFeed` |
 | Arc fitting | NC | NC | NC | Present | `src/cam/geom2d_fit.cpp` |
-| Smoothing codes in the post | NC | NC | NC | Partial: Haas G187 property | `resources/library/posts/haas-*.post.js` |
-| Operation order | NC-b | P (hole templates group by tool) | NC-b | Partial: manual move up and down; no sort by tool | `cam.tree.moveUp/moveDown` |
-| Duplicate, copy and paste an operation | NC-b | NC-b | NC-b | Absent. Templates are the only reuse. | `src/doc/commands/cam_commands.cpp`, `src/ui/cam/` |
-| Pattern or transform of operations | NC-b | NC-b | NC-b | Absent | none found |
+| Smoothing codes in the post | NC | NC | NC | Present: a property in every shipped post (Haas G187, Mazak G61.1 or G05 P2, FANUC G05.1 Q1 or G08 P1, generic ISO G64 with an optional P tolerance, or G61); all unverified on a control | `resources/library/posts/*.post.js` |
+| Operation order | NC-b | P (hole templates group by tool) | NC-b | Present: move up and down, sort by tool with a warning on avoidable tool changes (gap B6) | `cam.tree.sortByTool`, `src/api/cam_sort.cpp` |
+| Duplicate, copy and paste an operation | NC-b | NC-b | NC-b | Present (gap 5): operations and setups, one undo step each | `cam.operation.paste`, `cam.setup.paste` |
+| Pattern or transform of operations | NC-b | NC-b | NC-b | Present: an operation's toolpath repeated on a grid or round a centre (the Repeat section of the operation panel); no mirror | `OpPattern` in `include/ray/cam.h`, `src/cam/pattern.h` |
 | Toolpath trim or edit | NC | P (Ext) | Y | Absent | none found |
 | Rest material within a setup | Y | Y | Y | Partial: only stock from an earlier setup is known; operations in one setup do not see each other's cuts. Rest machining is v2 in the brief. | `docs/operation_types.md` "Known limits", `src/cam/ops/adaptive2d/engine.h` |
 | Feed optimisation by material removal | P | P (Ext) | Y | Absent. Deliberately Later. | `BRIEF.md` |
@@ -248,8 +248,8 @@ operation types exist in `src/cam/ops/`.
 | Gouge against the design model | NC | NC | NC | Present | `src/sim/simulator_gouge.cpp` |
 | Machine travel limits | NC-b | Y | Y | Present | `TravelLimit` |
 | Machine kinematic simulation | N (CAMWorks add-on) | Y | P (Mill and up) | Absent. Deliberately v2. | `BRIEF.md` |
-| Simulation of the posted G-code | NC | NC | Y (post-driven) | Absent. Deliberately v2. | `BRIEF.md` |
-| As-machined against design, colour map | NC | NC-b | Y | Absent. Deliberately v2; `DeviationMap` is declared only. | `include/ray/sim.h` |
+| Simulation of the posted G-code | NC | NC | Y (post-driven) | Present: Verify Posted Program, and after every post by default: the program read back, compared and simulated (B14) | `src/api/include/ray_api/cam_verify_post.h` |
+| As-machined against design, colour map | NC | NC-b | Y | Present (gap B8, pulled forward from v2): gouge, within-tolerance and stock-left bands in theme colours at the timeline's position, a legend, a tolerance, the largest values in mm and a probe | `sim::DeviationField` in `include/ray/sim.h`, `src/ui/cam/sim_tool.cpp` |
 | Cycle-time estimate | NC-b | NC-b | NC-b | Present: per-axis acceleration, rapid and feed limits, tool change time | `src/cam/cycletime.cpp` |
 
 ### 2.13 Posting and NC output
@@ -258,8 +258,8 @@ operation types exist in `src/cam/ops/`.
 |-|-|-|-|-|-|
 | Post library | P (generic posts; custom through resellers) | Y | Y (3,400+) | Present: Fanuc, Haas classic and NGC, Mazak Matrix and Smooth, generic ISO. None proven on a machine. | `resources/library/posts/`, `docs/reports/m8-status.md` |
 | Editable posts | Y (UPG) | Y (JavaScript) | Y (MP language) | Present: JavaScript in a sandbox, with a full user guide | `docs/user/post-editing.md`, `include/ray/post_api.d.ts` |
-| NC viewer linked to the toolpath | Y (NC editor with backplot) | NC | Y (Code Expert) | Partial: read-only view of the posted program, linked line to move both ways. No editing; no opening of an outside NC file. | `src/ui/cam/post_view.h`, `GcodeView.qml` |
-| Subprograms | NC | NC | NC | Absent | no M97/M98 in `resources/library/posts/` |
+| NC viewer linked to the toolpath | Y (NC editor with backplot) | NC | Y (Code Expert) | Present: the posted program linked line to move both ways; an outside NC program opened, backplotted and edited (gap 9) | `src/ui/cam/post_view.h`, `src/ui/cam/nc_program.h` |
+| Subprograms | NC | NC | NC | Present: the host property `subprograms` on every post writes work repeated over work offsets once, called by M98 (M97 on Haas) | `src/post/engine_subprograms.cpp` |
 | Output to a folder with naming rules | NC | NC | NC | Present | `src/post/output_fs.cpp` |
 | DNC, transfer to the control | P (CIMCO in the CAMWorks matrix) | NC | NC | Absent. Deliberately Later. | `BRIEF.md` |
 
@@ -479,7 +479,7 @@ These are out of scope for this user, or a different product. The source of each
 
 | Item | Why | Source |
 |-|-|-|
-| 2D drawings | Deliberately Later. Shops read drawings more than they make them. | `BRIEF.md` |
+| 2D drawings: dimensions and annotations | Views, sheets and output are built (section 2.4); dimensions, callouts and symbols are next. | `BRIEF.md`, section 2.4 |
 | Probing | Deliberately v2. This shop has no probes. | `BRIEF.md` |
 | PMI, MBD and tolerance-based machining | Deliberately v2 | `BRIEF.md` |
 | Configurations | Deliberately v2 | `BRIEF.md` |

@@ -65,7 +65,10 @@ set(RAY_SLOW_TESTS
     # the unit cases and a light gouge case): adaptive3d's three tools, about 115 s; parallel3d's and waterline3d's
     # six sections each and their finish checks, about 14 minutes (the checker on parallel3d's dense passes).
     ray_cam_adaptive3d_slow
-    ray_cam_finish3d_slow)
+    ray_cam_finish3d_slow
+    # Gap B3: scallop3d's, pencil3d's and flatarea3d's gouge tests through the invariant checker, about 330, 45 and 15 s
+    # (ray_cam_finish3d_more_tests keeps the unit cases, a light gouge case each and the did-it-do-its-job checks).
+    ray_cam_finish3d_more_slow)
 
 # Disabled in the Debug configuration of an MSVC build only (see MSVC DEBUG above).
 set(RAY_MSVC_DEBUG_DISABLED_TESTS
@@ -146,7 +149,8 @@ set(RAY_DEBUG_HEAVY_TESTS
     # Gap B3: the quick parts of the 3D operations' suites (about 15 and 24 s in Release: kernel booleans, meshing at
     # 1 um, the drop-cutter and the invariant checker, all far slower unoptimised; not measured in Debug).
     ray_cam_adaptive3d_tests
-    ray_cam_finish3d_tests)
+    ray_cam_finish3d_tests
+    ray_cam_finish3d_more_tests)
 
 # Slow tests that the AddressSanitizer CI job (sanitizers.yml) leaves out: under ASan they cannot finish within their
 # timeout on the 4-processor runner. They get the label sanitizer-heavy; every Release job runs them. The property
@@ -360,6 +364,7 @@ set(RAY_TEST_LOCKS
     desktop=ray_ui_cam_sim_tests # T-074
     desktop=ray_ui_cam_nc_tests # feature gap 9
     desktop=ray_ui_cam_nc_5mb
+    desktop=ray_ui_drawing_tests # 2D drawings
     clipboard=ray_ui_measure_tests  # copies a value and the whole result, then reads the clipboard back
     clipboard=ray_ui_cam_post_tests) # copies G-code lines and the whole program, then reads the clipboard back
 

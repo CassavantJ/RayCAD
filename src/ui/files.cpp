@@ -391,18 +391,16 @@ bool Files::openPaths(const QStringList& rawPaths)
     if (context_)
         context_->dismissMessage();
     if (!skipped.isEmpty())
-        showError(tr("Not opened (one document at a time, STEP, IGES and STL files are imported into it): %1")
+        showError(tr("Not opened (open RayCAD documents one at a time; STEP, IGES and STL files are imported into the "
+                     "first): %1")
                       .arg(skipped.join(QStringLiteral(", "))));
-    api::OpenDocument* current = session_->activeDocument();
-    const std::string replaceId = current != nullptr ? current->id : std::string();
-    // STL files have no units: asked first (B17), then the unsaved-changes prompt as for any open.
-    withStlUnits(QStringList{first} + imports, [this, first, imports, replaceId](const QString& units) {
-        guard(Reason::Open, [this, first, imports, replaceId, units] {
-            if (isStl(first))
-                startStlOpen(first, imports, replaceId, units);
-            else
-                startOpen(first, imports, replaceId, {}, {}, units);
-        });
+    // B10: the file opens in a tab of its own; the documents already open stay open. STL files have no units: asked
+    // first (B17).
+    withStlUnits(QStringList{first} + imports, [this, first, imports](const QString& units) {
+        if (isStl(first))
+            startStlOpen(first, imports, {}, units);
+        else
+            startOpen(first, imports, {}, {}, {}, units);
     });
     return true;
 }
@@ -610,20 +608,10 @@ void Files::newPart()
 {
     if (app() == nullptr)
         return;
-    api::OpenDocument* current = session_->activeDocument();
-    const std::string replaceId = current != nullptr ? current->id : std::string();
-    guard(Reason::New, [this, replaceId] {
-        api::IApp* a = app();
-        if (a == nullptr)
-            return;
-        auto made = a->newDocument("");
-        if (!made) {
-            showError(tr("Could not create a document: %1").arg(errorText(made.error())));
-            return;
-        }
-        if (!replaceId.empty() && replaceId != (*made)->id)
-            closeDocument(replaceId);
-    });
+    // B10: a new tab; the documents already open stay open.
+    auto made = app()->newDocument("");
+    if (!made)
+        showError(tr("Could not create a document: %1").arg(errorText(made.error())));
 }
 
 void Files::save()
@@ -820,6 +808,13 @@ bool Files::closeDocument(const std::string& id)
     return true;
 }
 
+void Files::closeTab(const QString& id)
+{
+    // The tab's document becomes the active one first: the unsaved-changes prompt is about the document shown.
+    if (session_ && !id.isEmpty() && session_->activate(id))
+        close();
+}
+
 void Files::close()
 {
     api::OpenDocument* od = session_ ? session_->activeDocument() : nullptr;
@@ -866,16 +861,16 @@ void Files::restoreRecovery(const QString& id)
     if (!taken)
         return;
     auto recovery = std::make_shared<const PendingRecovery>(std::move(*taken));
-    api::OpenDocument* current = session_->activeDocument();
-    const std::string replaceId = current != nullptr ? current->id : std::string();
     QPointer<Files> self(this);
-    guard(Reason::Open, [this, self, recovery, replaceId] {
+    {
         IRecoverySource* source = session_ ? session_->recoverySource() : nullptr;
         if (source == nullptr)
             return;
-        // Shown like an open (progress, Esc); the recovered document becomes the active one.
+        // Shown like an open (progress, Esc); the recovered document becomes the active one, in a tab of its own.
+        // Nothing open is closed for it: a document recovered a moment ago, not saved yet, keeps its journal (closing
+        // it would delete the journal, losing the changes only it holds).
         startOpen(
-            recovery->title, {}, replaceId,
+            recovery->title, {}, {},
             [self, recovery](api::OpenDocument* od) {
                 if (!self)
                     return;
@@ -895,7 +890,7 @@ void Files::restoreRecovery(const QString& id)
                     self->requestSaveAs();
             },
             [source, recovery] { return source->recover(*recovery); });
-    });
+    }
 }
 
 } // namespace ray::ui

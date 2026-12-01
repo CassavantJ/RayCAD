@@ -195,6 +195,9 @@ FeatureTreeModel::FeatureTreeModel(SceneController* scene, Session* session, App
                 return;
             const std::string id = session_->documentId().toStdString();
             if (id != docId_) {
+                // B10: the tree's current row is kept per document and given back when it is shown again.
+                if (!docId_.empty())
+                    keptCurrent_[docId_] = current_;
                 rollback_ = -1;
                 current_ = -1;
                 sketchOverride_.clear();
@@ -206,6 +209,8 @@ FeatureTreeModel::FeatureTreeModel(SceneController* scene, Session* session, App
                 emit currentChanged();
                 subscribe();
                 sync();
+                if (const auto kept = keptCurrent_.find(docId_); kept != keptCurrent_.end() && kept->second < count())
+                    setCurrentIndex(kept->second);
             }
         });
     }

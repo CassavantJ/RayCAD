@@ -30,13 +30,12 @@ Item {
         font: Theme.smallFont
     }
 
-    // Gap B8: while probing, a click in the view reads the distance there (the panel stays above it).
-    MouseArea {
-        objectName: "simProbeArea"
-        anchors.fill: parent
-        visible: CamSim.probing
-        cursorShape: Qt.CrossCursor
-        onClicked: mouse => CamSim.probeAt(mouse.x, mouse.y)
+    // Gap B8: the view, whose clicks probe while probing (CamSim watches its mouse; a drag still moves the view).
+    property var view: null
+    Binding {
+        target: CamSim
+        property: "view"
+        value: root.view
     }
 
     PanelBase {
@@ -366,7 +365,7 @@ Item {
                         checked: CamSim.probing
                         enabled: !CamSim.compareBusy
                         text: CamSim.probing ? qsTr("Stop probing") : qsTr("Probe a point")
-                        toolTipText: qsTr("Click the stock in the view to read its distance from the part")
+                        toolTipText: qsTr("Click the stock in the view to read its distance from the part; dragging still turns the view")
                         onClicked: CamSim.probing = !CamSim.probing
                     }
                     Note {

@@ -15,6 +15,7 @@
 #include <QtCore/QVariantList>
 #include <QtQml/QQmlEngine>
 
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -136,6 +137,14 @@ private:
 
     QPointer<SceneController> scene_;
     std::vector<SelectionEntry> entries_;
+    // B10: each open document's picks (body index and element; the render items are new each time it is shown),
+    // kept when another document is shown and picked again once its bodies are back.
+    struct KeptPick {
+        int body;
+        render::PickHit hit;
+    };
+    std::map<QString, std::vector<KeptPick>> keptPicks_;
+    std::vector<KeptPick> picksToRestore_;
     std::optional<render::PickHit> hover_;
     std::uint8_t mask_ = kFaces | kEdges | kVertices;
     std::uint64_t nextSerial_ = 1;

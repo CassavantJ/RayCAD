@@ -727,6 +727,69 @@ TEST_CASE("several parts in the setup panel; duplicate, copy and paste in the CA
     w.checkNoWarnings();
 }
 
+// Gap B7: a setup with no part body, driven through the panel: the plate is the stock (a solid body), nothing is the
+// part, and OK keeps it so (machined from sketch curves alone).
+TEST_CASE("a setup with no part body: the body is the stock", "[cam][e2e][partless]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.open(kPlate);
+    const Element top = topFace(w);
+    w.toWorkspace(ui::kCamWorkspace);
+    w.click("camTreeEmptyNewSetup");
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->active(); }, 5000));
+    w.previewed();
+    w.clickScene(topPoint(w, top.at.z));
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->hasZFace(); }, kTimeoutMs));
+    // A combo of the panel chosen as a click on one of its entries does it.
+    const auto choose = [&](const QString& name, const QString& value) {
+        QQuickItem* combo = w.shown(name);
+        int index = -1;
+        QMetaObject::invokeMethod(combo, "indexOfValue", Q_RETURN_ARG(int, index), Q_ARG(QVariant, value));
+        INFO(name.toStdString() << " " << value.toStdString());
+        REQUIRE(index >= 0);
+        combo->setProperty("currentIndex", index);
+        QMetaObject::invokeMethod(combo, "activated", Q_ARG(int, index));
+        QCoreApplication::processEvents();
+    };
+    // The plate is no part ...
+    choose(QStringLiteral("setupBodyRole.0"), QStringLiteral("none"));
+    // ... without a solid stock the panel asks for a part body ...
+    REQUIRE(QTest::qWaitFor([&] { return !w.tool()->canCommit() && !w.tool()->message().isEmpty(); }, kTimeoutMs));
+    CHECK(w.tool()->message().contains(QStringLiteral("part body")));
+    // ... and with the plate as the stock body it is a setup.
+    choose(QStringLiteral("setupCombo.stock"), QStringLiteral("solid"));
+    CHECK(w.tool()->values().value(QStringLiteral("solidBody")).toString() == w.bodyId());
+    w.previewed();
+    const bool can = QTest::qWaitFor([&] { return w.tool()->canCommit(); }, kTimeoutMs);
+    INFO("message '" << w.tool()->message().toStdString() << "'");
+    REQUIRE(can);
+    w.shot("b7_partless_setup");
+    const std::size_t undoBefore = w.undoCount();
+    REQUIRE(w.tool()->commit());
+    REQUIRE(QTest::qWaitFor([&] { return !w.tool()->active() && w.undoCount() == undoBefore + 1; }, kTimeoutMs));
+    w.settle();
+    const cam::Setup* s = w.setup();
+    REQUIRE(s != nullptr);
+    CHECK(s->partBodies.empty());
+    const auto* solid = std::get_if<cam::SolidStock>(&s->stock);
+    REQUIRE(solid != nullptr);
+    CHECK(QString::fromStdString(solid->body.value.toString()) == w.bodyId());
+    REQUIRE(QTest::qWaitFor([&] { return w.tree()->setupCount() == 1; }, 5000));
+    // Opened again for editing, the panel shows it as it is.
+    w.tool()->edit(QString::fromStdString(s->id.value.toString()));
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->active(); }, 5000));
+    CHECK(w.tool()->values().value(QStringLiteral("stock")).toString() == QStringLiteral("solid"));
+    CHECK(QTest::qWaitFor(
+        [&] {
+            return w.shown(QStringLiteral("setupBodyRole.0"))->property("currentValue").toString() ==
+                   QStringLiteral("none");
+        },
+        5000));
+    w.tool()->cancel();
+    w.checkNoWarnings();
+}
+
 TEST_CASE("the live preview, picks, flips, editing, Esc, workspaces, undo and redo", "[cam][e2e]")
 {
     RAY_REQUIRE_RHI();

@@ -14,5 +14,7 @@ std::vector<std::unique_ptr<ICommandHandler>> makeModelCommandHandlers();
 std::vector<std::unique_ptr<ICommandHandler>> makeParamCommandHandlers();
 // cam.setup.*, cam.operation.*, cam.library.embed (task T-032, cam_commands.cpp).
 std::vector<std::unique_ptr<ICommandHandler>> makeCamCommandHandlers();
+// drawing.add, drawing.set, drawing.remove, drawing.view.* (2D drawings, drawing_commands.cpp).
+std::vector<std::unique_ptr<ICommandHandler>> makeDrawingCommandHandlers();
 
 } // namespace ray::doc::commands

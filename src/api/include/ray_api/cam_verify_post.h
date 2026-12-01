@@ -10,14 +10,19 @@
 //   - a feed move's shape: points along every feed motion read from its lines (a quarter, a half, three quarters and
 //     the end), each against the move's own path (a line, or the arc with its centre, sweep and helix);
 //   - a cycle: the lowest point the read motions reach against the cycle's bottom (z), over the hole;
-//   - rapids: the end only (a control's rapid is not a straight line).
+//   - rapids: the end, and along their length as the machine moves on G0 (cam_control_motion.h rapidPath, by
+//     MachineDef::rapidMode, dogleg when it says nothing): points along each read rapid against the toolpath's rapid,
+//     and back; a section's first and last moves (which also take the lines of the tool change and the return home)
+//     by their ends only.
 //   The deviation of a move is the largest of these; the first differing block is the first line (in program order)
 //   of the first move whose deviation passes the tolerance. A move with no line at all counts as its length.
-// SIMULATION, of the part-1 sections (a pattern's other parts are moved copies, other work offsets are physical
-//   shifts the program does not state): the read motions of each section become a toolpath in place of the posted
-//   one, with cutter compensation G41/G42 applied by the tool's radius (a section whose operation compensates for wear
-//   only: 0), and the simulator's checks (sim.h verifyFast) run on both the read program and the posted toolpaths; an
-//   event of the read program whose kind and operation the posted toolpaths do not have is new: the post made it.
+// SIMULATION, of every part: the read motions of each section become a toolpath in place of the posted one, both
+//   placed where the part is (a pattern's parts are moved in the program already; a part on a work offset of its own
+//   at its view position, as the simulation panel places it), and the simulator's checks (sim.h verifyFast) run on
+//   both the read program and the posted toolpaths with the same control model on both sides (cam_sim.h
+//   ProgramOptions: cutter compensation G41/G42 of an operation compensated in the control applied by the tool's
+//   radius in the post dialect's corner style, and rapids as the machine moves them); an event of the read program
+//   whose kind and operation the posted toolpaths do not have is new: the post made it.
 // Positions the program does not state (after G28 or G53) are filled by the reader (its next known value); such
 // motions are rapids, compared by their ends.
 #pragma once
@@ -67,6 +72,10 @@ struct Report {
     std::vector<Event> events; // of the read program
     int newEvents = 0;
     std::vector<std::string> notes;
+    std::string rapidMode;       // "dogleg" or "straight": how rapids were compared and simulated
+    bool rapidModeKnown = false; // the machine definition says it (else dogleg was assumed)
+    std::string cornerStyle;     // "fanuc" or "arc": outside corners of cutter compensation (cam_control_motion.h)
+    std::size_t partsSimulated = 0;
     bool matches(double toleranceMm) const { return maxDeviationMm <= toleranceMm && readerErrors == 0; }
 };
 
@@ -78,11 +87,6 @@ gcode::Dialect dialectOf(std::string_view postDialect);
 // program's (cam_sim::buildSimProgram). A worker.
 Result<Report> verify(const cam_post::Posted& posted, const doc::DocStatePtr& state, const doc::BuildResultPtr& build,
                       const Options& options, IJobSystem& jobs, JobContext& ctx);
-
-// The read motions of one section with cutter compensation G41/G42 applied by `radius` (XY moves: a straight move
-// shifts by the radius beside it, an arc changes its radius, the move that switches it on starts at its programmed
-// point, the gaps at corners are joined by straight moves). Moves without compensation are kept as they are.
-std::vector<gcode::Motion> compensated(const std::vector<gcode::Motion>& motions, double radius);
 
 // A report as text for people: one line per finding, the summary first.
 std::string reportText(const Report& report, double toleranceMm);

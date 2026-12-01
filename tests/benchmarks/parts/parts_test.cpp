@@ -713,7 +713,7 @@ void verifyPosts(const PartDef& d)
                 auto camCopy = std::make_shared<cam::CamState>(*state->cam);
                 for (cam::Setup& su : camCopy->setups) {
                     if (su.id == setup.id)
-                        su.parts.copies.push_back(cam::PartCopy{2, 0, 0});
+                        su.parts.copies.push_back(cam::PartCopy{2, 250, 0}); // placed 250 mm along X
                 }
                 auto twoParts = std::make_shared<doc::DocState>(*state);
                 twoParts->cam = camCopy;
@@ -731,6 +731,33 @@ void verifyPosts(const PartDef& d)
                 CHECK(subReport->matches(o.toleranceMm));
                 CHECK(subReport->unrecognisedLines.empty());
                 CHECK(subReport->newEvents == 0);
+                // Every part is simulated, each where it is placed.
+                CHECK(subReport->simulated);
+                CHECK(subReport->partsSimulated == 2);
+
+                // A pattern of two parts 250 mm apart: the program moves the second part itself.
+                auto patternCam = std::make_shared<cam::CamState>(*state->cam);
+                for (cam::Setup& su : patternCam->setups) {
+                    if (su.id == setup.id) {
+                        su.parts.mode = cam::PartInstances::Mode::Pattern;
+                        su.parts.countX = 2;
+                        su.parts.pitchX = 250;
+                    }
+                }
+                auto pattern = std::make_shared<doc::DocState>(*state);
+                pattern->cam = patternCam;
+                api::cam_post::Inputs in3 = in;
+                in3.state = pattern;
+                auto pat = api::cam_post::run(in3, s, ctx);
+                REQUIRE(pat);
+                auto patReport = api::cam_verify_post::verify(*pat, pattern, build, o, app.jobs(), ctx);
+                REQUIRE(patReport);
+                INFO(api::cam_verify_post::reportText(*patReport, o.toleranceMm));
+                CHECK(patReport->matches(o.toleranceMm));
+                CHECK(patReport->newEvents == 0);
+                CHECK(patReport->partsSimulated == 2);
+                // The second part's events are the first part's, moved: as many as for one part, twice.
+                CHECK(patReport->events.size() >= report->events.size());
             }
         }
     }
@@ -788,7 +815,7 @@ TEST_CASE("BP3: every setup generated, sheeted, posted with every shipped post a
 // schema gained shift, backBoreDepth and backBoreBelow (BP1-before-gap10.raycad, the document of commit 4c4b31d), and
 // BP1 as stored now, whose drill operations carry those three defaults: every operation hashes alike in both, so a
 // document saved before the change is not out of date when it is opened, and nothing downstream (the second setup's
-// carried stock) changes either.
+// carried stock) changes either. The same holds for the chamfer's sketchMaterial (gap B7).
 TEST_CASE("a document saved before the drilling schema grew hashes as before", "[bench][parts][documents]")
 {
     TempDir dir;
@@ -827,8 +854,20 @@ TEST_CASE("a document saved before the drilling schema grew hashes as before", "
     }
     CHECK(drills > 0);
     CHECK(withNewKeys == drills); // the stored document has the new keys, the old one not
+    // Gap B7 likewise: the chamfer's sketchMaterial, stored on every new chamfer operation, hashed only with sketch
+    // curves; BP1's chamfers (on model edges) have it now and hash as before.
+    int chamfers = 0, withMaterial = 0;
+    for (const auto& [id, op] : now->document->state()->cam->operations) {
+        if (op.type == "chamfer2d") {
+            ++chamfers;
+            withMaterial += op.paramsJson.find("\"sketchMaterial\"") != std::string::npos ? 1 : 0;
+        }
+    }
+    CHECK(chamfers > 0);
+    CHECK(withMaterial == chamfers);
     for (const auto& [id, op] : before->document->state()->cam->operations) {
         CHECK(op.paramsJson.find("\"backBoreDepth\"") == std::string::npos);
+        CHECK(op.paramsJson.find("\"sketchMaterial\"") == std::string::npos);
     }
     const auto a = hashes(*before);
     const auto b = hashes(*now);

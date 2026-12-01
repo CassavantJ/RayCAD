@@ -93,6 +93,11 @@ Status registerBuiltinCommands(CommandRegistry& registry)
                 return added;
             }
         }
+        for (auto& handler : commands::makeDrawingCommandHandlers()) { // drawing.* (2D drawings)
+            if (auto added = registry.add(std::move(handler)); !added) {
+                return added;
+            }
+        }
         if (auto added = registry.add(features::makeImportCommandHandler()); !added) { // document.import (T-010)
             return added;
         }

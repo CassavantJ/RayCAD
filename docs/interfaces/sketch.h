@@ -18,10 +18,13 @@ struct Slot    { SketchEntId a, b; double width; };         // sugar: expands to
 // Added (feature gap A3, sketching): a whole ellipse. majorEnd is the Point at the end of its positive major semi-axis
 // (it sets the major radius and the rotation); a Radius or Diameter dimension on an ellipse is its minor one.
 struct Ellipse { SketchEntId center, majorEnd; double minorRadius; };
+// Added with it: a part of an ellipse (what trimming an ellipse leaves), from start to end (Points on it), counter-
+// clockwise or not; centre, major end and minor radius as for Ellipse.
+struct EllipseArc { SketchEntId center, majorEnd, start, end; double minorRadius; bool ccw; };
 
 struct Entity {
     SketchEntId id;
-    std::variant<Point, Line, Arc, Circle, Spline, Slot, Ellipse> geom;
+    std::variant<Point, Line, Arc, Circle, Spline, Slot, Ellipse, EllipseArc> geom;
     bool construction = false;
 };
 
