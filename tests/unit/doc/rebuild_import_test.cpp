@@ -435,7 +435,7 @@ TEST_CASE("document.import validates its arguments and props", "[doc][rebuild][i
     const std::string hash(64, 'a');
     fails("{" + id + R"(,"props":{"sourceFile":"x.step","format":"step","fileHash":")" + hash + R"(","extra":1}})",
           "'extra'");
-    fails("{" + id + R"(,"props":{"sourceFile":"x.step","format":"stl","fileHash":")" + hash + R"("}})", "format");
+    fails("{" + id + R"(,"props":{"sourceFile":"x.step","format":"obj","fileHash":")" + hash + R"("}})", "format");
     fails("{" + id + R"(,"props":{"sourceFile":"x.step","format":"step","fileHash":"ABC"}})", "fileHash");
     fails("{" + id + R"(,"props":{"sourceFile":"x.step","format":"step","fileHash":")" + hash +
               R"(","options":{"sewTolerance":0}}})",

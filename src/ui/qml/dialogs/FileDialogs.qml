@@ -2,7 +2,8 @@
 //
 //   native   Open, Save As, Import and Export STEP/IGES/STL: the platform's file dialogs, opened when Files asks
 //            (Files.*DialogRequested); with Files.useNativeDialogs off (tests) they are not shown.
-//   themed   the unsaved-changes prompt (UnsavedChangesDialog.qml) and crash recovery at launch (RecoveryDialog.qml).
+//   themed   the unsaved-changes prompt (UnsavedChangesDialog.qml), crash recovery at launch (RecoveryDialog.qml) and
+//            the STL units prompt (StlUnitsDialog.qml, feature gap B17).
 import QtQuick
 import QtQuick.Dialogs
 import RayCad.Ui
@@ -12,7 +13,7 @@ Item {
     objectName: "fileDialogs"
 
     // A themed modal dialog is up: the shell's shortcuts (and Esc's job cancel) stand back.
-    readonly property bool modalShown: unsavedLoader.active || recoveryLoader.active
+    readonly property bool modalShown: unsavedLoader.active || recoveryLoader.active || stlUnitsLoader.active
 
     // ---------- native dialogs ----------
     Connections {
@@ -120,9 +121,17 @@ Item {
         }
     }
     Loader {
+        id: stlUnitsLoader
+        anchors.fill: parent
+        active: Files.stlUnitsPromptVisible && !unsavedLoader.active
+        sourceComponent: Component {
+            StlUnitsDialog {}
+        }
+    }
+    Loader {
         id: recoveryLoader
         anchors.fill: parent
-        active: Session.recoveryPromptVisible && !unsavedLoader.active
+        active: Session.recoveryPromptVisible && !unsavedLoader.active && !stlUnitsLoader.active
         sourceComponent: Component {
             RecoveryDialog {}
         }

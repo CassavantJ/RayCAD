@@ -32,6 +32,9 @@ struct ImportProps {
     kernel::ImportOptions options;
     Body::Role role = Body::Role::Part;
     std::optional<UnitSystem> sourceUnits;
+    // STL only (feature gap B17): the unit the file's numbers are in ("stlUnits"; "mm" when absent). Set for every
+    // STL import (Metric by default), nullopt for STEP and IGES.
+    std::optional<UnitSystem> stlUnits;
     std::optional<std::vector<ImportBody>> bodies;
     std::vector<std::string> warnings;
 };
@@ -47,7 +50,7 @@ std::string writeImportCommandArgs(const FeatureId& feature, const std::string& 
 
 // 64 lower-case hex digits.
 std::optional<Hash256> parseHashHex(std::string_view text);
-// From the extension, any case: .step .stp .p21 are STEP, .iges .igs are IGES.
+// From the extension, any case: .step .stp .p21 are STEP, .iges .igs are IGES, .stl is STL.
 std::optional<ImportFormat> formatFromPath(std::string_view path);
 std::string_view formatName(ImportFormat format);
 // The last component of a path written with '/' or '\'.

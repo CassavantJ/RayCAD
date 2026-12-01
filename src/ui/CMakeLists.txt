@@ -101,6 +101,7 @@ set(RAY_UI_QML_FILES
     qml/dialogs/DialogBase.qml
     qml/dialogs/UnsavedChangesDialog.qml
     qml/dialogs/RecoveryDialog.qml
+    qml/dialogs/StlUnitsDialog.qml
     qml/dialogs/ReadOnlyNotice.qml
     qml/dialogs/FileDialogs.qml
     qml/panels/ShortcutSettings.qml

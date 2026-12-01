@@ -95,10 +95,10 @@ QStringList filtersFor(const QString& actionId)
         return {tr("RayCAD documents (*.raycad)"), all};
     }
     if (id.contains(QLatin1String("import"))) {
-        return {tr("STEP and IGES files (*.step *.stp *.p21 *.iges *.igs)"), all};
+        return {tr("STEP, IGES and STL files (*.step *.stp *.p21 *.iges *.igs *.stl)"), all};
     }
     if (id.contains(QLatin1String("open"))) {
-        return {tr("RayCAD, STEP and IGES files (*.raycad *.step *.stp *.p21 *.iges *.igs)"), all};
+        return {tr("RayCAD, STEP, IGES and STL files (*.raycad *.step *.stp *.p21 *.iges *.igs *.stl)"), all};
     }
     return {all};
 }
