@@ -107,6 +107,9 @@ std::map<Uuid, Vec2> pointsOf(const sketch::Sketch& model)
         } else if (const auto* sl = std::get_if<sketch::Slot>(&e.geom)) {
             used.insert(sl->a.value);
             used.insert(sl->b.value);
+        } else if (const auto* el = std::get_if<sketch::Ellipse>(&e.geom)) {
+            used.insert(el->center.value); // an ellipse's own points are not places to drill
+            used.insert(el->majorEnd.value);
         }
     }
     std::map<Uuid, Vec2> out;

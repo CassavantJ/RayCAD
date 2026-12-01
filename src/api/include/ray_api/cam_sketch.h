@@ -3,8 +3,8 @@
 //
 // A sketch's curves are its line, arc, circle and spline entities that are not construction geometry, at their stored
 // (last solved) coordinates, on the sketch's plane as the build places it now (sketch_edit::resolvePlane: a face
-// plane follows its face); a slot entity counts as its four curves. Points that no curve uses are places to drill.
-// Not one of the contract headers in include/ray/.
+// plane follows its face); a slot entity counts as its four curves. Ellipses are not offered yet. Points that no curve
+// uses are places to drill. Not one of the contract headers in include/ray/.
 #pragma once
 
 #include <ray/api.h>

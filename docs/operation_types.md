@@ -359,6 +359,6 @@ plane: a sketch edit makes the operation out of date, and a curve deleted from t
 - Drilling at sketch points (standalone points) and circle centres takes `depthFrom` "value": the model has no hole
   there to give a depth.
 - A setup may have no part body when its stock is a solid body (a plate or soft jaw machined from sketch curves alone).
-- Not yet: chamfer2d (it needs the wall under the edge).
+- Not yet: chamfer2d (it needs the wall under the edge), and sketch ellipses (their points are not offered to drill).
 Tests: tests/unit/cam/sketch_geometry_test.cpp (contour2d, pocket2d, adaptive2d, engrave, slot, drill, a setup without
 part bodies, slot entities and points) and the operation panel's sketch row (tests/ui/cam/operation_test.cpp).
