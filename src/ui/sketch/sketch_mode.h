@@ -141,6 +141,10 @@ public:
     // view.sketchGrid (the grid behind the sketch) is read and toggled here.
     void setSettings(SettingsObject* settings);
     bool gridOn() const;
+    // view.sketchGridSnap: drawing tools and dragged points go to the grid's crossings (the weakest snap).
+    bool gridSnapOn() const;
+    // The grid's spacing at the middle of the view now (what is drawn and snapped to); nullopt without a view.
+    std::optional<sketchui::GridSpacing> gridNow() const;
 
     bool active() const { return active_; }
     bool placing() const { return placing_; }
@@ -278,6 +282,8 @@ private:
     void run(const QString& actionId, std::string argsJson, const QString& label, std::function<void(bool)> done = {});
     void apply(const sketchui::Action& action);
     void afterToolInput();
+    void hoverTool(Vec2 uv, double tol, bool snapping); // the tool's hover, with Snap to Grid's step
+    Vec2 dragTarget(Vec2 target, Qt::KeyboardModifiers mods) const;
     void updateOverlay();
     void updateHint();
     double snapTolerance(QPointF pos) const;

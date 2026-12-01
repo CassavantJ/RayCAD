@@ -78,6 +78,8 @@ struct UserSettings {
     bool originInDesign = true;
     bool originInCam = false;
     bool sketchGrid = false; // "view.sketchGrid": the grid behind a sketch being edited (display only)
+    bool sketchGridSnap =
+        false; // "view.sketchGridSnap": sketch points go to grid crossings (independent of the grid shown)
     // ---- window ----
     std::optional<WindowGeometry> window;     // nullopt until the window was closed once
     std::map<std::string, PanelState> panels; // "model", "properties": every known panel is listed

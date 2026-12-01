@@ -151,6 +151,9 @@ std::vector<KeyDef> makeKeys()
     add("view.sketchGrid", "Sketch grid",
         "A grid on the sketch plane behind the geometry while a sketch is edited, its spacing following the zoom",
         booleanSchema(), Value::boolean(false));
+    add("view.sketchGridSnap", "Snap to grid",
+        "While sketching, points go to the nearest crossing of the sketch grid's lines when nothing else is snapped to",
+        booleanSchema(), Value::boolean(false));
     // ---- window ----
     add("window.x", "Window left", "Left edge of the main window in logical pixels", integerRange(-100000, 100000),
         Value());
@@ -564,6 +567,7 @@ UserSettings SettingsStore::Impl::typed() const
     s.originInDesign = optBool("view.origin.model").value_or(true);
     s.originInCam = optBool("view.origin.cam").value_or(false);
     s.sketchGrid = optBool("view.sketchGrid").value_or(false);
+    s.sketchGridSnap = optBool("view.sketchGridSnap").value_or(false);
     const auto x = optInt("window.x");
     const auto y = optInt("window.y");
     const auto w = optInt("window.width");
