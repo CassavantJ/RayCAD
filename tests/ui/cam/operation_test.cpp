@@ -46,6 +46,7 @@
 
 #include <ray_api/cam_operation.h>
 #include <ray_api/cam_tools.h>
+#include <ray_api/sketch_edit.h>
 #include <ray_api/viewer.h>
 
 #include <ray/kernel.h> // T-055: finding the faces and edges to pick
@@ -3013,6 +3014,113 @@ TEST_CASE("engraving two lines of text typed in the panel's text area", "[cam][e
     w.checkNoWarnings();
 }
 
+// Gap B7: the panel's sketch row: a sketch's curves added whole, then curves and points picked by their markers in the
+// view (Shift: the whole chain), the note that the part is not gouge-checked, and OK storing them.
+TEST_CASE("the operation panel's sketch row: a whole sketch, then curves picked in the view", "[cam][e2e][sketch]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.open(kPlate);
+    w.toWorkspace(ui::kCamWorkspace);
+    // A sketch on XY: a 20 x 10 rectangle and a standalone point.
+    sketch::Sketch model;
+    const auto ent = [](int k) {
+        return SketchEntId{Uuid::fromString("a6000000-0000-4000-8000-0000000000" + std::to_string(10 + k))};
+    };
+    const Vec2 corners[] = {{10, 10}, {30, 10}, {30, 20}, {10, 20}};
+    for (int k = 0; k < 4; ++k)
+        model.entities.push_back(sketch::Entity{ent(k), sketch::Point{corners[k]}, false});
+    for (int k = 0; k < 4; ++k)
+        model.entities.push_back(sketch::Entity{ent(4 + k), sketch::Line{ent(k), ent((k + 1) % 4)}, false});
+    model.entities.push_back(sketch::Entity{ent(8), sketch::Point{Vec2{20, 15}}, false});
+    const FeatureId sketchId{Uuid::fromString("a6000000-0000-4000-8000-000000000001")};
+    REQUIRE(w.invoke("feature.sketch.add",
+                     api::sketch_edit::sketchAddArgs(sketchId, "Plate sketch", R"({"principal":"xy"})", model)));
+    addSetup(w);
+    newOperation(w, 0, QStringLiteral("contour2d"));
+    w.shown(QStringLiteral("operationSketchRow"));
+    // The whole sketch: four curves.
+    w.click("operationSketchAdd");
+    REQUIRE(QTest::qWaitFor([&] { return w.op()->sketchPicks().size() == 1; }, 5000));
+    CHECK(w.op()->sketchPicks().front().toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("4")));
+    w.shown(QStringLiteral("operationSketchOnlyNote"));
+    // Removed again, then picked in the view: one line clicked where it is drawn, then the chain with Shift+click, and
+    // the point by its marker (the only marker: the lines are long enough on screen to click).
+    w.op()->removeSketch(0);
+    REQUIRE(w.op()->sketchPicks().isEmpty());
+    w.click("operationSketchPick");
+    REQUIRE(QTest::qWaitFor([&] { return w.op()->sketchPicking() && w.op()->sketchMarkers().size() == 1; }, 5000));
+    CHECK(w.op()->sketchMarkers().front().toMap().value(QStringLiteral("point")).toBool());
+    QQuickItem* view = w.view();
+    const auto placeOf = [&](int index) {
+        const std::optional<QPointF> p = w.op()->sketchItemPlace(index);
+        REQUIRE(p);
+        return view->mapToScene(*p);
+    };
+    // The pointer over the first line: it is named, and a click takes it.
+    w.sendMouse(QEvent::MouseMove, placeOf(0), Qt::NoButton, Qt::NoButton);
+    QCoreApplication::processEvents();
+    INFO("hover: " << w.op()->sketchHoverText().toStdString());
+    CHECK(w.op()->sketchHoverText().contains(QStringLiteral("a line")));
+    CHECK(w.find(QStringLiteral("operationSketchHint"))->property("text").toString() == w.op()->sketchHoverText());
+    w.clickScene(placeOf(0));
+    REQUIRE(QTest::qWaitFor([&] { return w.op()->sketchPicks().size() == 1; }, 5000));
+    CHECK(w.op()->sketchPicks().front().toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("1")));
+    // Shift+click on the next: the rest of the chain.
+    const QPointF next = placeOf(1);
+    for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+        QMouseEvent e(type, next, w.window()->mapToGlobal(next), Qt::LeftButton,
+                      type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::ShiftModifier);
+        QGuiApplication::sendEvent(w.window(), &e);
+    }
+    QCoreApplication::processEvents();
+    CHECK(w.op()->sketchPicks().front().toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("4")));
+    w.shot(QStringLiteral("b7_sketch_curves_picked"));
+    // The point, by its marker: in, then out again.
+    QQuickItem* marker = w.shown(QStringLiteral("operationSketchMarker.4"));
+    w.click(marker);
+    CHECK(w.op()
+              ->sketchPicks()
+              .front()
+              .toMap()
+              .value(QStringLiteral("text"))
+              .toString()
+              .contains(QStringLiteral("4 curves, 1 point")));
+    w.click(marker);
+    CHECK_FALSE(w.op()
+                    ->sketchPicks()
+                    .front()
+                    .toMap()
+                    .value(QStringLiteral("text"))
+                    .toString()
+                    .contains(QStringLiteral("point")));
+    // A drag (a box) picks nothing.
+    const QPointF from = placeOf(0);
+    w.sendMouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+    w.sendMouse(QEvent::MouseMove, from + QPointF(30, 30), Qt::NoButton, Qt::LeftButton);
+    w.sendMouse(QEvent::MouseButtonRelease, from + QPointF(30, 30), Qt::LeftButton, Qt::NoButton);
+    QCoreApplication::processEvents();
+    CHECK(w.op()->sketchPicks().front().toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("4")));
+    w.op()->setSketchPicking(false);
+    CHECK(w.op()->sketchHoverText().isEmpty());
+    // A tool, its feeds, side outside, then OK: the operation keeps the four curves.
+    w.op()->form()->setValue(QStringLiteral("side"), QStringLiteral("outside"));
+    REQUIRE(QTest::qWaitFor([&] { return pickerList(w)->count() > 0; }, 10000));
+    chooseTool(w, QStringLiteral("3f550375-46eb-47d0-9b8c-4fedbcb8466d"), QStringLiteral("10 mm 4FL"));
+    w.click("operationUseCalculated");
+    REQUIRE(QTest::qWaitFor([&] { return w.op()->feedsState() == QStringLiteral("calculated"); }, 5000));
+    const std::size_t undoBefore = w.undoCount();
+    const bool can = QTest::qWaitFor([&] { return w.op()->canCommit(); }, kTimeoutMs);
+    INFO("status: " << statusLine(w).toStdString());
+    REQUIRE(can);
+    REQUIRE(w.op()->commit());
+    REQUIRE(QTest::qWaitFor([&] { return !w.op()->active() && w.undoCount() == undoBefore + 1; }, kTimeoutMs));
+    const cam::Operation& op = w.document()->state()->cam->operations.begin()->second;
+    REQUIRE(op.sketchGeometry.size() == 1);
+    CHECK(op.sketchGeometry.front().entities.size() == 4);
+    CHECK(op.geometry.empty());
+    w.checkNoWarnings();
+}
 int main(int argc, char** argv)
 {
     // The real user profile is never touched.

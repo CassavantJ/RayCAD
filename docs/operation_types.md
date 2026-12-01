@@ -6,7 +6,7 @@ first one and is the example throughout; the milling types (T-052 to T-056) foll
 
 ## The types
 
-Thirteen types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin_ops.cpp`), each with its schema in
+Sixteen types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin_ops.cpp`), each with its schema in
 `schemas/ops/<type>.schema.json` (whose top `description` says what the type reads) and its rules in the header
 `src/cam/ops/<type>.h`:
 
@@ -24,6 +24,9 @@ Thirteen types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/bui
 | `adaptive3d` | gap B3 | faces (optional) | Roughs the stock round a 3D part level by level with adaptive2d's constant-engagement engine, keeping the radial and axial stock to leave from every part of the part above each level (curved, sloped and overhanging faces included), flat, bull nose or ball end mill, helix, ramp or open-edge entry, extra levels on flat faces, rest machining from earlier operations |
 | `parallel3d` | gap B3 | faces (optional) | "3D parallel finishing": straight passes at an angle one stepover apart (zigzag or one way, an optional cross pass at 90 degrees), the tip following the part as a drop-cutter finds it for the tool's true shape (flat, bull nose or ball end mill) with the radial and axial stock to leave, refined where the height changes fast so no move cuts below it; links stay down only where proven clear, else retract |
 | `waterline3d` | gap B3 | faces (optional) | "3D waterline finishing": closed contours at Z levels one stepdown apart from the top down, where the tool's true shape touches the part with its stock to leave, kept where the part is steeper than a slope limit (shallow areas are left to `parallel3d`), climb or conventional, every point and move checked with the drop-cutter, arcs fitted where they check free, stepping down from level to level where proven clear |
+| `scallop3d` | gap B3 | faces (optional) | "3D scallop finishing": passes one constant 3D stepover apart (given as a distance or as the scallop height a ball or bull nose's corner leaves), offset along the surface the tool's tip follows from the boundary inward, so the scallop stays about the same on flat, sloped and steep areas; flat, bull nose or ball end mill, climb or conventional, every point and move proven with the drop-cutter |
+| `pencil3d` | gap B3 | faces (optional) | "3D pencil finishing": passes along the concave corners where a ball or bull nose touches the part at two points at once (internal edges, fillets smaller than its corner, the feet of walls and slopes), found where the drop-cutter's contact face changes in a valley of its surface and the faces meet at the corner angle or more, with optional offset passes either side a stepover apart along the surface; every point and move proven with the drop-cutter |
+| `flatarea3d` | gap B3 | faces (optional) | "3D flat-area finishing": only the flat faces looking up, each at its own height with the axial stock, by offset rings (as `pocket2d`'s, with its coverage check and half rings) of a flat or bull nose end mill over the part of each face the tool reaches there with the radial stock from the walls; every ring proven against the drop-cutter with the tool grown by half the sample spacing; parts it cannot reach reported |
 | `helicalbore` | feature gap 10 | holes | "Bore (helical)": mills a round hole or its counterbore to size with an end mill on one helix to depth, a flat circle at the bottom and an optional finishing pass (out to the wall, a circle, a helix up), climb or conventional, compensation in the computer, the control or for wear; refused when the clearance height is below the top of the stock, the part or a fixture. `pocket2d` was not used: it picks floors or outlines (a through hole has none) and clears in rings per step-down |
 
 Areas bounded by picked edges (added after T-104, gaps G1 and G2 of `docs/proving/parts.md`): a part's outside cut
@@ -107,6 +110,43 @@ check of every move, with the surface's finish measured on a flat face, the sphe
 a neck, a shank and a holder beside a pillar, a fixture above the retract and the clearance heights, the directions and
 the cross pass, picked faces with a boundary offset, a through hole, and the waterline's chords pushed out and left
 out.
+
+More 3D finishing (gap B3), on the same base, the surface D and `finishing.h`'s checks, reach, fixtures and linking,
+plus two shared pieces: `src/cam/ops/surface3d/cl_grid.h` (D on a grid of nodes with the triangle each drop came
+from, marching-squares contours of a field on that grid, a shortest-path distance along the surface D, the distance
+to a boundary) and `src/cam/ops/surface3d/drape.h` (an XY polyline laid on D: parallel3d's sampling, refinement,
+staircases and simplification on each straight edge, every point and chord proven against the exact drop-cutter, cut
+where a fixture holds the tool up or its body or holder would reach the part). The grid only says where passes go; no
+emitted point or move relies on it. `scallop3d` ("3D scallop finishing") measures the distance along D from the
+boundary (the outline grown by the boundary offset, as parallel3d's) with Dijkstra on a 16-neighbour stencil (within
+2.7 % on a plane, never short, so passes err closer), contours it every stepover (the stepover from a scallop height
+h with corner radius c: 2 sqrt(h (2c - h))), places each contour point where the distance at that point equals the
+level and restores the sharp corners where two fronts meet, pushes each convex corner out along its bisector so the
+area outside it is no farther from a pass than s / 2, adds half-stepover passes beside ridges of the distance (where
+two fronts meet below the next level), drops points where D stands vertical (left to `waterline3d`), and lays each
+pass with the drape; climb puts the part not yet finished on the tool's right. Its rules are in
+`src/cam/ops/scallop3d/op.h`; the test (`tests/unit/cam/finish3d_more_test.cpp`, `ray_cam_finish3d_more_tests`, the
+invariant checker's cases in `ray_cam_finish3d_more_slow`) runs it on a part with a 25 degree ramp, a plateau, a boss
+with a fillet smaller than the tools' corner, a sphere cap and a pocket, and measures the scallop square to the ramp
+against the flat-face value. `pencil3d` ("3D pencil finishing", a ball or bull nose end mill) labels each grid node
+with the part's face its drop came from; on every grid edge between two labels it bisects from the lower node to
+where the contact changes, and keeps that point when D bends up there (a valley, not the ridge a convex edge makes)
+and the faces meet at the corner angle or more (the larger of the contact triangles' normals and the turn of D's
+profile, which covers a cliff of D whose upper contact lies on an edge); the points are joined cell by cell into
+chains, moved half the tolerance to the lower face's side (so the chords across a curved corner do not climb the wall
+beside it), and laid with the drape; offset passes are contours of the distance along the surface from the chains
+(none round a chain's ends). Its rules are in `src/cam/ops/pencil3d/op.h`; its test, in the same file, finds the
+boss's fillet all round, the pocket's floor-to-wall corner with a bull nose, and the ramp's 25 degree foot only when
+the corner angle is below 25 degrees. `flatarea3d` ("3D flat-area finishing", a flat or bull nose end mill) takes
+the part's planes square to Z looking up (picked, or all), groups them by height and cuts each level at exactly the
+drop-cutter's height over it (the faces' mesh with the axial stock and the raise); the tool's centre stays in the
+faces grown by the tool's flat less the shadow (`shadow.h`) of everything whose mesh rises above the level grown by
+the tool's radius, the radial stock and a margin, and rings are that area shrunk a stepover at a time, with
+`pocket2d`'s coverage rule (half rings where a band's middle would be left) and a warning for what the tool cannot
+reach (under an overhang, narrower than the tool); every ring is sampled every 0.03 mm and proven with the tool grown
+by half that, cut where a proof or the reach of the tool's body fails. Its rules are in `src/cam/ops/flatarea3d/op.h`;
+its test covers the four flat faces of the same part at their heights, nothing cut off them, picks, and a face under a
+bridge reported.
 
 Known limits of the types as they are: `pocket2d` takes the walls as vertical (the footprint at the floor);
 `chamfer2d` and `engrave` take edges only (their generators refuse faces); geometry is picked on model faces and
@@ -345,14 +385,27 @@ For each type:
 
 ## Sketch curves (gap B7)
 
-contour2d, pocket2d and adaptive2d with `area` "outside" ("Bounded by edges"), engrave and slot take the curves of a
-sketch as well as edges of the model (Operation::sketchGeometry; the operation panel's sketch row adds every curve of a
-sketch that is not construction geometry). The curves are machined where the sketch is now, on its plane: a sketch edit
-makes the operation out of date, and a curve deleted from the sketch makes its reference broken. With only sketch
-curves the part bodies are not the finished part for that operation: nothing is checked against them (the sketch says
-what is cut), fixtures still are. A closed chain bounded by sketch curves is cut inside (a pocket, hole or slot drawn in
-the sketch), to `bottomOffset` below the sketch plane; a contour needs its tool side set (there is no material beside a
-sketch curve to find it from). Not yet: chamfer2d (it needs the wall under the edge), slots and points of a sketch,
-picking single curves (a whole sketch is added), setups without a part body. Proven by tests so far: contour2d and
-pocket2d (tests/unit/cam/sketch_geometry_test.cpp); engrave, adaptive2d and slot take the curves the same way but are
-untested.
+contour2d, pocket2d and adaptive2d with `area` "outside" ("Bounded by edges"), engrave, chamfer2d and slot with
+`slotFrom` "edges" take the curves of a sketch as well as edges of the model, and drill takes its points and circles
+(Operation::sketchGeometry). In the operation panel, the sketch row adds every curve and point of a sketch, or, with
+its pick button, draws the sketches in the view: a click on a drawn curve adds or removes it (the curve under the
+pointer is drawn stronger and named in the panel), Shift+click every curve joined to it end to end. Markers are the
+fallback where a click on the drawing cannot reach: every standalone point, and curves under 16 px long on screen.
+Curves are lines, arcs, circles, splines, ellipses and slots (a slot entity is its two sides and two end half circles;
+an ellipse is 16 cubic pieces within a few nanometres of it, picked together); construction geometry is left out. The
+curves are machined where the sketch is now, on its plane: a sketch edit makes the operation out of date, and a curve
+deleted from the sketch makes its reference broken.
+- With only sketch curves, the operation does not check the part bodies for gouges (the sketch says what is cut);
+  fixtures still are. The operation panel and the setup sheet say so for every such operation.
+- A closed chain of sketch curves is cut inside (a pocket, hole or slot drawn in the sketch) down to `bottomOffset`
+  below the sketch plane; a slot's outline counts as its walls. A contour needs its tool side set.
+- Drilling at sketch points (standalone points) and circle centres takes `depthFrom` "value": the model has no hole
+  there to give a depth.
+- A setup may have no part body when its stock is a solid body (a plate or soft jaw machined from sketch curves alone).
+- chamfer2d on sketch curves has no wall to show the material's side: the outline must close, and its
+  `sketchMaterial` says whether the material is inside it (a plate's or boss's outline) or outside it (a hole's or
+  pocket's rim). The width is `width`, the depth follows from the tool's angle, as on the model.
+- An ellipse's own centre and axis points are not places to drill.
+Tests: tests/unit/cam/sketch_geometry_test.cpp (contour2d, pocket2d, adaptive2d, engrave, slot, chamfer2d, drill, a
+setup without part bodies, slot entities, ellipses and points), the operation panel's sketch row
+(tests/ui/cam/operation_test.cpp) and a setup without a part body in the setup panel (tests/ui/cam/cam_test.cpp).

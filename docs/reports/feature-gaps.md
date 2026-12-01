@@ -158,7 +158,7 @@ Repository paths are relative to the root.
 | WCS from geometry, origin choice, G54 and up | NC-b | Y | NC-b | Present: Z from a face, X from an edge, stock corner, top centre or model point, flips, work-offset number | `Wcs` in `include/ray/cam.h` |
 | Multiple setups per part | NC-b | Y | NC-b | Present | `cam.setup.add`, `CamState::setups` |
 | In-process stock carried between setups | NC-b | Y | Y (Mill and up) | Present | `FromSetupStock`, `src/cam/stock.cpp` |
-| Several work offsets or parts in one setup | NC-b | NC-b | NC-b | Absent: one work offset per setup | `Wcs::workOffset` |
+| Several work offsets or parts in one setup | NC-b | NC-b | NC-b | Present (gap 6): work offsets or a pattern of parts, by part or by tool | `Setup::parts` in `include/ray/cam.h` |
 | Probing: WCS, in-process, tool setting | P (SWC-Pro) | Y (WCS probing in base; more in Ext) | P (paid add-on) | Absent. Deliberately v2; this shop has no probes. | `BRIEF.md` CAM table |
 | Machine definitions | Y | Y | Y | Present: four definitions marked unverified | `resources/library/machines/`, `schemas/machine.schema.json` |
 
@@ -222,8 +222,8 @@ operation types exist in `src/cam/ops/`.
 | Feed reduced where engagement rises | P (VoluMill) | Y (Optimal Load) | Y | Present (adaptive) | `adaptive2d.schema.json` `reducedFeed` |
 | Arc fitting | NC | NC | NC | Present | `src/cam/geom2d_fit.cpp` |
 | Smoothing codes in the post | NC | NC | NC | Partial: Haas G187 property | `resources/library/posts/haas-*.post.js` |
-| Operation order | NC-b | P (hole templates group by tool) | NC-b | Partial: manual move up and down; no sort by tool | `cam.tree.moveUp/moveDown` |
-| Duplicate, copy and paste an operation | NC-b | NC-b | NC-b | Absent. Templates are the only reuse. | `src/doc/commands/cam_commands.cpp`, `src/ui/cam/` |
+| Operation order | NC-b | P (hole templates group by tool) | NC-b | Present: move up and down, sort by tool with a warning on avoidable tool changes (gap B6) | `cam.tree.sortByTool`, `src/api/cam_sort.cpp` |
+| Duplicate, copy and paste an operation | NC-b | NC-b | NC-b | Present (gap 5): operations and setups, one undo step each | `cam.operation.paste`, `cam.setup.paste` |
 | Pattern or transform of operations | NC-b | NC-b | NC-b | Absent | none found |
 | Toolpath trim or edit | NC | P (Ext) | Y | Absent | none found |
 | Rest material within a setup | Y | Y | Y | Partial: only stock from an earlier setup is known; operations in one setup do not see each other's cuts. Rest machining is v2 in the brief. | `docs/operation_types.md` "Known limits", `src/cam/ops/adaptive2d/engine.h` |
@@ -249,7 +249,7 @@ operation types exist in `src/cam/ops/`.
 | Machine travel limits | NC-b | Y | Y | Present | `TravelLimit` |
 | Machine kinematic simulation | N (CAMWorks add-on) | Y | P (Mill and up) | Absent. Deliberately v2. | `BRIEF.md` |
 | Simulation of the posted G-code | NC | NC | Y (post-driven) | Absent. Deliberately v2. | `BRIEF.md` |
-| As-machined against design, colour map | NC | NC-b | Y | Absent. Deliberately v2; `DeviationMap` is declared only. | `include/ray/sim.h` |
+| As-machined against design, colour map | NC | NC-b | Y | Present (gap B8, pulled forward from v2): gouge, within-tolerance and stock-left bands in theme colours at the timeline's position, a legend, a tolerance, the largest values in mm and a probe | `sim::DeviationField` in `include/ray/sim.h`, `src/ui/cam/sim_tool.cpp` |
 | Cycle-time estimate | NC-b | NC-b | NC-b | Present: per-axis acceleration, rapid and feed limits, tool change time | `src/cam/cycletime.cpp` |
 
 ### 2.13 Posting and NC output

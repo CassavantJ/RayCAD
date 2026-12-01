@@ -685,3 +685,53 @@ TEST_CASE("a setup turned over with its stock from the first: states, the previe
     REQUIRE_FALSE(refused);
     CHECK_THAT(refused.error().message, ContainsSubstring("earlier setup"));
 }
+
+TEST_CASE("the colour map cuts a triangle where it crosses the tolerance: no band hides another", "[sim][compare]")
+{
+    const auto area = [](const kernel::Mesh& m) {
+        double a = 0;
+        for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+            const auto p = [&](std::size_t k) {
+                const std::uint32_t i = m.indices[t + k];
+                return Vec3{m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]};
+            };
+            const Vec3 a0 = p(0), a1 = p(1), a2 = p(2);
+            const Vec3 u{a1.x - a0.x, a1.y - a0.y, a1.z - a0.z}, v{a2.x - a0.x, a2.y - a0.y, a2.z - a0.z};
+            const Vec3 c{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+            a += std::sqrt(c.x * c.x + c.y * c.y + c.z * c.z) / 2;
+        }
+        return a;
+    };
+    const double tol = 0.05;
+    // d runs linearly along X from -0.1 at x = 0 to +0.1 at x = 2, so the bands meet at x = 0.5 and x = 1.5.
+    const cs::BandCorner a{{0, 0, 0}, -0.1}, b{{2, 0, 0}, 0.1}, c{{2, 2, 0}, 0.1};
+    kernel::Mesh g, w, l;
+    cs::splitIntoBands({a, b, c}, tol, g, w, l);
+    const double whole = 2.0; // the triangle's area (0 <= y <= x <= 2)
+    // Below x = 0.5 the triangle has 0.5^2 / 2 = 0.125 of it; beyond x = 1.5, 2 - 1.5^2 / 2 = 0.875.
+    CHECK(area(g) == Catch::Approx(0.125).margin(1e-6));
+    CHECK(area(l) == Catch::Approx(0.875).margin(1e-6));
+    CHECK(area(w) == Catch::Approx(whole - 0.125 - 0.875).margin(1e-6));
+    // One corner just past the tolerance outside, the others well within: the stock left shows, however small.
+    kernel::Mesh g2, w2, l2;
+    cs::splitIntoBands({cs::BandCorner{{0, 0, 0}, 0}, cs::BandCorner{{1, 0, 0}, 0}, cs::BandCorner{{0, 1, 0}, 0.06}},
+                       tol, g2, w2, l2);
+    CHECK(g2.indices.empty());
+    CHECK_FALSE(l2.indices.empty());
+    CHECK_FALSE(w2.indices.empty());
+    // Within everywhere, and a corner exactly on the edge: one triangle, in one band.
+    kernel::Mesh g3, w3, l3;
+    cs::splitIntoBands({cs::BandCorner{{0, 0, 0}, 0}, cs::BandCorner{{1, 0, 0}, tol}, cs::BandCorner{{0, 1, 0}, -tol}},
+                       tol, g3, w3, l3);
+    CHECK(g3.indices.empty());
+    CHECK(l3.indices.empty());
+    CHECK(w3.indices.size() == 3);
+    // A gouge corner and a stock-left corner on one triangle: both show.
+    kernel::Mesh g4, w4, l4;
+    cs::splitIntoBands({cs::BandCorner{{0, 0, 0}, -0.2}, cs::BandCorner{{1, 0, 0}, 0.2}, cs::BandCorner{{0, 1, 0}, 0}},
+                       tol, g4, w4, l4);
+    CHECK_FALSE(g4.indices.empty());
+    CHECK_FALSE(l4.indices.empty());
+    CHECK(area(g4) + area(w4) + area(l4) == Catch::Approx(0.5).margin(1e-6));
+    CHECK(g4.normals.size() == g4.positions.size());
+}

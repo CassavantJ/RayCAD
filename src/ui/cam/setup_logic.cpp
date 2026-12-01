@@ -279,8 +279,9 @@ ArgsResult setupArgs(const SetupInput& in, const LengthFn& length, bool adding)
     };
     if (in.name.trimmed().isEmpty())
         return fail(tr("Give the setup a name"), QStringLiteral("name"));
-    if (in.partBodies.isEmpty())
-        return fail(tr("Choose at least one part body"), QStringLiteral("bodies"));
+    // Gap B7: no part body is allowed with a solid stock (a plate or jaw machined from sketch curves alone).
+    if (in.partBodies.isEmpty() && in.stock != QLatin1String("solid"))
+        return fail(tr("Choose at least one part body, or a solid body as the stock"), QStringLiteral("bodies"));
     QJsonObject a;
     a.insert(QStringLiteral("id"), in.id);
     a.insert(QStringLiteral("name"), in.name.trimmed());

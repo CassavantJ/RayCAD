@@ -59,10 +59,15 @@ Result<Hash256> carriedStockKey(const CamSnapshot& snapshot, const naming::IReso
 // putRest), nullopt when there is no such operation (the setup's own starting stock is then what is left).
 bool restFromPrevious(std::string_view paramsJson);
 
-// Gap B7: the operation's sketch curves (Operation::sketchGeometry) as one profile per reference, in order: its
-// sketch's plane and one loop of the listed curves (open or closed). ReferenceBroken for a sketch that is not in
-// CamSnapshot::sketches or a curve it no longer has.
-Result<std::vector<kernel::Profile>> sketchProfiles(const CamSnapshot& snapshot, const Operation& op);
+// Gap B7: the operation's sketch curves (Operation::sketchGeometry) per reference, in order: its sketch's plane and
+// one loop of the listed curves (open or closed; none when it names only points), and the places to drill it names
+// (standalone points, diameter 0, and circle centres with their diameter; in the plane, mm). ReferenceBroken for a
+// sketch that is not in CamSnapshot::sketches or an entity it no longer has.
+struct SketchRefGeometry {
+    kernel::Profile profile;
+    std::vector<std::pair<Vec2, double>> holes;
+};
+Result<std::vector<SketchRefGeometry>> sketchProfiles(const CamSnapshot& snapshot, const Operation& op);
 std::vector<OperationId> earlierOperations(const CamState& state, const Setup& setup, const OperationId& op);
 Result<std::optional<Hash256>> restStockKey(const CamSnapshot& snapshot, const naming::IResolver& resolver,
                                             const OperationId& op);

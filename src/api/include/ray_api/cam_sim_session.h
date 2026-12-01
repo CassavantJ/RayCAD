@@ -41,6 +41,7 @@
 #include <ray/api.h>
 #include <ray_api/cam_sim.h>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -197,10 +198,38 @@ public:
     // The display at the current position without moving (a full refresh after playback).
     Result<Frame> refresh(const MeshAsk& ask);
 
+    // ---- Gap B8: the as-machined stock against the design part ----
+    // The stock where the timeline is now (the last seek's position; after a run, its end) coloured by how far each
+    // place is from the part (sim::DeviationField of SimProgram::partSolid, clamped at clampMm): three meshes in the
+    // setup WCS. The distance is taken at the stock's vertices and read linearly across each triangle, and a triangle
+    // that crosses -toleranceMm or +toleranceMm is cut there, so every piece lies in one band: `gouge` more than
+    // toleranceMm inside the part, `left` more than toleranceMm outside it, `within` the rest. No band hides another:
+    // a corner past the tolerance always shows its band. InvalidArgument before a successful run or without a part.
+    struct Deviation {
+        std::shared_ptr<const kernel::Mesh> gouge, within, left;
+        double maxLeftover = 0, maxGouge = 0; // mm, at the stock's vertices (maxLeftover reads the clamp: at least)
+        double toleranceMm = 0, clampMm = 0;
+        std::size_t triangles = 0;               // the stock's, before cutting
+        sim::TimelinePosition position{0, 0, 0}; // where on the timeline the stock was compared
+    };
+    Result<Deviation> deviation(double toleranceMm, double clampMm, JobContext& ctx);
+    // The signed distance (+ stock left, - gouge) at a point of the setup WCS, after deviation(); nullopt before.
+    std::optional<double> deviationAt(Vec3 wcs) const;
+
 private:
     Frame frameNow(const MeshAsk& ask);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// SimSession::deviation's cut of one triangle (corners and their signed distances, counter-clockwise from outside)
+// into the bands: each piece, fanned into triangles with the triangle's normal, goes to the mesh of its band. Pieces of
+// no area (a corner exactly on a band's edge) are left out.
+struct BandCorner {
+    Vec3 p;
+    double d;
+};
+void splitIntoBands(const std::array<BandCorner, 3>& tri, double toleranceMm, kernel::Mesh& gouge, kernel::Mesh& within,
+                    kernel::Mesh& left);
 
 } // namespace ray::api::cam_sim
