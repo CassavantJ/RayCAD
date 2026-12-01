@@ -68,6 +68,7 @@ std::span<const UiCommand> directEditUiCommands();   // model/directedit_tool.cp
 std::span<const UiCommand> referenceUiCommands();    // model/directedit_review.cpp: references.*, toolpaths.* (T-083)
 std::span<const UiCommand> replaceUiCommands();      // model/replace_import.cpp: replaceImport.* (T-084)
 std::span<const UiCommand> ncUiCommands();           // cam/nc_program.cpp: nc.* (feature gap 9)
+std::span<const UiCommand> drawingUiCommands();      // drawing/drawing_model.cpp: drawings.* (2D drawings)
 // All of the above, in that order.
 const std::vector<UiCommand>& allUiCommands();
 

@@ -4,6 +4,9 @@
 // camSnapshot gives the CAM engine its view of a snapshot.
 // Amended by T-084 (replace imported geometry): an import body may name its element map ("names"), and the command
 // feature.import.replace is built in. Comments only; no declaration changed.
+// Amended by 2D drawings (feature-gaps.md 2.4): DocState::drawings, the document's drawings (src/drawing's
+// ray_drawing/model.h), stored and undone like the CAM state; the drawing.* commands are built in; drawingToJson and
+// drawingFromJson give the JSON form. Additive.
 //
 // Model: the document is a chain of immutable snapshots (DocState). The UI thread owns the
 // "current" pointer. Commands produce a new snapshot; workers read snapshots freely without locks.
@@ -19,6 +22,7 @@
 #include <variant>
 
 namespace ray::cam { struct CamState; struct CamSnapshot; }   // defined in cam.h
+namespace ray::drawing { struct DrawingSet; struct Drawing; }  // defined in src/drawing's ray_drawing/model.h
 
 namespace ray::doc {
 
@@ -71,6 +75,9 @@ struct DocState {
     std::vector<Feature> features;        // ordered history; the order IS the rebuild order
     std::vector<Body> bodies;
     std::shared_ptr<const cam::CamState> cam;
+    // The drawings (2D drawings), null when the document has none. Stored as one object per drawing, named by hash in
+    // the manifest's "drawings" key only when there are some, so a document without drawings keeps its bytes and hash.
+    std::shared_ptr<const drawing::DrawingSet> drawings;
     // The rollback bar: the last feature the rebuild builds. Later features stay in the history but are not built
     // (reported NotBuilt, "rolled back"); a feature added without an index goes in right after it and the bar moves
     // past it. nullopt (always, when it would name the last feature) means the whole history. Saved and undone like
@@ -271,7 +278,7 @@ private:
 };
 // Registers feature.add, feature.edit, feature.remove, feature.reorder, feature.suppress, feature.rollback,
 // param.set, body.set, document.import and feature.import.replace (T-084), and the CAM commands cam.setup.*, cam.operation.* and cam.library.embed
-// (task T-032). Their argument objects are described by argsSchemaJson().
+// (task T-032), and the drawing commands drawing.* (2D drawings). Their argument objects are described by argsSchemaJson().
 Status registerBuiltinCommands(CommandRegistry&);
 // A registry holding just the built-in commands; null only when memory runs out.
 std::shared_ptr<const CommandRegistry> builtinCommandRegistry();
@@ -409,6 +416,12 @@ Result<Hash256> hashFile(const std::string& utf8Path, JobContext&);
 // Every object the state's features name (the BREP objects of import features), sorted and unique: what a save
 // must write as source objects, and what compaction must keep.
 std::vector<Hash256> referencedObjects(const DocState&);
+
+// ---------- Drawings (2D drawings) ----------
+// The JSON form of one drawing, as stored and as the drawing.* commands take it (src/doc/commands/drawing_json.h):
+// canonical JSON. drawingFromJson checks it as the commands do (InvalidArgument naming what is wrong).
+std::string drawingToJson(const drawing::Drawing&);
+Result<drawing::Drawing> drawingFromJson(std::string_view json);
 
 // ---------- CAM (task T-032) ----------
 // The CAM engine's view of a snapshot and its build (cam::CamSnapshot): DocState::cam and BuildResult::bodies. Pass it

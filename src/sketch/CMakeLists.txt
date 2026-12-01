@@ -9,8 +9,11 @@ add_library(ray_sketch STATIC
     solver_drag.h solver_drag.cpp
     loops.h loops.cpp loops_curves.h loops_curves.cpp
     infer.cpp
-    dxf.h dxf_read.cpp dxf_write.cpp)
+    dxf.h dxf_read.cpp dxf_write.cpp
+    include/ray_sketch/dxf_writer.h)
 ray_module(ray_sketch DETERMINISTIC)
+# Seam header for other modules of src/: ray_sketch/dxf_writer.h, the DXF writer 2D drawings write their sheets with.
+target_include_directories(ray_sketch PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(ray_sketch PRIVATE ray_core ray_kernel)
 
 # PlaneGCS (FreeCAD 1.1.4, LGPL-2.1-or-later), vendored unmodified with a small shim; see third_party/planegcs.

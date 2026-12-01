@@ -1,0 +1,218 @@
+// The `Drawings` QML singleton (feature-gaps.md 2.4): the 2D drawing open in the drawing view
+// (qml/drawing/DrawingView.qml), its sheet as vector graphics, its views, edits, exports and print.
+//
+//   New        "New Drawing from Part" (drawings.new, File menu and the palette): api::drawing::newDrawing on the
+//   active
+//              document's part (front, top and right views and an isometric view, at the largest standard scale
+//              that fits), dated today, in the document's units; added through the drawing.add action (one undo
+//              step, journalled like every edit) and opened.
+//   Open       "Open Drawing..." (drawings.open): one of the document's drawings (`drawings`, chosen in the view).
+//   Sheet      on every change of the document (state or build) the views' inputs are looked up in the view cache
+//              (api::drawing::ViewCache) on a worker; the sheet is shown at once, a view whose model changed keeps
+//              its old lines marked stale ("Updating views..."), and one job per missing view makes its new lines
+//              (exact hidden-line projection, drawing::makeViewGeometry) on the job system, never on the UI thread.
+//              A job no longer wanted is cancelled; a finished one goes into the cache and the sheet is made again.
+//   Edits      move, scale, the hidden, tangent and centre-line switches, sheet size, sheet scale, projection angle,
+//              projected and isometric views and deletion, each one undo step through the document's drawing.*
+//              actions (their undo labels are the actions' titles: "Move Drawing View", "Edit Drawing", ...).
+//   Close      the view closes with the drawing (an undo of its creation, a deleted drawing) and with the document.
+//   Exports    PDF (every sheet, one page each, sheet_painter.h) and DXF (the sheet shown, drawing::exportSheetDxf, in
+//              the drawing's units), written on a worker by api::drawing::makeSheet, which makes any view that is out
+//              of date first: an export never holds older lines than the model. While the model is still rebuilding
+//              an export is refused and says so. The result shows in the shell's message banner.
+//   Print      the sheets written to a PDF in the temporary folder and opened in the system's PDF viewer, which
+//              prints it (RayCAD links no print module); the print button's tooltip says so.
+#pragma once
+
+#include <ray/api.h>
+#include <ray_api/drawing.h>
+
+#include <QtCore/QObject>
+#include <QtCore/QPointer>
+#include <QtCore/QSizeF>
+#include <QtCore/QString>
+#include <QtCore/QStringList>
+#include <QtCore/QTimer>
+#include <QtCore/QUrl>
+#include <QtCore/QVariantList>
+#include <QtCore/QVariantMap>
+#include <QtQml/QQmlEngine>
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace ray::ui {
+
+class AppContext;
+class CommandCatalog;
+class Session;
+
+class DrawingModel : public QObject {
+    Q_OBJECT
+    QML_NAMED_ELEMENT(Drawings)
+    QML_SINGLETON
+
+    Q_PROPERTY(bool open READ isOpen NOTIFY openChanged)
+    Q_PROPERTY(QString drawingId READ drawingId NOTIFY openChanged)
+    Q_PROPERTY(QString name READ name NOTIFY drawingChanged)
+    // The active document's drawings: [{id, name}], in the order they were made.
+    Q_PROPERTY(QVariantList drawings READ drawings NOTIFY drawingsChanged)
+    Q_PROPERTY(int sheetIndex READ sheetIndex WRITE setSheetIndex NOTIFY drawingChanged)
+    Q_PROPERTY(int sheetCount READ sheetCount NOTIFY drawingChanged)
+    Q_PROPERTY(QSizeF sheetSize READ sheetSize NOTIFY drawingChanged) // mm
+    Q_PROPERTY(QString sheetSizeName READ sheetSizeName NOTIFY drawingChanged)
+    Q_PROPERTY(QStringList sheetSizeNames READ sheetSizeNames CONSTANT)
+    Q_PROPERTY(QString sheetScale READ sheetScale NOTIFY drawingChanged) // "1:2"
+    Q_PROPERTY(QStringList scaleChoices READ scaleChoices CONSTANT)
+    Q_PROPERTY(QString projection READ projection NOTIFY drawingChanged) // "third" | "first"
+    // [{id, name, kind ("base", "projected", "section", "detail"), scale ("1:2"), ownScale, x, y, width, height (the
+    // box in sheet mm, width 0 before it has lines), posX, posY, stale, missing, error, showHidden, showTangent,
+    // showCentreLines, parent ("" none), axis ("free", "x": moves along x only, "y": along y only)}]
+    Q_PROPERTY(QVariantList views READ views NOTIFY sheetChanged)
+    Q_PROPERTY(QString selectedView READ selectedView WRITE setSelectedView NOTIFY selectionChanged)
+    Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectionChanged) // the selected view's entry of `views`, {}
+    Q_PROPERTY(bool busy READ busy NOTIFY progressChanged)
+    Q_PROPERTY(int staleCount READ staleCount NOTIFY progressChanged) // views shown from older lines or none yet
+    Q_PROPERTY(QString statusText READ statusText NOTIFY progressChanged)
+    Q_PROPERTY(bool exporting READ exporting NOTIFY exportingChanged)
+    // The view lists the drawings to open (drawings.open with more than one); cancelChoose() or openDrawing() ends it.
+    Q_PROPERTY(bool choosing READ choosing NOTIFY choosingChanged)
+    Q_PROPERTY(int revision READ revision NOTIFY sheetChanged)
+
+public:
+    DrawingModel(AppContext* context, Session* session, QObject* parent = nullptr);
+    ~DrawingModel() override;
+    static DrawingModel* create(QQmlEngine* qml, QJSEngine* js);
+    void setCommands(CommandCatalog* commands);
+
+    bool isOpen() const { return drawing_.has_value(); }
+    QString drawingId() const;
+    QString name() const;
+    QVariantList drawings() const { return drawingsList_; }
+    int sheetIndex() const { return static_cast<int>(sheet_); }
+    void setSheetIndex(int index);
+    int sheetCount() const;
+    QSizeF sheetSize() const;
+    QString sheetSizeName() const;
+    QStringList sheetSizeNames() const;
+    QString sheetScale() const;
+    QStringList scaleChoices() const;
+    QString projection() const;
+    QVariantList views() const;
+    QString selectedView() const { return selected_; }
+    void setSelectedView(const QString& id);
+    QVariantMap selected() const;
+    bool busy() const;
+    int staleCount() const { return staleCount_; }
+    QString statusText() const;
+    bool exporting() const { return exporting_; }
+    bool choosing() const { return choosing_; }
+    int revision() const { return revision_; }
+
+    // ---- QML ----
+    Q_INVOKABLE bool newFromPart();
+    Q_INVOKABLE bool openDrawing(const QString& id);
+    Q_INVOKABLE void chooseOpen(); // the view lists the drawings (choosing)
+    Q_INVOKABLE void cancelChoose();
+    Q_INVOKABLE void close();
+    // The view whose box holds the sheet point (x, y) mm, "" none (the smallest box wins).
+    Q_INVOKABLE QString viewAt(double x, double y) const;
+    // Edits (each one undo step).
+    Q_INVOKABLE bool moveView(const QString& id, double x, double y);                  // the anchor's new sheet point
+    Q_INVOKABLE bool setViewOption(const QString& id, const QString& option, bool on); // hidden|tangent|centreLines
+    Q_INVOKABLE bool setViewScale(const QString& id, const QString& scale);            // "1:2", "" the sheet's
+    Q_INVOKABLE bool setSheetScale(const QString& scale);
+    Q_INVOKABLE bool setSheetSize(const QString& name);                              // "A3", "ANSI B", ...
+    Q_INVOKABLE bool setProjection(const QString& angle);                            // "third" | "first"
+    Q_INVOKABLE bool addProjectedView(const QString& parentId, const QString& side); // right|left|top|bottom
+    Q_INVOKABLE bool addIsoView();
+    Q_INVOKABLE bool removeView(const QString& id);
+    // Exports (on a worker; the result in the banner and exportFinished).
+    Q_INVOKABLE bool exportPdf(const QVariant& pathOrUrl);
+    Q_INVOKABLE bool exportDxf(const QVariant& pathOrUrl);
+    Q_INVOKABLE void chooseExportPdf(); // exportDialogRequested
+    Q_INVOKABLE void chooseExportDxf();
+    Q_INVOKABLE bool print();
+
+    // ---- C++ (the sheet item, tests) ----
+    std::shared_ptr<const drawing::SheetGraphics> graphics() const { return graphics_; }
+    const drawing::Drawing* drawing() const; // in the document's current state
+    const drawing::Sheet* sheet() const;
+    QString commandReason(const QString& id) const;
+    bool runCommand(const QString& id);
+
+signals:
+    void openChanged();
+    void drawingChanged();
+    void drawingsChanged();
+    void sheetChanged();
+    void selectionChanged();
+    void progressChanged();
+    void exportingChanged();
+    void choosingChanged();
+    // kind "pdf" | "dxf": the view opens a save dialog in `folder` with `name`.
+    void exportDialogRequested(const QString& kind, const QUrl& folder, const QString& name);
+    void exportFinished(bool ok, const QString& path, const QString& message);
+
+private:
+    struct Refreshed;
+    api::IApp* app() const;
+    doc::Document* liveDoc() const;
+    void attach();
+    void detach();
+    void onDocument();
+    void updateDrawingsList();
+    void scheduleRefresh();
+    void refresh();
+    void applyRefresh(std::shared_ptr<const Refreshed> r);
+    void cancelJobs();
+    bool runEdit(const std::string& action, const std::string& argsJson);
+    bool setDrawing(const drawing::Drawing& d);
+    drawing::View* findViewIn(drawing::Drawing& d, const QString& id) const;
+    QVariantMap viewEntry(const drawing::PlacedView& placed) const;
+    bool startExport(const QString& kind, const QString& path, bool openAfter);
+    void showMessage(const QString& text, bool error);
+    QString exportFolder() const;
+    QString baseFileName() const;
+
+    QPointer<AppContext> context_;
+    QPointer<Session> session_;
+    QPointer<CommandCatalog> commands_;
+    std::string docId_;
+    doc::Document* doc_ = nullptr;
+    int listener_ = 0;
+    std::uint64_t docGeneration_ = 0;
+    QVariantList drawingsList_;
+
+    std::optional<drawing::DrawingId> drawing_;
+    std::size_t sheet_ = 0;
+    QString selected_;
+    std::shared_ptr<api::drawing::ViewCache> cache_;
+    std::shared_ptr<const drawing::SheetGraphics> graphics_;
+    int revision_ = 0;
+    int staleCount_ = 0;
+    std::map<Hash256, std::string> failed_; // view input keys whose geometry could not be made: why
+
+    JobHandle<std::shared_ptr<const Refreshed>> refreshJob_;
+    std::uint64_t refreshSerial_ = 0;
+    bool refreshAgain_ = false;
+    QTimer refreshTimer_;
+    struct ViewJob {
+        JobHandle<drawing::ViewGeometryPtr> job;
+        drawing::ViewId view;
+        std::uint64_t serial = 0;
+    };
+    std::map<Hash256, ViewJob> viewJobs_;
+    std::uint64_t viewSerial_ = 0;
+
+    bool exporting_ = false;
+    bool choosing_ = false;
+    JobHandle<QString> exportJob_;
+    QString lastExportFolder_;
+};
+
+} // namespace ray::ui

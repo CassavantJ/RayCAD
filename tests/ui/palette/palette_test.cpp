@@ -1092,12 +1092,13 @@ TEST_CASE("the menu bar's menus list the catalog's commands, with its titles, ke
     CHECK(CommandCatalog::menuIds(QStringLiteral("nonsense")).isEmpty());
 
     // T-019's File menu, without Undo and Redo (now in Edit), with Replace (T-084) beside Import and Open NC Program
-    // (feature gap 9) after them. DXF goes through Open and Import; its sketch commands are in the Model menu.
+    // (feature gap 9) and the 2D drawing commands after them, the drawing's exports beside the others. DXF goes through
+    // Open and Import; its sketch commands are in the Model menu.
     CHECK(entryIds(commands.menuEntries(QStringLiteral("file"))) ==
-          QStringList({"file.new", "file.open", "file.import", "replaceImport.open", "nc.open", "file.save",
-                       "file.saveAs", "file.exportStep", "file.exportIges", "file.exportStl", "file.close",
-                       "document.next", "document.previous"})); // B10: the open documents' tabs
-    CHECK(entryIds(commands.menuEntries(QStringLiteral("help"))) == QStringList({"help.licenses", "app.about"}));
+          QStringList({"file.new", "file.open", "file.import", "replaceImport.open", "nc.open", "drawings.new",
+                       "drawings.open", "file.save", "file.saveAs", "file.exportStep", "file.exportIges",
+                       "file.exportStl", "drawings.exportPdf", "drawings.exportDxf", "drawings.print", "drawings.close",
+                       "file.close", "document.next", "document.previous"})); // B10: the open documents' tabs    CHECK(entryIds(commands.menuEntries(QStringLiteral("help"))) == QStringList({"help.licenses", "app.about"}));
 
     // In each workspace each menu's entries are the table's, listed where the palette lists them, with the catalog's
     // title, shortcut, state and reason; separators only between entries.

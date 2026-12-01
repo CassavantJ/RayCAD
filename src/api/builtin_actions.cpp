@@ -244,6 +244,13 @@ constexpr CommandText kCommandTexts[] = {
     {"cam.setup.paste", "Paste Setup", "Adds a copy of a setup with its operations", "CAM"},
     {"cam.library.embed", "Embed Library Items",
      "Copies tools, holders, machines or materials into the document, or updates the copies it has", "CAM"},
+    // 2D drawings (feature-gaps.md 2.4).
+    {"drawing.add", "New Drawing", "Adds a drawing: its sheets, views and title block fields", "Drawing"},
+    {"drawing.set", "Edit Drawing", "Replaces a drawing's sheets, views and fields with new ones", "Drawing"},
+    {"drawing.remove", "Delete Drawing", "Deletes a drawing", "Drawing"},
+    {"drawing.view.add", "Add Drawing View", "Adds a base, projected, section or detail view to a sheet", "Drawing"},
+    {"drawing.view.move", "Move Drawing View", "Moves a view on its sheet", "Drawing"},
+    {"drawing.view.remove", "Delete Drawing View", "Deletes a view and the views made from it", "Drawing"},
     // T-057: several CAM commands as one undo step (applying a template set).
     {"cam.batch", "Several CAM Changes",
      "Applies several CAM commands (operations, library items, a setup edit, fixture moves) in order as one undo step",

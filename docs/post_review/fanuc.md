@@ -82,6 +82,7 @@ Each file exists as `_mm.nc` and `_inch.nc`.
 | 30-tap-plain-g84 | property tapping = plainG84 | M3 before G84, M4 before G74, no M29 |
 | 31-arcs-r | property arcFormat = R | each quadrant arc one block with R10.; full circles as four R blocks |
 | 32-g53-dwell-x-style-one | G53 retracts, end Z then X Y, dwell X, decimal style one | `G0 G53 Z0.`, `G0 G53 X0. Y0.`; `G4 X0.5`; numbers as `X10.0` |
+| 33-high-speed-g05-1 | property highSpeedMode = G05.1Q1 (AI contour control) | `G05.1 Q1` after the safe start, `G05.1 Q0` before M30; the warning that the code and the option are unverified (F1). `G08P1` writes `G08 P1` / `G08 P0` the same way |
 
 ## Feature matrix (PLAN.md T-040 acceptance)
 
@@ -145,7 +146,7 @@ Each file exists as `_mm.nc` and `_inch.nc`.
 ## G and M words this post can write (for T-043)
 
 G0 G1 G2 G3 G4 G17 G18 G19 G20 G21 G28 G40 G41 G42 G43 G49 G53 G54 G55 G56 G57 G58 G59 G54.1 G73 G74 G80 G81 G82 G83
-G84 G85 G89 G90 G91 G94 G98 G99; M1 M3 M4 M5 M6 M29 M30 and the codes of coolantCodes (default M7 M8 M9).
+G84 G85 G89 G90 G91 G94 G98 G99, and with highSpeedMode G05.1 (Q1, Q0) or G08 (P1, P0); M1 M3 M4 M5 M6 M29 M30 and the codes of coolantCodes (default M7 M8 M9).
 Other words: N O T S F H D X Y Z I J K R Q P, comments in parentheses, `%` lines. Forms: `G91 G28 Z0.` and
 `G91 G28 Y0.` / `X0. Y0.` (reference return through the current point; not a move to work zero), `G0 G53 Z0.`
 (machine coordinates), `G4 P<ms>` or `G4 X<s>`, cycle P in integer milliseconds, `M29 S<rpm>` on its own line.
