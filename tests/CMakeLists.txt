@@ -80,6 +80,7 @@ foreach(_target IN ITEMS ray_render_tests ray_ui_controls_tests ray_ui_viewport_
                          ray_ui_cam_operation_tests ray_ui_cam_post_tests ray_ui_cam_flow_tests
                          ray_ui_cam_templates_tests ray_ui_cam_sheet_tests
                          ray_ui_cam_fixtures_tests # T-077
+                         ray_ui_cam_trim_tests # gap B16
                          ray_ui_cam_sim_tests # T-074
                          ray_ui_a11y_tests # T-103
                          ray_bench_ui ray_ui_cam_nc_tests # T-100; ray_ui_cam_nc_tests: feature gap 9
@@ -115,6 +116,7 @@ foreach(_target IN ITEMS ray_ui_controls_tests ray_ui_viewport_tests ray_ui_star
                          ray_ui_cam_post_tests ray_ui_cam_flow_tests
                          ray_ui_cam_templates_tests ray_ui_cam_sheet_tests
                          ray_ui_cam_fixtures_tests # T-077
+                         ray_ui_cam_trim_tests # gap B16
                          ray_ui_cam_sim_tests # T-074
                          ray_ui_a11y_tests # T-103
                          ray_bench_ui ray_ui_cam_nc_tests # T-100; ray_ui_cam_nc_tests: feature gap 9
@@ -136,6 +138,7 @@ foreach(_target IN ITEMS ray_ui_controls_tests ray_ui_viewport_tests ray_ui_star
                          ray_ui_cam_post_tests ray_ui_cam_flow_tests
                          ray_ui_cam_templates_tests ray_ui_cam_sheet_tests
                          ray_ui_cam_fixtures_tests # T-077
+                         ray_ui_cam_trim_tests # gap B16
                          ray_ui_cam_sim_tests # T-074
                          ray_ui_a11y_tests # T-103
                          ray_bench_ui ray_ui_cam_nc_tests # T-100; ray_ui_cam_nc_tests: feature gap 9

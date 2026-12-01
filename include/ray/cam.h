@@ -78,6 +78,9 @@
 // Amended for gap B7 (machining sketch curves; also in docs/interfaces/cam.h; additions only): SketchChainRef,
 // Operation::sketchGeometry (last member), SketchCurves and CamSnapshot::sketches (last member). The input hash covers
 // each referenced curve and its sketch plane; resolveSetupGeometry gives the curves as edges (see there).
+// Amended for gap B16 (toolpath trimming; also in docs/interfaces/cam.h; comments only, no member or signature
+// changed): one key of Operation::extraJson is read, "toolpathEdits" (the operation's toolpath edits; see
+// operationInputHash).
 #pragma once
 #include "core.h"
 #include "kernel.h"
@@ -711,6 +714,12 @@ using CamSnapshotFn = std::function<CamSnapshot(const doc::DocStatePtr&, const d
 // Gap B7: with sketch curves (Operation::sketchGeometry), each sketch's plane and each listed curve as it is in
 // CamSnapshot::sketches, in order; ReferenceBroken for a sketch that is not there or a curve it no longer has. An
 // operation without sketch curves hashes as before.
+// ---- Gap B16 (toolpath trimming and pass deletion; comments only) ----
+// One key of Operation::extraJson is not an unknown key: "toolpathEdits", the passes and regions removed from the
+// operation's toolpath (src/cam/toolpath_edit.h; the document command cam.operation.trim sets it). When the operation
+// has it, its canonical JSON is in the hash; an operation without it hashes as before. The CAM engine applies the edits
+// to the toolpath the type made (after a pattern's copies), so they apply again after every generation.
+// ---- end gap B16 ----
 Result<Hash256> operationInputHash(const CamSnapshot&, const naming::IResolver&, const OperationId& op);
 // The items as GenerateInput carries them: copies with only what the input hash covers. A tool keeps its type,
 // flutes, diameters, lengths, corner radius, tip, thread pitch, neck and centreCutting (read it as cutsAtCentre()); a

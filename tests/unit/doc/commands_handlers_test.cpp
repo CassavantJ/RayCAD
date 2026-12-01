@@ -66,6 +66,7 @@ TEST_CASE("the built-in registry has the seven model commands and document.impor
                                                         "cam.operation.remove",
                                                         "cam.operation.reorder",
                                                         "cam.operation.suppress",
+                                                        "cam.operation.trim", // gap B16
                                                         "cam.setup.add",
                                                         "cam.setup.edit",
                                                         "cam.setup.paste",

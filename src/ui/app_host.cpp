@@ -303,6 +303,7 @@ bool AppHost::load()
             {"CamSheet", "active", QT_TRANSLATE_NOOP("ray::ui::AppHost", "the setup sheet")},
             {"CamSim", "running", QT_TRANSLATE_NOOP("ray::ui::AppHost", "the simulation")},
             {"CamFixtures", "shown", QT_TRANSLATE_NOOP("ray::ui::AppHost", "the fixtures panel")},
+            {"CamTrim", "active", QT_TRANSLATE_NOOP("ray::ui::AppHost", "the toolpath trim")}, // gap B16
             {"Replacement", "shown", QT_TRANSLATE_NOOP("ray::ui::AppHost", "Replace Import")},
         };
         for (const Check& c : kChecks) {
