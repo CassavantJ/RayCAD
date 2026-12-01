@@ -21,6 +21,7 @@ Nine types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin
 | `chamfer2d` | T-055 | edges | Chamfers or deburrs the top edges of walls with the flank of a chamfer mill or a spot drill |
 | `engrave` | T-056 | edges (or none) | Engraves along edges projected onto a plane and text of one or more lines in the RayCAD Single Line font |
 | `threadmill` | T-056 | faces | Mills internal and external threads with a helix, single-form or multi-form tool, in one or more radial passes |
+| `helicalbore` | feature gap 10 | holes | "Bore (helical)": mills a round hole or its counterbore to size with an end mill on one helix to depth, a flat circle at the bottom and an optional finishing pass (out to the wall, a circle, a helix up), climb or conventional, compensation in the computer, the control or for wear. `pocket2d` was not used: it picks floors or outlines (a through hole has none) and clears in rings per step-down |
 
 Areas bounded by picked edges (added after T-104, gaps G1 and G2 of `docs/proving/parts.md`): a part's outside cut
 down to its bottom, a hole or slot through it, or the rest of a flipped part's outside has no floor face to pick.

@@ -82,6 +82,7 @@ add_executable(ray_cam_drill_tests
     drill_golden_test.cpp
     drill_test_util.h
     drill_validate_test.cpp
+    holemaking_extras_test.cpp # feature gap 10: fine and back boring, the helical bore
     toolpath_dump.h
     invariants/toolpath_invariants.h
 )

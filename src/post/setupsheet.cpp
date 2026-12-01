@@ -309,6 +309,8 @@ std::string operationWords(const cam::Operation& op, const std::map<std::string,
         return "Engraving";
     if (t == "threadmill")
         return "Thread milling";
+    if (t == "helicalbore") // feature gap 10
+        return "Helical boring";
     if (t == "drill") {
         const std::string cycle = stringOf(params, "cycle");
         if (cycle == "spot")

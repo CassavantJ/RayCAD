@@ -162,7 +162,8 @@ QStringList orderedTypeNames(const QStringList& names)
                                       QStringLiteral("contour2d"),  QStringLiteral("pocket2d"),
                                       QStringLiteral("adaptive2d"), // T-061
                                       QStringLiteral("slot"),       QStringLiteral("chamfer2d"),
-                                      QStringLiteral("engrave"),    QStringLiteral("threadmill")};
+                                      QStringLiteral("engrave"),    QStringLiteral("threadmill"),
+                                      QStringLiteral("helicalbore")}; // feature gap 10
     QStringList out;
     for (const QString& n : fixed) {
         if (names.contains(n))

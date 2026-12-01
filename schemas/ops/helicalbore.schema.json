@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raycad.org/schemas/ops/helicalbore.schema.json",
+  "title": "Bore (helical)",
+  "description": "Parameters of a 'helicalbore' operation (cam.h Operation::paramsJson, feature gap 10): a round hole or counterbore milled to size with an end mill on a helix, from the top down, then a flat circle at the bottom, and an optional finishing pass: out to the finished radius at the bottom, one flat circle, and a helix up the wall. The operation's geometry is a face of each hole. Each hole's centre, diameter, top and bottom come from hole recognition. Its heights are measured from each hole's top: 'retract' (rapid down to it) and 'feedPlane' (where the helix starts); 'clearance' from the highest hole top; 'top' and 'bottom' are not used. Feeds: the ramp feed for the helix down (0: the cutting feed), the cutting feed for the circles and the finishing helix, the lead-in and lead-out feeds for the radial moves (0: the cutting feed). Lengths are millimetres, angles degrees. Annotations for editors: 'x-unit' (length, angle), 'x-enumTitles', 'x-enumDescriptions', 'x-relevantWhen', 'x-propertyOrder', 'x-heightsUsed', 'x-cuttingUsed', 'x-geometry' (here holes) and 'x-toolTypes'; docs/operation_types.md defines each.",
+  "type": "object",
+  "additionalProperties": false,
+  "x-heightsUsed": { "clearance": "highestPick", "retract": "eachPick", "feedPlane": "eachPick" },
+  "x-cuttingUsed": ["rpm", "clockwise", "feedCut", "feedRamp", "feedLeadIn", "feedLeadOut", "coolant"],
+  "x-geometry": { "kind": "hole", "count": "oneOrMore", "description": "Click any face of each hole to bore." },
+  "x-toolTypes": ["flatEndMill", "bullEndMill"],
+  "x-propertyOrder": ["target", "diameter", "depthFrom", "depth", "breakthrough", "pitch", "rampAngle", "direction",
+                      "compensation", "finishPass", "finishAllowance", "finishPitch", "stockToLeave", "holeOrder"],
+  "properties": {
+    "target": {
+      "title": "Bore",
+      "description": "'bore': the hole's main bore (its lowest cylinder). 'counterbore': the wider cylinder above it.",
+      "enum": ["bore", "counterbore"],
+      "x-enumTitles": ["The hole", "Its counterbore"],
+      "default": "bore"
+    },
+    "diameter": {
+      "title": "Diameter",
+      "description": "The finished diameter; 0: the model's.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 2000,
+      "default": 0,
+      "x-unit": "length"
+    },
+    "depthFrom": {
+      "title": "Depth from",
+      "description": "'hole': the bottom the model gives (a through bore breaks through by the breakthrough; a counterbore to its floor). 'value': the depth below the hole's top given here.",
+      "enum": ["hole", "value"],
+      "x-enumTitles": ["The hole", "A value"],
+      "default": "hole"
+    },
+    "depth": {
+      "title": "Depth",
+      "description": "Depth below the hole's top.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 2000,
+      "default": 10,
+      "x-unit": "length",
+      "x-relevantWhen": { "depthFrom": ["value"] }
+    },
+    "breakthrough": {
+      "title": "Breakthrough",
+      "description": "Through bores: how far below the exit the helix goes.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "default": 1,
+      "x-unit": "length",
+      "x-relevantWhen": { "target": ["bore"], "depthFrom": ["hole"] }
+    },
+    "pitch": {
+      "title": "Pitch",
+      "description": "How far the helix goes down per turn; 0: from the ramp angle.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "default": 0,
+      "x-unit": "length"
+    },
+    "rampAngle": {
+      "title": "Ramp angle",
+      "description": "The helix's angle when no pitch is given: pitch = 2 pi r tan(angle), r the tool centre's radius.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 45,
+      "default": 3,
+      "x-unit": "angle"
+    },
+    "direction": {
+      "title": "Direction",
+      "description": "Climb: counter-clockwise inside the hole with the spindle clockwise. Conventional: clockwise.",
+      "enum": ["climb", "conventional"],
+      "x-enumTitles": ["Climb", "Conventional"],
+      "default": "climb"
+    },
+    "compensation": {
+      "title": "Compensation",
+      "description": "Of the finishing pass, as the contour operation's: 'computer': the tool centre's path. 'control': the wall's path and G41/G42 with the full radius in the control. 'wear': the tool centre's path with G41/G42 for wear. The control's forms need the finishing pass (its radial moves switch compensation on and off).",
+      "enum": ["computer", "control", "wear"],
+      "x-enumTitles": ["In computer", "In control", "Wear"],
+      "default": "computer"
+    },
+    "finishPass": {
+      "title": "Finishing pass",
+      "description": "Rough the helix short of the wall by the finish allowance, then finish: out to the wall at the bottom, a flat circle, and a helix up the wall.",
+      "type": "boolean",
+      "default": true
+    },
+    "finishAllowance": {
+      "title": "Finish allowance",
+      "description": "Radial material the roughing helix leaves for the finishing pass.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 10,
+      "default": 0.2,
+      "x-unit": "length",
+      "x-relevantWhen": { "finishPass": [true] }
+    },
+    "finishPitch": {
+      "title": "Finish pitch",
+      "description": "How far the finishing helix rises per turn; 0: the roughing pitch.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "default": 0,
+      "x-unit": "length",
+      "x-relevantWhen": { "finishPass": [true] }
+    },
+    "stockToLeave": {
+      "title": "Stock to leave",
+      "description": "Radial material left on the wall after everything (for a later finishing operation).",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 10,
+      "default": 0,
+      "x-unit": "length"
+    },
+    "holeOrder": {
+      "title": "Hole order",
+      "description": "'shortest': the shortest path from the work origin; 'selection': the order the holes were picked.",
+      "enum": ["shortest", "selection"],
+      "x-enumTitles": ["Shortest path", "Selection order"],
+      "default": "shortest"
+    }
+  }
+}
