@@ -2,6 +2,8 @@
 // ray_api/cam_clipboard.h makes for them.
 #include "engine_test_util.h"
 
+#include "commands/cam_json.h"
+
 #include <ray_api/cam_clipboard.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -173,6 +175,41 @@ TEST_CASE("a cut operation pasted keeps its name; a pasted id must be new", "[ca
     REQUIRE(again);
     const Error e = applyFails(f.state, command(again->command, again->argsJson));
     CHECK_THAT(e.message, ContainsSubstring("new operation id"));
+}
+
+TEST_CASE("several parts per setup: set by cam.setup.edit, stored only when there are several", "[cam][parts]")
+{
+    Fixture f;
+    const auto stored = [&](const doc::DocStatePtr& s) {
+        return doc::json::write(doc::camjson::toJson(s->cam->setups.front()));
+    };
+    const std::string before = stored(f.state);
+    CHECK(before.find("\"parts\"") == std::string::npos);
+    // Two more work offsets, each tool on every part.
+    f.state = exec(f.state, command("cam.setup.edit", R"({"id":")" + id('a', 1) +
+                                                          R"(","parts":{"mode":"offsets","order":"byTool",)"
+                                                          R"("copies":[{"workOffset":2,"x":100},{"workOffset":3}]}})"));
+    const cam::Setup& s = f.state->cam->setups.front();
+    REQUIRE(s.parts.copies.size() == 2);
+    CHECK(s.parts.order == PartInstances::Order::ByTool);
+    CHECK(partInstances(s).size() == 3);
+    CHECK(partInstances(s)[1].dx == toNm(100.0));
+    CHECK_FALSE(partInstances(s)[1].translated);
+    // Stored and read back the same; not in the operation's input hash.
+    auto parsed = doc::json::parse(stored(f.state));
+    REQUIRE(parsed);
+    auto back = doc::camjson::readSetup(*parsed, doc::camjson::Source{doc::camjson::Source::Kind::Stored, "test"});
+    REQUIRE(back);
+    CHECK(doc::json::write(doc::camjson::toJson(*back)) == stored(f.state));
+    // A grid that is not one; then back to one part: the stored setup is what it was.
+    (void)applyFails(
+        f.state, command("cam.setup.edit", R"({"id":")" + id('a', 1) + R"(","parts":{"mode":"pattern","countX":2}})"));
+    f.state = exec(f.state, command("cam.setup.edit", R"({"id":")" + id('a', 1) +
+                                                          R"(","parts":{"mode":"pattern","countX":2,"pitchX":60}})"));
+    CHECK(partInstances(f.state->cam->setups.front())[1].translated);
+    f.state = exec(
+        f.state, command("cam.setup.edit", R"({"id":")" + id('a', 1) + R"(","parts":{"mode":"offsets","copies":[]}})"));
+    CHECK(stored(f.state) == before);
 }
 
 TEST_CASE("a setup duplicated comes with copies of its operations", "[cam][clipboard]")

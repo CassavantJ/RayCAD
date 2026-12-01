@@ -60,6 +60,7 @@ public:
     struct Shown {
         OperationId op;
         render::ItemId item = 0;
+        int part = 0; // gap 6: which part of the setup it is drawn at (0: the first)
         bool stale = false, dim = false, preview = false;
         std::shared_ptr<const cam::Toolpath> toolpath; // null for a preview
         std::shared_ptr<const sim::Backplot> backplot;
@@ -82,6 +83,7 @@ private:
         std::shared_ptr<const cam::Toolpath> toolpath;
         std::shared_ptr<const sim::Backplot> backplot; // known: a preview or cached
         bool stale = false, dim = false, preview = false;
+        int part = 0; // gap 6: the part it is drawn at
     };
     struct Item {
         render::ItemId id = 0;
@@ -102,7 +104,9 @@ private:
     QPointer<AppContext> context_;
     QPointer<SetupTreeModel> tree_;
     QTimer timer_;
-    std::map<OperationId, Item> items_;
+    std::map<std::pair<OperationId, int>, Item> items_; // by operation and part (gap 6)
+    // Gap 6: toolpaths moved to the other parts of their setup, by the toolpath and the move (kept while shown).
+    mutable std::map<std::pair<const cam::Toolpath*, std::pair<Nm, Nm>>, std::shared_ptr<const cam::Toolpath>> moved_;
     // Backplots by toolpath (the toolpath is held too, so its address is not reused while it is a key).
     std::map<const cam::Toolpath*,
              std::pair<std::shared_ptr<const cam::Toolpath>, std::shared_ptr<const sim::Backplot>>>

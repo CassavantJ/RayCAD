@@ -288,8 +288,11 @@ void SetupTreeModel::sync()
             QString machine;
             if (const auto m = cam.machines.find(s.machine); m != cam.machines.end())
                 machine = qs(m->second.item.name);
-            r.detail = machine.isEmpty() ? workOffsetText(s.wcs.workOffset)
-                                         : trt("%1 on %2").arg(workOffsetText(s.wcs.workOffset), machine);
+            // Gap 6: a setup of several parts says how many and where the first is.
+            const std::size_t parts = cam::partInstances(s).size();
+            const QString offset = parts > 1 ? trt("%1 parts from %2").arg(parts).arg(workOffsetText(s.wcs.workOffset))
+                                             : workOffsetText(s.wcs.workOffset);
+            r.detail = machine.isEmpty() ? offset : trt("%1 on %2").arg(offset, machine);
             r.operations = static_cast<int>(s.operations.size());
             r.index = static_cast<int>(i);
             r.siblings = static_cast<int>(cam.setups.size());

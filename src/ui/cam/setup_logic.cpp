@@ -3,6 +3,7 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QJsonArray>
 #include <QtCore/QLocale>
+#include <QtCore/QRegularExpression>
 
 #include <algorithm>
 #include <cmath>
@@ -200,6 +201,55 @@ double triadLength(const Box3& stock)
     return std::clamp(extent / 3.0, 5.0, 200.0);
 }
 
+// ---------- Work offsets as text (gap 6) ----------
+std::optional<std::vector<int>> parseWorkOffsets(const QString& text, QString* error)
+{
+    std::vector<int> out;
+    QString t = text.toUpper();
+    t.replace(QLatin1Char(','), QLatin1Char(' '));
+    t.replace(QLatin1Char(';'), QLatin1Char(' '));
+    // "G54.1 P3" and "G54.1P3" as one word.
+    t.replace(QRegularExpression(QStringLiteral("G54\\.1\\s+P")), QStringLiteral("G54.1P"));
+    const QStringList words = t.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    for (const QString& w : words) {
+        bool ok = false;
+        int n = 0;
+        if (w.startsWith(QLatin1String("G54.1P"))) {
+            const int p = w.mid(6).toInt(&ok);
+            ok = ok && p >= 1 && p <= 48;
+            n = 6 + p;
+        } else if (w.startsWith(QLatin1Char('G'))) {
+            const int g = w.mid(1).toInt(&ok);
+            ok = ok && g >= 54 && g <= 59;
+            n = g - 53;
+        } else {
+            n = w.toInt(&ok);
+            ok = ok && n >= 1 && n <= 99;
+        }
+        if (!ok) {
+            if (error != nullptr)
+                *error =
+                    tr("'%1' is not a work offset: write G55 to G59, G54.1 P1 to P48, or a number (1 is G54)").arg(w);
+            return std::nullopt;
+        }
+        if (std::find(out.begin(), out.end(), n) != out.end()) {
+            if (error != nullptr)
+                *error = tr("%1 is listed twice").arg(w);
+            return std::nullopt;
+        }
+        out.push_back(n);
+    }
+    return out;
+}
+
+QString workOffsetsText(const std::vector<int>& offsets)
+{
+    QStringList words;
+    for (const int n : offsets)
+        words << (n >= 1 && n <= 6 ? QStringLiteral("G%1").arg(53 + n) : QStringLiteral("G54.1 P%1").arg(n - 6));
+    return words.join(QLatin1Char(' '));
+}
+
 // ---------- Setup arguments ----------
 ArgsResult setupArgs(const SetupInput& in, const LengthFn& length, bool adding)
 {
@@ -328,6 +378,58 @@ ArgsResult setupArgs(const SetupInput& in, const LengthFn& length, bool adding)
     if (!in.material.isEmpty() || !adding)
         a.insert(QStringLiteral("material"),
                  in.material.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(in.material));
+    // Gap 6: several parts. An edit always says (one part clears them); an add only when there are several.
+    if (in.partsMode == QLatin1String("offsets")) {
+        QString error;
+        const auto offsets = parseWorkOffsets(in.partOffsets, &error);
+        if (!offsets)
+            return fail(error, QStringLiteral("partOffsets"));
+        if (offsets->empty())
+            return fail(tr("List the work offsets of the other parts, e.g. G55 G56"), QStringLiteral("partOffsets"));
+        double spacing = 0;
+        if (!lengthOf("partSpacing", &spacing)) {
+            const ArgsResult keep = out;
+            return fail(keep.error, keep.field);
+        }
+        QJsonArray copies;
+        for (std::size_t k = 0; k < offsets->size(); ++k) {
+            if ((*offsets)[k] == in.workOffset)
+                return fail(tr("Each part needs a work offset of its own: the first part is already at %1")
+                                .arg(workOffsetsText({in.workOffset})),
+                            QStringLiteral("partOffsets"));
+            copies.append(QJsonObject{{QStringLiteral("workOffset"), (*offsets)[k]},
+                                      {QStringLiteral("x"), spacing * static_cast<double>(k + 1)},
+                                      {QStringLiteral("y"), 0.0}});
+        }
+        a.insert(
+            QStringLiteral("parts"),
+            QJsonObject{{QStringLiteral("mode"), QStringLiteral("offsets")},
+                        {QStringLiteral("order"), in.partsOrder.isEmpty() ? QStringLiteral("byPart") : in.partsOrder},
+                        {QStringLiteral("copies"), copies}});
+    } else if (in.partsMode == QLatin1String("pattern")) {
+        if (in.partCountX < 1 || in.partCountY < 1 || in.partCountX * in.partCountY > 400)
+            return fail(tr("The grid takes 1 to 400 parts"), QStringLiteral("partCountX"));
+        double px = 0, py = 0;
+        if (!lengthOf("partPitchX", &px) || !lengthOf("partPitchY", &py)) {
+            const ArgsResult keep = out;
+            return fail(keep.error, keep.field);
+        }
+        if (in.partCountX > 1 && px == 0)
+            return fail(tr("Give the distance between parts along X"), QStringLiteral("partPitchX"));
+        if (in.partCountY > 1 && py == 0)
+            return fail(tr("Give the distance between parts along Y"), QStringLiteral("partPitchY"));
+        a.insert(
+            QStringLiteral("parts"),
+            QJsonObject{{QStringLiteral("mode"), QStringLiteral("pattern")},
+                        {QStringLiteral("order"), in.partsOrder.isEmpty() ? QStringLiteral("byPart") : in.partsOrder},
+                        {QStringLiteral("countX"), in.partCountX},
+                        {QStringLiteral("countY"), in.partCountY},
+                        {QStringLiteral("pitchX"), px},
+                        {QStringLiteral("pitchY"), py}});
+    } else if (!adding && in.clearParts) {
+        a.insert(QStringLiteral("parts"), QJsonObject{{QStringLiteral("mode"), QStringLiteral("offsets")},
+                                                      {QStringLiteral("copies"), QJsonArray()}});
+    }
     QJsonObject library;
     if (!in.libraryMachine.isEmpty())
         library.insert(QStringLiteral("machines"), QJsonArray{in.libraryMachine});

@@ -50,6 +50,8 @@
 // Duplicating is a paste of copies made by the caller (ray_api/cam_clipboard.h makes the arguments). A reference a
 // paste carried over onto a body its setup does not machine is not refused by later edits that leave it as it is
 // (checkOperation's `kept`, checkSetup's `before`): only a reference or a body change made by the edit is checked.
+// Gap 6: cam.setup.add / edit take "parts"?: Parts (cam_json.h readParts; the copies of the part the program runs on);
+// {"mode":"offsets","copies":[]} is one part again. Not in an input hash: changing it makes nothing stale.
 // Every command here changes toolpaths or G-code (changesToolpathsOrGcode() is true), so automation asks the user.
 // A state whose CAM state becomes empty stores none (DocState::cam null), so it hashes like one that never had any.
 #include "args.h"
@@ -531,6 +533,11 @@ Status readSetupMembers(const Args& args, cam::Setup& s, bool adding, const cam:
     if (*comment) {
         s.programComment = std::move(**comment);
     }
+    RAY_CAM_TRY(parts, args.optValue("parts")); // gap 6
+    if (*parts != nullptr) {
+        RAY_CAM_TRY(read, camjson::readParts(**parts, source, "parts"));
+        s.parts = std::move(*read);
+    }
     return {};
 }
 
@@ -540,7 +547,7 @@ Result<DocStatePtr> setupAdd(const DocState& before, std::string_view argsJson)
 {
     RAY_CAM_TRY(args, Args::parse(kSetupAdd, argsJson,
                                   {"fixtureBodies", "id", "index", "library", "machine", "material", "name",
-                                   "partBodies", "post", "programComment", "programNumber", "stock", "wcs"}));
+                                   "partBodies", "parts", "post", "programComment", "programNumber", "stock", "wcs"}));
     RAY_CAM_TRY(id, args->id("id"));
     Edit e = edit(before);
     if (setupIndex(*e.cam, SetupId{*id}) >= 0) {
@@ -564,12 +571,12 @@ Result<DocStatePtr> setupEdit(const DocState& before, std::string_view argsJson)
 {
     RAY_CAM_TRY(args, Args::parse(kSetupEdit, argsJson,
                                   {"fixtureBodies", "id", "library", "machine", "material", "name", "partBodies",
-                                   "post", "programComment", "programNumber", "stock", "wcs"}));
+                                   "parts", "post", "programComment", "programNumber", "stock", "wcs"}));
     Edit e = edit(before);
     RAY_CAM_TRY(index, existingSetup(*args, *e.cam));
     if (!args->has("fixtureBodies") && !args->has("library") && !args->has("machine") && !args->has("material") &&
         !args->has("name") && !args->has("partBodies") && !args->has("post") && !args->has("programComment") &&
-        !args->has("programNumber") && !args->has("stock") && !args->has("wcs")) {
+        !args->has("programNumber") && !args->has("stock") && !args->has("wcs") && !args->has("parts")) {
         return args->error("nothing to change: give at least one member of the setup");
     }
     RAY_CAM_CHECK(embedFromArgs(*args, *e.cam));
@@ -1011,6 +1018,23 @@ std::string calculatedFeedsSchema()
            nonNegative + "}}";
 }
 
+// Gap 6: Setup::parts (cam_json.h readParts).
+std::string partsSchema()
+{
+    return R"({"type":"object","additionalProperties":false,"description":"Copies of the part the setup's program runs )"
+           R"(on: each at a work offset of its own, mode offsets, or on a grid from the first part, mode pattern",)"
+           R"("properties":{"mode":{"enum":["offsets","pattern"]},"order":{"enum":["byPart","byTool"],)"
+           R"("description":"byPart: the whole program on each part in turn; byTool: each tool on every part"},)"
+           R"("copies":{"type":"array","items":{"type":"object","additionalProperties":false,"required":[)"
+           R"("workOffset"],"properties":{"workOffset":{"type":"integer","minimum":1,"maximum":999,"description":)"
+           R"("1 is G54"},"x":)" +
+           number("Where this offset's zero is from the first part's along WCS X, for the view only (mm)") +
+           R"(,"y":)" + number("The same along WCS Y (mm)") +
+           R"(}}},"countX":{"type":"integer","minimum":1},"countY":{"type":"integer","minimum":1},"pitchX":)" +
+           number("Distance between parts along WCS X (mm)") + R"(,"pitchY":)" +
+           number("Distance between parts along WCS Y (mm)") + "}}";
+}
+
 std::string setupProperties(bool withIndex)
 {
     return R"("id":)" + uuid() + R"(,"name":{"type":"string","minLength":1},"partBodies":)" +
@@ -1019,7 +1043,8 @@ std::string setupProperties(bool withIndex)
            R"(,"wcs":)" + wcsSchema() + R"(,"machine":)" + nullableUuid() + R"(,"material":)" + nullableUuid() +
            R"(,"post":{"type":"string"},)" +
            R"("programNumber":{"type":"integer","minimum":0,"maximum":99999999},"programComment":{"type":"string"},)" +
-           R"("library":)" + librarySchema() + (withIndex ? R"(,"index":{"type":"integer","minimum":0})" : "");
+           R"("library":)" + librarySchema() + R"(,"parts":)" + partsSchema() +
+           (withIndex ? R"(,"index":{"type":"integer","minimum":0})" : "");
 }
 
 std::string operationProperties()

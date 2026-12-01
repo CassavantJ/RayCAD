@@ -34,6 +34,8 @@ add_library(ray_api STATIC
     cam_fixtures.cpp
     include/ray_api/cam_clipboard.h # duplicate, copy and paste of operations and setups (gap 5)
     cam_clipboard.cpp
+    include/ray_api/cam_parts.h # a setup's program laid out over several parts (gap 6)
+    cam_parts.cpp
     include/ray_api/references.h # every reference of a document and how it resolves, for the reference review (T-083)
     references.cpp
     include/ray_api/replace_import.h # replacing an imported part with a new revision of its file (T-084)

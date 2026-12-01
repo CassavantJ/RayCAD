@@ -168,8 +168,29 @@ std::vector<ToolpathDisplay::Want> ToolpathDisplay::wanted() const
         w.stale = st->status != cam::OpStatus::UpToDate;
         if (const auto c = cache_.find(st->toolpath.get()); c != cache_.end())
             w.backplot = c->second.second;
-        out.push_back(std::move(w));
+        out.push_back(w);
+        // Gap 6: the same toolpath at every other part of the setup that has a place of its own.
+        if (s == state->cam->setups.end())
+            continue;
+        const std::vector<cam::PartInstance> parts = cam::partInstances(*s);
+        for (std::size_t k = 1; k < parts.size(); ++k) {
+            if (parts[k].dx == 0 && parts[k].dy == 0)
+                continue;
+            auto& copy = moved_[{st->toolpath.get(), {parts[k].dx, parts[k].dy}}];
+            if (!copy)
+                copy = std::make_shared<const cam::Toolpath>(
+                    cam::translatedToolpath(*st->toolpath, parts[k].dx, parts[k].dy));
+            Want p = w;
+            p.part = static_cast<int>(k);
+            p.toolpath = copy;
+            p.backplot = nullptr;
+            if (const auto c = cache_.find(copy.get()); c != cache_.end())
+                p.backplot = c->second.second;
+            out.push_back(std::move(p));
+        }
     }
+    if (moved_.size() > 256)
+        moved_.clear();
     return out;
 }
 
@@ -246,7 +267,7 @@ void ToolpathDisplay::apply(const std::vector<Want>& wants)
     for (const Want& w : wants) {
         if (!w.backplot)
             continue; // not built yet: the old one (if any) stays until it is
-        auto it = items_.find(w.op);
+        auto it = items_.find({w.op, w.part});
         if (it != items_.end() && (it->second.backplot != w.backplot || it->second.viewport != viewport)) {
             if (it->second.viewport != nullptr && it->second.viewport == viewport && it->second.id != 0)
                 viewport->remove(it->second.id);
@@ -265,7 +286,7 @@ void ToolpathDisplay::apply(const std::vector<Want>& wants)
             item.dim = w.dim;
             item.preview = w.preview;
             viewport->setStyle(item.id, styleOf(w.stale, w.dim));
-            items_.emplace(w.op, std::move(item));
+            items_.emplace(std::pair(w.op, w.part), std::move(item));
             continue;
         }
         Item& item = it->second;
@@ -278,9 +299,9 @@ void ToolpathDisplay::apply(const std::vector<Want>& wants)
         }
     }
     // What is no longer wanted at all goes (an operation still building keeps its old path meanwhile).
-    std::set<OperationId> wantedOps;
+    std::set<std::pair<OperationId, int>> wantedOps;
     for (const Want& w : wants)
-        wantedOps.insert(w.op);
+        wantedOps.insert({w.op, w.part});
     for (auto it = items_.begin(); it != items_.end();) {
         if (wantedOps.count(it->first) == 0) {
             if (it->second.viewport != nullptr && it->second.viewport == viewport && it->second.id != 0)
@@ -295,7 +316,7 @@ void ToolpathDisplay::apply(const std::vector<Want>& wants)
 void ToolpathDisplay::removeAll()
 {
     render::IRenderViewport* viewport = scene_ ? scene_->viewport() : nullptr;
-    for (auto& [op, item] : items_) {
+    for (auto& [key, item] : items_) {
         if (item.viewport != nullptr && item.viewport == viewport && item.id != 0)
             viewport->remove(item.id);
     }
@@ -305,8 +326,9 @@ void ToolpathDisplay::removeAll()
 std::vector<ToolpathDisplay::Shown> ToolpathDisplay::shown() const
 {
     std::vector<Shown> out;
-    for (const auto& [op, item] : items_)
-        out.push_back(Shown{op, item.id, item.stale, item.dim, item.preview, item.toolpath, item.backplot});
+    for (const auto& [key, item] : items_)
+        out.push_back(
+            Shown{key.first, item.id, key.second, item.stale, item.dim, item.preview, item.toolpath, item.backplot});
     return out;
 }
 

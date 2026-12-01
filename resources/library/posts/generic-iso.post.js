@@ -244,17 +244,31 @@ definePost({
       out.fail("section " + section.index + " (" + section.name + "): " + rpm + " rpm is above the machine's " +
         this.maxRpm + " rpm");
     }
+    // Gap 6: the work offset of this section's part (the setup's own when it has one part). Several parts at their own
+    // offsets take G54-G59 only on this post: G59.1-G59.3 are not common to the controls it stands for.
+    if (section.partCount > 1 && section.workOffset !== ctx.workOffset && !(section.workOffset >= 1 && section.workOffset <= 6)) {
+      out.fail("part " + section.part + " is at work offset " + section.workOffset + ": for several parts this post " +
+        "writes G54-G59 only (work offsets 1-6)");
+    }
+    this.wcs = this.wcsCode(section.workOffset, out);
     out.comment(section.name);
-    if (section.toolChanged || !this.toolLoaded) {
-      if (!this.toolLoaded) {
+    const changeTool = section.toolChanged || !this.toolLoaded;
+    if (changeTool || section.workOffsetChanged) {
+      if (!changeTool) {
+        // Gap 6: the next part at another work offset with the same tool. onSectionEnd took Z up and stopped the
+        // spindle as for a tool change; every mode is restated below as after one, with the new offset.
+        out.comment("Work offset " + this.wcs);
+      } else if (!this.toolLoaded) {
         this.retract(p.toolChangeRetract, out);
       } else if (p.optionalStop) {
         out.block("M1");
       }
-      out.comment("T" + t.number + " " + t.description + (t.holderDescription !== "" ? " in " + t.holderDescription : ""));
-      // T and M6 [N 3.6.3, 3.7.3]; the next tool's T word right after, for a changer that turns while cutting.
-      out.block("T" + t.number, "M6");
-      if (p.toolPreselect && section.nextTool !== null) out.block("T" + section.nextTool.number);
+      if (changeTool) {
+        out.comment("T" + t.number + " " + t.description + (t.holderDescription !== "" ? " in " + t.holderDescription : ""));
+        // T and M6 [N 3.6.3, 3.7.3]; the next tool's T word right after, for a changer that turns while cutting.
+        out.block("T" + t.number, "M6");
+        if (p.toolPreselect && section.nextTool !== null) out.block("T" + section.nextTool.number);
+      }
       this.toolLoaded = true;
       this.spindle = null;
       this.h = null;
@@ -348,12 +362,15 @@ definePost({
     }
     const next = ctx.sections[section.index + 1];
     const last = next === undefined;
-    if (!last && !next.toolChanged) return;
+    if (!last && !next.toolChanged && !next.workOffsetChanged) return;
     const p = ctx.properties;
     // Up to the higher of this operation's clearance plane and the next one's before the retract: a reference return
     // may move X and Y too (see retract), and the next operation's plane is the height its tool travels at.
     if (!last && next.clearanceZ > this.clearanceZ) this.clearanceZ = next.clearanceZ;
-    this.retract(last ? p.endRetract : p.toolChangeRetract, out);
+    // Gap 6: a work offset change without a tool change has no M6 to take Z up, so it retracts as the program end
+    // does when toolChangeRetract is none.
+    const offsetOnly = !last && !next.toolChanged;
+    this.retract(last || (offsetOnly && p.toolChangeRetract === "none") ? p.endRetract : p.toolChangeRetract, out);
     out.block("M5");
     this.spindle = null;
     this.coolantOff(out);

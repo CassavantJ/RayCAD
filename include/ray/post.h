@@ -9,6 +9,8 @@
 // M3 closeout: PostInfo::verifiedOn added (definePost's optional `verifiedOn`, post_api.d.ts), so the post dialog can
 // say whether a shipped post has been run on a real control. Additive; nothing else changed.
 // T-076: SetupSheetInput's optional members and renderSetupSheetsHtml (the setup sheet section below). Additive.
+// Gap 6 (several parts per setup): PostSection::workOffset, part and partCount, defaulted (a job of one part is posted
+// exactly as before). Additive.
 #pragma once
 #include "core.h"
 #include "cam.h"
@@ -40,6 +42,11 @@ struct PostSection {                // one operation as the post sees it
     const cam::Toolpath* toolpath;
     const lib::Tool* tool;
     const lib::Holder* holder;
+    // Gap 6 (several parts per setup, cam.h Setup::parts): the work offset this section runs at (0: the setup's,
+    // Wcs::workOffset), and which part of how many it machines (0, 0: the setup has one part). The toolpath is the one
+    // for that part (moved there for a pattern of parts).
+    int workOffset = 0;
+    int part = 0, partCount = 0;
 };
 struct PostJob {
     const cam::Setup* setup;

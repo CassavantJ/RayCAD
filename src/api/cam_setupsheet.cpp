@@ -2,6 +2,7 @@
 // and the file output.
 #include "../post/output.h"
 
+#include <ray_api/cam_parts.h>
 #include <ray_api/cam_setup.h>
 #include <ray_api/cam_setupsheet.h>
 
@@ -204,6 +205,8 @@ Result<Made> make(const Inputs& in, JobContext& ctx)
         p.job.documentName = in.documentName;
         p.job.fixedDate = in.date;
         std::vector<cam::CycleTimeOperation> timed;
+        std::vector<std::shared_ptr<const cam::Toolpath>> toolpaths; // gap 6: for the program over every part
+        std::vector<int> toolNumbers;
         for (const OperationId& opId : setup.operations) {
             const auto op = cam.operations.find(opId);
             if (op == cam.operations.end() || op->second.suppressed)
@@ -217,10 +220,22 @@ Result<Made> make(const Inputs& in, JobContext& ctx)
                                                        tool == cam.tools.end() ? nullptr : &tool->second.item,
                                                        holder == cam.holders.end() ? nullptr : &holder->second.item});
             timed.push_back(cam::CycleTimeOperation{st->second.toolpath.get(), op->second.tool.toolNumber});
+            toolpaths.push_back(st->second.toolpath);
+            toolNumbers.push_back(op->second.tool.toolNumber);
         }
         // The estimate the CAM tree shows (cam_cycletime::estimate: the default options), with a machine that knows
         // nothing when the setup has none (every default applies; the gate refuses that case anyway).
-        p.time = cam::estimateCycleTime(timed, machine != nullptr ? *machine : lib::MachineDef{});
+        const lib::MachineDef& timedOn = machine != nullptr ? *machine : lib::MachineDef{};
+        if (cam_parts::partCount(setup) > 1) {
+            // Gap 6: the whole program over every part; each operation's line is its time summed over the parts.
+            const auto laid = cam_parts::layout(setup, toolpaths, toolNumbers, false);
+            std::vector<cam::CycleTimeOperation> all;
+            for (const cam_parts::Laid& l : laid)
+                all.push_back(cam::CycleTimeOperation{l.toolpath.get(), toolNumbers[l.op]});
+            p.time = cam_parts::foldCycleTime(cam::estimateCycleTime(all, timedOn), laid, timed.size());
+        } else {
+            p.time = cam::estimateCycleTime(timed, timedOn);
+        }
     }
     ctx.progress.set(0.6, "Writing the setup sheet");
     std::vector<post::SetupSheetInput> inputs;

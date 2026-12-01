@@ -1,4 +1,5 @@
 // The on-screen simulation of one setup (ray_api/cam_sim_session.h, task T-074).
+#include <ray_api/cam_parts.h>
 #include <ray_api/cam_sim_session.h>
 #include <ray_sim/backplot_chunked.h>
 
@@ -9,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <new>
 #include <utility>
 
@@ -492,6 +494,7 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
         auto t0 = std::chrono::steady_clock::now();
         ProgramOptions po;
         po.startStock = request.startStock.get();
+        po.parts = true; // gap 6: every part of the setup
         Progress building = ctx.progress.sub(0.1);
         building.set(0, "Preparing the program");
         JobContext buildCtx{ctx.cancel, building};
@@ -553,10 +556,13 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
         std::optional<cam::CycleTime> estimate;
         if (program.machine != nullptr) {
             std::vector<cam::CycleTimeOperation> ops;
+            // Gap 6: with several parts the program repeats operations, so the numbers given (parallel to the
+            // toolpaths asked for) apply only when it does not.
+            const bool asked = program.ops.size() == request.toolpaths.size();
             for (std::size_t i = 0; i < program.ops.size(); ++i) {
-                const int number = i < request.toolNumbers.size() ? request.toolNumbers[i]
-                                   : program.ops[i] != nullptr    ? program.ops[i]->tool.toolNumber
-                                                                  : 0;
+                const int number = asked && i < request.toolNumbers.size() ? request.toolNumbers[i]
+                                   : program.ops[i] != nullptr             ? program.ops[i]->tool.toolNumber
+                                                                           : 0;
                 ops.push_back({program.toolpaths[i].get(), number});
             }
             estimate = cam::estimateCycleTime(ops, *program.machine);
@@ -568,9 +574,14 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
         // What the UI keeps of the program.
         const cam::Setup* setup = program.setup;
         out->setupName = setup ? setup->name : std::string();
+        // Gap 6: with several parts each run of an operation is named for its part (its n-th run is part n).
+        std::map<OperationId, std::size_t> runs;
         for (std::size_t i = 0; i < program.ops.size(); ++i) {
             out->ops.push_back(program.ops[i] ? program.ops[i]->id : OperationId{});
-            out->opNames.push_back(program.ops[i] ? program.ops[i]->name : std::string());
+            std::string name = program.ops[i] ? program.ops[i]->name : std::string();
+            if (program.ops[i] != nullptr && setup != nullptr && program.ops.size() != request.toolpaths.size())
+                name += cam_parts::partSuffix(*setup, runs[program.ops[i]->id]++);
+            out->opNames.push_back(std::move(name));
             out->inputs.push_back(program.toolpaths[i] ? program.toolpaths[i]->inputHash : Hash256{});
         }
         out->tools = program.tools;
