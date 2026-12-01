@@ -113,9 +113,19 @@ SetupTreeModel::SetupTreeModel(SceneController* scene, Session* session, AppCont
             if (!session_)
                 return;
             if (session_->documentId().toStdString() != docId_) {
+                // B10: the current row is kept per open document and comes back with it.
+                if (!docId_.empty() && current_ >= 0 && current_ < count())
+                    keptRow_[docId_] = rowIdOf(rows_[static_cast<std::size_t>(current_)]);
                 subscribe();
-                // A document opened with setups shows its first one (its toolpaths and WCS in the view).
-                selectFirst_ = true;
+                const auto kept = keptRow_.find(docId_);
+                if (kept != keptRow_.end()) {
+                    pendingSelect_ = kept->second;
+                    current_ = -1;
+                    emit currentChanged();
+                } else {
+                    // A document opened with setups shows its first one (its toolpaths and WCS in the view).
+                    selectFirst_ = true;
+                }
                 sync();
             }
         });

@@ -685,6 +685,20 @@ void walkFeatures(Window& w, const Check& check)
     check(w, "NC program view");
     ncModel->close();
 
+    // B10: a second document open: the tab strip under the top bar.
+    {
+        const std::size_t before = w.host->app()->documents().size();
+        w.host->files()->newPart();
+        REQUIRE(QTest::qWaitFor([&] { return w.host->app()->documents().size() == before + 1; }, 10000));
+        QQuickItem* tabs = nullptr;
+        REQUIRE(QTest::qWaitFor(
+            [&] { return (tabs = w.find(QStringLiteral("documentTabs"))) != nullptr && tabs->isVisible(); }, 5000));
+        QTest::qWait(200);
+        check(w, "document tabs");
+        w.host->files()->close(); // the new, empty document: nothing to ask
+        REQUIRE(QTest::qWaitFor([&] { return w.host->app()->documents().size() == before; }, 10000));
+    }
+
     // 2D drawings: a drawing of the part over the view area, a view selected (its property panel shown).
     auto* drawings = w.singleton<ui::DrawingModel>("Drawings");
     REQUIRE(w.run("drawings.new"));

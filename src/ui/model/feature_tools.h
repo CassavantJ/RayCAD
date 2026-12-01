@@ -81,6 +81,7 @@ class FeatureToolModel : public QObject {
     QML_NAMED_ELEMENT(FeatureTool)
     QML_SINGLETON
 
+    Q_PROPERTY(QVariantList pasteBodies READ pasteBodies NOTIFY pasteChanged)
     Q_PROPERTY(bool active READ active NOTIFY activeChanged)
     // "extrude", "revolve", "fillet", "chamfer", "hole", "datum_plane"; "" when no tool is open.
     Q_PROPERTY(QString type READ type NOTIFY activeChanged)
@@ -178,6 +179,11 @@ public:
     // the end of the active document's history, new ids), shared by every open document.
     Q_INVOKABLE bool copyFeature();
     Q_INVOKABLE bool pasteFeatures();
+    // A pasted feature that cuts or joins a body this document lacks: the bodies to pick from ([{id, name}], empty
+    // when nothing is asked); pasteInto(id) pastes with that body, cancelPaste drops the paste.
+    QVariantList pasteBodies() const { return pasteBodies_; }
+    Q_INVOKABLE void pasteInto(const QString& bodyId);
+    Q_INVOKABLE void cancelPaste();
     Q_INVOKABLE bool edit(const QString& featureId);
     Q_INVOKABLE void setValue(const QString& key, const QVariant& value);
     Q_INVOKABLE bool commit();
@@ -216,6 +222,7 @@ public:
     const QStringList& datumPoints() const { return datumPoints_; }
 
 signals:
+    void pasteChanged();
     void activeChanged();
     void valuesChanged();
     void statusChanged();
@@ -285,6 +292,8 @@ private:
     QPointer<AppContext> context_;
     QPointer<CommandCatalog> commands_;
     QPointer<UnitsObject> units_;
+    QVariantList pasteBodies_;
+    bool runPaste(const std::string& targetBody);
     QPointer<FeatureTreeModel> tree_;
     QPointer<SketchModel> sketchTool_;
     QPointer<ViewportItem> view_;

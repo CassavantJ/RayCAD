@@ -523,8 +523,13 @@ bool Session::activate(const QString& id)
     api::OpenDocument* od = app_->findDocument(id.toStdString());
     if (od == nullptr)
         return false;
-    if (od != app_->active())
+    if (od != app_->active()) {
+        if (const QString why = context_ ? context_->documentSwitchBlocked() : QString(); !why.isEmpty()) {
+            context_->showMessage(why, true);
+            return false;
+        }
         app_->setActive(od); // ActiveDocumentChanged follows: attachActive
+    }
     return true;
 }
 
@@ -535,6 +540,10 @@ void Session::activateNext(int step)
     const std::vector<api::OpenDocument*> docs = app_->documents();
     if (docs.size() < 2)
         return;
+    if (const QString why = context_ ? context_->documentSwitchBlocked() : QString(); !why.isEmpty()) {
+        context_->showMessage(why, true);
+        return;
+    }
     const auto it = std::find(docs.begin(), docs.end(), app_->active());
     const long long n = static_cast<long long>(docs.size());
     const long long at = it == docs.end() ? 0 : static_cast<long long>(it - docs.begin());

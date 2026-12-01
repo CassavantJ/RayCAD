@@ -1595,10 +1595,41 @@ TEST_CASE("features and sketch entities copy from one open document and paste in
     REQUIRE(QTest::qWaitFor([&] { return w.sketch()->active(); }, kTimeoutMs));
     REQUIRE(w.sketch()->paste());
     REQUIRE(QTest::qWaitFor([&] { return w.sketch()->entityCount() >= 8; }, kTimeoutMs)); // 4 lines, 4 corners
+    // While a sketch is open, the document shown cannot be switched (the sketch works on it): the tab stays.
+    const std::string second = w.host->app()->active()->id;
+    CHECK_FALSE(w.host->session()->activate(QString::fromStdString(first)));
+    CHECK(w.host->app()->active()->id == second);
     w.sketch()->finish();
     REQUIRE(QTest::qWaitFor([&] { return !w.sketch()->active(); }, kTimeoutMs));
     w.settle();
     CHECK(w.featureTypes() == std::vector<std::string>{"sketch", "extrude", "sketch"});
+
+    // A cut, copied in the first document, pasted here: it cuts this document's only body (it had no such body id).
+    REQUIRE(w.host->session()->activate(QString::fromStdString(first)));
+    w.settle();
+    const FeatureId cutSketch = rectangleSketch(w, 10, 10);
+    const std::string body = w.document()->state()->bodies.front().id.value.toString();
+    const std::string cutId = Uuid::generate().toString();
+    REQUIRE(
+        w.invoke("feature.extrude.add", R"({"id":")" + cutId + R"(","props":{"sketch":")" + cutSketch.value.toString() +
+                                            R"(","distance":"5 mm","operation":"cut","target":")" + body + R"("}})"));
+    w.settle();
+    REQUIRE(w.volume() == Approx(10000 - 500).epsilon(1e-6));
+    w.tree()->setCurrentIndex(w.tree()->count() - 1);
+    REQUIRE(w.run("model.feature.copy"));
+    REQUIRE(w.host->session()->activate(QString::fromStdString(second)));
+    w.settle();
+    REQUIRE(w.run("model.feature.paste"));
+    REQUIRE(QTest::qWaitFor([&] { return w.document()->state()->features.size() == 5; }, kTimeoutMs));
+    w.settle();
+    CHECK(w.volume() == Approx(10000 - 500).epsilon(1e-6));
+    for (int i = 0; i < w.tree()->count(); ++i)
+        CHECK(w.status(i) != QStringLiteral("failed"));
+    // Into a document with no body: refused with a message, nothing added.
+    w.newDocument();
+    (void)w.run("model.feature.paste");
+    QTest::qWait(300);
+    CHECK(w.document()->state()->features.empty());
 }
 
 TEST_CASE("datum planes are drawn in the view, hidden by their eye, and picked where a plane is asked for",

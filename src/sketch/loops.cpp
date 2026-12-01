@@ -297,12 +297,12 @@ Result<SourceSet> collectSources(const Sketch& s)
             const Vec2 uy{-ux.y, ux.x};
             constexpr int n = 64;
             const double h = 2 * std::numbers::pi / n;
-            const double k = 3.0 / (2.0 + std::cos(h));
+            const double k = 3.0 / (2.0 + dmath::cos(h));
             std::vector<Vec2> poles;
             for (int i = 0; i < n; ++i) {
                 const double t = i * h;
-                const double x = k * ea * std::cos(t);
-                const double y = k * b * std::sin(t);
+                const double x = k * ea * dmath::cos(t);
+                const double y = k * b * dmath::sin(t);
                 poles.push_back(Vec2{ec.x + ux.x * x + uy.x * y, ec.y + ux.y * x + uy.y * y});
             }
             addSpline(set, e.id, tag, poles, 3, true);
@@ -324,7 +324,7 @@ Result<SourceSet> collectSources(const Sketch& s)
             };
             const auto angleOf = [&](Vec2 p) {
                 const Vec2 d = p - ec;
-                return std::atan2((d.x * uy.x + d.y * uy.y) / eb, (d.x * ux.x + d.y * ux.y) / ea_);
+                return dmath::atan2((d.x * uy.x + d.y * uy.y) / eb, (d.x * ux.x + d.y * ux.y) / ea_);
             };
             const double t0 = angleOf(pt(ea->start));
             double t1 = angleOf(pt(ea->end));
@@ -340,11 +340,11 @@ Result<SourceSet> collectSources(const Sketch& s)
             }
             constexpr int pieces = 8;
             const double step = (t1 - t0) / pieces;
-            const double k = 4.0 / 3.0 * std::tan(step / 4);
+            const double k = 4.0 / 3.0 * dmath::tan(step / 4);
             for (int i = 0; i < pieces; ++i) {
                 const double a0 = t0 + i * step;
                 const double a1 = a0 + step;
-                const double c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+                const double c0 = dmath::cos(a0), s0 = dmath::sin(a0), c1 = dmath::cos(a1), s1 = dmath::sin(a1);
                 std::vector<Vec2> bez{toEllipse(c0, s0), toEllipse(c0 - k * s0, s0 + k * c0),
                                       toEllipse(c1 + k * s1, s1 - k * c1), toEllipse(c1, s1)};
                 if (i == 0) {

@@ -72,6 +72,9 @@ Item {
             required property bool pinned
             required property int index
             objectName: "measureLabel." + index
+            // While a feature tool is open, the selection serves the tool: the live result would sit under its panel
+            // (peeking out beside it, unreadable); pinned results stay.
+            visible: pinned || !FeatureTool.active
             width: chipText.implicitWidth + 2 * Theme.spacingS
             height: chipText.implicitHeight + Theme.spacingXs
             // Just above and centred on its point, kept inside the view.

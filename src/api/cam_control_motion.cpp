@@ -177,14 +177,24 @@ CornerStyle cornerStyleOf(std::string_view dialect)
     return CornerStyle::Fanuc;
 }
 
-cam::Toolpath compensate(const cam::Toolpath& path, double radius, CornerStyle style)
+cam::Toolpath compensate(const cam::Toolpath& path, double radius, CornerStyle style,
+                         std::vector<std::uint32_t>* source)
 {
+    if (source != nullptr)
+        source->clear();
     if (radius <= 0 ||
         std::none_of(path.moves.begin(), path.moves.end(), [](const cam::Move& m) { return m.compensation != 0; }))
         return path;
     cam::Toolpath out = path;
     out.moves.clear();
     out.moves.reserve(path.moves.size() + 16);
+    // Every move put out, with the move of `path` it comes from.
+    std::size_t from = 0;
+    const auto put = [&](const cam::Move& m) {
+        out.moves.push_back(m);
+        if (source != nullptr)
+            source->push_back(static_cast<std::uint32_t>(from));
+    };
     // Programmed start of every move.
     std::vector<std::array<double, 3>> startOf(path.moves.size());
     {
@@ -198,7 +208,8 @@ cam::Toolpath compensate(const cam::Toolpath& path, double radius, CornerStyle s
     while (i < path.moves.size()) {
         const cam::Move& first = path.moves[i];
         if (!compensable(first)) {
-            out.moves.push_back(first);
+            from = i;
+            put(first);
             ++i;
             continue;
         }
@@ -313,6 +324,7 @@ cam::Toolpath compensate(const cam::Toolpath& path, double radius, CornerStyle s
         bool shifted = false;
         double z = startOf[i][2];
         for (std::size_t k = i; k < end; ++k) {
+            from = k; // a corner's moves belong to the move after the corner
             cam::Move m = path.moves[k];
             const auto e3 = endOf(m, startOf[k]);
             const int ei = elemOf[k - i];
@@ -324,7 +336,7 @@ cam::Toolpath compensate(const cam::Toolpath& path, double radius, CornerStyle s
                 }
                 if (m.kind != cam::MoveKind::Dwell)
                     z = e3[2];
-                out.moves.push_back(m);
+                put(m);
                 continue;
             }
             const Elem& el = elems[static_cast<std::size_t>(ei)];
@@ -345,11 +357,11 @@ cam::Toolpath compensate(const cam::Toolpath& path, double radius, CornerStyle s
                 c.x = nm(p.x);
                 c.y = nm(p.y);
                 c.z = nm(z);
-                out.moves.push_back(c);
+                put(c);
             }
             m.x = nm(el.oe.x);
             m.y = nm(el.oe.y);
-            out.moves.push_back(m);
+            put(m);
             at = el.oe;
             shifted = true;
             z = e3[2];
@@ -414,15 +426,19 @@ std::vector<std::array<double, 3>> rapidPath(const std::array<double, 3>& from, 
     return out;
 }
 
-cam::Toolpath expandRapids(const cam::Toolpath& path, const lib::MachineDef& machine, RapidMode mode)
+cam::Toolpath expandRapids(const cam::Toolpath& path, const lib::MachineDef& machine, RapidMode mode,
+                           std::vector<std::uint32_t>* source)
 {
+    if (source != nullptr)
+        source->clear();
     if (mode == RapidMode::Straight)
         return path;
     cam::Toolpath out = path;
     out.moves.clear();
     out.moves.reserve(path.moves.size() + path.moves.size() / 2);
     std::array<double, 3> cur{toMm(path.startX), toMm(path.startY), toMm(path.startZ)};
-    for (const cam::Move& m : path.moves) {
+    for (std::size_t i = 0; i < path.moves.size(); ++i) {
+        const cam::Move& m = path.moves[i];
         const auto e = endOf(m, cur);
         if (m.kind == cam::MoveKind::Rapid) {
             const auto pts = rapidPath(cur, e, machine, mode);
@@ -432,9 +448,13 @@ cam::Toolpath expandRapids(const cam::Toolpath& path, const lib::MachineDef& mac
                 c.y = nm(pts[k][1]);
                 c.z = nm(pts[k][2]);
                 out.moves.push_back(c);
+                if (source != nullptr)
+                    source->push_back(static_cast<std::uint32_t>(i));
             }
         }
         out.moves.push_back(m);
+        if (source != nullptr)
+            source->push_back(static_cast<std::uint32_t>(i));
         cur = e;
     }
     return out;

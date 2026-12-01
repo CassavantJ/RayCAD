@@ -710,7 +710,7 @@ Result<std::string> writeDxf(const Sketch& input, UnitSystem units)
             const Vec2 ux{(m.x - ec.x) / major, (m.y - ec.y) / major};
             const auto angle = [&](Vec2 p) {
                 const Vec2 d{p.x - ec.x, p.y - ec.y};
-                return std::atan2((-d.x * ux.y + d.y * ux.x) / ea->minorRadius, (d.x * ux.x + d.y * ux.y) / major);
+                return dmath::atan2((-d.x * ux.y + d.y * ux.x) / ea->minorRadius, (d.x * ux.x + d.y * ux.y) / major);
             };
             double t0 = angle(pt(ea->ccw ? ea->start : ea->end));
             double t1 = angle(pt(ea->ccw ? ea->end : ea->start));

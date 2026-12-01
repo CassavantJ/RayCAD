@@ -377,6 +377,11 @@ FocusScope {
             visible: viewportArea.designShown && !shell.drawingShown // T-044: Design only
         }
         // T-098: the open feature tool's property panel and the Extrude offer after a sketch (model/FeaturePanel.qml).
+        // B10: which body a pasted cut or join works on (model/PasteTarget.qml).
+        PasteTarget {
+            anchors.fill: parent
+            visible: viewportArea.designShown
+        }
         FeaturePanel {
             id: featurePanelHost
             anchors.fill: parent
