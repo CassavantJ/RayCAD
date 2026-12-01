@@ -199,6 +199,7 @@ Item {
                             required property string cycleTimeTip // and in full, with what it assumed
                             required property bool selected       // gap 5: one of the selected rows
                             required property int trimEdits       // gap B16: its toolpath edits
+                            required property string notes        // gap B16: what its edits did (neutral)
 
                             readonly property bool isSetup: rowKind === "setup"
                             readonly property bool current: CamTreeModel.currentIndex === index
@@ -226,6 +227,7 @@ Item {
                             objectName: (isSetup ? "setupRow." : "operationRow.") + index
                             width: rowColumn.width
                             implicitHeight: main.height + (details.visible ? details.implicitHeight + Theme.spacingXs : 0)
+                                            + (notesLine.visible ? notesLine.implicitHeight + Theme.spacingXs : 0)
                             height: implicitHeight
                             Accessible.role: Accessible.TreeItem
                             Accessible.name: rowName + (statusText !== "" ? ", " + statusText : "")
@@ -570,6 +572,31 @@ Item {
                                 }
                                 HoverToolTip {
                                     text: row.bad ? "" : row.cycleTimeTip
+                                }
+                            }
+
+                            // Gap B16: what the operation's toolpath edits did ("Trimmed: 1 pass removed: ..."), in
+                            // the neutral colour: a note, not a warning (no warning mark; src/cam/toolpath_edit.h).
+                            Label {
+                                id: notesLine
+                                objectName: "camRowNotes." + row.index
+                                visible: !row.bad && !row.isSetup && row.notes !== ""
+                                anchors.top: details.visible ? details.bottom : main.bottom
+                                anchors.topMargin: details.visible ? Theme.spacingXs : 0
+                                x: icon.x
+                                width: row.width - x - Theme.spacingS
+                                wrapMode: Text.Wrap
+                                elide: Text.ElideRight
+                                maximumLineCount: 2
+                                font: Theme.smallFont
+                                color: Theme.textSecondary
+                                text: row.notes
+                                readonly property bool hovered: notesHover.hovered
+                                HoverHandler {
+                                    id: notesHover
+                                }
+                                HoverToolTip {
+                                    text: notesLine.truncated ? row.notes : ""
                                 }
                             }
                         }

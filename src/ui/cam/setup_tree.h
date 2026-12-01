@@ -101,6 +101,10 @@ public:
         // Gap B16: the toolpath edits an operation carries (passes and regions removed: Operation::extraJson
         // "toolpathEdits"), 0 for a setup and for an operation without any.
         TrimmedRole,
+        // Gap B16: an up-to-date operation's notes, one per line: what its toolpath edits did ("Trimmed: 1 pass
+        // removed: ..."; src/cam/toolpath_edit.h THE NOTE), shown in the neutral colour under the row. They are not in
+        // WarningsRole, so a trimmed toolpath gets no warning mark for doing what was asked.
+        NotesRole,
     };
 
     SetupTreeModel(SceneController* scene, Session* session, AppContext* context, QObject* parent = nullptr);

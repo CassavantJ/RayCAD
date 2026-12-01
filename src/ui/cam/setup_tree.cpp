@@ -690,8 +690,19 @@ QVariant SetupTreeModel::data(const QModelIndex& index, int role) const
         if (it == statuses_.ops.end() || it->second.status != cam::OpStatus::UpToDate || !it->second.toolpath)
             return QString();
         QStringList lines;
-        for (const std::string& w : it->second.toolpath->warnings)
+        for (const std::string& w : api::cam_trim::withoutNotes(it->second.toolpath->warnings))
             lines << QString::fromStdString(w);
+        return lines.join(QLatin1Char('\n'));
+    }
+    case NotesRole: {
+        if (r->setup)
+            return QString();
+        const auto it = statuses_.ops.find(r->opId);
+        if (it == statuses_.ops.end() || it->second.status != cam::OpStatus::UpToDate || !it->second.toolpath)
+            return QString();
+        QStringList lines;
+        for (const std::string& n : api::cam_trim::notesOf(it->second.toolpath->warnings))
+            lines << QString::fromStdString(n);
         return lines.join(QLatin1Char('\n'));
     }
     case ProgressRole:
@@ -753,6 +764,7 @@ QHash<int, QByteArray> SetupTreeModel::roleNames() const
             {StatusTextRole, "statusText"},
             {MessageRole, "message"},
             {WarningsRole, "warnings"},
+            {NotesRole, "notes"},
             {ProgressRole, "progress"},
             {SuppressedRole, "suppressed"},
             {DepthRole, "rowDepth"},

@@ -192,6 +192,29 @@ std::string trimArgsJson(const OperationId& op, const std::vector<std::string>& 
     return json::canonical(args);
 }
 
+bool isNote(std::string_view warning)
+{
+    return cam::trim::isNote(warning);
+}
+
+std::vector<std::string> withoutNotes(const std::vector<std::string>& warnings)
+{
+    std::vector<std::string> out;
+    for (const std::string& w : warnings)
+        if (!isNote(w))
+            out.push_back(w);
+    return out;
+}
+
+std::vector<std::string> notesOf(const std::vector<std::string>& warnings)
+{
+    std::vector<std::string> out;
+    for (const std::string& w : warnings)
+        if (isNote(w))
+            out.push_back(w);
+    return out;
+}
+
 std::optional<Xform> modelFromWcs(const cam::Toolpath& path, const sim::Backplot& backplot)
 {
     // Each move's end in the WCS and where the backplot drew it (the last vertex of the move).

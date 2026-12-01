@@ -5,7 +5,8 @@
 // with a tool that does not cut at its centre for the 2D types (so every entry into material must ramp); an edit that
 // no longer matches after a parameter change is reported and removes nothing; edits apply again, the same, after a
 // regeneration; canned cycles are left alone.
-#include "cam/toolpath_edit.h" // src/cam's private header
+#include "cam/pattern.h" // src/cam's private headers
+#include "cam/toolpath_edit.h"
 
 #include "checker.h"
 
@@ -649,4 +650,124 @@ TEST_CASE("toolpath edits: canned cycles are left alone", "[cam][trim]")
     const Toolpath after = c.apply(t, op);
     CHECK(after.hash() == t.hash());
     CHECK(hasWarning(after, "canned cycles"));
+}
+
+// ---------- Patterns (gap row 2.10, cam/pattern.h) ----------
+namespace {
+
+// The up-facing face at Z `z` wholly left of X `xMax`.
+kernel::SubId upFaceLeftOf(const kernel::Shape& s, double z, double xMax)
+{
+    for (std::uint32_t i = 0; i < s.count(kernel::SubKind::Face); ++i) {
+        const kernel::SubId f{kernel::SubKind::Face, i};
+        const auto info = kernel::surfaceInfo(s, f);
+        const auto sample = kernel::faceSample(s, f);
+        if (info && sample && info->type == kernel::SurfaceType::Plane && sample->normal.z > 0.999 &&
+            std::abs(info->bounds.max.z - z) < 1e-6 && info->bounds.max.x < xMax)
+            return f;
+    }
+    FAIL("no up-facing face at Z " << z << " left of X " << xMax);
+    return {};
+}
+
+// A 120 x 40 x 15 block with two closed pockets 10..50 and 70..110 x 8..32 (corners r 4) down to Z 9: where a linear
+// pattern of two at a pitch of 60 mm puts the copy of the first, and where a mirror in X = 60 reflects it. The type
+// cuts the first (its floor picked); the copy is the pattern's.
+Case twinPocketCase()
+{
+    kernel::Shape part = boolean(kernel::BoolOp::Cut, box(Vec3{0, 0, 0}, Vec3{120, 40, 15}),
+                                 prism({roundedRect(10, 8, 50, 32, 4)}, 9, 16));
+    part = boolean(kernel::BoolOp::Cut, part, prism({roundedRect(70, 8, 110, 32, 4)}, 9, 16));
+    Case c;
+    c.op = operation("pocket2d", R"({"stepdown":2})");
+    c.tool = endMill(8, 25, false);
+    c.geom = geometryOn(part, {upFaceLeftOf(part, 9, 60)});
+    return c;
+}
+
+// The toolpath the engine makes before the edits (engine.cpp runGenerator): the type's, then the pattern's copies, or
+// the type again on the reflected geometry joined after it.
+Toolpath patterned(const Case& c)
+{
+    REQUIRE(c.op.pattern);
+    const Toolpath first = c.generate();
+    if (c.op.pattern->mode == OpPattern::Mode::Mirror) {
+        auto g = mirroredGeometry(c.geom, *c.op.pattern);
+        REQUIRE(g);
+        Case m = c;
+        m.geom = *g;
+        return joinMirrored(first, m.generate());
+    }
+    auto r = applyPattern(first, *c.op.pattern);
+    REQUIRE(r);
+    return *r;
+}
+
+} // namespace
+
+// The edits apply to the whole toolpath after the pattern, in the setup's WCS: a pass edit holds a point of the pass
+// picked, so it removes that pass of the copy the user picked and no other copy's; a region removes what lies under it,
+// whichever copy that is (docs/operation_types.md, "Trimming a toolpath").
+TEST_CASE("toolpath edits on a pattern: a pass of the copy picked, a region over one copy", "[cam][trim][pattern]")
+{
+    const Case base = twinPocketCase();
+    const std::size_t perCopy = trim::passesOf(base.generate()).size();
+    REQUIRE(perCopy >= 2);
+    for (const bool mirror : {false, true}) {
+        Case c = base;
+        OpPattern p;
+        if (mirror) {
+            p.mode = OpPattern::Mode::Mirror;
+            p.mirrorAxis = OpPattern::Axis::X;
+            p.mirrorAt = 60;
+        } else {
+            p.countX = 2;
+            p.pitchX = 60;
+        }
+        c.op.pattern = p;
+        INFO((mirror ? "mirror" : "linear"));
+        const Toolpath before = patterned(c);
+        {
+            const auto found = c.check(before);
+            INFO(invariants::describe(found));
+            REQUIRE(found.empty());
+        }
+        const auto passes = trim::passesOf(before);
+        REQUIRE(passes.size() == 2 * perCopy);
+        const std::size_t firstCopyEnd = passes[perCopy - 1].last;         // the first copy's last cutting move
+        for (std::size_t i = passes.front().first; i <= firstCopyEnd; ++i) // the first copy's passes come first
+            CHECK(toMm(before.moves[i].x) < 60);
+
+        // A middle pass of the second copy.
+        const std::size_t k = perCopy + perCopy / 2;
+        const std::size_t mid = (passes[k].first + passes[k].last) / 2;
+        const Vec3 picked = trim::pickPoint(before, passes[k], mid);
+        CHECK(picked.x > 60);
+        Case e = c;
+        e.op = withEdits(c.op, "[" + passEdit(before, k) + "]");
+        const Toolpath after = e.apply(before, e.op);
+        for (const std::string& w : after.warnings)
+            UNSCOPED_INFO(w);
+        CHECK(hasWarning(after, "1 pass removed"));
+        CHECK_FALSE(cutsNear(after, picked, 0.001));
+        // The first copy is as it was, move for move, and still cuts the level the edit took from the second.
+        REQUIRE(after.moves.size() > firstCopyEnd);
+        for (std::size_t i = 0; i <= firstCopyEnd; ++i)
+            CHECK(std::memcmp(&after.moves[i], &before.moves[i], sizeof(Move)) == 0);
+        if (!mirror)
+            CHECK(cutsNear(after, Vec3{picked.x - 60, picked.y, picked.z}, 0.001));
+        checkTrimmed(e, before, after);
+
+        // A region over the right half of the second copy, at every level: the first copy keeps everything.
+        Case r = c;
+        r.op = withEdits(c.op, R"([{"kind":"region","polygon":[[90,-10],[130,-10],[130,50],[90,50]]}])");
+        const Toolpath cut = r.apply(before, r.op);
+        for (const std::string& w : cut.warnings)
+            UNSCOPED_INFO(w);
+        CHECK(maxCutX(before) > 100);
+        CHECK(maxCutX(cut) <= 90.001);
+        for (std::size_t i = 0; i <= firstCopyEnd; ++i)
+            CHECK(std::memcmp(&cut.moves[i], &before.moves[i], sizeof(Move)) == 0);
+        checkTrimmed(r, before, cut);
+    }
 }
