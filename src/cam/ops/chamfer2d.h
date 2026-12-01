@@ -8,7 +8,9 @@
 // kLevelTol): its height is the edge height E. The material side: at the middle of every span of the chain, the
 // points kSideProbe to its left and to its right are located in the part's material just below the edge (sliceRegions
 // at E - kSideDepth); exactly one of them must be in material, the same side all along the chain (else the edge is not
-// the top edge of a wall: refused, naming where).
+// the top edge of a wall: refused, naming where). Gap B7: a chain of sketch curves (ResolvedGeometry::sketchShapesFrom)
+// has no wall below it; it must close, and the param sketchMaterial says which side the material is on (inside the
+// outline or outside it). Sketch curves are no body: the proof checks the part bodies and fixtures as ever.
 //
 // THE TOOL is a cone: tip radius rt (tipDiameter / 2), half angle a / 2 (tipAngleDeg / 2), t = tan(a / 2), up to the
 // cutting radius R (diameter / 2), on up to the flute length, then the shank (mill::ToolShape). A chamfer of width w

@@ -476,23 +476,31 @@ using HashMemo = std::map<OperationId, Hash256>;
 // fineBore or backBore, so for any other cycle they are left out of the params hashed: a drill operation saved before
 // they existed and the same operation made today hash alike, and a document opened from before is not out of date.
 // The params stay as stored; without those keys they are hashed exactly as before (the stored text).
+// Gap B7 likewise: the chamfer's sketchMaterial (stored on every new chamfer operation) changes nothing for edges
+// picked on the model, so it is hashed only when the operation has sketch curves.
 std::string hashedParams(const Operation& op)
 {
-    if (op.type != "drill") {
+    const bool drill = op.type == "drill";
+    const bool chamfer = op.type == "chamfer2d" && op.sketchGeometry.empty();
+    if (!drill && !chamfer) {
+        return op.paramsJson;
+    }
+    if (chamfer && op.paramsJson.find("\"sketchMaterial\"") == std::string::npos) {
         return op.paramsJson;
     }
     auto value = json::parse(op.paramsJson);
     if (!value || !value->isObject()) {
         return op.paramsJson;
     }
-    const json::Value* cycle = value->find("cycle");
+    const json::Value* cycle = drill ? value->find("cycle") : nullptr;
     if (cycle != nullptr && cycle->isString() && (cycle->asString() == "fineBore" || cycle->asString() == "backBore")) {
         return op.paramsJson;
     }
     bool dropped = false;
     json::Value::Object kept;
     for (const json::Member& m : value->asObject()) {
-        if (m.key == "shift" || m.key == "backBoreDepth" || m.key == "backBoreBelow") {
+        if (drill ? (m.key == "shift" || m.key == "backBoreDepth" || m.key == "backBoreBelow")
+                  : m.key == "sketchMaterial") {
             dropped = true;
         } else {
             kept.push_back(m);

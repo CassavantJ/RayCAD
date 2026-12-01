@@ -788,7 +788,7 @@ TEST_CASE("BP3: every setup generated, sheeted, posted with every shipped post a
 // schema gained shift, backBoreDepth and backBoreBelow (BP1-before-gap10.raycad, the document of commit 4c4b31d), and
 // BP1 as stored now, whose drill operations carry those three defaults: every operation hashes alike in both, so a
 // document saved before the change is not out of date when it is opened, and nothing downstream (the second setup's
-// carried stock) changes either.
+// carried stock) changes either. The same holds for the chamfer's sketchMaterial (gap B7).
 TEST_CASE("a document saved before the drilling schema grew hashes as before", "[bench][parts][documents]")
 {
     TempDir dir;
@@ -827,8 +827,20 @@ TEST_CASE("a document saved before the drilling schema grew hashes as before", "
     }
     CHECK(drills > 0);
     CHECK(withNewKeys == drills); // the stored document has the new keys, the old one not
+    // Gap B7 likewise: the chamfer's sketchMaterial, stored on every new chamfer operation, hashed only with sketch
+    // curves; BP1's chamfers (on model edges) have it now and hash as before.
+    int chamfers = 0, withMaterial = 0;
+    for (const auto& [id, op] : now->document->state()->cam->operations) {
+        if (op.type == "chamfer2d") {
+            ++chamfers;
+            withMaterial += op.paramsJson.find("\"sketchMaterial\"") != std::string::npos ? 1 : 0;
+        }
+    }
+    CHECK(chamfers > 0);
+    CHECK(withMaterial == chamfers);
     for (const auto& [id, op] : before->document->state()->cam->operations) {
         CHECK(op.paramsJson.find("\"backBoreDepth\"") == std::string::npos);
+        CHECK(op.paramsJson.find("\"sketchMaterial\"") == std::string::npos);
     }
     const auto a = hashes(*before);
     const auto b = hashes(*now);
