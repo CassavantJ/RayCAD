@@ -47,6 +47,8 @@ QString contextName(CommandContext c)
         return QCoreApplication::translate("ray::ui::ShortcutManager", "CAM");
     case CommandContext::Sim: // T-074
         return QCoreApplication::translate("ray::ui::ShortcutManager", "Simulate");
+    case CommandContext::Drawing: // 2D drawings
+        return QCoreApplication::translate("ray::ui::ShortcutManager", "Drawing");
     case CommandContext::Global:
         break;
     }

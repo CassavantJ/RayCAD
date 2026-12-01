@@ -16,7 +16,8 @@ std::vector<double> dashPatternMm(Dash);
 
 // The sheet as R2000 ASCII DXF, one layer per Pen (VISIBLE, HIDDEN, CENTER, ...) with its line type and weight, text
 // as TEXT entities (Ø, ° and ± as the %%c, %%d and %%p codes, other non-ASCII characters as \U+XXXX), arrowheads as
-// SOLIDs. `units` Inch writes inches (sheet mm / 25.4), Metric millimetres. Deterministic.
+// SOLIDs. Dimensions are written exploded (LINE, ARC, LWPOLYLINE, SOLID and TEXT on the DIMENSION layer), not as
+// DIMENSION entities. `units` Inch writes inches (sheet mm / 25.4), Metric millimetres. Deterministic.
 std::string sheetDxf(const SheetGraphics&, UnitSystem units);
 // Writes it to a file (UTF-8 path). IoError when the file cannot be written.
 Status exportSheetDxf(const std::string& utf8Path, const SheetGraphics&, UnitSystem units);

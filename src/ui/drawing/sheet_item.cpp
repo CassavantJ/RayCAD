@@ -7,6 +7,7 @@
 #include <QtGui/QKeyEvent>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
+#include <QtGui/QPolygonF>
 #include <QtGui/QStyleHints>
 #include <QtGui/QWheelEvent>
 
@@ -29,7 +30,8 @@ bool boxEmpty(const Box3& b)
     return b.min.x > b.max.x || b.min.y > b.max.y;
 }
 
-QString idText(const ViewId& id)
+template <class IdType>
+QString idText(const IdType& id)
 {
     return QString::fromStdString(id.value.toString());
 }
@@ -39,6 +41,7 @@ QString idText(const ViewId& id)
 SheetItem::SheetItem(QQuickItem* parent) : QQuickPaintedItem(parent)
 {
     setAcceptedMouseButtons(Qt::LeftButton | Qt::MiddleButton | Qt::RightButton);
+    setAcceptHoverEvents(true);
     setAntialiasing(true);
     setOpaquePainting(true);
     setFlag(ItemIsFocusScope, false);
@@ -64,8 +67,15 @@ void SheetItem::setModel(QObject* model)
         connect(model_, &DrawingModel::sheetChanged, this, [this] { onSheetChanged(); });
         connect(model_, &DrawingModel::selectionChanged, this, [this] { update(); });
         connect(model_, &DrawingModel::openChanged, this, [this] { onSheetChanged(); });
+        connect(model_, &DrawingModel::snapChanged, this, [this] { update(); });
+        connect(model_, &DrawingModel::previewChanged, this, [this] { onPreviewChanged(); });
+        connect(model_, &DrawingModel::toolChanged, this, [this] {
+            updateCursor();
+            update();
+        });
     }
     onSheetChanged();
+    onPreviewChanged();
     emit modelChanged();
 }
 
@@ -203,11 +213,29 @@ void SheetItem::paint(QPainter* p)
     SheetStyle style;
     style.paper = paper_;
     style.ink = ink_;
+    style.broken = error_; // a broken annotation in the theme's error colour (PDF: ink, dashed, "?")
     style.minimumPixel = true;
     style.fillPaper = false;
+    // The selected annotations in the selection colour; the one a preview stands for is not drawn.
+    std::map<AnnotationId, QColor> colours;
+    for (const QString& id : model_->selectedAnnotations())
+        colours[AnnotationId{Uuid::fromString(id.toStdString())}] = selection_;
+    std::set<AnnotationId> hidden;
+    if (const auto of = model_->previewOf(); of && !previewPicture_.empty())
+        hidden.insert(*of);
+    SheetPaintOptions options;
+    options.viewOffsets = &offsets;
+    options.annotationColours = &colours;
+    options.hiddenAnnotations = &hidden;
     p->save();
     p->setClipRect(paper);
-    picture_.paint(*p, t, style, &offsets);
+    picture_.paint(*p, t, style, options);
+    if (!previewPicture_.empty()) {
+        SheetStyle ps = style;
+        ps.ink = previewInk_;
+        ps.broken = previewInk_;
+        previewPicture_.paint(*p, t, ps);
+    }
     p->restore();
 
     // The views' marks: out of date (dashed), failed (dashed, error colour), selected (solid).
@@ -238,6 +266,185 @@ void SheetItem::paint(QPainter* p)
             p->drawRect(r.adjusted(-2, -2, 2, 2));
         }
     }
+    // The selected annotations' boxes (thin), and the one under the pointer (dotted).
+    const QStringList selectedAnnotations = model_->selectedAnnotations();
+    for (const PlacedAnnotation& a : g->annotations) {
+        if (boxEmpty(a.box))
+            continue;
+        const QString id = idText(a.id);
+        const bool sel = selectedAnnotations.contains(id);
+        const bool hov = !sel && id == hoverAnnotation_ && drag_ == Drag::None;
+        if (!sel && !hov)
+            continue;
+        QPointF off;
+        if (auto it = offsets.find(a.view); it != offsets.end())
+            off = it->second;
+        const QRectF r = t.mapRect(QRectF(a.box.min.x + off.x(), a.box.min.y + off.y(), a.box.max.x - a.box.min.x,
+                                          a.box.max.y - a.box.min.y))
+                             .adjusted(-3, -3, 3, 3);
+        QPen pen(a.status == AnnotationStatus::Broken ? error_ : selection_, 1);
+        pen.setStyle(sel ? Qt::SolidLine : Qt::DotLine);
+        p->setPen(pen);
+        p->setBrush(Qt::NoBrush);
+        p->drawRect(r);
+    }
+    if (toolActive())
+        paintSnap(p, t);
+}
+
+void SheetItem::paintSnap(QPainter* p, const QTransform& t) const
+{
+    const auto& snap = model_->snap();
+    if (!snap)
+        return;
+    using S = api::drawing::PickCandidate::Shape;
+    const double r = std::max(4.0, snapRadius_ * 0.6);
+    QPen pen(snap_, 2);
+    pen.setCapStyle(Qt::RoundCap);
+    p->setRenderHint(QPainter::Antialiasing, true);
+    p->setPen(pen);
+    p->setBrush(Qt::NoBrush);
+    const QPointF at = t.map(QPointF(snap->at.x, snap->at.y));
+    if (snap->shape == S::Point) {
+        if (snap->point == RefPoint::Mid) { // a midpoint: a triangle
+            QPolygonF tri;
+            tri << QPointF(at.x(), at.y() - r) << QPointF(at.x() + r * 0.87, at.y() + r * 0.5)
+                << QPointF(at.x() - r * 0.87, at.y() + r * 0.5) << QPointF(at.x(), at.y() - r);
+            p->drawPolyline(tri);
+        } else if (snap->point == RefPoint::Centre) { // a centre: a ring with a cross
+            p->drawEllipse(at, r, r);
+            p->drawLine(at - QPointF(r * 1.5, 0), at + QPointF(r * 1.5, 0));
+            p->drawLine(at - QPointF(0, r * 1.5), at + QPointF(0, r * 1.5));
+        } else { // a vertex: a square
+            p->drawRect(QRectF(at.x() - r * 0.8, at.y() - r * 0.8, r * 1.6, r * 1.6));
+        }
+        return;
+    }
+    // A whole edge: drawn over, and a dot where the pointer is on it.
+    QPen edge(snap_, 3);
+    edge.setCapStyle(Qt::RoundCap);
+    p->setPen(edge);
+    if (snap->shape == S::Line) {
+        p->drawLine(t.map(QPointF(snap->a.x, snap->a.y)), t.map(QPointF(snap->b.x, snap->b.y)));
+    } else if (snap->shape == S::Circle || snap->shape == S::Arc) {
+        const QPointF c = t.map(QPointF(snap->centre.x, snap->centre.y));
+        const double rr = snap->radius * scale_;
+        p->drawEllipse(c, rr, rr);
+    }
+    p->setPen(Qt::NoPen);
+    p->setBrush(snap_);
+    p->drawEllipse(at, 3, 3);
+}
+
+bool SheetItem::toolActive() const
+{
+    return model_ && !model_->tool().isEmpty();
+}
+
+bool SheetItem::hasSelection() const
+{
+    return model_ && (!model_->selectedView().isEmpty() || !model_->selectedAnnotations().isEmpty());
+}
+
+void SheetItem::onPreviewChanged()
+{
+    const auto g = model_ ? model_->preview() : nullptr;
+    if (g)
+        previewPicture_.set(*g);
+    else
+        previewPicture_.clear();
+    update();
+}
+
+void SheetItem::setHoverTip(const QString& tip, QPointF at)
+{
+    if (tip == hoverTip_ && (tip.isEmpty() || at == hoverPoint_))
+        return;
+    hoverTip_ = tip;
+    hoverPoint_ = at;
+    emit hoverChanged();
+}
+
+void SheetItem::updateCursor()
+{
+    if (drag_ == Drag::Pan)
+        setCursor(Qt::ClosedHandCursor);
+    else if (spaceHeld_)
+        setCursor(Qt::OpenHandCursor);
+    else if (toolActive())
+        setCursor(Qt::CrossCursor);
+    else if (drag_ == Drag::View || drag_ == Drag::Annotation || hoverDraggable_)
+        setCursor(Qt::SizeAllCursor);
+    else
+        setCursor(Qt::ArrowCursor);
+}
+
+void SheetItem::updateHover(QPointF itemPoint)
+{
+    if (!model_ || !model_->isOpen())
+        return;
+    const QPointF s = toSheet(itemPoint);
+    if (toolActive()) {
+        hoverDraggable_ = false;
+        if (!hoverAnnotation_.isEmpty()) {
+            hoverAnnotation_.clear();
+            update();
+        }
+        setHoverTip(QString(), itemPoint);
+        model_->toolHover(s.x(), s.y(), snapToleranceMm());
+        updateCursor();
+        return;
+    }
+    const QString ann = model_->annotationAt(s.x(), s.y(), 2.0 / std::max(scale_, 1e-9));
+    QString tip;
+    if (!ann.isEmpty()) {
+        for (const QVariant& v : model_->annotations()) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("id")).toString() == ann &&
+                m.value(QStringLiteral("status")).toString() == QLatin1String("broken"))
+                tip = tr("Needs attention: %1").arg(m.value(QStringLiteral("reason")).toString());
+        }
+    }
+    setHoverTip(tip, itemPoint);
+    if (ann != hoverAnnotation_) {
+        hoverAnnotation_ = ann;
+        update();
+    }
+    hoverDraggable_ = !ann.isEmpty() || !model_->viewAt(s.x(), s.y()).isEmpty();
+    updateCursor();
+}
+
+void SheetItem::hoverMoveEvent(QHoverEvent* e)
+{
+    lastItem_ = e->position();
+    updateHover(e->position());
+    QQuickPaintedItem::hoverMoveEvent(e);
+}
+
+void SheetItem::hoverLeaveEvent(QHoverEvent* e)
+{
+    hoverDraggable_ = false;
+    setHoverTip(QString(), QPointF());
+    if (!hoverAnnotation_.isEmpty()) {
+        hoverAnnotation_.clear();
+        update();
+    }
+    QQuickPaintedItem::hoverLeaveEvent(e);
+}
+
+void SheetItem::mouseDoubleClickEvent(QMouseEvent* e)
+{
+    if (e->button() != Qt::LeftButton || !model_ || toolActive()) {
+        QQuickPaintedItem::mouseDoubleClickEvent(e);
+        return;
+    }
+    const QPointF s = toSheet(e->position());
+    const QString ann = model_->annotationAt(s.x(), s.y(), 2.0 / std::max(scale_, 1e-9));
+    if (!ann.isEmpty()) {
+        model_->selectAnnotation(ann, false);
+        emit model_->editRequested(ann);
+    }
+    e->accept();
 }
 
 void SheetItem::mousePressEvent(QMouseEvent* e)
@@ -249,6 +456,7 @@ void SheetItem::mousePressEvent(QMouseEvent* e)
     if (e->button() == Qt::MiddleButton || e->button() == Qt::RightButton ||
         (e->button() == Qt::LeftButton && spaceHeld_)) {
         drag_ = Drag::Pan;
+        updateCursor();
         e->accept();
         return;
     }
@@ -257,6 +465,31 @@ void SheetItem::mousePressEvent(QMouseEvent* e)
         return;
     }
     const QPointF s = toSheet(e->position());
+    if (toolActive()) {
+        // The tool takes the click: a pick, or where the text goes.
+        model_->toolClick(s.x(), s.y(), snapToleranceMm());
+        e->accept();
+        return;
+    }
+    const bool add = (e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) != 0;
+    const QString ann = model_->annotationAt(s.x(), s.y(), 2.0 / std::max(scale_, 1e-9));
+    if (!ann.isEmpty()) {
+        model_->selectAnnotation(ann, add);
+        if (!add && model_->selectedAnnotations().contains(ann)) {
+            drag_ = Drag::Annotation;
+            dragAnnotation_ = ann;
+            dragDelta_ = QPointF();
+            emit draggingChanged();
+        }
+        updateCursor();
+        e->accept();
+        return;
+    }
+    if (add) {
+        e->accept();
+        return; // nothing added
+    }
+    model_->setSelectedAnnotations({});
     const QString id = model_->viewAt(s.x(), s.y());
     model_->setSelectedView(id);
     if (!id.isEmpty()) {
@@ -265,6 +498,7 @@ void SheetItem::mousePressEvent(QMouseEvent* e)
         dragDelta_ = QPointF();
         emit draggingChanged();
     }
+    updateCursor();
     e->accept();
 }
 
@@ -278,12 +512,23 @@ void SheetItem::mouseMoveEvent(QMouseEvent* e)
         update();
         return;
     }
-    if (drag_ != Drag::View)
+    if (drag_ == Drag::None) {
+        // A press the tool took (or none): the pointer still snaps and previews as it moves.
+        if (toolActive() && model_)
+            updateHover(e->position());
         return;
+    }
     const QPointF moved = e->position() - pressItem_;
     if (!dragMoved_ && std::abs(moved.x()) + std::abs(moved.y()) < QGuiApplication::styleHints()->startDragDistance())
         return;
     dragMoved_ = true;
+    if (drag_ == Drag::Annotation) {
+        dragDelta_ = QPointF(moved.x() / scale_, -moved.y() / scale_);
+        if (model_)
+            model_->dragPreview(dragAnnotation_, dragDelta_.x(), dragDelta_.y());
+        update();
+        return;
+    }
     dragDelta_ = constrained(dragView_, QPointF(moved.x() / scale_, -moved.y() / scale_));
     update();
 }
@@ -292,6 +537,22 @@ void SheetItem::mouseReleaseEvent(QMouseEvent* e)
 {
     const Drag was = drag_;
     drag_ = Drag::None;
+    if (was == Drag::Annotation) {
+        emit draggingChanged();
+        if (model_) {
+            if (dragMoved_ && (dragDelta_.x() != 0 || dragDelta_.y() != 0))
+                model_->moveAnnotation(dragAnnotation_, dragDelta_.x(), dragDelta_.y());
+            else
+                model_->endDragPreview();
+        }
+        dragDelta_ = QPointF();
+        updateCursor();
+        update();
+        e->accept();
+        return;
+    }
+    if (was == Drag::Pan)
+        updateCursor();
     if (was == Drag::View) {
         emit draggingChanged();
         const auto g = model_ ? model_->graphics() : nullptr;
@@ -331,7 +592,13 @@ void SheetItem::wheelEvent(QWheelEvent* e)
 
 void SheetItem::nudge(double dx, double dy)
 {
-    if (!model_ || model_->selectedView().isEmpty())
+    if (!model_)
+        return;
+    if (model_->selectedAnnotations().size() == 1) {
+        model_->moveAnnotation(model_->selectedAnnotations().front(), dx, dy); // its text
+        return;
+    }
+    if (model_->selectedView().isEmpty())
         return;
     const auto g = model_->graphics();
     if (!g)
@@ -348,7 +615,7 @@ void SheetItem::nudge(double dx, double dy)
 
 namespace {
 
-bool claims(const QKeyEvent* e, bool hasSelection)
+bool claims(const QKeyEvent* e, bool hasSelection, bool tool)
 {
     const Qt::KeyboardModifiers mods = e->modifiers() & ~(Qt::KeypadModifier | Qt::ShiftModifier);
     if (mods != Qt::NoModifier)
@@ -359,8 +626,12 @@ bool claims(const QKeyEvent* e, bool hasSelection)
     case Qt::Key_Up:
     case Qt::Key_Down:
     case Qt::Key_Delete:
+        return hasSelection && !tool;
     case Qt::Key_Escape:
-        return hasSelection;
+        return hasSelection || tool;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        return tool;
     case Qt::Key_F:
     case Qt::Key_Plus:
     case Qt::Key_Equal:
@@ -378,7 +649,7 @@ bool SheetItem::event(QEvent* e)
 {
     if (e->type() == QEvent::ShortcutOverride) {
         auto* k = static_cast<QKeyEvent*>(e);
-        if (claims(k, model_ && !model_->selectedView().isEmpty())) {
+        if (claims(k, hasSelection(), toolActive())) {
             e->accept();
             return true;
         }
@@ -388,7 +659,7 @@ bool SheetItem::event(QEvent* e)
 
 void SheetItem::keyPressEvent(QKeyEvent* e)
 {
-    if (!claims(e, model_ && !model_->selectedView().isEmpty())) {
+    if (!claims(e, hasSelection(), toolActive())) {
         e->ignore();
         return;
     }
@@ -408,11 +679,18 @@ void SheetItem::keyPressEvent(QKeyEvent* e)
         break;
     case Qt::Key_Delete:
         if (model_)
-            model_->removeView(model_->selectedView());
+            model_->removeSelected(); // the selected annotations (one step), else the view
         break;
     case Qt::Key_Escape:
+        if (model_ && toolActive())
+            model_->cancelTool();
+        else if (model_)
+            model_->clearSelection();
+        break;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
         if (model_)
-            model_->setSelectedView(QString());
+            model_->finishTool();
         break;
     case Qt::Key_F:
         fitToSheet();
@@ -425,8 +703,10 @@ void SheetItem::keyPressEvent(QKeyEvent* e)
         zoomBy(0.8);
         break;
     case Qt::Key_Space:
-        if (!e->isAutoRepeat())
+        if (!e->isAutoRepeat()) {
             spaceHeld_ = true;
+            updateCursor();
+        }
         break;
     default:
         break;
@@ -438,6 +718,7 @@ void SheetItem::keyReleaseEvent(QKeyEvent* e)
 {
     if (e->key() == Qt::Key_Space && !e->isAutoRepeat()) {
         spaceHeld_ = false;
+        updateCursor();
         e->accept();
         return;
     }

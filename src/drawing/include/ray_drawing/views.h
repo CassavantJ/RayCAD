@@ -19,6 +19,7 @@ namespace ray::drawing {
 // What a view is made from.
 struct ViewInput {
     std::vector<kernel::Shape> shapes; // the bodies, in the document's body order
+    std::vector<BodyId> bodies;        // parallel to shapes (not part of the key): HlrCurve::body indexes both
     ViewFrame frame;
     ViewKind kind = ViewKind::Base;
     bool hidden = false, tangent = true, centres = true;
@@ -41,6 +42,10 @@ struct ViewGeometry {
     Hash256 key;
 };
 using ViewGeometryPtr = std::shared_ptr<const ViewGeometry>;
+
+// The view point the view's position places (ViewGeometry::anchor) for these shapes, cheaply (no hidden lines): the
+// centre of the bodies' box in the view's frame; a detail view's circle centre.
+Result<Vec2> viewAnchor(const ViewInput&);
 
 // The view's lines. Section: the bodies cut by the plane, looked at from the side of the normal's opposite. Detail:
 // the lines inside the circle (the anchor is the circle's centre). Worker only; KernelFailure, Cancelled.

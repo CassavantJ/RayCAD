@@ -145,15 +145,18 @@ void SheetPicture::set(const drawing::SheetGraphics& g)
 {
     groups_.clear();
     size_ = g.size;
-    // One group per (view, pen), in the order first met, so the paint order follows the sheet's.
-    std::map<std::pair<std::optional<drawing::ViewId>, drawing::Pen>, std::size_t> index;
+    // One group per (view, pen, annotation), in the order first met, so the paint order follows the sheet's (an
+    // annotation's prims apart, so the screen can colour, move or hide one annotation).
+    using Key = std::tuple<std::optional<drawing::ViewId>, drawing::Pen, std::optional<drawing::AnnotationId>>;
+    std::map<Key, std::size_t> index;
     for (const Prim& prim : g.prims) {
-        const auto key = std::make_pair(prim.view, prim.pen);
+        const Key key{prim.view, prim.pen, prim.annotation};
         auto it = index.find(key);
         if (it == index.end()) {
             it = index.emplace(key, groups_.size()).first;
             Group grp;
             grp.view = prim.view;
+            grp.annotation = prim.annotation;
             grp.pen = prim.pen;
             grp.fills.setFillRule(Qt::OddEvenFill);
             groups_.push_back(std::move(grp));
@@ -194,6 +197,29 @@ void SheetPicture::set(const drawing::SheetGraphics& g)
 void SheetPicture::paint(QPainter& p, const QTransform& toDevice, const SheetStyle& style,
                          const std::map<drawing::ViewId, QPointF>* offsets) const
 {
+    SheetPaintOptions o;
+    o.viewOffsets = offsets;
+    paint(p, toDevice, style, o);
+}
+
+void SheetPicture::paint(QPainter& p, const QTransform& toDevice, const SheetStyle& style,
+                         const SheetPaintOptions& options) const
+{
+    const std::map<drawing::ViewId, QPointF>* offsets = options.viewOffsets;
+    // A group's colour: its annotation's own, else the broken colour for Pen::Broken, else the ink.
+    const auto colourOf = [&](const Group& g) {
+        if (g.annotation && options.annotationColours != nullptr) {
+            if (auto it = options.annotationColours->find(*g.annotation); it != options.annotationColours->end())
+                return it->second;
+        }
+        if (g.pen == drawing::Pen::Broken && style.broken.isValid())
+            return style.broken;
+        return style.ink;
+    };
+    const auto shown = [&](const Group& g) {
+        return !g.annotation || options.hiddenAnnotations == nullptr ||
+               !options.hiddenAnnotations->count(*g.annotation);
+    };
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::TextAntialiasing, true);
@@ -212,27 +238,28 @@ void SheetPicture::paint(QPainter& p, const QTransform& toDevice, const SheetSty
     };
     // Fills, then lines, then text over them.
     for (const Group& g : groups_) {
-        if (g.fills.isEmpty())
+        if (g.fills.isEmpty() || !shown(g))
             continue;
         p.setWorldTransform(transformOf(g.view));
         p.setPen(Qt::NoPen);
-        p.setBrush(style.ink);
+        p.setBrush(colourOf(g));
         p.drawPath(g.fills);
     }
     for (const Group& g : groups_) {
-        if (g.strokes.isEmpty())
+        if (g.strokes.isEmpty() || !shown(g))
             continue;
         p.setWorldTransform(transformOf(g.view));
-        p.setPen(inkPen(g.pen, style.ink, pxPerMm, style.minimumPixel));
+        p.setPen(inkPen(g.pen, colourOf(g), pxPerMm, style.minimumPixel));
         p.setBrush(Qt::NoBrush);
         p.drawPath(g.strokes);
     }
     for (const Group& g : groups_) {
-        if (g.texts.empty())
+        if (g.texts.empty() || !shown(g))
             continue;
         const QTransform t = transformOf(g.view);
+        const QColor ink = colourOf(g);
         for (const Prim& text : g.texts)
-            paintText(p, text, t, font, fm, style.ink);
+            paintText(p, text, t, font, fm, ink);
     }
     p.restore();
 }
