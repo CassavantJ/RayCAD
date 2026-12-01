@@ -43,6 +43,7 @@ TEST_CASE("fine boring: one G76 move with the shift in cyclePeck", "[cam][drill]
     REQUIRE(plan);
     auto p = c.generate();
     REQUIRE(p);
+    (void)c.path(); // and the toolpath invariant checker passes it
     int holes = 0;
     for (const Move& m : p->moves) {
         if (m.kind == MoveKind::CycleFineBore) {
@@ -64,6 +65,7 @@ TEST_CASE("back boring: down through the hole, cut up, levels in cam.h's order",
                             tool(lib::ToolType::BoringBar, 10, 0));
     auto p = c.generate();
     REQUIRE(p);
+    (void)c.path(); // and the toolpath invariant checker passes it
     bool found = false;
     for (const Move& m : p->moves) {
         if (m.kind != MoveKind::CycleBackBore)
@@ -193,6 +195,18 @@ TEST_CASE("helical bore: a helix to depth, a flat circle, a finishing helix up",
     CHECK(finish);
     CHECK(lowest == toNm(-1));                // the exit at Z0 less the 1 mm breakthrough
     CHECK(p.moves.back().z == toNm(20 + 15)); // up to the clearance
+    // The toolpath invariant checker, with the rules the drilling tests use.
+    invariants::ToolpathRules rules;
+    rules.rpm = c.op.cutting.spindleRpm;
+    rules.stock = c.geom.stockBounds;
+    rules.rapidFloorZ = toNm(c.geom.stockBounds.max.z);
+    rules.floorZ = toNm(c.geom.stockBounds.min.z) - toNm(10);
+    rules.axes = c.machine.axes;
+    rules.wcsInMachine = Vec3{100, 100, -400};
+    const auto broken = invariants::checkToolpath(p, rules);
+    for (const auto& v : broken)
+        UNSCOPED_INFO("move " << v.move << ": " << v.rule);
+    CHECK(broken.empty());
     // Too big a tool is refused.
     c.tool = tool(lib::ToolType::FlatEndMill, 8, 0, 30);
     CHECK_FALSE(ops::planHelicalBore(c.input(), ctx));

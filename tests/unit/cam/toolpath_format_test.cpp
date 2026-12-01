@@ -202,14 +202,45 @@ TEST_CASE("deserialize refuses what is not a version-2 RCTP toolpath", "[cam][to
     b = good;
     b[4] = std::byte{1}; // version 1 was never written
     refused(b, ErrorCode::FormatError);
-    b[4] = std::byte{3};
+    b[4] = std::byte{4}; // feature gap 10: 3 is read (version 2 plus two cycle kinds), 4 is newer
     refused(b, ErrorCode::FormatTooNew);
     // Values outside their range, pads that are not 0.
     for (const auto& [offset, value] : std::vector<std::pair<std::size_t, std::uint8_t>>{
-             {0, 12}, {1, 8}, {2, 3}, {3, 3}, {4, 2}, {5, 2}, {6, 1}, {7, 1}, {20, 1}, {23, 0x80}}) {
+             {0, 12}, {0, 13}, {0, 14}, {1, 8}, {2, 3}, {3, 3}, {4, 2}, {5, 2}, {6, 1}, {7, 1}, {20, 1}, {23, 0x80}}) {
         INFO("offset " << offset << " value " << int(value));
         b = good;
         b[88 + 112 + offset] = std::byte{value};
         refused(b, ErrorCode::FormatError);
     }
+}
+
+TEST_CASE("feature gap 10: version 3 carries fine and back boring; everything else stays version 2",
+          "[cam][toolpath][format]")
+{
+    const Toolpath old = sample();
+    const std::vector<std::byte> v2 = old.serialize();
+    CHECK(v2[4] == std::byte{2}); // a toolpath without the new kinds keeps its bytes (and hash)
+    for (const MoveKind k : {MoveKind::CycleFineBore, MoveKind::CycleBackBore}) {
+        Toolpath tp = old;
+        tp.moves[1].kind = k;
+        const std::vector<std::byte> v3 = tp.serialize();
+        REQUIRE(v3.size() == v2.size());
+        CHECK(v3[4] == std::byte{3});
+        auto back = Toolpath::deserialize(v3);
+        REQUIRE(back.has_value());
+        CHECK(back->moves[1].kind == k);
+        CHECK(back->serialize() == v3);
+        // A version-2 reader's view: the same record labelled version 2 is refused, not misread.
+        auto relabelled = v3;
+        relabelled[4] = std::byte{2};
+        auto r = Toolpath::deserialize(relabelled);
+        REQUIRE_FALSE(r.has_value());
+        CHECK(r.error().code == ErrorCode::FormatError);
+    }
+    // Version 3 still refuses a kind past CycleBackBore.
+    Toolpath tp = old;
+    tp.moves[1].kind = MoveKind::CycleBackBore;
+    auto v3 = tp.serialize();
+    v3[88 + 112] = std::byte{14};
+    CHECK_FALSE(Toolpath::deserialize(v3).has_value());
 }

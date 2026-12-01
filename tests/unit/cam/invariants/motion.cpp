@@ -14,7 +14,8 @@ constexpr double kTwoPi = 2 * kPi;
 bool isCycleKind(MoveKind k)
 {
     return k == MoveKind::CycleDrill || k == MoveKind::CyclePeck || k == MoveKind::CycleChipBreak ||
-           k == MoveKind::CycleTap || k == MoveKind::CycleBore || k == MoveKind::CycleReam;
+           k == MoveKind::CycleTap || k == MoveKind::CycleBore || k == MoveKind::CycleReam ||
+           k == MoveKind::CycleFineBore || k == MoveKind::CycleBackBore; // feature gap 10
 }
 
 // Angle a brought into [0, 2 pi).
@@ -301,6 +302,20 @@ Motion motionOf(const Toolpath& path)
         case MoveKind::CycleCancel:
             break;
         default:
+            if (m.kind == MoveKind::CycleBackBore) {
+                // Feature gap 10 (cam.h): over the hole at the initial level, down through it and back up with the
+                // spindle oriented and the tool shifted, which a revolved tool cannot show: those passes are not
+                // checked (the tool is moved, not swept). The feed up from z to cycleTop is the cut.
+                const double clear = mmOf(m.cycleClearance);
+                line(n, m, Vec3{end.x, end.y, cur.z}, true, MoveRole::Link);
+                if (cur.z > clear) {
+                    line(n, m, Vec3{end.x, end.y, clear}, true, MoveRole::Approach);
+                }
+                cur = end;
+                line(n, m, Vec3{end.x, end.y, mmOf(m.cycleTop)}, false, MoveRole::Cut);
+                cur = Vec3{end.x, end.y, clear};
+                break;
+            }
             if (isCycleKind(m.kind)) {
                 const double clear = mmOf(m.cycleClearance), r = mmOf(m.cycleRetract);
                 line(n, m, Vec3{end.x, end.y, cur.z}, true, MoveRole::Link);

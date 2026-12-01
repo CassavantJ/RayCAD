@@ -44,9 +44,10 @@ inline std::string feedOf(std::int32_t umPerMin)
 
 inline const char* kindName(MoveKind k)
 {
-    static const char* const names[] = {"Rapid",    "Linear",     "ArcCW",     "ArcCCW",
-                                        "Dwell",    "CycleDrill", "CyclePeck", "CycleChipBreak",
-                                        "CycleTap", "CycleBore",  "CycleReam", "CycleCancel"};
+    static const char* const names[] = {
+        "Rapid",      "Linear",      "ArcCW",          "ArcCCW",       "Dwell",
+        "CycleDrill", "CyclePeck",   "CycleChipBreak", "CycleTap",     "CycleBore",
+        "CycleReam",  "CycleCancel", "CycleFineBore",  "CycleBackBore"}; // feature gap 10
     const auto i = static_cast<std::size_t>(k);
     return i < sizeof(names) / sizeof(names[0]) ? names[i] : "?";
 }
@@ -60,7 +61,8 @@ inline const char* roleName(MoveRole r)
 inline bool isCycleMove(MoveKind k)
 {
     return k == MoveKind::CycleDrill || k == MoveKind::CyclePeck || k == MoveKind::CycleChipBreak ||
-           k == MoveKind::CycleTap || k == MoveKind::CycleBore || k == MoveKind::CycleReam;
+           k == MoveKind::CycleTap || k == MoveKind::CycleBore || k == MoveKind::CycleReam ||
+           k == MoveKind::CycleFineBore || k == MoveKind::CycleBackBore; // feature gap 10
 }
 
 inline std::string dumpToolpath(const Toolpath& path)

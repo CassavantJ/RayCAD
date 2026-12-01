@@ -349,6 +349,8 @@ set(RAY_TEST_LOCKS
     desktop=ray_ui_cam_sheet_tests # T-076
     desktop=ray_ui_cam_fixtures_tests # T-077
     desktop=ray_ui_cam_sim_tests # T-074
+    desktop=ray_ui_cam_nc_tests # feature gap 9
+    desktop=ray_ui_cam_nc_5mb
     clipboard=ray_ui_measure_tests  # copies a value and the whole result, then reads the clipboard back
     clipboard=ray_ui_cam_post_tests) # copies G-code lines and the whole program, then reads the clipboard back
 

@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <iterator>
 #include <set>
 
 using namespace ray;
@@ -309,7 +310,7 @@ TEST_CASE("the hole commands check props with messages that name the feature and
           "Hole 1: 'thread' must give exactly one of 'pitch' (metric) and 'tpi' (threads per inch)");
     CHECK(add(R"("kind":"tapped","end":"through","thread":{"designation":"M6x1","standard":"iso",)"
               R"("nominalDiameter":6,"pitch":1,"tapDrill":5})") ==
-          "Hole 1: 'thread.standard' must be one of iso_metric_coarse, iso_metric_fine, unc, unf, custom");
+          "Hole 1: 'thread.standard' must be one of iso_metric_coarse, iso_metric_fine, unc, unf, npt, custom");
     CHECK(add(R"("kind":"tapped","end":"through","thread":{"designation":"M6x1","standard":"custom",)"
               R"("nominalDiameter":6,"pitch":1,"tapDrill":6.2})") ==
           "Hole 1: the tap drill (6.2 mm) must be smaller than the thread's nominal diameter (6 mm).");
@@ -466,6 +467,9 @@ TEST_CASE("every entry of the thread table is consistent", "[doc][hole][threads]
     for (const features::ThreadSeries& s : (*table)->series) {
         ids.insert(s.id);
         INFO(s.id);
+        if (s.id == "npt") {
+            continue; // a tapered pipe thread: its own test below
+        }
         CHECK(s.sizes.size() >= 20);
         std::set<std::string> designations;
         for (const features::ThreadSize& z : s.sizes) {
@@ -497,14 +501,14 @@ TEST_CASE("every entry of the thread table is consistent", "[doc][hole][threads]
             }
         }
     }
-    CHECK(ids == std::set<std::string>{"iso_metric_coarse", "iso_metric_fine", "unc", "unf"});
+    CHECK(ids == std::set<std::string>{"iso_metric_coarse", "iso_metric_fine", "unc", "unf", "npt"});
     // The listing the standards.threads.list action returns.
     auto all = features::threadListJson("");
     REQUIRE(all);
     auto parsed = json::parse(*all);
     REQUIRE(parsed);
     REQUIRE(parsed->find("series") != nullptr);
-    CHECK(parsed->find("series")->asArray().size() == 4);
+    CHECK(parsed->find("series")->asArray().size() == 5);
     CHECK(parsed->find("sources") != nullptr);
     CHECK(parsed->find("method") != nullptr);
     auto unc = features::threadListJson("unc");
@@ -518,4 +522,69 @@ TEST_CASE("every entry of the thread table is consistent", "[doc][hole][threads]
                                              R"("sizes":[{"designation":"M1","nominal":"M1","majorDiameter":1}]}]})");
     REQUIRE(!broken);
     CHECK(broken.error().code == ErrorCode::FormatError);
+}
+
+// Feature gap 10: the NPT taper pipe threads, checked against the National pipe thread page (Wikipedia, "National pipe
+// thread", the table of ASME B1.20.1 sizes: threads per inch, outside diameter, tap drill without a reamer) and, for
+// 1/16, the List of drill and tap sizes (Wikipedia). Values typed here from those pages, not from the generator.
+TEST_CASE("the NPT pipe threads of the thread table", "[doc][hole][threads]")
+{
+    struct Npt {
+        const char* nominal;
+        double tpi, outsideIn;
+        const char* drill;
+        double drillIn;
+    };
+    const Npt expected[] = {{"1/16", 27, 0.3125, "C", 0.242},
+                            {"1/8", 27, 0.405, "R", 0.339},
+                            {"1/4", 18, 0.540, "7/16 in", 0.4375},
+                            {"3/8", 18, 0.675, "37/64 in", 0.578125},
+                            {"1/2", 14, 0.840, "23/32 in", 0.71875},
+                            {"3/4", 14, 1.050, "59/64 in", 0.921875},
+                            {"1", 11.5, 1.315, "1-5/32 in", 1.15625},
+                            {"1-1/4", 11.5, 1.660, "1-1/2 in", 1.5},
+                            {"1-1/2", 11.5, 1.900, "1-47/64 in", 1.734375},
+                            {"2", 11.5, 2.375, "2-7/32 in", 2.21875}};
+    auto table = features::threadTable();
+    REQUIRE(table);
+    const features::ThreadSeries* npt = features::findSeries(**table, "npt");
+    REQUIRE(npt != nullptr);
+    CHECK(npt->system == "inch");
+    REQUIRE(npt->sizes.size() == std::size(expected));
+    for (std::size_t i = 0; i < std::size(expected); ++i) {
+        const Npt& e = expected[i];
+        const features::ThreadSize& z = npt->sizes[i];
+        INFO(z.designation);
+        CHECK(z.nominal == e.nominal);
+        REQUIRE(z.tpi);
+        CHECK(*z.tpi == e.tpi);
+        CHECK(std::abs(z.pitch - 25.4 / e.tpi) <= 1e-12);
+        // The page gives 1/16's outside diameter as 0.313 in (5/16 is 0.3125).
+        CHECK(std::abs(z.majorDiameter - e.outsideIn * 25.4) <= (i == 0 ? 0.02 : 1e-9));
+        CHECK(z.tapDrill.size == e.drill);
+        CHECK(std::abs(z.tapDrill.diameter - e.drillIn * 25.4) <= 1e-9);
+        CHECK(z.designation.find(" NPT") != std::string::npos);
+        // Without a taper reamer the drill is below the thread's diameter at the opening and cuts nothing the tap's
+        // first teeth need: above the minor diameter the file gives, below the outside diameter.
+        CHECK(z.tapDrill.diameter > z.basicMinorDiameter);
+        CHECK(z.tapDrill.diameter < z.majorDiameter - 0.8 * z.pitch);
+        CHECK(features::findThread(**table, "npt", e.nominal) == &z); // one size per nominal
+    }
+    // The listing carries the taper and the engagement lengths for the panel and the tapping note.
+    auto listed = features::threadListJson("npt");
+    REQUIRE(listed);
+    auto parsed = json::parse(*listed);
+    REQUIRE(parsed);
+    for (const json::Value& z : parsed->find("series")->asArray()[0].find("sizes")->asArray()) {
+        INFO(z.find("designation")->asString());
+        REQUIRE(z.find("taper") != nullptr);
+        CHECK(z.find("taper")->asString() == "1:16 on diameter");
+        REQUIRE(z.find("handTightEngagement") != nullptr);
+        REQUIRE(z.find("effectiveThreadLength") != nullptr);
+        CHECK(z.find("handTightEngagement")->asNumber() < z.find("effectiveThreadLength")->asNumber());
+    }
+    // 1/8 NPT: L1 0.1615 in, L2 0.2639 in (the same page).
+    const json::Value& eighth = parsed->find("series")->asArray()[0].find("sizes")->asArray()[1];
+    CHECK(std::abs(eighth.find("handTightEngagement")->asNumber() - 0.1615 * 25.4) <= 1e-4);
+    CHECK(std::abs(eighth.find("effectiveThreadLength")->asNumber() - 0.2639 * 25.4) <= 1e-4);
 }
