@@ -343,19 +343,20 @@ Result<Report> verify(const cam_post::Posted& posted, const doc::DocStatePtr& st
                     endDev = std::min(endDev, dist(p3(program.motions[k].to), end));
                 dev = endDev;
                 if (isCycle(mv.kind)) {
-                    // The lowest point reached, over the hole.
+                    // The lowest point reached, over the hole: of the points at the lowest level, the one nearest
+                    // the hole's bottom (a fine or back bore also stands there shifted off the hole's axis, by the
+                    // cycle's own Q, before or after it cuts).
                     double lowest = std::numeric_limits<double>::infinity();
-                    P3 at{};
-                    for (const std::size_t k : ks) {
-                        for (const Vec3& v : {program.motions[k].from, program.motions[k].to}) {
-                            if (v.z < lowest) {
-                                lowest = v.z;
-                                at = p3(v);
-                            }
-                        }
-                    }
+                    for (const std::size_t k : ks)
+                        for (const Vec3& v : {program.motions[k].from, program.motions[k].to})
+                            lowest = std::min(lowest, v.z);
                     const P3 bottom = mmOf(mv.x, mv.y, mv.z);
-                    dev = std::max(dev, dist(at, bottom));
+                    double nearest = std::numeric_limits<double>::infinity();
+                    for (const std::size_t k : ks)
+                        for (const Vec3& v : {program.motions[k].from, program.motions[k].to})
+                            if (v.z <= lowest + 1e-6)
+                                nearest = std::min(nearest, dist(p3(v), bottom));
+                    dev = std::max(dev, nearest);
                 } else if (mv.kind == cam::MoveKind::Linear || mv.kind == cam::MoveKind::ArcCW ||
                            mv.kind == cam::MoveKind::ArcCCW) {
                     const bool arc = mv.kind != cam::MoveKind::Linear;

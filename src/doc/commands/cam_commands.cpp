@@ -53,6 +53,13 @@
 // (checkOperation's `kept`, checkSetup's `before`): only a reference or a body change made by the edit is checked.
 // Gap 6: cam.setup.add / edit take "parts"?: Parts (cam_json.h readParts; the copies of the part the program runs on);
 // {"mode":"offsets","copies":[]} is one part again. Not in an input hash: changing it makes nothing stale.
+// Feature gap B16 (toolpath trimming and pass deletion, src/cam/toolpath_edit.h):
+//   cam.operation.trim   {"id", "edits": [Edit]}: the operation's toolpath edits, replaced whole; [] clears them (the
+//                        operation is then exactly as before it had any). Edit = {"kind": "pass", "x", "y", "z",
+//                        "pass"?, "moves"?} (remove the pass through that WCS point, mm; its index and move count when
+//                        picked) or {"kind": "region", "polygon": [[x, y], ...] (3 to 1000 points), "zMin"?, "zMax"?}.
+//                        Stored as Operation::extraJson's "toolpathEdits" (canonical; other unknown keys kept), which
+//                        the input hash covers. Refused for a drilling operation (its canned cycles are not trimmed).
 // Every command here changes toolpaths or G-code (changesToolpathsOrGcode() is true), so automation asks the user.
 // A state whose CAM state becomes empty stores none (DocState::cam null), so it hashes like one that never had any.
 #include "args.h"
@@ -66,9 +73,11 @@
 #include <ray/cam.h>
 
 #include <algorithm>
+#include <cmath>
 #include <exception>
 #include <memory>
 #include <new>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -217,6 +226,9 @@ constexpr std::string_view kOpSuppress = "cam.operation.suppress";
 constexpr std::string_view kLibraryEmbed = "cam.library.embed";
 constexpr std::string_view kOpPaste = "cam.operation.paste"; // gap 5
 constexpr std::string_view kSetupPaste = "cam.setup.paste";
+constexpr std::string_view kOpTrim = "cam.operation.trim"; // gap B16
+constexpr std::string_view kEditsKey = "toolpathEdits";    // src/cam/toolpath_edit.h kEditsKey
+constexpr std::size_t kMaxEdits = 1000, kMaxRegionPoints = 1000;
 
 Source argsSource(const Args& args)
 {
@@ -853,6 +865,128 @@ Result<DocStatePtr> operationSuppress(const DocState& before, std::string_view a
     return e.finish();
 }
 
+// ---------- cam.operation.trim (gap B16) ----------
+
+// One toolpath edit, checked, in its stored form (only its known keys).
+Result<Value> readToolpathEdit(const Args& args, const Value& v, const std::string& field)
+{
+    if (!v.isObject()) {
+        return args.error(field, "must be an object");
+    }
+    const Value* kind = v.find("kind");
+    if (kind == nullptr || !kind->isString() || (kind->asString() != "pass" && kind->asString() != "region")) {
+        return args.error(field + ".kind", "must be \"pass\" or \"region\"");
+    }
+    const bool pass = kind->asString() == "pass";
+    for (const json::Member& m : v.asObject()) {
+        const bool known = m.key == "kind" ||
+                           (pass ? (m.key == "x" || m.key == "y" || m.key == "z" || m.key == "pass" || m.key == "moves")
+                                 : (m.key == "polygon" || m.key == "zMin" || m.key == "zMax"));
+        if (!known) {
+            return args.error(field + "." + m.key, "is not a member of a " + kind->asString() + " edit");
+        }
+    }
+    const auto length = [](const Value* n) {
+        return n != nullptr && n->isNumber() && std::isfinite(n->asNumber()) && std::abs(n->asNumber()) <= 1e5;
+    };
+    json::Value::Object out{{"kind", Value::string(kind->asString())}};
+    if (pass) {
+        for (const char* key : {"x", "y", "z"}) {
+            const Value* n = v.find(key);
+            if (!length(n)) {
+                return args.error(field + "." + key, "must be a number of millimetres within 100 m");
+            }
+            out.push_back({key, Value::number(n->asNumber())});
+        }
+        for (const char* key : {"pass", "moves"}) {
+            const Value* n = v.find(key);
+            if (n == nullptr) {
+                continue;
+            }
+            if (!n->isNumber() || n->asNumber() < 0 || n->asNumber() > 1e9 ||
+                n->asNumber() != std::floor(n->asNumber())) {
+                return args.error(field + "." + key, "must be a whole number of at least 0");
+            }
+            out.push_back({key, Value::number(n->asNumber())});
+        }
+        return Value::object(std::move(out));
+    }
+    const Value* polygon = v.find("polygon");
+    if (polygon == nullptr || !polygon->isArray() || polygon->asArray().size() < 3 ||
+        polygon->asArray().size() > kMaxRegionPoints) {
+        return args.error(field + ".polygon", "must be an array of 3 to 1000 points [x, y]");
+    }
+    Value::Array points;
+    for (std::size_t i = 0; i < polygon->asArray().size(); ++i) {
+        const Value& p = polygon->asArray()[i];
+        if (!p.isArray() || p.asArray().size() != 2 || !length(&p.asArray()[0]) || !length(&p.asArray()[1])) {
+            return args.error(field + ".polygon[" + std::to_string(i) + "]",
+                              "must be [x, y], numbers of millimetres within 100 m");
+        }
+        points.push_back(
+            Value::array({Value::number(p.asArray()[0].asNumber()), Value::number(p.asArray()[1].asNumber())}));
+    }
+    out.push_back({"polygon", Value::array(std::move(points))});
+    std::optional<double> lo, hi;
+    for (const char* key : {"zMin", "zMax"}) {
+        const Value* n = v.find(key);
+        if (n == nullptr) {
+            continue;
+        }
+        if (!length(n)) {
+            return args.error(field + "." + key, "must be a number of millimetres within 100 m");
+        }
+        (std::string(key) == "zMin" ? lo : hi) = n->asNumber();
+        out.push_back({key, Value::number(n->asNumber())});
+    }
+    if (lo && hi && *lo > *hi) {
+        return args.error(field + ".zMin", "must not be above zMax");
+    }
+    return Value::object(std::move(out));
+}
+
+Result<DocStatePtr> operationTrim(const DocState& before, std::string_view argsJson)
+{
+    RAY_CAM_TRY(args, Args::parse(kOpTrim, argsJson, {"edits", "id"}));
+    Edit e = edit(before);
+    RAY_CAM_TRY(id, existingOperation(*args, *e.cam));
+    cam::Operation& op = e.cam->operations.at(*id);
+    RAY_CAM_TRY(given, args->optValue("edits"));
+    if (*given == nullptr || !(*given)->isArray()) {
+        return args->error("edits", "must be an array of toolpath edits ([] clears them)");
+    }
+    const Value::Array& list = (*given)->asArray();
+    if (list.size() > kMaxEdits) {
+        return args->error("edits", "has more than " + std::to_string(kMaxEdits) + " edits");
+    }
+    if (!list.empty() && op.type == "drill") {
+        return args->error("id", "names a drilling operation: its canned cycles cannot be trimmed (leave holes out of "
+                                 "its picks, or suppress it, instead)");
+    }
+    Value::Array edits;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        RAY_CAM_TRY(read, readToolpathEdit(*args, list[i], "edits[" + std::to_string(i) + "]"));
+        edits.push_back(std::move(*read));
+    }
+    // Into the operation's unknown keys, the others kept.
+    Value::Object extra;
+    if (!op.extraJson.empty()) {
+        auto parsed = json::parse(op.extraJson);
+        if (parsed && parsed->isObject()) {
+            for (const json::Member& m : parsed->asObject()) {
+                if (m.key != kEditsKey) {
+                    extra.push_back(m);
+                }
+            }
+        }
+    }
+    if (!edits.empty()) {
+        extra.push_back({std::string(kEditsKey), Value::array(std::move(edits))});
+    }
+    op.extraJson = extra.empty() ? std::string() : json::write(Value::object(std::move(extra)));
+    return e.finish();
+}
+
 // ---------- cam.operation.paste, cam.setup.paste (gap 5) ----------
 
 // Reads `key` of the arguments: an array of operations in the stored form, each with an id no operation has yet.
@@ -1175,6 +1309,22 @@ std::vector<std::unique_ptr<ICommandHandler>> makeCamCommandHandlers()
         kOpReorder, head(R"("id","index")", id + "," + index + R"(,"setup":)" + uuid()), &operationReorder));
     out.push_back(std::make_unique<CamCommand>(
         kOpSuppress, head(R"("id","suppressed")", id + R"(,"suppressed":{"type":"boolean"})"), &operationSuppress));
+    // Gap B16: the toolpath edits of an operation, replaced whole.
+    const std::string mm = R"({"type":"number","x-unit":"length"})";
+    out.push_back(std::make_unique<CamCommand>(
+        kOpTrim,
+        head(R"("id","edits")",
+             id +
+                 R"(,"edits":{"type":"array","maxItems":1000,"description":"The toolpath edits, in order; [] clears )"
+                 R"(them. pass: remove the pass through the WCS point x, y, z (mm); region: remove the cutting )"
+                 R"(moves inside the polygon (WCS XY, mm), between zMin and zMax when given","items":{"type":)"
+                 R"("object","required":["kind"],"properties":{"kind":{"enum":["pass","region"]},"x":)" +
+                 mm + R"(,"y":)" + mm + R"(,"z":)" + mm +
+                 R"(,"pass":{"type":"integer","minimum":0},"moves":{"type":"integer","minimum":0},"polygon":{)"
+                 R"("type":"array","minItems":3,"maxItems":1000,"items":{"type":"array","minItems":2,"maxItems":2,)"
+                 R"("items":{"type":"number"}}},"zMin":)" +
+                 mm + R"(,"zMax":)" + mm + "}}}"),
+        &operationTrim));
     // Gap 5: paste (and duplicate) of operations and setups, in their stored form.
     const std::string pasted =
         R"("operations":{"type":"array","minItems":1,"items":{"type":"object","required":["id","name","type","tool",)"

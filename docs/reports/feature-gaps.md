@@ -225,7 +225,7 @@ operation types exist in `src/cam/ops/`.
 | Operation order | NC-b | P (hole templates group by tool) | NC-b | Present: move up and down, sort by tool with a warning on avoidable tool changes (gap B6) | `cam.tree.sortByTool`, `src/api/cam_sort.cpp` |
 | Duplicate, copy and paste an operation | NC-b | NC-b | NC-b | Present (gap 5): operations and setups, one undo step each | `cam.operation.paste`, `cam.setup.paste` |
 | Pattern or transform of operations | NC-b | NC-b | NC-b | Present: an operation's toolpath repeated on a grid or round a centre, or mirrored (a second toolpath the operation generates on the reflected geometry, cut the same way round); the Repeat section of the operation panel | `OpPattern` in `include/ray/cam.h`, `src/cam/pattern.h` |
-| Toolpath trim or edit | NC | P (Ext) | Y | Absent | none found |
+| Toolpath trim or edit | NC | P (Ext) | Y | Present (gap B16): passes picked in the view and regions dragged are removed, stored on the operation and applied again after every generation; the links after the first removal made again by linking against the stock the kept cuts leave, a piece no safe entry reaches left out with a warning. Not: moving or adding moves, or editing a single move | `cam.operation.trim`, `src/cam/toolpath_edit.h`, the CAM tree's "Edit Toolpath…" |
 | Rest material within a setup | Y | Y | Y | Partial: only stock from an earlier setup is known; operations in one setup do not see each other's cuts. Rest machining is v2 in the brief. | `docs/operation_types.md` "Known limits", `src/cam/ops/adaptive2d/engine.h` |
 | Feed optimisation by material removal | P | P (Ext) | Y | Absent. Deliberately Later. | `BRIEF.md` |
 
@@ -469,6 +469,8 @@ Each tier is ranked by value to a 3-axis job shop, not by how many competitors h
 
 **B16. Toolpath trimming and pass deletion.** Size M.
 - *Builds on:* `Toolpath` IR and the invariant checker.
+- *State:* present (`docs/operation_types.md`, "Trimming a toolpath"): remove a pass or a region, in the CAM
+  workspace's trim mode or through `cam.operation.trim`.
 
 **B17. STL import as reference or stock.** Size S.
 - *Builds on:* the kernel mesh code and `SolidStock`.

@@ -102,6 +102,12 @@ public:
     bool pathPicking() const { return pathPicking_; }
     void setPathHighlight(std::optional<render::PickHit> hit);
     std::optional<render::PickHit> pathHighlight() const { return pathHighlight_; }
+    // Gap B16 (toolpath trimming): while path box picking is on, a box drawn in the view is not a box selection: the
+    // view hands its four corners (top left, top right, bottom right, bottom left) as rays from the camera, origin
+    // and direction each, world frame, to applyPathBox, which announces them (pathBoxPicked); nothing is selected.
+    void setPathBoxPicking(bool on) { pathBoxPicking_ = on; }
+    bool pathBoxPicking() const { return pathBoxPicking_; }
+    void applyPathBox(const std::vector<Vec3>& rays) { emit pathBoxPicked(rays); }
 
     // What a tool panel shows as picked (the operation panel's holes, faces or edges): drawn with the selection's
     // highlight but not part of the selection (a click, Esc or clear() leave it). `emphasis` (the pick a list row under
@@ -117,7 +123,8 @@ signals:
     void highlightChanged(); // selection or hover: the viewport updates its highlight
     void filterChanged();
     void infoChanged();
-    void pathPicked(const ray::render::PickHit& hit); // T-047
+    void pathPicked(const ray::render::PickHit& hit);       // T-047
+    void pathBoxPicked(const std::vector<ray::Vec3>& rays); // gap B16: 4 x (origin, direction)
 
 private:
     static constexpr std::uint8_t kFaces = static_cast<std::uint8_t>(render::PickFilter::Faces);
@@ -154,6 +161,7 @@ private:
     QVariantList info_;
     bool pathPicking_ = false;                     // T-047
     std::optional<render::PickHit> pathHighlight_; // T-047
+    bool pathBoxPicking_ = false;                  // gap B16
     std::vector<render::PickHit> toolHighlight_;
     std::optional<render::PickHit> toolEmphasis_;
 };

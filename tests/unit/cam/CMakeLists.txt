@@ -320,6 +320,21 @@ ray_test_runtime_path(ray_cam_adaptive3d_tests)
 add_test(NAME ray_cam_adaptive3d_slow COMMAND ray_cam_adaptive3d_tests "[slow]")
 ray_test_runtime_path(ray_cam_adaptive3d_slow)
 set_tests_properties(ray_cam_adaptive3d_slow PROPERTIES TIMEOUT 3600)
+# Feature gap B16: toolpath trimming and pass deletion (src/cam/toolpath_edit.h): passes and regions removed from
+# pocket2d, contour2d and parallel3d toolpaths, each result through the independent invariant checker; edits that no
+# longer match; reapplied after regeneration; canned cycles left alone. trim_document_test.cpp: the edits through the
+# document command (undo, redo, save and load), the input hash, the engine and the post.
+add_executable(ray_cam_trim_tests
+    toolpath_edit_test.cpp
+    trim_document_test.cpp
+)
+target_link_libraries(ray_cam_trim_tests PRIVATE ray_cam_invariants ray_api ray_store ray_doc ray_cam ray_sim ray_post
+    ray_naming ray_kernel ray_lib ray_core Catch2::Catch2WithMain)
+target_include_directories(ray_cam_trim_tests PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/src/doc"
+    "${CMAKE_SOURCE_DIR}/tests/unit/doc" "${CMAKE_SOURCE_DIR}/tests/unit/core_jobs")
+target_compile_definitions(ray_cam_trim_tests PRIVATE RAY_POST_TEST_DIR="${CMAKE_SOURCE_DIR}/tests/unit/post"
+    RAY_SCHEMA_DIR="${CMAKE_SOURCE_DIR}/schemas" RAY_DOC_KERNEL_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/unit/kernel/data")
+ray_add_test(ray_cam_trim_tests)
 # Gap B3: 3D finishing, parallel3d and waterline3d, and their drop-cutter (src/cam/ops/surface3d/drop_cutter.h):
 # the drop-cutter against analytic shapes, meshed spheres and cylinders and brute force; registration and refusals;
 # the gouge tests (flat, ball and bull nose on the adaptive3d part, stock to leave 0 and above 0) through the

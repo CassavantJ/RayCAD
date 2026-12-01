@@ -592,6 +592,17 @@ FocusScope {
             anchors.margins: Theme.spacingL
             anchors.topMargin: 0
             spacing: Theme.spacingS
+            // The height of every shown row but the verify report's, with the spacing each one adds (the report's
+            // room, verifyScroll.room).
+            readonly property real othersHeight: {
+                let h = 0
+                for (let i = 0; i < children.length; ++i) {
+                    const c = children[i]
+                    if (c !== verifyScroll && c.visible)
+                        h += c.height + spacing
+                }
+                return h
+            }
 
             Rectangle {
                 width: parent.width
@@ -656,19 +667,40 @@ FocusScope {
                       : qsTr("Warning: the program could not be verified. Check it before it runs on the machine.")
                 Accessible.role: Accessible.AlertMessage
             }
-            // Feature B14: "Verify posted program": the report of the program read back, compared and simulated.
-            Label {
-                objectName: "postVerifyReport"
+            // Feature B14: "Verify posted program": the report of the program read back, compared and simulated. It
+            // can run to many lines: in a small window (a large scale) it scrolls in the room the card has left after
+            // the header, a little of the body and the rest of the footer, so the footer never grows over the header.
+            Flickable {
+                id: verifyScroll
+                objectName: "postVerifyScroll"
                 width: parent.width
                 visible: CamPost.verifyState !== ""
-                wrapMode: Text.Wrap
-                elide: Text.ElideNone
-                maximumLineCount: 14
-                font: Theme.smallFont
-                color: CamPost.verifyState === "matches" ? Theme.success
-                     : CamPost.verifyState === "running" ? Theme.textSecondary
-                     : Theme.warning
-                text: CamPost.verifyText
+                readonly property real room: (root.height - 2 * Theme.spacingL) // the card at its tallest
+                                             - header.height - 2 * Theme.spacingL - Theme.spacingM - Theme.spacingS
+                                             - 2 * Theme.controlHeight // the body keeps two rows in view
+                                             - footer.othersHeight
+                height: Math.min(verifyReport.implicitHeight, Math.max(Theme.controlHeight, room))
+                contentHeight: verifyReport.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                interactive: contentHeight > height
+                ScrollBar.vertical: ScrollBar {
+                    objectName: "postVerifyScrollBar"
+                    policy: verifyScroll.interactive ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
+                }
+                Label {
+                    id: verifyReport
+                    objectName: "postVerifyReport"
+                    width: verifyScroll.width - (verifyScroll.interactive ? Theme.spacingM : 0)
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                    maximumLineCount: 14
+                    font: Theme.smallFont
+                    color: CamPost.verifyState === "matches" ? Theme.success
+                         : CamPost.verifyState === "running" ? Theme.textSecondary
+                         : Theme.warning
+                    text: CamPost.verifyText
+                }
             }
             CheckBox {
                 objectName: "postVerifyAfter"

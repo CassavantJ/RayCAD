@@ -243,6 +243,11 @@ constexpr CommandText kCommandTexts[] = {
     {"cam.operation.remove", "Delete Operation", "Deletes an operation", "CAM"},
     {"cam.operation.reorder", "Reorder Operation", "Moves an operation within its setup or to another setup", "CAM"},
     {"cam.operation.suppress", "Suppress Operation", "Suppresses or unsuppresses an operation", "CAM"},
+    // Gap B16: toolpath trimming and pass deletion.
+    {"cam.operation.trim", "Trim Toolpath",
+     "Sets the passes and regions removed from an operation's toolpath (applied again after every regeneration, the "
+     "links rebuilt); an empty list restores the whole toolpath",
+     "CAM"},
     // Gap 5: duplicate, copy and paste of operations and setups.
     {"cam.operation.paste", "Paste Operations",
      "Adds copies of operations to a setup: parameters, tool and heights kept; geometry to re-select where the setup "

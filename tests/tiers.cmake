@@ -68,7 +68,10 @@ set(RAY_SLOW_TESTS
     ray_cam_finish3d_slow
     # Gap B3: scallop3d's, pencil3d's and flatarea3d's gouge tests through the invariant checker, about 330, 45 and 15 s
     # (ray_cam_finish3d_more_tests keeps the unit cases, a light gouge case each and the did-it-do-its-job checks).
-    ray_cam_finish3d_more_slow)
+    ray_cam_finish3d_more_slow
+    # Feature B14: every operation type through every shipped post, read back, compared and simulated (the nearest
+    # thing to machine proving; minutes).
+    ray_bench_parts_verifysweep)
 
 # Disabled in the Debug configuration of an MSVC build only (see MSVC DEBUG above).
 set(RAY_MSVC_DEBUG_DISABLED_TESTS
@@ -115,6 +118,9 @@ set(RAY_DEBUG_HEAVY_TESTS
     ray_post_tests_wallclock
     # T-060: the adaptive engine's PLAN.md section 9 run times (islands pocket in 3 s; about 2.8 s in Release).
     ray_cam_adaptive_tests_wallclock
+    # Gap B16: toolpath trimming, pocket2d, contour2d and parallel3d through the invariant checker (about 18 s in
+    # Release; the 3D finishing type and the checker are far slower unoptimised, as ray_cam_finish3d_tests).
+    ray_cam_trim_tests
     # T-061: the adaptive2d operation on the same pockets, and what it adds to the engine.
     ray_cam_adaptive2d_tests_wallclock
     # The geometry core's three 10,000-case arc-fitting sweeps (split from ray_cam_geom2d_tests by the tag [sweeps]):
@@ -361,6 +367,7 @@ set(RAY_TEST_LOCKS
     desktop=ray_ui_cam_flow_scale_2
     desktop=ray_ui_cam_sheet_tests # T-076
     desktop=ray_ui_cam_fixtures_tests # T-077
+    desktop=ray_ui_cam_trim_tests # gap B16
     desktop=ray_ui_cam_sim_tests # T-074
     desktop=ray_ui_cam_nc_tests # feature gap 9
     desktop=ray_ui_cam_nc_5mb
