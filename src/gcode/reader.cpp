@@ -365,6 +365,7 @@ private:
         m.seconds = seconds;
         m.tool = tool_;
         m.comp = comp_;
+        m.callLine = stack_.empty() ? kNoMotion : stack_.front().returnLine - 1;
         m.dRegister = dRegister_;
         if (program_.lineFirstMotion[li] == kNoMotion)
             program_.lineFirstMotion[li] = static_cast<std::uint32_t>(program_.motions.size());

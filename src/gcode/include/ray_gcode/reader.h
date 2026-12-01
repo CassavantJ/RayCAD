@@ -67,6 +67,8 @@ struct Motion {
     // none given). The motion is the programmed path; ray_api/cam_verify_post.h offsets it for simulation.
     std::uint8_t comp = 0;
     int dRegister = -1;
+    // Inside a subprogram (M98, M97): the line of the outermost call that ran it; kNoMotion in the main program.
+    std::uint32_t callLine = 0xFFFFFFFFu;
 };
 
 inline constexpr std::uint32_t kNoMotion = 0xFFFFFFFFu;

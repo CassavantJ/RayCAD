@@ -335,8 +335,13 @@ Result<Report> verify(const cam_post::Posted& posted, const doc::DocStatePtr& st
     std::size_t current = 0;
     for (std::size_t k = 0; k < program.motions.size(); ++k) {
         const std::uint32_t line = program.motions[k].line;
+        // In a subprogram (B14 item 2) the call says which section runs; the body line which move.
+        const std::uint32_t call = program.motions[k].callLine;
+        if (call != gcode::kNoMotion && call < sectionOfLine.size() && sectionOfLine[call] >= 0)
+            current = static_cast<std::size_t>(sectionOfLine[call]);
         if (line < sectionOfLine.size() && sectionOfLine[line] >= 0) {
-            current = static_cast<std::size_t>(sectionOfLine[line]);
+            if (call == gcode::kNoMotion)
+                current = static_cast<std::size_t>(sectionOfLine[line]);
             byMove[{current, static_cast<std::size_t>(moveOfLine[line])}].push_back(k);
         }
         sectionOfMotion[k] = current;

@@ -707,6 +707,30 @@ void verifyPosts(const PartDef& d)
                 auto rapid = api::cam_verify_post::verify(bad, state, build, o, app.jobs(), ctx);
                 REQUIRE(rapid);
                 CHECK(rapid->newEvents > 0);
+
+                // Subprograms: the setup on two work offsets (not in any input hash), each operation's body written
+                // once as a subprogram and called per part; read back through the calls, it still matches.
+                auto camCopy = std::make_shared<cam::CamState>(*state->cam);
+                for (cam::Setup& su : camCopy->setups) {
+                    if (su.id == setup.id)
+                        su.parts.copies.push_back(cam::PartCopy{2, 0, 0});
+                }
+                auto twoParts = std::make_shared<doc::DocState>(*state);
+                twoParts->cam = camCopy;
+                api::cam_post::Inputs in2 = in;
+                in2.state = twoParts;
+                api::cam_post::Settings s2 = s;
+                s2.properties["subprograms"] = "true";
+                auto sub = api::cam_post::run(in2, s2, ctx);
+                REQUIRE(sub);
+                CHECK(sub->output.text.find("M98 P") != std::string::npos);
+                CHECK(sub->output.text.find("M99") != std::string::npos);
+                auto subReport = api::cam_verify_post::verify(*sub, twoParts, build, o, app.jobs(), ctx);
+                REQUIRE(subReport);
+                INFO(api::cam_verify_post::reportText(*subReport, o.toleranceMm));
+                CHECK(subReport->matches(o.toleranceMm));
+                CHECK(subReport->unrecognisedLines.empty());
+                CHECK(subReport->newEvents == 0);
             }
         }
     }
