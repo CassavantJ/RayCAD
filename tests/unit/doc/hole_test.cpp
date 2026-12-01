@@ -13,6 +13,8 @@
 #include <cmath>
 #include <iterator>
 #include <set>
+#include <tuple>
+#include <vector>
 
 using namespace ray;
 using namespace ray::doc;
@@ -587,4 +589,76 @@ TEST_CASE("the NPT pipe threads of the thread table", "[doc][hole][threads]")
     const json::Value& eighth = parsed->find("series")->asArray()[0].find("sizes")->asArray()[1];
     CHECK(std::abs(eighth.find("handTightEngagement")->asNumber() - 0.1615 * 25.4) <= 1e-4);
     CHECK(std::abs(eighth.find("effectiveThreadLength")->asNumber() - 0.2639 * 25.4) <= 1e-4);
+}
+
+// Feature gap 10: the screw table (resources/standards/screws.json) against values typed here from the public
+// summaries its README cites: ISO 273 fine / medium / coarse clearance holes (de.wikipedia "Durchgangsbohrung"),
+// ISO 4762 and ISO 10642 head sizes and ASME B18.3 socket heads (engineersedge.com summaries), ASME B18.2.8 inch
+// clearance holes (mechanicalc.com fastener size tables). And the rules every size must keep.
+TEST_CASE("the screw table: spot values from its sources, and its rules", "[doc][hole][screws]")
+{
+    auto text = features::screwListJson();
+    REQUIRE(text);
+    auto root = json::parse(*text);
+    REQUIRE(root);
+    const auto sizeOf = [&](const std::string& series, const std::string& designation) -> const json::Value& {
+        for (const json::Value& s : root->find("series")->asArray()) {
+            if (s.find("id")->asString() != series)
+                continue;
+            for (const json::Value& z : s.find("sizes")->asArray())
+                if (z.find("designation")->asString() == designation)
+                    return z;
+        }
+        FAIL("no " << series << " " << designation);
+        return *root;
+    };
+    const auto num = [](const json::Value& v, const char* a, const char* b) {
+        return v.find(a)->find(b)->asNumber();
+    };
+    // ISO 273: M3 3.2 / 3.4 / 3.6, M6 6.4 / 6.6 / 7, M10 10.5 / 11 / 12, M20 21 / 22 / 24.
+    for (const auto& [d, f, m, c] : std::vector<std::tuple<std::string, double, double, double>>{
+             {"M3", 3.2, 3.4, 3.6}, {"M6", 6.4, 6.6, 7.0}, {"M10", 10.5, 11.0, 12.0}, {"M20", 21.0, 22.0, 24.0}}) {
+        INFO(d);
+        const json::Value& z = sizeOf("iso_metric_socket_head", d);
+        CHECK(num(z, "clearance", "close") == f);
+        CHECK(num(z, "clearance", "normal") == m);
+        CHECK(num(z, "clearance", "loose") == c);
+    }
+    // ISO 4762 heads: M6 10 x 6, M10 16 x 10. ISO 10642: M6 13.44 theoretical, 90 degrees.
+    CHECK(num(sizeOf("iso_metric_socket_head", "M6"), "head", "diameter") == 10.0);
+    CHECK(num(sizeOf("iso_metric_socket_head", "M6"), "head", "height") == 6.0);
+    CHECK(num(sizeOf("iso_metric_socket_head", "M10"), "head", "diameter") == 16.0);
+    CHECK(num(sizeOf("iso_metric_flat_head", "M6"), "countersink", "diameter") == Catch::Approx(13.44));
+    CHECK(num(sizeOf("iso_metric_flat_head", "M6"), "countersink", "angle") == 90.0);
+    // ASME B18.2.8, 1/4 in: close 0.266 (H), normal 0.281 (9/32), loose 0.297 (19/64).
+    const json::Value& quarter = sizeOf("inch_socket_head", "1/4");
+    CHECK(num(quarter, "clearanceIn", "close") == 0.266);
+    CHECK(num(quarter, "clearanceIn", "normal") == 0.281);
+    CHECK(num(quarter, "clearanceIn", "loose") == 0.297);
+    // ASME B18.3 socket heads: #10 0.312 x 0.190 in, 1/4 0.375 x 0.250 in.
+    CHECK(num(sizeOf("inch_socket_head", "#10"), "headIn", "diameter") == 0.312);
+    CHECK(num(sizeOf("inch_socket_head", "#10"), "headIn", "height") == 0.190);
+    CHECK(num(quarter, "headIn", "diameter") == 0.375);
+    CHECK(num(sizeOf("inch_flat_head", "1/4"), "countersink", "angle") == 82.0);
+    // Rules: close < normal < loose; a counterbore wider and deeper than the head and wider than the loose hole; a
+    // countersink wider than the loose hole; inch millimetres are the inches times 25.4.
+    for (const json::Value& s : root->find("series")->asArray()) {
+        for (const json::Value& z : s.find("sizes")->asArray()) {
+            INFO(s.find("id")->asString() << " " << z.find("designation")->asString());
+            const double close = num(z, "clearance", "close"), normal = num(z, "clearance", "normal"),
+                         loose = num(z, "clearance", "loose");
+            CHECK(close < normal);
+            CHECK(normal < loose);
+            CHECK(close > z.find("nominalDiameter")->asNumber());
+            if (const json::Value* cb = z.find("counterbore")) {
+                CHECK(cb->find("diameter")->asNumber() > num(z, "head", "diameter"));
+                CHECK(cb->find("depth")->asNumber() > num(z, "head", "height"));
+                CHECK(cb->find("diameter")->asNumber() > loose);
+            }
+            if (const json::Value* cs = z.find("countersink"); cs != nullptr && cs->find("diameter") != nullptr)
+                CHECK(cs->find("diameter")->asNumber() > loose);
+            if (const json::Value* in = z.find("clearanceIn"))
+                CHECK(std::abs(in->find("normal")->asNumber() * 25.4 - normal) < 1e-9);
+        }
+    }
 }

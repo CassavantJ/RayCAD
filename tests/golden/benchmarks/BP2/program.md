@@ -40,11 +40,11 @@ Everything below is read back from the document BP2.raycad after generation. Inc
 | 4 | Open step | adaptive2d | 3 | 6265 | 105.3 | 52.6 | 106.4 | 35.7 | -0.5500 | 824 | 9ed2a2257c16 |
 | 5 | Rough circular pocket | adaptive2d | 3 | 6265 | 105.3 | 52.6 | 87.4 | 1.8 | -0.8000 | 765 | e5e099f63b80 |
 | 6 | Finish circular pocket wall | contour2d | 3 | 7519 | 120.3 | 60.2 | 21.4 | 1.8 | -0.8000 | 21 | a7b44cea4a6a |
-| 7 | Spot drill | drill | 4 | 2506 | 12.5 | 6.3 | 1.2 | 8.7 | -0.1850 | 7 | d700e7bf4baa |
-| 8 | Drill 5.0 mm for M6 | drill | 5 | 3819 | 15.0 | 7.5 | 3.5 | 26.1 | -0.7408 | 6 | 02f8d0dda541 |
-| 9 | Tap M6x1 | drill | 6 | 795 | 31.3 | 15.6 | 5.4 | 7.6 | -0.6287 | 6 | 1fca684c7012 |
-| 10 | Drill 31/64 for ream | drill | 7 | 1552 | 15.5 | 7.8 | 1.4 | 6.1 | -1.3036 | 3 | 2db29ed1cb36 |
-| 11 | Ream 0.500 | drill | 8 | 1503 | 17.8 | 8.9 | 2.2 | 1.8 | -1.0500 | 3 | f08a37984f35 |
+| 7 | Spot drill | drill | 4 | 2506 | 12.5 | 6.3 | 1.2 | 8.7 | -0.1850 | 7 | 5af94a01c68d |
+| 8 | Drill 5.0 mm for M6 | drill | 5 | 3819 | 15.0 | 7.5 | 3.5 | 26.1 | -0.7408 | 6 | 669785c6a2a0 |
+| 9 | Tap M6x1 | drill | 6 | 795 | 31.3 | 15.6 | 5.4 | 7.6 | -0.6287 | 6 | 414ffe74c8ae |
+| 10 | Drill 31/64 for ream | drill | 7 | 1552 | 15.5 | 7.8 | 1.4 | 6.1 | -1.3036 | 3 | 5d0198227db0 |
+| 11 | Ream 0.500 | drill | 8 | 1503 | 17.8 | 8.9 | 2.2 | 1.8 | -1.0500 | 3 | 5bb7838b9e82 |
 | 12 | Engrave part number | engrave | 9 | 5012 | 12.5 | 6.3 | 1.8 | 3.5 | -0.0600 | 33 | 34bf4cfb28e1 |
 
 Estimated cycle time 6 min 33 s (cutting 4 min 31 s, rapids 0 min 32 s, 9 tool changes 1 min 30 s); The machine's axis accelerations are not known: 1000 mm/s^2 was assumed.; The machine's rapid rates are not known: 10000 mm/min was assumed.; The machine's maximum feeds are not known: feeds were held to the rapid rate.; The machine's tool change time is not known: 10 s was assumed.
@@ -61,12 +61,12 @@ Generator warnings:
 
 | # | Operation | Type | T | rpm | Feed (in/min) | Plunge | Cut (in) | Rapid (in) | Lowest Z (in) | Moves | Toolpath |
 |-|-|-|-|-|-|-|-|-|-|-|-|
-| 1 | Face to 2.000 | face | 1 | 2506 | 39.5 | 19.7 | 12.5 | 1.8 | 0.0000 | 8 | c06f39d170e0 |
-| 2 | Rough outside, remaining 0.75 | adaptive2d | 2 | 4177 | 105.3 | 52.6 | 60.2 | 1.8 | -0.7700 | 84 | 4a0baebe63f7 |
-| 3 | Finish outside, remaining 0.75 | contour2d | 2 | 5012 | 144.6 | 72.3 | 18.6 | 1.8 | -0.7700 | 16 | 29f1d0e4980a |
-| 4 | Spot 3/8-16 | drill | 4 | 2506 | 12.5 | 6.3 | 0.6 | 3.9 | -0.2000 | 4 | 4825084944ed |
-| 5 | Drill 5/16 for 3/8-16 | drill | 10 | 2406 | 15.0 | 7.5 | 2.0 | 12.3 | -0.8647 | 4 | 5caf0dd90b54 |
-| 6 | Thread mill 3/8-16 | threadmill | 11 | 6631 | 18.8 | 9.4 | 19.1 | 3.5 | -0.6000 | 100 | e3b321f898e8 |
+| 1 | Face to 2.000 | face | 1 | 2506 | 39.5 | 19.7 | 12.5 | 1.8 | 0.0000 | 8 | ad46c4b97cba |
+| 2 | Rough outside, remaining 0.75 | adaptive2d | 2 | 4177 | 105.3 | 52.6 | 60.2 | 1.8 | -0.7700 | 84 | 58ead12cb710 |
+| 3 | Finish outside, remaining 0.75 | contour2d | 2 | 5012 | 144.6 | 72.3 | 18.6 | 1.8 | -0.7700 | 16 | 4f23ce477601 |
+| 4 | Spot 3/8-16 | drill | 4 | 2506 | 12.5 | 6.3 | 0.6 | 3.9 | -0.2000 | 4 | 5ff96b4478bf |
+| 5 | Drill 5/16 for 3/8-16 | drill | 10 | 2406 | 15.0 | 7.5 | 2.0 | 12.3 | -0.8647 | 4 | 04214f1d87f6 |
+| 6 | Thread mill 3/8-16 | threadmill | 11 | 6631 | 18.8 | 9.4 | 19.1 | 3.5 | -0.6000 | 100 | adb7300ff2f2 |
 
 Estimated cycle time 5 min 02 s (cutting 4 min 03 s, rapids 0 min 09 s, 5 tool changes 0 min 50 s); The machine's axis accelerations are not known: 1000 mm/s^2 was assumed.; The machine's rapid rates are not known: 10000 mm/min was assumed.; The machine's maximum feeds are not known: feeds were held to the rapid rate.; The machine's tool change time is not known: 10 s was assumed.
 

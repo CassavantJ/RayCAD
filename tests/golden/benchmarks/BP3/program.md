@@ -35,9 +35,9 @@ Everything below is read back from the document BP3.raycad after generation. Inc
 | 3 | Rough slot from the top | adaptive2d | 3 | 3508 | 19.4 | 9.7 | 66.4 | 1.8 | -0.5100 | 510 | 09f2f8c8e0f5 |
 | 4 | Finish slot from the top | contour2d | 3 | 4210 | 16.8 | 8.4 | 18.5 | 1.8 | -0.5100 | 39 | e9d809fe6564 |
 | 5 | Finish profile, G41 with spring pass | contour2d | 2 | 2105 | 22.4 | 11.2 | 32.6 | 3.5 | -0.9050 | 40 | 09d2593f2f0a |
-| 6 | Spot drill | drill | 4 | 1403 | 1.8 | 0.9 | 0.4 | 3.4 | -0.1350 | 4 | b434a2ca4eca |
-| 7 | Peck drill #21 | drill | 5 | 945 | 1.5 | 0.8 | 2.8 | 38.3 | -1.0757 | 4 | 795d02044c6f |
-| 8 | Tap #10-32 | drill | 6 | 328 | 10.3 | 5.1 | 2.7 | 3.0 | -0.5925 | 4 | 895782061992 |
+| 6 | Spot drill | drill | 4 | 1403 | 1.8 | 0.9 | 0.4 | 3.4 | -0.1350 | 4 | 29f265cc9c32 |
+| 7 | Peck drill #21 | drill | 5 | 945 | 1.5 | 0.8 | 2.8 | 38.3 | -1.0757 | 4 | 1f60ff23730e |
+| 8 | Tap #10-32 | drill | 6 | 328 | 10.3 | 5.1 | 2.7 | 3.0 | -0.5925 | 4 | 72035caba514 |
 | 9 | Chamfer top edges | chamfer2d | 7 | 9264 | 26.8 | 13.4 | 15.8 | 3.0 | -0.0679 | 33 | 3478dd0e4944 |
 
 Estimated cycle time 22 min 05 s (cutting 21 min 33 s, rapids 0 min 26 s, 7 tool changes 0 min 06 s); The machine's axis accelerations are not known: 1000 mm/s^2 was assumed.
@@ -55,11 +55,11 @@ Generator warnings:
 
 | # | Operation | Type | T | rpm | Feed (in/min) | Plunge | Cut (in) | Rapid (in) | Lowest Z (in) | Moves | Toolpath |
 |-|-|-|-|-|-|-|-|-|-|-|-|
-| 1 | Face to 0.875 | face | 1 | 1754 | 14.0 | 7.0 | 36.6 | 1.8 | 0.0000 | 18 | be785cea66e0 |
-| 2 | Rough slot from the back | adaptive2d | 3 | 3508 | 19.4 | 9.7 | 66.6 | 1.8 | -0.4150 | 540 | b89aa960da34 |
-| 3 | Finish slot from the back | contour2d | 3 | 4210 | 16.8 | 8.4 | 18.5 | 1.8 | -0.4150 | 39 | 9a4ea9a0c2c7 |
-| 4 | Back pocket | pocket2d | 3 | 3508 | 10.7 | 5.4 | 82.1 | 5.3 | -0.2500 | 365 | dc71e040f03b |
-| 5 | Deburr back edges | chamfer2d | 7 | 14035 | 43.3 | 21.7 | 19.5 | 5.5 | -0.0229 | 48 | 568d02dac88b |
+| 1 | Face to 0.875 | face | 1 | 1754 | 14.0 | 7.0 | 36.6 | 1.8 | 0.0000 | 18 | e19e8c070a53 |
+| 2 | Rough slot from the back | adaptive2d | 3 | 3508 | 19.4 | 9.7 | 66.6 | 1.8 | -0.4150 | 540 | 43e6e0262d05 |
+| 3 | Finish slot from the back | contour2d | 3 | 4210 | 16.8 | 8.4 | 18.5 | 1.8 | -0.4150 | 39 | fb0a0bd147ff |
+| 4 | Back pocket | pocket2d | 3 | 3508 | 10.7 | 5.4 | 82.1 | 5.3 | -0.2500 | 365 | 822ea632af8c |
+| 5 | Deburr back edges | chamfer2d | 7 | 14035 | 43.3 | 21.7 | 19.5 | 5.5 | -0.0229 | 48 | f777e00ab31b |
 
 Estimated cycle time 17 min 11 s (cutting 17 min 01 s, rapids 0 min 08 s, 3 tool changes 0 min 03 s); The machine's axis accelerations are not known: 1000 mm/s^2 was assumed.
 

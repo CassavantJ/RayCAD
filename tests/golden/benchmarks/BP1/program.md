@@ -36,10 +36,10 @@ Everything below is read back from the document BP1.raycad after generation. Inc
 | 3 | Finish pockets | pocket2d | 3 | 8100 | 58.7 | 29.3 | 67.6 | 4.4 | -0.4050 | 136 | 97cb1bb5d1b9 |
 | 4 | Rough perimeter | adaptive2d | 2 | 6265 | 105.3 | 52.6 | 132.4 | 1.8 | -0.6550 | 296 | 9cfe393e1f2f |
 | 5 | Finish perimeter, tabs | contour2d | 2 | 7519 | 120.3 | 60.2 | 29.4 | 1.8 | -0.6550 | 48 | 8537923ab0f3 |
-| 6 | Spot drill | drill | 4 | 2506 | 12.5 | 6.3 | 1.9 | 16.7 | -0.1700 | 10 | 39f9a03b75ef |
-| 7 | Drill #7 for 1/4-20 | drill | 5 | 3740 | 15.0 | 7.5 | 3.9 | 26.1 | -0.8344 | 6 | 45b3e9eec0c9 |
-| 8 | Drill H through | drill | 6 | 2826 | 15.0 | 7.5 | 3.9 | 28.2 | -0.8479 | 6 | 39e92999d8d6 |
-| 9 | Tap 1/4-20 | drill | 7 | 751 | 37.6 | 18.8 | 6.9 | 6.8 | -0.7944 | 6 | da073416f376 |
+| 6 | Spot drill | drill | 4 | 2506 | 12.5 | 6.3 | 1.9 | 16.7 | -0.1700 | 10 | 1e77e93a7122 |
+| 7 | Drill #7 for 1/4-20 | drill | 5 | 3740 | 15.0 | 7.5 | 3.9 | 26.1 | -0.8344 | 6 | 89169e59f932 |
+| 8 | Drill H through | drill | 6 | 2826 | 15.0 | 7.5 | 3.9 | 28.2 | -0.8479 | 6 | 9d39e25dd2ce |
+| 9 | Tap 1/4-20 | drill | 7 | 751 | 37.6 | 18.8 | 6.9 | 6.8 | -0.7944 | 6 | 9eb01d349b4d |
 | 10 | Counterbores | pocket2d | 8 | 8100 | 38.8 | 19.4 | 95.9 | 17.9 | -0.2900 | 510 | 6b50bc978c22 |
 | 11 | Chamfer top edges | chamfer2d | 9 | 8100 | 114.6 | 57.3 | 34.0 | 6.2 | -0.0618 | 44 | 0a3389da0eb6 |
 
@@ -56,8 +56,8 @@ Generator warnings: none
 
 | # | Operation | Type | T | rpm | Feed (in/min) | Plunge | Cut (in) | Rapid (in) | Lowest Z (in) | Moves | Toolpath |
 |-|-|-|-|-|-|-|-|-|-|-|-|
-| 1 | Face to thickness | face | 1 | 2506 | 39.5 | 19.7 | 28.0 | 1.8 | 0.0000 | 10 | 001c0564280e |
-| 2 | Chamfer perimeter | chamfer2d | 9 | 8100 | 114.6 | 57.3 | 20.5 | 1.8 | -0.0318 | 14 | 987370be7bf2 |
+| 1 | Face to thickness | face | 1 | 2506 | 39.5 | 19.7 | 28.0 | 1.8 | 0.0000 | 10 | 147fe71c9e3c |
+| 2 | Chamfer perimeter | chamfer2d | 9 | 8100 | 114.6 | 57.3 | 20.5 | 1.8 | -0.0318 | 14 | 05e522112f5d |
 
 Estimated cycle time 1 min 04 s (cutting 0 min 54 s, rapids 0 min 01 s, 2 tool changes 0 min 08 s); The machine's axis accelerations are not known: 1000 mm/s^2 was assumed.
 

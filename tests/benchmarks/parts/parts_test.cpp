@@ -652,6 +652,57 @@ TEST_CASE("BP3: every setup generated, sheeted, posted with every shipped post a
     checkPrograms(kParts[2]);
 }
 
+// Feature gap 10, hash compatibility (src/cam/state.cpp hashedParams): BP1 as stored before the drilling operation's
+// schema gained shift, backBoreDepth and backBoreBelow (BP1-before-gap10.raycad, the document of commit 4c4b31d), and
+// BP1 as stored now, whose drill operations carry those three defaults: every operation hashes alike in both, so a
+// document saved before the change is not out of date when it is opened, and nothing downstream (the second setup's
+// carried stock) changes either.
+TEST_CASE("a document saved before the drilling schema grew hashes as before", "[bench][parts][documents]")
+{
+    TempDir dir;
+    auto app = makeApp(dir.file("user"));
+    const auto open = [&](const std::string& from, const std::string& name) {
+        const std::string copy = dir.file(name);
+        fs::copy_file(pathOf(from), pathOf(copy));
+        auto od = app->wait(app->open(copy), kWait);
+        if (!od) {
+            FAIL(from << " does not open: " << od.error().message);
+        }
+        REQUIRE(app->waitForBuild(**od, kWait));
+        return *od;
+    };
+    api::OpenDocument* before = open(kSource + "/tests/benchmarks/parts/BP1/BP1-before-gap10.raycad", "before.raycad");
+    api::OpenDocument* now = open(documentPath(kParts[0]), "now.raycad");
+    const auto hashes = [](api::OpenDocument& od) {
+        const doc::DocStatePtr state = od.document->state();
+        const auto snap = doc::camSnapshot(state, od.document->build());
+        const auto resolver = naming::makeResolver(snap.bodies);
+        std::map<std::string, std::string> out;
+        REQUIRE(state->cam);
+        for (const auto& [id, op] : state->cam->operations) {
+            auto h = cam::operationInputHash(snap, *resolver, id);
+            REQUIRE(h);
+            out[id.value.toString()] = h->hex();
+        }
+        return out;
+    };
+    int drills = 0, withNewKeys = 0;
+    for (const auto& [id, op] : now->document->state()->cam->operations) {
+        if (op.type == "drill") {
+            ++drills;
+            withNewKeys += op.paramsJson.find("\"backBoreDepth\"") != std::string::npos ? 1 : 0;
+        }
+    }
+    CHECK(drills > 0);
+    CHECK(withNewKeys == drills); // the stored document has the new keys, the old one not
+    for (const auto& [id, op] : before->document->state()->cam->operations) {
+        CHECK(op.paramsJson.find("\"backBoreDepth\"") == std::string::npos);
+    }
+    const auto a = hashes(*before);
+    const auto b = hashes(*now);
+    CHECK(a.size() == b.size());
+    CHECK(a == b);
+}
 // Stores the documents the builders make as tests/benchmarks/parts/BPn/BPn.raycad (hidden; run it by its tag).
 TEST_CASE("write the benchmark documents into the source tree", "[.][write]")
 {
