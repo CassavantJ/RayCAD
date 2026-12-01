@@ -68,7 +68,10 @@ set(RAY_SLOW_TESTS
     ray_cam_finish3d_slow
     # Gap B3: scallop3d's, pencil3d's and flatarea3d's gouge tests through the invariant checker, about 330, 45 and 15 s
     # (ray_cam_finish3d_more_tests keeps the unit cases, a light gouge case each and the did-it-do-its-job checks).
-    ray_cam_finish3d_more_slow)
+    ray_cam_finish3d_more_slow
+    # The 3D operations in combination through the engine (finishing types with leads, rest, a fixture and toolpath
+    # edits through the checker; adaptive3d, waterline3d and pencil3d simulated and measured against the design).
+    ray_cam_combo3d_slow)
 
 # Disabled in the Debug configuration of an MSVC build only (see MSVC DEBUG above).
 set(RAY_MSVC_DEBUG_DISABLED_TESTS
@@ -153,7 +156,8 @@ set(RAY_DEBUG_HEAVY_TESTS
     # 1 um, the drop-cutter and the invariant checker, all far slower unoptimised; not measured in Debug).
     ray_cam_adaptive3d_tests
     ray_cam_finish3d_tests
-    ray_cam_finish3d_more_tests)
+    ray_cam_finish3d_more_tests
+    ray_cam_combo3d_tests) # the same with adaptive3d before it, through the engine
 
 # Slow tests that the AddressSanitizer CI job (sanitizers.yml) leaves out: under ASan they cannot finish within their
 # timeout on the 4-processor runner. They get the label sanitizer-heavy; every Release job runs them. The property
