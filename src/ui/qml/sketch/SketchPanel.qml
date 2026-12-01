@@ -177,13 +177,18 @@ Item {
                     { name: "arcCenter", icon: "arcCenter", title: qsTr("Arc from centre, start and end") },
                     { name: "arcTangent", icon: "arcTangent", title: qsTr("Tangent arc") },
                     { name: "slot", icon: "slot", title: qsTr("Slot") },
+                    { name: "slotCenter", icon: "slotCenter", title: qsTr("Centre-point slot") },
+                    { name: "slotArc", icon: "slotArc", title: qsTr("Arc slot") },
                     { name: "spline", icon: "spline", title: qsTr("Spline") },
                     { name: "trim", icon: "trim", title: qsTr("Trim") },
                     { name: "extend", icon: "extend", title: qsTr("Extend") },
                     { name: "offset", icon: "offset", title: qsTr("Offset") },
                     { name: "fillet", icon: "fillet", title: qsTr("Fillet corner") },
+                    { name: "chamfer", icon: "sketchChamfer", title: qsTr("Chamfer corner") },
                     // Feature gap A3: the polygon is a drawing tool; the others open their options panel.
                     { name: "polygon", icon: "polygon", title: qsTr("Polygon") },
+                    { name: "text", icon: "text", title: qsTr("Text") },
+                    { name: "ellipse", icon: "ellipse", title: qsTr("Ellipse") },
                     { name: "mirror", icon: "mirror", title: qsTr("Mirror the selection") },
                     { name: "linearPattern", icon: "linearPattern", title: qsTr("Linear pattern of the selection") },
                     { name: "circularPattern", icon: "circularPattern", title: qsTr("Circular pattern of the selection") },
@@ -317,7 +322,8 @@ Item {
         objectName: "sketchOperationPanel"
         readonly property string op: SketchTool.operation
         readonly property bool polygon: op === "" && SketchTool.tool === "polygon"
-        visible: SketchTool.active && (op !== "" || polygon)
+        readonly property bool textTool: op === "" && SketchTool.tool === "text"
+        visible: SketchTool.active && (op !== "" || polygon || textTool)
         x: toolbar.x + toolbar.width + Theme.panelGap
         anchors.bottom: parent.bottom
         // Above the constraint toolbar along the bottom.
@@ -327,6 +333,10 @@ Item {
         height: operationColumn.implicitHeight + 2 * Theme.spacingM
 
         function apply() {
+            if (operationPanel.textTool) {
+                operationError.text = SketchTool.applyText()
+                return
+            }
             const why = SketchTool.applyOperation({
                 axis: ["x", "y", "line"][axisChoice.currentIndex],
                 direction: ["x", "y", "line"][directionChoice.currentIndex],
@@ -353,6 +363,7 @@ Item {
                 elide: Text.ElideNone
                 font: Theme.strongFont
                 text: operationPanel.polygon ? qsTr("Polygon")
+                      : operationPanel.textTool ? qsTr("Text")
                       : operationPanel.op === "mirror" ? qsTr("Mirror")
                       : operationPanel.op === "linearPattern" ? qsTr("Linear pattern")
                       : operationPanel.op === "project" ? qsTr("Project model geometry")
@@ -365,7 +376,11 @@ Item {
                 secondary: true
                 font: Theme.smallFont
                 visible: !operationPanel.polygon
-                text: operationPanel.op === "mirror"
+                text: operationPanel.textTool
+                      ? (SketchTool.textPlaced
+                         ? qsTr("Apply writes the text where you clicked, as fixed lines and curves (not editable text)")
+                         : qsTr("Click in the sketch where the text starts, then Apply"))
+                      : operationPanel.op === "mirror"
                       ? qsTr("Select what to mirror (and the construction line to mirror about), then Apply")
                       : operationPanel.op === "linearPattern"
                         ? qsTr("Select what to copy (and a construction line for the direction), then Apply")
@@ -394,6 +409,39 @@ Item {
                     currentIndex: SketchTool.polygonInscribed ? 0 : 1
                     Accessible.name: qsTr("Inscribed or circumscribed")
                     onActivated: index => SketchTool.polygonInscribed = index === 0
+                }
+            }
+            // Text
+            Flow {
+                width: parent.width
+                visible: operationPanel.textTool
+                spacing: Theme.spacingS
+                TextField {
+                    objectName: "sketchTextString"
+                    width: operationColumn.width
+                    text: SketchTool.textString
+                    Accessible.name: qsTr("Text")
+                    onTextEdited: SketchTool.textString = text
+                    onAccepted: operationPanel.apply()
+                }
+                ComboBox {
+                    id: fontChoice
+                    objectName: "sketchTextFont"
+                    width: Math.min(implicitWidth, operationColumn.width)
+                    // Read when the panel first shows (the system's fonts), not at start-up.
+                    model: operationPanel.textTool ? Qt.fontFamilies() : []
+                    currentIndex: model.length !== undefined ? model.indexOf(SketchTool.textFamily) : -1
+                    Accessible.name: qsTr("Font")
+                    onActivated: index => SketchTool.textFamily = textAt(index)
+                }
+                Label { height: Theme.controlHeight; verticalAlignment: Text.AlignVCenter; text: qsTr("Height") }
+                TextField {
+                    objectName: "sketchTextHeight"
+                    width: Theme.controlHeight * 3
+                    text: SketchTool.textHeight
+                    Accessible.name: qsTr("Height of the capital letters")
+                    onEditingFinished: SketchTool.textHeight = text
+                    onAccepted: operationPanel.apply()
                 }
             }
             // Mirror
@@ -485,7 +533,7 @@ Item {
                 Button {
                     objectName: "sketchOperationCancel"
                     text: qsTr("Cancel")
-                    onClicked: SketchTool.cancelOperation()
+                    onClicked: operationPanel.textTool ? Commands.trigger("sketch.tool.select") : SketchTool.cancelOperation()
                 }
             }
         }

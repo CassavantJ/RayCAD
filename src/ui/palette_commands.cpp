@@ -166,6 +166,10 @@ struct ContextEntry {
     bool hideWhenDisabled; // leave it out instead of showing it greyed
 };
 constexpr const char* kStandardViews = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Standard View");
+// The Model menu's submenus (feature gaps 7 and B9).
+constexpr const char* kPatterns = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Mirror and Pattern");
+constexpr const char* kBodyTools = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shell, Draft and Split");
+constexpr const char* kReference = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Reference Geometry");
 constexpr ContextEntry kContextMenu[] = {
     {"view.fitAll", kNothing, 0, nullptr, false},
     {"view.front", kNothing, 0, kStandardViews, false},
@@ -222,6 +226,9 @@ struct MenuBarEntry {
     const char* submenu = nullptr;
     unsigned workspaces = kEverywhere;
 };
+// Feature gaps A3 and A4: the sketch's own tools in one submenu of the Model menu (it no longer fits a screen at 250
+// %).
+constexpr const char* kSketchTools = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Tools");
 constexpr MenuBarEntry kMenuBar[] = {
     // File (T-019's File menu; Undo and Redo moved to Edit).
     {"file", "file.new", 0},
@@ -277,23 +284,31 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"model", "sketch.mode.finish", 0},
     {"model", "sketch.file.importDxf", 0}, // feature gap A1
     {"model", "sketch.file.exportDxf", 0},
-    {"model", "sketch.tool.polygon", 0}, // feature gap A3
-    {"model", "sketch.tool.mirror", 0},
-    {"model", "sketch.tool.linearPattern", 0},
-    {"model", "sketch.tool.circularPattern", 0},
-    {"model", "sketch.tool.project", 0}, // feature gap A4
+    {"model", "sketch.tool.polygon", 0, kSketchTools}, // feature gap A3
+    {"model", "sketch.tool.mirror", 0, kSketchTools},
+    {"model", "sketch.tool.linearPattern", 0, kSketchTools},
+    {"model", "sketch.tool.circularPattern", 0, kSketchTools},
+    {"model", "sketch.tool.project", 0, kSketchTools}, // feature gap A4
+    {"model", "sketch.tool.chamfer", 0, kSketchTools},
+    {"model", "sketch.tool.slotCenter", 0, kSketchTools},
+    {"model", "sketch.tool.slotArc", 0, kSketchTools},
+    {"model", "sketch.tool.text", 0, kSketchTools},
+    {"model", "sketch.tool.ellipse", 0, kSketchTools},
     {"model", "model.tool.extrude", 1},
     {"model", "model.tool.revolve", 1},
     {"model", "model.tool.fillet", 1},
     {"model", "model.tool.chamfer", 1},
     {"model", "model.tool.hole", 1},
-    {"model", "model.tool.datumPlane", 1},
-    {"model", "model.tool.mirror", 1}, // feature gap 7
-    {"model", "model.tool.linearPattern", 1},
-    {"model", "model.tool.circularPattern", 1},
-    {"model", "model.tool.shell", 1},
-    {"model", "model.tool.draft", 1},
-    {"model", "model.tool.splitBody", 1},
+    // Feature gaps 7 and B9 in submenus, so that the menu fits the window at a large UI scale.
+    {"model", "model.tool.mirror", 1, kPatterns},
+    {"model", "model.tool.linearPattern", 1, kPatterns},
+    {"model", "model.tool.circularPattern", 1, kPatterns},
+    {"model", "model.tool.shell", 1, kBodyTools},
+    {"model", "model.tool.draft", 1, kBodyTools},
+    {"model", "model.tool.splitBody", 1, kBodyTools},
+    {"model", "model.tool.datumPlane", 1, kReference},
+    {"model", "model.tool.datumAxis", 1, kReference},
+    {"model", "model.tool.datumPoint", 1, kReference},
     {"model", "directEdit.pushPull", 2}, // T-083
     {"model", "directEdit.resizeHole", 2},
     {"model", "model.feature.edit", 3},
@@ -326,6 +341,7 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"cam", "cam.fixtures.open", 3},
     {"cam", "cam.post.open", 4},
     {"cam", "cam.post.gcode", 4},
+    {"cam", "cam.post.verify", 4}, // feature B14
     {"cam", "cam.setupSheet.open", 4},
     {"cam", "cam.sim.open", 5},
     // Simulate: the Simulate workspace's menu (T-074).

@@ -2,6 +2,7 @@
 #include "pattern_feature.h"
 
 #include "feature_props.h"
+#include "reference_geometry.h"
 #include "replicate.h"
 
 #include <algorithm>
@@ -22,7 +23,8 @@ constexpr double kTwoPi = 6.283185307179586476925286766559;
 
 std::string directionSchema(std::string_view description, bool axis)
 {
-    std::string props = R"("principal":{"enum":["x","y","z"]},"edge":)" + topoRefSchema();
+    std::string props =
+        R"("principal":{"enum":["x","y","z"]},"datum":)" + uuidSchema() + R"(,"edge":)" + topoRefSchema();
     if (axis) {
         props += R"(,"face":)" + topoRefSchema();
     }
@@ -75,6 +77,7 @@ const std::string& circularSchema()
 struct DirRef {
     std::string principal;
     std::optional<naming::TopoRef> ref;
+    std::optional<FeatureId> datum; // a datum axis (feature gap B9)
 };
 
 struct Props {
@@ -108,6 +111,14 @@ Result<DirRef> readDir(const PropsReader& r, std::string_view key, bool axis)
             return r.error(field + ".principal", "must be x, y or z");
         }
         out.principal = p->asString();
+        return out;
+    }
+    if (const Value* d = v->find("datum")) {
+        const Uuid id = d->isString() ? Uuid::fromString(d->asString()) : Uuid{};
+        if (!d->isString() || id.toString() != d->asString() || id == Uuid{}) {
+            return r.error(field + ".datum", "must be the id of a datum axis");
+        }
+        out.datum = FeatureId{id};
         return out;
     }
     for (const char* member : {"edge", "face"}) {
@@ -291,11 +302,18 @@ struct Line {
 };
 
 // A direction (`axis` false) or an axis resolved where the pattern stands.
-Result<Line> resolveDir(const DirRef& d, RebuildContext& ctx, const std::string& what, bool axis,
+Result<Line> resolveDir(const DirRef& d, RebuildContext& ctx, const Feature& self, const std::string& what, bool axis,
                         std::vector<std::string>& warnings)
 {
     if (!d.principal.empty()) {
         return Line{Vec3{0, 0, 0}, principalAxis(d.principal)};
+    }
+    if (d.datum) {
+        auto a = rebuildDatums(ctx, self).axis(*d.datum);
+        if (!a) {
+            return tl::unexpected(a.error());
+        }
+        return Line{a->origin, a->dir};
     }
     const naming::TopoRef& ref = *d.ref;
     Result<naming::Resolved> answer = ctx.resolver.resolve(ref, ctx.job.cancel);
@@ -429,6 +447,11 @@ public:
                 return ok;
             }
         }
+        for (const DirRef* d : {&props->dir, &props->dir2}) {
+            if (auto ok = checkDatum(state, f, d->datum, kDatumAxisType, "datum axis"); !ok) {
+                return ok;
+            }
+        }
         if (!props->features.empty()) {
             return checkSeeds(state, f, props->features, props->body);
         }
@@ -461,7 +484,8 @@ private:
             return tl::unexpected(props.error());
         }
         std::vector<std::string> notes;
-        auto moves = circular_ ? circularMoves(*props, ctx, where, notes) : linearMoves(*props, ctx, where, notes);
+        auto moves =
+            circular_ ? circularMoves(*props, ctx, f, where, notes) : linearMoves(*props, ctx, f, where, notes);
         if (!moves) {
             return tl::unexpected(moves.error());
         }
@@ -477,8 +501,8 @@ private:
         return out;
     }
 
-    static Result<std::vector<InstanceMove>> linearMoves(const Props& p, RebuildContext& ctx, const std::string& where,
-                                                         std::vector<std::string>& notes)
+    static Result<std::vector<InstanceMove>> linearMoves(const Props& p, RebuildContext& ctx, const Feature& self,
+                                                         const std::string& where, std::vector<std::string>& notes)
     {
         auto n1 = countOf(p.count, ctx, where, "count");
         if (!n1) {
@@ -488,7 +512,7 @@ private:
         if (!s1) {
             return tl::unexpected(s1.error());
         }
-        auto d1 = resolveDir(p.dir, ctx, where + ": the direction", false, notes);
+        auto d1 = resolveDir(p.dir, ctx, self, where + ": the direction", false, notes);
         if (!d1) {
             return tl::unexpected(d1.error());
         }
@@ -505,7 +529,7 @@ private:
             if (!s2) {
                 return tl::unexpected(s2.error());
             }
-            auto d2 = resolveDir(p.dir2, ctx, where + ": the second direction", false, notes);
+            auto d2 = resolveDir(p.dir2, ctx, self, where + ": the second direction", false, notes);
             if (!d2) {
                 return tl::unexpected(d2.error());
             }
@@ -535,7 +559,7 @@ private:
         return moves;
     }
 
-    static Result<std::vector<InstanceMove>> circularMoves(const Props& p, RebuildContext& ctx,
+    static Result<std::vector<InstanceMove>> circularMoves(const Props& p, RebuildContext& ctx, const Feature& self,
                                                            const std::string& where, std::vector<std::string>& notes)
     {
         auto n = countOf(p.count, ctx, where, "count");
@@ -549,7 +573,7 @@ private:
         if (!(std::fabs(*angle) > 1e-9) || std::fabs(*angle) > kTwoPi + 1e-9) {
             return invalid(where + ": the 'angle' must be more than 0 and at most 360 degrees.");
         }
-        auto axis = resolveDir(p.dir, ctx, where + ": the axis", true, notes);
+        auto axis = resolveDir(p.dir, ctx, self, where + ": the axis", true, notes);
         if (!axis) {
             return tl::unexpected(axis.error());
         }

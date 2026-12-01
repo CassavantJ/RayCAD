@@ -11,12 +11,14 @@
 
 #include <ray/cam.h>
 #include <ray/post.h>
+#include <ray_gcode/reader.h>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -82,11 +84,14 @@ void layOut(const Program& p, Laid& out)
     }
 }
 
-std::string run(const std::string& post, const Program& p, const std::string& file)
+std::string run(const std::string& post, const Program& p, const std::string& file,
+                const std::map<std::string, std::string>& properties = {})
 {
     Laid laid;
     layOut(p, laid);
     laid.job.documentName = "parts";
+    for (const auto& [k, v] : properties)
+        laid.job.properties[k] = v;
     QuickJsPostEngine engine;
     JobContext ctx;
     auto out = engine.run(shippedPost(post), laid.job, ctx);
@@ -249,4 +254,47 @@ TEST_CASE("the program order of several parts", "[post][parts]")
     CHECK(parts[5].dx == mm(100));
     CHECK(parts[5].dy == -mm(40));
     CHECK(parts[5].workOffset == 3);
+}
+
+// Feature B14 item 2: with the host property "subprograms" the operation repeated at the second work offset is written
+// once and called (M98 P / O..M99; Haas M97 P / N..M99) for each part, and the program moves the tool exactly as the
+// program written out in full (read back by the product's G-code reader, which expands the calls).
+TEST_CASE("several work offsets with subprograms: written once, called per part, the same motion", "[post][parts]")
+{
+    for (const std::string& post : allPosts()) {
+        INFO(post);
+        Program p = twoTools();
+        p.machine = machineFor(post);
+        p.setup.wcs.workOffset = 1;
+        p.setup.parts.mode = cam::PartInstances::Mode::Offsets;
+        p.setup.parts.order = cam::PartInstances::Order::ByTool;
+        p.setup.parts.copies = {cam::PartCopy{2, 120, 0}};
+        const std::string full = run(post, p, "offsets_full.nc");
+        const std::string subs = run(post, p, "offsets_subprograms.nc", {{"subprograms", "true"}});
+        const bool haas = post.rfind("haas", 0) == 0;
+        const std::string call = haas ? "M97 P9000" : "M98 P";
+        CHECK(full.find(call) == std::string::npos);
+        INFO(subs);
+        CHECK(subs.find(call) != std::string::npos);
+        CHECK(subs.find("M99") != std::string::npos);
+        CHECK(subs.find("M99") > subs.find(haas ? "M30" : "M30"));
+        gcode::ReadOptions o;
+        o.dialect = haas ? gcode::Dialect::Haas : gcode::Dialect::FanucLike;
+        auto a = gcode::read(full, o);
+        auto b = gcode::read(subs, o);
+        REQUIRE(a);
+        REQUIRE(b);
+        CHECK(b->summary.errors == 0);
+        CHECK(b->summary.unrecognisedLines.empty());
+        REQUIRE(a->motions.size() == b->motions.size());
+        for (std::size_t k = 0; k < a->motions.size(); ++k) {
+            INFO("motion " << k);
+            CHECK(a->motions[k].to.x == b->motions[k].to.x);
+            CHECK(a->motions[k].to.y == b->motions[k].to.y);
+            CHECK(a->motions[k].to.z == b->motions[k].to.z);
+        }
+        // Calls were made: some motions run inside a subprogram, attributed to their call's line.
+        CHECK(std::any_of(b->motions.begin(), b->motions.end(),
+                          [](const gcode::Motion& m) { return m.callLine != gcode::kNoMotion; }));
+    }
 }

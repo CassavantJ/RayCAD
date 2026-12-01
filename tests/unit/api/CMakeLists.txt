@@ -19,6 +19,7 @@ add_executable(ray_api_tests
     replace_import_test.cpp # T-084: replacing an imported part with a new revision
     session_test.cpp
     settings_test.cpp
+    verify_post_test.cpp # feature B14: the posted program's cutter compensation
     # Temp folders with non-ASCII names and child processes, shared with the store tests.
     "${CMAKE_SOURCE_DIR}/tests/unit/store/store_test_util.cpp"
 )

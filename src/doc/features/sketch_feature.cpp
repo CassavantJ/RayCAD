@@ -39,9 +39,10 @@ const std::string& schema()
                 u + R"(}}}})" +
                 R"(,"sketch":{"type":"object","additionalProperties":false,"properties":{"schema":{"const":1},)"
                 R"("entities":{"type":"array","items":{"type":"object","required":["id","type"],"properties":{"id":)" +
-                u + R"(,"type":{"enum":["point","line","arc","circle","spline","slot"]},)" +
+                u + R"(,"type":{"enum":["point","line","arc","circle","spline","slot","ellipse"]},)" +
                 R"("construction":{"type":"boolean"},"x":{"type":"number"},"y":{"type":"number"},"a":)" + u +
-                R"(,"b":)" + u + R"(,"center":)" + u + R"(,"start":)" + u + R"(,"end":)" + u +
+                R"(,"b":)" + u + R"(,"center":)" + u + R"(,"start":)" + u + R"(,"end":)" + u + R"(,"major":)" + u +
+                R"(,"minorRadius":{"type":"number","exclusiveMinimum":0})" +
                 R"(,"ccw":{"type":"boolean"},"radius":{"type":"number","exclusiveMinimum":0},"points":)"
                 R"({"type":"array","items":)" +
                 u + R"(},"degree":{"type":"integer","minimum":1},"closed":{"type":"boolean"},)" +
@@ -472,6 +473,8 @@ bool sketchOriginUsed(const sketch::Sketch& model, const FeatureId& sketch)
                     uses = g.center == origin || g.start == origin || g.end == origin;
                 } else if constexpr (std::is_same_v<T, sketch::Circle>) {
                     uses = g.center == origin;
+                } else if constexpr (std::is_same_v<T, sketch::Ellipse>) {
+                    uses = g.center == origin || g.majorEnd == origin;
                 } else if constexpr (std::is_same_v<T, sketch::Spline>) {
                     uses = std::find(g.controlPoints.begin(), g.controlPoints.end(), origin) != g.controlPoints.end();
                 }

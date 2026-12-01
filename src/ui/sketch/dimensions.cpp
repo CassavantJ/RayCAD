@@ -9,7 +9,7 @@ using sketch::ConstraintType;
 
 namespace {
 
-enum class Kind { None, Point, Line, Circular, Other };
+enum class Kind { None, Point, Line, Circular, Ellipse, Other }; // Ellipse: its Radius / Diameter is the minor one
 
 Kind kindOf(const SketchView& view, const SketchEntId& id)
 {
@@ -24,6 +24,8 @@ Kind kindOf(const SketchView& view, const SketchEntId& id)
     case ViewCurve::Kind::Arc:
     case ViewCurve::Kind::Circle:
         return Kind::Circular;
+    case ViewCurve::Kind::Ellipse:
+        return Kind::Ellipse;
     default:
         return Kind::Other;
     }
@@ -258,7 +260,7 @@ std::optional<double> measureSigned(const SketchView& view, const sketch::Constr
     }
     case ConstraintType::Radius:
     case ConstraintType::Diameter:
-        if (!r.is({Kind::Circular}))
+        if (!r.is({Kind::Circular}) && !r.is({Kind::Ellipse}))
             return std::nullopt;
         return view.curve(r.ids[0])->r * (c.type == ConstraintType::Diameter ? 2 : 1);
     case ConstraintType::Angle:
@@ -325,17 +327,22 @@ std::optional<DimensionShape> layoutDimension(const SketchView& view, const sket
     }
     case ConstraintType::Radius:
     case ConstraintType::Diameter: {
-        if (!r.is({Kind::Circular}))
+        const bool ellipse = r.is({Kind::Ellipse});
+        if (!r.is({Kind::Circular}) && !ellipse)
             return std::nullopt;
         const ViewCurve* cc = view.curve(r.ids[0]);
+        // An ellipse's minor radius is measured along its minor axis.
+        const Vec2 minorDir = ellipse ? perpLeft(unit(sub(cc->a, cc->c))) : Vec2{};
         Vec2 offset = labelOffset.value_or(Vec2{});
         if (!labelOffset) {
             Vec2 dir = kDiagonal;
             if (cc->kind == ViewCurve::Kind::Arc) // the middle of the arc
                 dir = polar({0, 0}, 1, cc->start + (cc->ccw ? 1 : -1) * cc->sweep * 0.5);
+            if (ellipse)
+                dir = minorDir;
             offset = mul(dir, cc->r + gap * 2);
         }
-        Vec2 dir = unit(offset);
+        Vec2 dir = ellipse ? (dot(offset, minorDir) < 0 ? mul(minorDir, -1) : minorDir) : unit(offset);
         if (!(length(dir) > 0))
             dir = kDiagonal;
         DimensionShape s;
@@ -445,6 +452,8 @@ std::optional<DimensionPick> pickDimension(const SketchView& view, const std::ve
         if (kinds[0] == Kind::Circular)
             return make(c->kind == ViewCurve::Kind::Circle ? ConstraintType::Diameter : ConstraintType::Radius,
                         {picks[0]});
+        if (kinds[0] == Kind::Ellipse) // the minor radius (the major one: dimension the major axis line)
+            return make(ConstraintType::Radius, {picks[0]});
         return std::nullopt;
     }
     const SketchEntId a = picks[0], b = picks[1];

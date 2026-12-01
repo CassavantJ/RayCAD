@@ -32,6 +32,8 @@ Column {
             { tool: "chamfer", type: "chamfer", icon: "chamfer", title: qsTr("Chamfer") },
             { tool: "hole", type: "hole", icon: "hole", title: qsTr("Hole") },
             { tool: "datumPlane", type: "datum_plane", icon: "datum", title: qsTr("Datum plane") },
+            { tool: "datumAxis", type: "datum_axis", icon: "datumAxis", title: qsTr("Datum axis") },
+            { tool: "datumPoint", type: "datum_point", icon: "datumPoint", title: qsTr("Datum point") },
             { tool: "mirror", type: "mirror", icon: "mirror", title: qsTr("Mirror") },
             { tool: "linearPattern", type: "linear_pattern", icon: "linearPattern", title: qsTr("Linear pattern") },
             { tool: "circularPattern", type: "circular_pattern", icon: "circularPattern", title: qsTr("Circular pattern") },

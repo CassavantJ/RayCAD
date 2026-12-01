@@ -458,10 +458,18 @@ type PropertySpec =
 Properties have no units. A number property means whatever the post makes of it; RayCAD does not convert it between
 millimetres and inches.
 
-RayCAD adds two properties to every post that does not declare them itself:
+RayCAD adds three properties to every post that does not declare them itself:
 
 - `lineEnding`: enum `"crlf"` (the default) or `"lf"`. RayCAD writes every line, the last one included, with it.
 - `includeDate`: bool, default `false`. When on, the post dialog gives the post today's date in `ctx.date`.
+- `subprograms`: bool, default `false`. When on, RayCAD writes repeated work once: the moves of an operation that
+  come out the same text on several parts (a setup on several work offsets) go into one subprogram after the end of
+  the main program (`M30`), ending in `M99`, and each part calls it. FANUC, Mazak and generic ISO dialects call
+  `M98 P<number>` with the subprogram as `O<number>` (the program number plus 1, 2 ...); the Haas dialects call a
+  local subprogram, `M97 P<label>` with the subprogram at `N<label>` (90001, 90002 ...). RayCAD resets the post's
+  modal state before each operation's moves while it is on, so that the moves of every part come out the same. A
+  pattern's parts are moved copies, so their moves differ and are not made subprograms. A warning says how many
+  subprograms were made. The post itself does nothing for this; it only sees the property in `ctx.properties`.
 
 A post may declare them with its own default, but with the same type (and only `"crlf"` and `"lf"` as values).
 

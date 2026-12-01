@@ -14,6 +14,7 @@
 #include "../features/mirror_feature.h"
 #include "../features/offset_face_feature.h"
 #include "../features/pattern_feature.h"
+#include "../features/reference_geometry.h"
 #include "../features/resize_hole_feature.h"
 #include "../features/revolve_feature.h"
 #include "../features/shell_feature.h"
@@ -116,6 +117,8 @@ Status registerBuiltinCommands(CommandRegistry& registry)
             {features::kShellType, features::shellPropsSchema()},
             {features::kDraftType, features::draftPropsSchema()},
             {features::kSplitBodyType, features::splitBodyPropsSchema()},
+            {features::kDatumAxisType, features::datumAxisPropsSchema()}, // feature gap B9
+            {features::kDatumPointType, features::datumPointPropsSchema()},
         };
         for (const auto& [type, schema] : typed) {
             for (auto& handler : features::makeTypedFeatureCommands(type, schema)) {

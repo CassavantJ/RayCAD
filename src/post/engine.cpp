@@ -471,6 +471,8 @@ Result<PostOutput> QuickJsPostEngine::runSource(std::string_view source, std::st
                 }
                 const PropertyValue* lineEnding = findProperty(plan, detail::kPropLineEnding);
                 const bool crlf = !lineEnding || std::get<std::string>(*lineEnding) != "lf";
+                const PropertyValue* subprograms = findProperty(plan, detail::kPropSubprograms);
+                plan.subprograms = subprograms != nullptr && std::get<bool>(*subprograms);
                 const PropertyValue* includeDate = findProperty(plan, detail::kPropIncludeDate);
                 if (includeDate && std::get<bool>(*includeDate)) {
                     if (job.fixedDate) {
@@ -497,7 +499,21 @@ Result<PostOutput> QuickJsPostEngine::runSource(std::string_view source, std::st
                 options.reserveBytes = 4096 + 32 * moves; // about 24 bytes a move in the S8 and T-039 benches
                 options.reserveLines = moves;
                 s.startOutput(std::move(options));
-                return detail::runProgram(s, *d, job, ctx, plan);
+                if (!plan.subprograms) {
+                    return detail::runProgram(s, *d, job, ctx, plan);
+                }
+                std::vector<detail::BodyLines> bodies;
+                auto out = detail::runProgram(s, *d, job, ctx, plan, &bodies);
+                if (out) {
+                    const std::size_t made =
+                        detail::extractSubprograms(*out, bodies, d->dialect, job.setup->programNumber, crlf);
+                    if (made > 0) {
+                        out->warnings.push_back("Repeated work is written as " + std::to_string(made) +
+                                                " subprogram(s) called for each part: check that the control has the "
+                                                "subprogram function and room for it");
+                    }
+                }
+                return out;
             }();
         } catch (const std::bad_alloc&) {
             result = tl::unexpected(error(ErrorCode::Internal, name + ": out of memory in the post host"));

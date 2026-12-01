@@ -595,6 +595,31 @@ private:
         addEntity(Entity{newId(), Circle{pointAt(centre, c, layer), r}, c}, layer);
         return true;
     }
+    // A whole ellipse (feature gap A3): its centre and the end of its major semi-axis as points.
+    bool ellipse(Vec2 centre, Vec2 majorEnd, double minor, const std::string& layer)
+    {
+        if (!inRange(centre) || !inRange(majorEnd)) {
+            warn("entities beyond " + std::to_string(static_cast<long long>(lim_.maxCoordinate)) +
+                 " mm from the origin were left out");
+            return false;
+        }
+        if (!(dist(centre, majorEnd) > kDxfMergeTolerance) || !(minor > kDxfMergeTolerance)) {
+            warn("ellipses of zero size were left out");
+            return false;
+        }
+        if (!room()) {
+            return false;
+        }
+        const bool c = isConstruction(layer);
+        const SketchEntId pc = pointAt(centre, c, layer);
+        const SketchEntId pm = pointAt(majorEnd, true, layer);
+        if (pc == pm) {
+            warn("ellipses of zero size were left out");
+            return false;
+        }
+        addEntity(Entity{newId(), Ellipse{pc, pm, minor}, c}, layer);
+        return true;
+    }
     bool spline(const std::vector<Vec2>& poles, int degree, bool closed, const std::string& layer)
     {
         for (const Vec2& p : poles) {
@@ -1200,7 +1225,22 @@ void Importer::ellipse(const Record& r, const Xf& xf, const std::string& layer, 
         return;
     }
     if (std::fabs(*ratio - 1) > 1e-9) {
-        warn("ELLIPSE entities that are not circles were left out (the sketch has no ellipse)");
+        // A whole ellipse becomes an ellipse; a part of one (an elliptical arc) has no sketch entity yet.
+        const double whole = *t1 - *t0;
+        const auto sim = xf.similarityScale();
+        if ((whole >= 2 * kPi - 1e-12 || whole == 0) && sim && *ratio > 0 && *ratio < 1) {
+            const Vec2 c{*cx, *cy};
+            const Vec2 major{*mx, *my};
+            const double rad = norm(major);
+            if (!(rad > 0)) {
+                warn("damaged ELLIPSE entities were left out");
+                return;
+            }
+            ok = ellipse(xf.apply(c), xf.apply(c + major), rad * *ratio * *sim, layer);
+            return;
+        }
+        warn(sim ? "elliptical arcs were left out (the sketch has whole ellipses only)"
+                 : "ellipses in blocks inserted with unequal X and Y scales were left out");
         ignore("ELLIPSE");
         return;
     }

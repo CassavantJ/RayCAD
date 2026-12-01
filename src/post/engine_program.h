@@ -34,9 +34,26 @@ struct ProgramPlan {
     // Per section of the job runProgram is given: its index in the PostJob the caller gave (sections without moves are
     // left out before, engine.cpp runSource), for the output's line map and messages.
     std::vector<std::uint32_t> sourceSection;
+    // Feature B14 item 2 (property "subprograms"): the writer forgets its modal state at the start of each section's
+    // moves, so a body does not depend on what came before it, and runProgram records where each body is.
+    bool subprograms = false;
 };
 
+// The lines of each section's moves (between onSectionStart and onSectionEnd): [first, last) of the output's lines.
+struct BodyLines {
+    std::uint32_t first = 0, last = 0;
+};
+
+// Repeated bodies written once as subprograms and called (ProgramPlan::subprograms): sections whose body lines are the
+// same text (two or more) are replaced by a call each, and the body is written after the program's end (after its last
+// M30 or M2 line, before a closing "%"): "O<n>" ... "M99" called by "M98 P<n>" (n = the program number plus 1, 2, ...;
+// FANUC, Mazak, generic ISO), or for the Haas dialects a local subroutine "N<90000 + k>" ... "M99" called by
+// "M97 P<90000 + k>". The line map follows: body lines map to the first section's moves, call lines to their own
+// section's first body move. Returns how many subprograms were made.
+std::size_t extractSubprograms(PostOutput& out, const std::vector<BodyLines>& bodies, std::string_view dialect,
+                               int programNumber, bool crlf);
+
 Result<PostOutput> runProgram(Session& s, const Declaration& decl, const PostJob& job, JobContext& jobCtx,
-                              const ProgramPlan& plan);
+                              const ProgramPlan& plan, std::vector<BodyLines>* bodies = nullptr);
 
 } // namespace ray::post::detail

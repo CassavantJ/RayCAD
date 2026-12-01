@@ -27,8 +27,12 @@ const std::string& schema()
             R"(,"principal":{"enum":["x","y","z"]}},"description":"A line of the sketch, or a world axis through )"
             R"(the origin"},"angle":)" +
             angleSchema("Angle to turn; default one full turn") +
-            R"(,"direction":{"enum":["normal","reverse"],"default":"normal"},"operation":)" + operationSchema() +
-            R"(,"target":)" + uuidSchema());
+            R"(,"symmetric":{"type":"boolean","default":false,"description":"Half the angle to each side of the )"
+            R"j(sketch, mid-plane"},"extent":{"enum":["angle","up_to_face"],"default":"angle","description":)j"
+            R"("angle: turn by 'angle'; up_to_face: turn until the profile reaches the planar face 'to', which )"
+            R"(must hold the axis"},"to":)" +
+            topoRefSchema() + R"(,"direction":{"enum":["normal","reverse"],"default":"normal"},"operation":)" +
+            operationSchema() + R"(,"target":)" + uuidSchema());
     return text;
 }
 
@@ -38,6 +42,8 @@ struct RevolveProps {
     std::string axisPrincipal;
     Value angle;
     bool reverse = false;
+    bool symmetric = false;            // feature gap B9: mid-plane
+    std::optional<naming::TopoRef> to; // feature gap B9: up to a face through the axis
 };
 
 Result<RevolveProps> parse(const Feature& f, bool strict)
@@ -49,7 +55,9 @@ Result<RevolveProps> parse(const Feature& f, bool strict)
     }
     const PropsReader r(where, *root);
     if (strict) {
-        if (auto ok = r.onlyKeys({"angle", "axis", "direction", "operation", "regions", "sketch", "target"}); !ok) {
+        if (auto ok = r.onlyKeys({"angle", "axis", "direction", "extent", "operation", "regions", "sketch", "symmetric",
+                                  "target", "to"});
+            !ok) {
             return tl::unexpected(ok.error());
         }
     }
@@ -84,7 +92,39 @@ Result<RevolveProps> parse(const Feature& f, bool strict)
     }
     out.angle = std::move(*angle);
     out.reverse = *direction == "reverse";
+    auto symmetric = r.optBool("symmetric", "symmetric", false);
+    if (!symmetric) {
+        return tl::unexpected(symmetric.error());
+    }
+    out.symmetric = *symmetric;
+    auto extent = r.choice("extent", "extent", {"angle", "up_to_face"}, "angle");
+    if (!extent) {
+        return tl::unexpected(extent.error());
+    }
+    if (*extent == "up_to_face") {
+        const Value* to = r.find("to");
+        if (to == nullptr) {
+            return r.error("to", "is required: the planar face, through the axis, the revolve turns up to");
+        }
+        auto ref = topoRefFromJson(r, *to, "to");
+        if (!ref) {
+            return tl::unexpected(ref.error());
+        }
+        if (ref->kind != kernel::SubKind::Face) {
+            return r.error("to", "must be a reference to a planar face");
+        }
+        if (out.symmetric) {
+            return r.error("symmetric", "does not go with up_to_face: the face sets one end");
+        }
+        out.to = std::move(*ref);
+    }
     return out;
+}
+
+Vec3 turnAbout(Vec3 v, Vec3 axis, double angle)
+{
+    const double c = dmath::cos(angle), s = dmath::sin(angle);
+    return vadd(vadd(vmul(v, c), vmul(vcross(axis, v), s)), vmul(axis, vdot(axis, v) * (1 - c)));
 }
 
 // The axis in world coordinates: origin and direction.
@@ -141,7 +181,11 @@ public:
     std::string_view typeName() const override { return kRevolveType; }
     std::string_view propsSchemaJson() const override { return schema(); }
     std::string_view title() const override { return "Revolve"; }
-    std::vector<naming::TopoRef> references(const Feature&) const override { return {}; }
+    std::vector<naming::TopoRef> references(const Feature& f) const override
+    {
+        auto props = parse(f, false);
+        return props && props->to ? std::vector<naming::TopoRef>{*props->to} : std::vector<naming::TopoRef>{};
+    }
 
     std::vector<BodyId> bodiesWritten(const Feature& f) const override
     {
@@ -199,10 +243,70 @@ public:
             if (!regions) {
                 return tl::unexpected(regions.error());
             }
-            const double signedAngle = props->reverse ? -*angle : *angle;
+            double signedAngle = props->reverse ? -*angle : *angle;
             const Vec3 origin = axis->first;
             const Vec3 dir = axis->second;
-            return buildSweep(f, ctx, props->common, (*artifact)->plane, *regions, "revolve",
+            kernel::Plane plane = (*artifact)->plane;
+            if (props->to) {
+                // Feature gap B9: up to a planar face through the axis: the turn from the profile to it.
+                auto fp = facePlane(ctx, *props->to, where + ": the face it turns up to");
+                if (!fp) {
+                    return tl::unexpected(fp.error());
+                }
+                if (std::abs(vdot(fp->normal, dir)) > 1e-6 ||
+                    std::abs(vdot(vsub(origin, fp->origin), fp->normal)) > 1e-4) {
+                    return invalid(where + ": the face must be planar and hold the revolve's axis.");
+                }
+                // The profile's side of the axis, and the face's (from its centre).
+                Vec3 sum{};
+                int count = 0;
+                for (const auto& region : *regions) {
+                    for (const kernel::ProfileLoop& loop : region) {
+                        for (const kernel::ProfileCurve& c : loop.curves) {
+                            for (const Vec2& q : c.pts) {
+                                sum = vadd(sum, planePoint(plane, q));
+                                ++count;
+                            }
+                        }
+                    }
+                }
+                auto shape = ctx.shapeOf(props->to->body);
+                auto resolved = ctx.resolver.resolve(*props->to, ctx.job.cancel);
+                if (!resolved) {
+                    return tl::unexpected(resolved.error());
+                }
+                if (!shape || resolved->elements.empty() || count == 0) {
+                    return failed(ErrorCode::ReferenceBroken, where + ": the face it turns up to cannot be found.");
+                }
+                auto info = kernel::surfaceInfo(*shape, resolved->elements.front());
+                if (!info) {
+                    return failed(info.error().code, where + ": " + info.error().message);
+                }
+                const auto radial = [&](Vec3 p) {
+                    const Vec3 w = vsub(p, origin);
+                    return vunit(vsub(w, vmul(dir, vdot(w, dir))));
+                };
+                const auto a = radial(vmul(sum, 1.0 / count));
+                const auto b = radial(info->centroid);
+                if (!a || !b) {
+                    return invalid(where + ": the profile or the face lies on the axis; the turn cannot be found.");
+                }
+                double turn = std::atan2(vdot(vcross(*a, *b), dir), vdot(*a, *b));
+                if (props->reverse) {
+                    turn = -turn;
+                }
+                if (turn <= 1e-9) {
+                    turn += kTwoPi;
+                }
+                signedAngle = props->reverse ? -turn : turn;
+            } else if (props->symmetric) {
+                // Mid-plane: start half the angle back, by turning the sketch plane about the axis.
+                const double back = -signedAngle / 2;
+                plane.origin = vadd(origin, turnAbout(vsub(plane.origin, origin), dir, back));
+                plane.normal = turnAbout(plane.normal, dir, back);
+                plane.xDir = turnAbout(plane.xDir, dir, back);
+            }
+            return buildSweep(f, ctx, props->common, plane, *regions, "revolve",
                               [&](const kernel::Profile& profile, JobContext& job) {
                                   return kernel::revolve(profile, origin, dir, signedAngle, job);
                               });
