@@ -1,5 +1,7 @@
 #include "sketch_tools.h"
 
+#include "sketch_pattern.h"
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -24,6 +26,7 @@ constexpr NamedTool kTools[] = {
     {ToolKind::Slot, "slot"},           {ToolKind::Spline, "spline"},
     {ToolKind::Trim, "trim"},           {ToolKind::Extend, "extend"},
     {ToolKind::Offset, "offset"},       {ToolKind::Fillet, "fillet"},
+    {ToolKind::Polygon, "polygon"},
 };
 
 bool chainTool(ToolKind k)
@@ -244,6 +247,12 @@ void ToolEngine::setKind(ToolKind kind)
     draft_ = {};
 }
 
+void ToolEngine::setPolygon(int sides, bool inscribed)
+{
+    polygonSides_ = std::clamp(sides, 3, 64);
+    polygonInscribed_ = inscribed;
+}
+
 bool ToolEngine::busy() const
 {
     return !placed_.empty() || !offsetChain_.empty();
@@ -388,6 +397,7 @@ Vec2 ToolEngine::target() const
         const auto h = typedValue(typed_, "height");
         return {w ? s.x + (d.x < 0 ? -*w : *w) : cursor_.x, h ? s.y + (d.y < 0 ? -*h : *h) : cursor_.y};
     }
+    case ToolKind::Polygon:
     case ToolKind::Circle: {
         const auto dia = typedValue(typed_, "diameter");
         if (!dia)
@@ -431,6 +441,7 @@ std::vector<FieldSpec> ToolEngine::fields() const
         }
         break;
     case ToolKind::Circle:
+    case ToolKind::Polygon:
         if (placed_.size() == 1)
             out.push_back({"diameter", "Diameter", false, 2 * length(d)});
         break;
@@ -532,7 +543,7 @@ void ToolEngine::hover(const SketchView& view, Vec2 q, double tol, bool snapping
         if (!placed_.empty() && kind_ != ToolKind::Spline && !(kind_ == ToolKind::Slot && placed_.size() == 2) &&
             !(kind_ == ToolKind::Arc3 && placed_.size() == 2) && kind_ != ToolKind::ArcTangent)
             options.anchor = placed_.back().snap.p;
-        if (kind_ == ToolKind::Circle || kind_ == ToolKind::ArcCenter)
+        if (kind_ == ToolKind::Circle || kind_ == ToolKind::ArcCenter || kind_ == ToolKind::Polygon)
             options.anchor.reset();
         snap_ = snapAt(view, q, tol, options);
         // A line leaving an arc or line end along its tangent.
@@ -617,6 +628,17 @@ void ToolEngine::rebuildDraft(const SketchView& view)
             const Vec2 a = pts[0];
             d.curves.push_back({a, {t.x, a.y}, t, {a.x, t.y}, a});
             d.points.push_back(a);
+        }
+        d.points.push_back(t);
+        d.labelAt = t;
+        break;
+    case ToolKind::Polygon:
+        snapGlyphs();
+        if (!pts.empty()) {
+            d.curves.push_back(polygonOutline(pts[0], t, polygonSides_, polygonInscribed_));
+            d.curves.push_back(arcPolyline(pts[0], distance(pts[0], t), 0, 2 * kPi));
+            d.points.push_back(pts[0]);
+            d.guides.emplace_back(pts[0], t);
         }
         d.points.push_back(t);
         d.labelAt = t;
@@ -1021,6 +1043,18 @@ Action ToolEngine::commitStep(const SketchView& view)
         const SketchEntId circle = addCurve(b, sketch::Entity{{}, sketch::Circle{c, r}, false});
         if (const auto dia = typedValue(typed_, "diameter"); dia && *dia > 0)
             addConstraint(b, ConstraintType::Diameter, {circle}, *dia);
+        break;
+    }
+    case ToolKind::Polygon: {
+        if (placed_.size() != 1 || distance(placed_[0].snap.p, t) < kTiny)
+            return {};
+        a.label = "Polygon";
+        const SketchEntId c = pointFor(placed_[0], b);
+        const auto dia = typedValue(typed_, "diameter");
+        Batch poly = polygonBatch(c, placed_[0].snap.p, t, polygonSides_, polygonInscribed_, construction_,
+                                  dia && *dia > 0 ? dia : std::nullopt);
+        b.entities.insert(b.entities.end(), poly.entities.begin(), poly.entities.end());
+        b.constraints.insert(b.constraints.end(), poly.constraints.begin(), poly.constraints.end());
         break;
     }
     case ToolKind::Arc3: {
