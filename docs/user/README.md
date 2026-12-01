@@ -13,6 +13,9 @@ cut, single block through the first tool, soft material, then metal (`getting-st
 | `library-sharing.md` | Tools, holders, materials, machines, posts and templates in a shared network folder |
 | `files-and-recovery.md` | The `.raycad` file, locking, exports, and getting work back after a crash |
 | `drawings.md` | 2D drawings of a part: views on a sheet, the title block, PDF and DXF output |
+| `sketch-tools.md` | The sketch toolbar: every drawing and editing tool, the selection tools, copy and paste in a sketch |
+| `document-tabs.md` | Several documents open at once: the tabs, moving between them, what each one remembers |
+| `copy-and-paste.md` | Copying sketch geometry, features and CAM operations within a document and between documents |
 
 The pictures in `images/` are made by `screenshots/make_screenshots.py` from the app and its end-to-end CAM test, so
 they can be made again when the window changes. It runs only with `RAY_TEST_SCREEN` naming a secondary screen
