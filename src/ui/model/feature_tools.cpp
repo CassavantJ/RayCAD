@@ -1257,6 +1257,7 @@ void FeatureToolModel::defaults()
             values_[QStringLiteral("thickness")] = inch ? QStringLiteral("0.08 in") : QStringLiteral("2 mm");
             values_[QStringLiteral("sides")] = QStringLiteral("both");
             values_[QStringLiteral("flip")] = false;
+            values_[QStringLiteral("direction")] = QStringLiteral("parallel");
         } else if (type_ == QLatin1String("sweep")) {
             values_[QStringLiteral("sketch")] = before.isEmpty() ? last : before;
             values_[QStringLiteral("pathSketch")] = last;
@@ -1553,6 +1554,8 @@ void FeatureToolModel::loadFeature(const doc::Feature& f)
         values_[QStringLiteral("thickness")] = storedText(p.value(QStringLiteral("thickness")), false);
         values_[QStringLiteral("sides")] = str("sides").isEmpty() ? QStringLiteral("both") : str("sides");
         values_[QStringLiteral("flip")] = p.value(QStringLiteral("flip")).toBool();
+        values_[QStringLiteral("direction")] =
+            str("direction").isEmpty() ? QStringLiteral("parallel") : str("direction");
         entityPicks_ = p.value(QStringLiteral("entities")).toArray();
     } else if (type_ == QLatin1String("sweep")) {
         const QJsonObject path = p.value(QStringLiteral("path")).toObject();
@@ -2592,6 +2595,8 @@ Result<std::string> FeatureToolModel::propsJson() const
                 return fail(trf("'thickness' is empty: give a length"));
             p.insert(QStringLiteral("sides"), values_.value(QStringLiteral("sides")).toString());
             p.insert(QStringLiteral("flip"), values_.value(QStringLiteral("flip")).toBool());
+            if (values_.value(QStringLiteral("direction")).toString() == QLatin1String("normal"))
+                p.insert(QStringLiteral("direction"), QStringLiteral("normal")); // (parallel: the default, left out)
             p.insert(QStringLiteral("target"), target);
         } else {
             if (operation != QLatin1String("new") && target.isEmpty())

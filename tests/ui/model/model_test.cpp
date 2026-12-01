@@ -1868,6 +1868,11 @@ TEST_CASE("rib lines picked in the view, a sweep path of model edges and a loft 
         const auto props = w.tool()->propsJson();
         REQUIRE(props.has_value());
         CHECK(props->find("\"entities\"") != std::string::npos);
+        CHECK(props->find("\"direction\"") == std::string::npos); // in the sketch plane: the default, left out
+        w.tool()->setValue(QStringLiteral("direction"), QStringLiteral("normal"));
+        const auto normal = w.tool()->propsJson();
+        REQUIRE(normal.has_value());
+        CHECK(normal->find(R"("direction":"normal")") != std::string::npos);
         w.clickScene(w.sceneOf(onLine));
         REQUIRE(QTest::qWaitFor([&] { return w.tool()->pickCount() == 0; }, 5000));
         w.tool()->cancel();

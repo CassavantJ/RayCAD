@@ -204,7 +204,11 @@ const std::string& ribSchema()
             R"(,"thickness":)" + lengthSchema("Rib thickness") +
             R"(,"sides":{"enum":["both","first","second"],"default":"both","description":"both: centred on the )"
             R"(sketch plane; first: on the side its normal points to; second: the other side"},)"
-            R"("flip":{"type":"boolean","default":false,"description":"Grow the other way from the line"},"target":)" +
+            R"("flip":{"type":"boolean","default":false,"description":"Grow the other way from the line"},)"
+            R"("direction":{"enum":["parallel","normal"],"default":"parallel","description":"parallel: the rib grows )"
+            R"(from the line in the sketch plane, 'thickness' across the plane; normal: it grows square to the )"
+            R"(sketch plane, 'thickness' across the line in the plane; sides: first is the side to the left of the )"
+            R"(line seen down the normal"},"target":)" +
             uuidSchema());
     return text;
 }
@@ -215,6 +219,7 @@ struct RibProps {
     Value thickness;
     std::string sides = "both";
     bool flip = false;
+    bool normal = false; // grows square to the sketch plane (direction "normal")
     BodyId target;
 };
 
@@ -227,7 +232,7 @@ Result<RibProps> parseRib(const Feature& f, bool strict)
     }
     const PropsReader r(where, *root);
     if (strict) {
-        if (auto ok = r.onlyKeys({"entities", "flip", "sides", "sketch", "target", "thickness"}); !ok) {
+        if (auto ok = r.onlyKeys({"direction", "entities", "flip", "sides", "sketch", "target", "thickness"}); !ok) {
             return tl::unexpected(ok.error());
         }
     }
@@ -237,12 +242,14 @@ Result<RibProps> parseRib(const Feature& f, bool strict)
     auto thickness = r.numeric("thickness", "thickness");
     auto sides = r.choice("sides", "sides", {"both", "first", "second"}, "both");
     auto flip = r.optBool("flip", "flip", false);
+    auto direction = r.choice("direction", "direction", {"parallel", "normal"}, "parallel");
     auto entities = readEntityList(r, "entities");
     for (const Status& st : {sketch ? Status{} : Status(tl::unexpected(sketch.error())),
                              target ? Status{} : Status(tl::unexpected(target.error())),
                              thickness ? Status{} : Status(tl::unexpected(thickness.error())),
                              sides ? Status{} : Status(tl::unexpected(sides.error())),
                              flip ? Status{} : Status(tl::unexpected(flip.error())),
+                             direction ? Status{} : Status(tl::unexpected(direction.error())),
                              entities ? Status{} : Status(tl::unexpected(entities.error()))}) {
         if (!st) {
             return tl::unexpected(st.error());
@@ -253,6 +260,7 @@ Result<RibProps> parseRib(const Feature& f, bool strict)
     out.thickness = std::move(*thickness);
     out.sides = *sides;
     out.flip = *flip;
+    out.normal = *direction == "normal";
     out.entities = std::move(*entities);
     return out;
 }
@@ -382,8 +390,11 @@ private:
                 return invalid(what + ": the line has no length.");
             }
             const Vec3 mid = vmul(vadd(p0, p1), 0.5);
-            // Toward the centre of the body's box first; the other way when that never meets the body.
-            Vec3 toward = vcross(n, *u);
+            // Across the line in the sketch plane (left of it seen down the normal).
+            const Vec3 across = vcross(n, *u);
+            // Toward the centre of the body's box first; the other way when that never meets the body. In the sketch
+            // plane, or square to it (direction "normal").
+            Vec3 toward = props->normal ? n : across;
             if (vdot(vsub(centre, mid), toward) < 0) {
                 toward = vmul(toward, -1.0);
             }
@@ -400,8 +411,14 @@ private:
                     return Vec2{vdot(d, plane.xDir), vdot(d, y)};
                 };
                 const std::uint64_t tag = regionTag({id});
-                const std::array<Vec2, 4> q{local(p0), local(p1), local(vadd(p1, vmul(g, reach))),
-                                            local(vadd(p0, vmul(g, reach)))};
+                // Parallel: the line out along g, extruded `thickness` across the plane. Normal: the line widened
+                // `thickness` across it in the plane, extruded along g (the normal, or against it).
+                const Vec3 a0 = vadd(p0, vmul(across, low)), a1 = vadd(p1, vmul(across, low));
+                const Vec3 b0 = vadd(p0, vmul(across, low + depth)), b1 = vadd(p1, vmul(across, low + depth));
+                const std::array<Vec2, 4> q =
+                    props->normal ? std::array<Vec2, 4>{local(a0), local(a1), local(b1), local(b0)}
+                                  : std::array<Vec2, 4>{local(p0), local(p1), local(vadd(p1, vmul(g, reach))),
+                                                        local(vadd(p0, vmul(g, reach)))};
                 kernel::ProfileLoop loop;
                 loop.tag = tag;
                 for (std::size_t i = 0; i < 4; ++i) {
@@ -409,9 +426,12 @@ private:
                         kernel::ProfileCurve::Kind::Line, {q[i], q[(i + 1) % 4]}, 0.0, false, tag + i});
                 }
                 kernel::Plane slabPlane = plane;
-                slabPlane.origin = vadd(plane.origin, vmul(n, low));
+                if (!props->normal) {
+                    slabPlane.origin = vadd(plane.origin, vmul(n, low));
+                }
                 JobContext job{ctx.job.cancel, ctx.job.progress.sub(1.0 / static_cast<double>(lines.size() + 1))};
-                auto slab = kernel::extrude(kernel::Profile{slabPlane, {loop}}, depth, 0.0, job);
+                const double length = props->normal ? (vdot(g, n) > 0 ? reach : -reach) : depth;
+                auto slab = kernel::extrude(kernel::Profile{slabPlane, {loop}}, length, 0.0, job);
                 if (!slab) {
                     return failed(slab.error().code, what + ": " + slab.error().message);
                 }
@@ -432,7 +452,7 @@ private:
                                    ".");
                 }
                 // The piece that starts at the line: it holds a point just off the line's middle, in the slab's middle.
-                const Vec3 probe = vadd(vadd(mid, vmul(g, 1e-3)), vmul(n, low + depth / 2));
+                const Vec3 probe = vadd(vadd(mid, vmul(g, 1e-3)), vmul(props->normal ? across : n, low + depth / 2));
                 std::vector<std::uint32_t> keep;
                 for (std::uint32_t s = 0; s < pieces->shape.count(kernel::SubKind::Solid); ++s) {
                     if (holds(pieces->shape, s, probe)) {

@@ -311,6 +311,15 @@ Item {
                 }
                 ChoiceRow {
                     visible: root.type === "rib"
+                    key: "direction"
+                    label: qsTr("Grows")
+                    choices: [
+                        { value: "parallel", text: qsTr("In the sketch plane") },
+                        { value: "normal", text: qsTr("Square to the sketch") }
+                    ]
+                }
+                ChoiceRow {
+                    visible: root.type === "rib"
                     key: "sides"
                     label: qsTr("Sides")
                     choices: [

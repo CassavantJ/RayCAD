@@ -8,6 +8,9 @@
 //   way (it grows toward the centre of the body's box by default). Built as a long slab cut by the body, keeping the
 //   piece that touches the line (kernel::selectSolids), joined to the body. A rib that never meets the body, or whose
 //   line lies in the material, fails with a message.
+//   (additive) "direction": "normal" grows each line square to the sketch plane instead (toward the body along the
+//   normal, or against it), as a wall `thickness` wide across the line in the plane: centred on the line ("both"), or
+//   to its left seen down the normal ("first") or its right ("second"). "parallel" (the default) is the above.
 // sweep {"sketch", "regions"?, "operation", "target" (as extrude), "path": {"sketch": "<sketch id>",
 //        "entities"?: [ids]} | {"edges": [<edge reference>, ...]}}
 //   The profile regions moved along the path (kernel::sweep): the path sketch's lines, arcs and splines (the listed

@@ -113,6 +113,56 @@ TEST_CASE("a rib fills the corner of an L bracket and follows an edit of the wal
     followed(*b, *after, 'b', side, side, "the rib's side");
 }
 
+TEST_CASE("a rib normal to its sketch grows down onto the block and follows its height", "[doc][rib]")
+{
+    Model m;
+    // Block 'b' 40 x 20 x 10; a datum plane at z = 20 with a line along X at y = 10, from x = 10 to 30.
+    m.run(addFeature("sketch", 2, sketchProps(R"({"principal":"xy"})", SketchJson().rect(1, 0, 0, 40, 20))));
+    m.run(addFeature("extrude", 3, extrudeProps(2, "10", "new", 'b')));
+    m.run(addFeature("datum_plane", 4, R"({"base":{"principal":"xy"},"offset":20})"));
+    m.run(addFeature("sketch", 5, sketchProps(datum(4), SketchJson().point(1, 10, 10).point(2, 30, 10).line(3, 1, 2))));
+    const auto rib = [&](const std::string& sides) {
+        return R"({"sketch":")" + uuid('f', 5) + R"(","thickness":4,"direction":"normal","sides":")" + sides +
+               R"(","target":")" + uuid('b', 1) + R"("})";
+    };
+    SECTION("centred on the line")
+    {
+        m.run(addFeature("rib", 6, rib("both")));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 6).status == FeatureStatus::Ok);
+        // 20 long, 4 wide (y 8..12), from z = 20 down to the top at z = 10.
+        CHECK(volumeOf(*b, 'b') == Catch::Approx(40 * 20 * 10 + 20 * 4 * 10).epsilon(1e-6));
+        const Box3 box = kernel::bounds(bodyOf(*b, 'b').shape);
+        CHECK(box.max.z == Catch::Approx(20).margin(1e-6));
+        // Its side at y = 12 and its top follow a taller block (the rib gets shorter).
+        const FacePred side = [](const kernel::SurfaceInfo& s) {
+            return s.type == kernel::SurfaceType::Plane && near(s.centroid.y, 12, 1e-6) && s.centroid.z > 10;
+        };
+        const FacePred top = [](const kernel::SurfaceInfo& s) {
+            return s.type == kernel::SurfaceType::Plane && near(s.centroid.z, 20, 1e-6);
+        };
+        m.run(editFeature("extrude", 3, R"({"distance":12})"));
+        const BuildResultPtr after = m.build();
+        INFO(reports(*after));
+        REQUIRE(report(*after, 6).status == FeatureStatus::Ok);
+        CHECK(volumeOf(*after, 'b') == Catch::Approx(40 * 20 * 12 + 20 * 4 * 8).epsilon(1e-6));
+        followed(*b, *after, 'b', side, side, "the rib's side");
+        followed(*b, *after, 'b', top, top, "the rib's top");
+    }
+    SECTION("on the first side: left of the line seen down the normal (+Y here)")
+    {
+        m.run(addFeature("rib", 6, rib("first")));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 6).status == FeatureStatus::Ok);
+        const auto face = findFace(bodyOf(*b, 'b').shape, [](const kernel::SurfaceInfo& s) {
+            return s.type == kernel::SurfaceType::Plane && near(s.centroid.y, 14, 1e-6) && s.centroid.z > 10;
+        });
+        CHECK(face);
+    }
+}
+
 TEST_CASE("a rib that never meets the body says so", "[doc][rib]")
 {
     Model m;
