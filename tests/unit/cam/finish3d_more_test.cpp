@@ -1,4 +1,4 @@
-// More 3D finishing (gap B3): scallop3d and pencil3d, and what they stand on beyond the drop-cutter
+// More 3D finishing (gap B3): scallop3d, pencil3d and flatarea3d, and what they stand on beyond the drop-cutter
 // (src/cam/ops/surface3d/cl_grid.h: the surface on a grid, contours, the distance along it; drape.h: a pass laid on the
 // surface with every move proven). The part: a block with a 25 degree ramp up to a plateau, a round boss with a
 // concave fillet of radius 2 at its base (smaller than the 4 mm radius of the tools), a sphere cap and a rounded
@@ -7,10 +7,12 @@
 // revolution against the part meshed at 1 um, every feed move and rapid; in the slow tier) and through a second check
 // written here: the tool's lower surface sampled along every move against the part's analytic top heights. Then: no
 // rapid below the stock top, and whether the type did its job (scallop: the scallop height on the ramp; pencil: the
-// tool resting where it touches both sides of the boss's fillet, the pocket's corner, the ramp's foot). Hidden
+// tool resting where it touches both sides of the boss's fillet, the pocket's corner, the ramp's foot; flat area: the
+// flat faces covered, nothing cut off their heights, a face under an overhang reported). Hidden
 // ("[.measure]"): a 100 x 100 mm part's generation time.
 #include "pocket2d_test_util.h"
 
+#include "cam/ops/flatarea3d/op.h"
 #include "cam/ops/pencil3d/op.h"
 #include "cam/ops/scallop3d/op.h"
 #include "cam/ops/surface3d/cl_grid.h"
@@ -25,6 +27,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
@@ -866,6 +869,253 @@ TEST_CASE("pencil3d: gouge free with ball and bull nose, offset passes, stock to
     }
 }
 
+// ================================== flatarea3d ==================================
+
+namespace {
+
+// The faces of `part` that are planes square to Z looking up at height z (within 1 um), by the kernel's own surface.
+std::vector<kernel::SubId> upFacesAt(const kernel::Shape& part, double z)
+{
+    return ct::upFaces(part, z);
+}
+
+// The highest point of the envelope of a flat-bottomed tool's lower surface over the points of a region (a predicate)
+// sampled every `cell` mm in the box [x0, x1] x [y0, y1], and the lowest.
+struct Cover {
+    double highest = -1e9, lowest = 1e9;
+    std::size_t points = 0, missed = 0;
+};
+Cover cover(const Toolpath& p, const ToolCase& tc, double x0, double y0, double x1, double y1,
+            const std::function<bool(double, double)>& inside)
+{
+    const Envelope e = envelope(p, tc.f, tc.c, x0, y0, x1, y1, 0.1);
+    Cover c;
+    for (int j = 0; j < e.ny; ++j) {
+        for (int i = 0; i < e.nx; ++i) {
+            const double x = e.x0 + i * e.cell, y = e.y0 + j * e.cell;
+            if (!inside(x, y)) {
+                continue;
+            }
+            ++c.points;
+            const double z = e.at(i, j);
+            if (!std::isfinite(z)) {
+                ++c.missed;
+                continue;
+            }
+            c.highest = std::max(c.highest, z);
+            c.lowest = std::min(c.lowest, z);
+        }
+    }
+    return c;
+}
+
+} // namespace
+
+TEST_CASE("flatarea3d: registered with its schema, and its refusals", "[cam][finish3d_more][flatarea3d]")
+{
+    OperationRegistry registry;
+    registerBuiltinOperationTypes(registry);
+    const ResolvedGeometry g = ct::geometryOn(morePart(), {}, 3);
+    const lib::MachineDef m = ct::machine();
+    const IOperationType* t = registry.find("flatarea3d");
+    REQUIRE(t != nullptr);
+    CHECK(t->paramsSchemaJson() == ct::readText(std::string(RAY_SCHEMA_DIR) + "/ops/flatarea3d.schema.json"));
+    const Operation op = finishOp("flatarea3d", "{}");
+    CHECK(t->validate(GenerateInput{op, ct::endMill(8), nullptr, m, g}));
+    CHECK(t->validate(GenerateInput{op, ct::endMill(8, 30, 1), nullptr, m, g}));
+    auto st = t->validate(GenerateInput{op, ballMill(8), nullptr, m, g});
+    REQUIRE_FALSE(st);
+    CHECK_THAT(st.error().message, ContainsSubstring("flat or bull nose end mill"));
+    // A bull nose 8 r1 has a flat 6 mm wide: 80 % (6.4 mm) is too wide.
+    st = t->validate(GenerateInput{finishOp("flatarea3d", R"({"stepover":80})"), ct::endMill(8, 30, 1), nullptr, m, g});
+    REQUIRE_FALSE(st);
+    CHECK_THAT(st.error().message, ContainsSubstring("wider than the tool's flat"));
+    // A pick that is not a flat face looking up: the sphere cap.
+    ResolvedGeometry onSphere = g;
+    const std::uint32_t faces = morePart().count(kernel::SubKind::Face);
+    for (std::uint32_t i = 0; i < faces; ++i) {
+        const auto info = kernel::surfaceInfo(morePart(), kernel::SubId{kernel::SubKind::Face, i});
+        if (info && info->type == kernel::SurfaceType::Sphere) {
+            onSphere.selected = {kernel::SubId{kernel::SubKind::Face, i}};
+            onSphere.selectedShapeIndex = {0};
+        }
+    }
+    REQUIRE(onSphere.selected.size() == 1);
+    st = t->validate(GenerateInput{op, ct::endMill(8), nullptr, m, onSphere});
+    REQUIRE_FALSE(st);
+    CHECK_THAT(st.error().message, ContainsSubstring("is not a flat face looking up"));
+}
+
+// Did it do its job: the flat faces (the plateau Z 10, the boss's top Z 8, the block's top Z 0 and the pocket's floor
+// Z -5) are covered by the tool's flat, every cut runs at a face's height (plus the raise, within the tolerance), and
+// the envelope of the tool never dips below a face.
+namespace {
+
+// The flat faces of the part covered by `tc` at their heights (the test case below).
+void checkFlatFaces(const ToolCase& tc)
+{
+    const ResolvedGeometry g = ct::geometryOn(morePart(), {}, 3);
+    const lib::MachineDef m = ct::machine();
+    const auto type = ops::makeFlatarea3dOperationType();
+    const Operation op = finishOp("flatarea3d", "{}");
+    JobContext ctx;
+    auto plan = ops::planFlatarea3d(GenerateInput{op, tc.tool, nullptr, m, g}, ctx);
+    REQUIRE(plan);
+    const Run run = generate(*type, op, tc.tool, g);
+    const std::string firstWarning = run.path.warnings.empty() ? std::string() : run.path.warnings[0];
+    INFO("warnings: " << run.path.warnings.size() << "; first: " << firstWarning);
+    // The one warning: the block's top between the ramp's side (y 30) and the sphere's foot (y 35.8 at x 20) is
+    // narrower than the tool.
+    CHECK(run.path.warnings.size() == 1);
+    CHECK(warns(run.path, "the tool cannot reach (the first near X20"));
+    // Every cut at a face's height.
+    const std::vector<double> heights{10, 8, 0, -5};
+    std::size_t off = 0, cuts = 0;
+    for (const Move& mv : run.path.moves) {
+        if (mv.role != MoveRole::Cut) {
+            continue;
+        }
+        ++cuts;
+        const double z = toMm(mv.z);
+        bool at = false;
+        for (const double h : heights) {
+            at = at || (z >= h && z <= h + 0.012);
+        }
+        off += at ? 0 : 1;
+    }
+    CHECK(cuts > 20);
+    CHECK(off == 0);
+    // Covered: the plateau, the boss's top, the block's top away from the features, the pocket's floor more than the
+    // tool's radius from its walls.
+    const auto all = [](double, double) {
+        return true;
+    };
+    const auto onBoss = [](double x, double y) {
+        return std::hypot(x - 60, y - 20) < 5.95;
+    };
+    const Cover plateau = cover(run.path, tc, kPlateauX + 0.05, 5.05, 44.95, 29.95, all);
+    const Cover boss = cover(run.path, tc, 54, 14, 66, 26, onBoss);
+    const Cover top = cover(run.path, tc, 66, 2, 78, 12, all);
+    const Cover pocket = cover(run.path, tc, 54.1, 42.1, 70.9, 50.9, all);
+    std::printf("flatarea3d %s: %zu levels, %zu moves, cut %.1f mm, %.2f s; above the faces: plateau %.4f .. %.4f, "
+                "boss %.4f .. %.4f, top %.4f .. %.4f, pocket %.4f .. %.4f mm; %zu points missed\n",
+                tc.name, plan->levels.size(), run.path.moves.size(), run.path.stats.cutLengthMm, run.seconds,
+                plateau.lowest - 10, plateau.highest - 10, boss.lowest - 8, boss.highest - 8, top.lowest, top.highest,
+                pocket.lowest + 5, pocket.highest + 5, plateau.missed + boss.missed + top.missed + pocket.missed);
+    for (const ops::Flatarea3dLevel& lv : plan->levels) {
+        std::printf("  level Z%.3f cut at Z%.4f: %zu faces, %.1f mm2, %zu rings (%zu half), %zu failed, left %.3f "
+                    "mm2, unreached %.3f mm2\n",
+                    toMm(lv.face), toMm(lv.z), lv.faces, lv.faceArea, lv.rings, lv.halfRings, lv.failed, lv.leftArea,
+                    lv.unreachedArea);
+    }
+    CHECK(plan->levels.size() == 4);
+    CHECK(plateau.points > 100);
+    CHECK(boss.points > 100);
+    CHECK(top.points > 100);
+    CHECK(pocket.points > 100);
+    CHECK(plateau.missed + boss.missed + top.missed + pocket.missed == 0);
+    CHECK(plateau.highest <= 10.012);
+    CHECK(plateau.lowest >= 10 - 1e-6);
+    CHECK(boss.highest <= 8.012);
+    CHECK(boss.lowest >= 8 - 1e-6);
+    CHECK(top.highest <= 0.012);
+    CHECK(top.lowest >= -1e-6);
+    CHECK(pocket.highest <= -5 + 0.012);
+    CHECK(pocket.lowest >= -5 - 1e-6);
+    checkFinish("flatarea3d", run.path, op, g, tc, 0, 0, run.seconds, false, 0.1, 8, 32);
+}
+
+} // namespace
+
+TEST_CASE("flatarea3d: the flat faces covered at their heights, nothing else cut", "[cam][finish3d_more][flatarea3d]")
+{
+    SECTION("flat 8")
+    {
+        checkFlatFaces(flat8());
+    }
+    SECTION("bull 8 r1")
+    {
+        checkFlatFaces(bull8());
+    }
+}
+
+TEST_CASE("flatarea3d: picked faces only, conventional, and a face under an overhang reported",
+          "[cam][finish3d_more][flatarea3d]")
+{
+    const lib::MachineDef m = ct::machine();
+    const auto type = ops::makeFlatarea3dOperationType();
+    SECTION("the pocket's floor alone")
+    {
+        const std::vector<kernel::SubId> floor = upFacesAt(morePart(), -5);
+        REQUIRE(floor.size() == 1);
+        const ResolvedGeometry g = ct::geometryOn(morePart(), floor, 3);
+        const Run run = generate(*type, finishOp("flatarea3d", R"({"direction":"conventional"})"), ct::endMill(8), g);
+        std::size_t cuts = 0, elsewhere = 0;
+        for (const Move& mv : run.path.moves) {
+            if (mv.role == MoveRole::Cut) {
+                ++cuts;
+                elsewhere += toMm(mv.z) > -4.98 ? 1 : 0;
+            }
+        }
+        CHECK(cuts > 4);
+        CHECK(elsewhere == 0);
+    }
+    SECTION("a plate with a bridge over it")
+    {
+        // A plate Z -5..0, a post x 10..12 y 10..20 up to Z 8 and a bridge from it x 10..30, Z 5..8: the plate's top
+        // under the bridge (x 12..30) is out of the tool's reach.
+        kernel::Shape s = ct::box(Vec3{0, 0, -5}, Vec3{40, 30, 0});
+        s = unite(s, ct::box(Vec3{10, 10, 0}, Vec3{12, 20, 8}));
+        s = unite(s, ct::box(Vec3{10, 10, 5}, Vec3{30, 20, 8}));
+        const ResolvedGeometry g = ct::geometryOn(s, {}, 2);
+        const lib::Tool tool = ct::endMill(6, 30);
+        const Operation op = finishOp("flatarea3d", "{}");
+        const Run run = generate(*type, op, tool, g);
+        const std::string firstWarning = run.path.warnings.empty() ? std::string() : run.path.warnings[0];
+        INFO("warnings: " << run.path.warnings.size() << "; first: " << firstWarning);
+        CHECK(warns(run.path, "the tool cannot reach"));
+        const auto found =
+            invariants::check(invariants::CheckInput{run.path, g, tool, nullptr, &m, claims(op, g, 0, 0)});
+        INFO(invariants::describe(found));
+        CHECK(found.empty());
+    }
+}
+
+TEST_CASE("flatarea3d: a light gouge check with stock to leave", "[cam][finish3d_more][flatarea3d][gouge]")
+{
+    const ResolvedGeometry g = ct::geometryOn(morePart(), {}, 3);
+    const auto type = ops::makeFlatarea3dOperationType();
+    for (const ToolCase& tc : {flat8(), bull8()}) {
+        INFO(tc.name);
+        const Operation op = finishOp("flatarea3d", R"({"stockToLeaveRadial":0.3,"stockToLeaveAxial":0.2})");
+        const Run run = generate(*type, op, tc.tool, g);
+        CHECK(run.path.moves.size() > 20);
+        CHECK(run.path.warnings.size() == 1); // the gap between the ramp and the sphere (above)
+        CHECK(warns(run.path, "the tool cannot reach"));
+        checkFinish("light flatarea3d", run.path, op, g, tc, 0.3, 0.2, run.seconds, false, 0.1, 8, 32);
+    }
+}
+
+TEST_CASE("flatarea3d: gouge free with flat and bull nose, stock to leave 0 and above 0",
+          "[cam][finish3d_more][flatarea3d][gouge][slow]")
+{
+    const ResolvedGeometry g = ct::geometryOn(morePart(), {}, 3);
+    const auto type = ops::makeFlatarea3dOperationType();
+    for (const ToolCase& tc : {flat8(), bull8()}) {
+        for (const auto& [radial, axial] : {std::pair{0.0, 0.0}, std::pair{0.3, 0.2}}) {
+            DYNAMIC_SECTION(tc.name << " stock " << radial << "/" << axial)
+            {
+                const Operation op =
+                    finishOp("flatarea3d", R"({"stepover":30,"stockToLeaveRadial":)" + std::to_string(radial) +
+                                               R"(,"stockToLeaveAxial":)" + std::to_string(axial) + "}");
+                const Run run = generate(*type, op, tc.tool, g);
+                CHECK(run.path.moves.size() > 50);
+                checkFinish("flatarea3d", run.path, op, g, tc, radial, axial, run.seconds, true);
+            }
+        }
+    }
+}
+
 // ================================== Measured by hand ==================================
 
 TEST_CASE("finish3d_more: a 100 x 100 mm part", "[cam][finish3d_more][.measure]")
@@ -906,6 +1156,26 @@ TEST_CASE("finish3d_more: a 100 x 100 mm part", "[cam][finish3d_more][.measure]"
                     "warnings\n",
                     plan->gridNodes, plan->crossings, plan->corners, plan->chains.size(), plan->offsetRuns, plan->drops,
                     path->moves.size(), path->stats.cutLengthMm, seconds, path->warnings.size());
+        CHECK(seconds < 120);
+    }
+    {
+        const Operation op = finishOp("flatarea3d", "{}");
+        const lib::Tool flat = ct::endMill(10, 40);
+        JobContext ctx;
+        const auto t0 = std::chrono::steady_clock::now();
+        auto plan = ops::planFlatarea3d(GenerateInput{op, flat, nullptr, m, g}, ctx);
+        REQUIRE(plan);
+        auto path = s3::linkFinishing(plan->passes, plan->setup, *plan->surface, plan->warnings, ctx);
+        REQUIRE(path);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::size_t rings = 0;
+        for (const ops::Flatarea3dLevel& lv : plan->levels) {
+            rings += lv.rings + lv.halfRings;
+        }
+        std::printf("flatarea3d 100 x 100 at 50 %%, 10 mm flat end mill: %zu levels, %zu rings, %zu proof drops, %zu "
+                    "moves, cut %.1f mm, %.2f s, %zu warnings\n",
+                    plan->levels.size(), rings, plan->drops, path->moves.size(), path->stats.cutLengthMm, seconds,
+                    path->warnings.size());
         CHECK(seconds < 120);
     }
 }

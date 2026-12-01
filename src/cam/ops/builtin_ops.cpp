@@ -10,6 +10,7 @@
 #include "adaptive2d/op.h" // T-061
 #include "adaptive3d/op.h" // gap B3
 #include "chamfer2d.h"
+#include "flatarea3d/op.h" // gap B3: 3D finishing
 #include "parallel3d/op.h" // gap B3: 3D finishing
 #include "pencil3d/op.h"   // gap B3: 3D finishing
 #include "pocket2d.h"
@@ -37,6 +38,7 @@ void registerBuiltinOperationTypes(OperationRegistry& registry)
     registry.add(ops::makeWaterline3dOperationType()); // gap B3: 3D waterline finishing
     registry.add(ops::makeScallop3dOperationType());   // gap B3: 3D scallop finishing
     registry.add(ops::makePencil3dOperationType());    // gap B3: 3D pencil finishing
+    registry.add(ops::makeFlatarea3dOperationType());  // gap B3: 3D flat-area finishing
 }
 
 } // namespace ray::cam

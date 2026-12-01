@@ -6,7 +6,7 @@ first one and is the example throughout; the milling types (T-052 to T-056) foll
 
 ## The types
 
-Fifteen types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin_ops.cpp`), each with its schema in
+Sixteen types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin_ops.cpp`), each with its schema in
 `schemas/ops/<type>.schema.json` (whose top `description` says what the type reads) and its rules in the header
 `src/cam/ops/<type>.h`:
 
@@ -26,6 +26,7 @@ Fifteen types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/buil
 | `waterline3d` | gap B3 | faces (optional) | "3D waterline finishing": closed contours at Z levels one stepdown apart from the top down, where the tool's true shape touches the part with its stock to leave, kept where the part is steeper than a slope limit (shallow areas are left to `parallel3d`), climb or conventional, every point and move checked with the drop-cutter, arcs fitted where they check free, stepping down from level to level where proven clear |
 | `scallop3d` | gap B3 | faces (optional) | "3D scallop finishing": passes one constant 3D stepover apart (given as a distance or as the scallop height a ball or bull nose's corner leaves), offset along the surface the tool's tip follows from the boundary inward, so the scallop stays about the same on flat, sloped and steep areas; flat, bull nose or ball end mill, climb or conventional, every point and move proven with the drop-cutter |
 | `pencil3d` | gap B3 | faces (optional) | "3D pencil finishing": passes along the concave corners where a ball or bull nose touches the part at two points at once (internal edges, fillets smaller than its corner, the feet of walls and slopes), found where the drop-cutter's contact face changes in a valley of its surface and the faces meet at the corner angle or more, with optional offset passes either side a stepover apart along the surface; every point and move proven with the drop-cutter |
+| `flatarea3d` | gap B3 | faces (optional) | "3D flat-area finishing": only the flat faces looking up, each at its own height with the axial stock, by offset rings (as `pocket2d`'s, with its coverage check and half rings) of a flat or bull nose end mill over the part of each face the tool reaches there with the radial stock from the walls; every ring proven against the drop-cutter with the tool grown by half the sample spacing; parts it cannot reach reported |
 | `helicalbore` | feature gap 10 | holes | "Bore (helical)": mills a round hole or its counterbore to size with an end mill on one helix to depth, a flat circle at the bottom and an optional finishing pass (out to the wall, a circle, a helix up), climb or conventional, compensation in the computer, the control or for wear. `pocket2d` was not used: it picks floors or outlines (a through hole has none) and clears in rings per step-down |
 
 Areas bounded by picked edges (added after T-104, gaps G1 and G2 of `docs/proving/parts.md`): a part's outside cut
@@ -136,7 +137,16 @@ chains, moved half the tolerance to the lower face's side (so the chords across 
 beside it), and laid with the drape; offset passes are contours of the distance along the surface from the chains
 (none round a chain's ends). Its rules are in `src/cam/ops/pencil3d/op.h`; its test, in the same file, finds the
 boss's fillet all round, the pocket's floor-to-wall corner with a bull nose, and the ramp's 25 degree foot only when
-the corner angle is below 25 degrees.
+the corner angle is below 25 degrees. `flatarea3d` ("3D flat-area finishing", a flat or bull nose end mill) takes
+the part's planes square to Z looking up (picked, or all), groups them by height and cuts each level at exactly the
+drop-cutter's height over it (the faces' mesh with the axial stock and the raise); the tool's centre stays in the
+faces grown by the tool's flat less the shadow (`shadow.h`) of everything whose mesh rises above the level grown by
+the tool's radius, the radial stock and a margin, and rings are that area shrunk a stepover at a time, with
+`pocket2d`'s coverage rule (half rings where a band's middle would be left) and a warning for what the tool cannot
+reach (under an overhang, narrower than the tool); every ring is sampled every 0.03 mm and proven with the tool grown
+by half that, cut where a proof or the reach of the tool's body fails. Its rules are in `src/cam/ops/flatarea3d/op.h`;
+its test covers the four flat faces of the same part at their heights, nothing cut off them, picks, and a face under a
+bridge reported.
 
 Known limits of the types as they are: `pocket2d` takes the walls as vertical (the footprint at the floor);
 `chamfer2d` and `engrave` take edges only (their generators refuse faces); geometry is picked on model faces and

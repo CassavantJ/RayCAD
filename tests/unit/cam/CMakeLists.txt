@@ -340,10 +340,11 @@ ray_test_runtime_path(ray_cam_finish3d_tests)
 add_test(NAME ray_cam_finish3d_slow COMMAND ray_cam_finish3d_tests "[slow]")
 ray_test_runtime_path(ray_cam_finish3d_slow)
 set_tests_properties(ray_cam_finish3d_slow PROPERTIES TIMEOUT 3600)
-# Gap B3: more 3D finishing (scallop3d, pencil3d) and what it stands on beyond the drop-cutter
+# Gap B3: more 3D finishing (scallop3d, pencil3d, flatarea3d) and what it stands on beyond the drop-cutter
 # (src/cam/ops/surface3d/cl_grid.h, drape.h): the grid helpers against analytic fields and planes, the drape's moves
 # against the drop-cutter, registration and refusals, a light gouge case per type with the analytic check, and whether
-# each type did its job (the scallop on a ramp; the tool resting in the corners). The [slow] cases are the gouge tests of every tool with stock to leave 0 and above 0 through
+# each type did its job (the scallop on a ramp; the tool resting in the corners; the flat faces covered at their
+# heights). The [slow] cases are the gouge tests of every tool with stock to leave 0 and above 0 through
 # the invariant checker: ray_cam_finish3d_more_slow runs them (the slow tier, tests/tiers.cmake). "[.measure]": a
 # 100 mm part, run by hand.
 add_executable(ray_cam_finish3d_more_tests
