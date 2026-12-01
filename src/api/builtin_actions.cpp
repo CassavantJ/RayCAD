@@ -184,6 +184,8 @@ constexpr CommandText kCommandTexts[] = {
      "Model"},
     {"feature.circular_pattern.edit", "Edit Circular Pattern", "Changes a circular pattern's axis, count or angle",
      "Model"},
+    {"feature.shell.add", "Shell", "Hollows a body to a wall thickness, open at the faces removed", "Model"},
+    {"feature.shell.edit", "Edit Shell", "Changes a shell's faces, thickness or side", "Model"},
     {"feature.resize_hole.add", "Resize Hole", "Gives a hole a new diameter, by any face of its bore", "Model"},
     {"feature.resize_hole.edit", "Edit Resize Hole", "Changes a hole resize's hole or diameter", "Model"},
     {"sketch.set", "Replace Sketch", "Replaces the whole model of a sketch (and optionally its plane)", "Sketch"},

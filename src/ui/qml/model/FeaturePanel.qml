@@ -507,6 +507,18 @@ Item {
                     key: "flip2"
                     text: qsTr("Reverse second direction")
                 }
+                // Shell.
+                FieldRow {
+                    visible: root.type === "shell"
+                    key: "thickness"
+                    label: qsTr("Thickness")
+                }
+                SwitchRow {
+                    visible: root.type === "shell"
+                    key: "outward"
+                    text: qsTr("Walls outside")
+                    toolTipText: qsTr("The walls grow outside the body's surface instead of into it")
+                }
                 SwitchRow {
                     visible: root.type === "mirror" && root.values["mode"] === "bodies"
                     key: "merge"

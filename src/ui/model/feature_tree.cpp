@@ -53,6 +53,7 @@ QString typeTitle(const QString& type)
         {"mirror", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Mirror")}, // feature gap 7
         {"linear_pattern", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Linear pattern")},
         {"circular_pattern", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Circular pattern")},
+        {"shell", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Shell")},
     };
     for (const auto& [t, title] : titles) {
         if (type == QLatin1String(t))
@@ -86,6 +87,8 @@ QString iconOf(const QString& type)
         return QStringLiteral("linearPattern");
     if (type == QLatin1String("circular_pattern"))
         return QStringLiteral("circularPattern");
+    if (type == QLatin1String("shell"))
+        return QStringLiteral("shell");
     return QStringLiteral("document");
 }
 

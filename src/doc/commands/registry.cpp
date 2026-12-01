@@ -15,6 +15,7 @@
 #include "../features/pattern_feature.h"
 #include "../features/resize_hole_feature.h"
 #include "../features/revolve_feature.h"
+#include "../features/shell_feature.h"
 #include "../features/sketch_commands.h"
 #include "../features/sketch_feature.h"
 #include "../features/transform_body_feature.h"
@@ -110,6 +111,7 @@ Status registerBuiltinCommands(CommandRegistry& registry)
             {features::kMirrorType, features::mirrorPropsSchema()}, // feature gap 7
             {features::kLinearPatternType, features::linearPatternPropsSchema()},
             {features::kCircularPatternType, features::circularPatternPropsSchema()},
+            {features::kShellType, features::shellPropsSchema()},
         };
         for (const auto& [type, schema] : typed) {
             for (auto& handler : features::makeTypedFeatureCommands(type, schema)) {

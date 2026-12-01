@@ -34,7 +34,8 @@ Column {
             { tool: "datumPlane", type: "datum_plane", icon: "datum", title: qsTr("Datum plane") },
             { tool: "mirror", type: "mirror", icon: "mirror", title: qsTr("Mirror") },
             { tool: "linearPattern", type: "linear_pattern", icon: "linearPattern", title: qsTr("Linear pattern") },
-            { tool: "circularPattern", type: "circular_pattern", icon: "circularPattern", title: qsTr("Circular pattern") }
+            { tool: "circularPattern", type: "circular_pattern", icon: "circularPattern", title: qsTr("Circular pattern") },
+            { tool: "shell", type: "shell", icon: "shell", title: qsTr("Shell") }
         ]
         delegate: ToolButton {
             required property var modelData

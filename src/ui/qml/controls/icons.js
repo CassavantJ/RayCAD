@@ -83,6 +83,8 @@ var paths = {
     // Three squares in a row along an arrow.
     "linearPattern": { d: "M 1.5 3.5 H 4.5 V 6.5 H 1.5 Z M 6.5 3.5 H 9.5 V 6.5 H 6.5 Z M 11.5 3.5 H 14.5 V 6.5 H 11.5 Z "
                           + "M 1.5 11 H 14 M 12 9 L 14 11 L 12 13" },
+    // A box hollowed to a wall, open at the top.
+    "shell": { d: "M 2 3.5 V 13.5 H 14 V 3.5 M 4.75 3.5 V 10.75 H 11.25 V 3.5" },
     // Four circles around a centre.
     "circularPattern": { d: "M 9.5 3 A 1.5 1.5 0 1 1 6.5 3 A 1.5 1.5 0 1 1 9.5 3 Z "
                             + "M 14.5 8 A 1.5 1.5 0 1 1 11.5 8 A 1.5 1.5 0 1 1 14.5 8 Z "

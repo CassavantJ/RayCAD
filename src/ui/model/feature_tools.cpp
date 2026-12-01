@@ -64,6 +64,9 @@ constexpr UiCommand kModelCommands[] = {
     {"model.tool.circularPattern", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Circular Pattern…"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the Circular Pattern panel: copies of a feature or a body about an axis"), "", CommandContext::Model, "feature.circular_pattern.add"},
+    {"model.tool.shell", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shell…"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the Shell panel: hollows a body to a wall thickness, open at the faces picked in the view"), "", CommandContext::Model, "feature.shell.add"},
     {"model.feature.edit", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Edit Feature"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the feature selected in the model tree for editing"), "", CommandContext::Global, "feature.edit"},
@@ -122,6 +125,7 @@ constexpr ToolType kTools[] = {
     {"mirror", "mirror", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Mirror")}, // feature gap 7
     {"linear_pattern", "linearPattern", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Linear Pattern")},
     {"circular_pattern", "circularPattern", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Circular Pattern")},
+    {"shell", "shell", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Shell")},
 };
 
 const ToolType* toolOfType(const QString& type)
@@ -931,6 +935,9 @@ void FeatureToolModel::defaults()
         values_[QStringLiteral("count")] = QStringLiteral("6");
         values_[QStringLiteral("angle")] = QStringLiteral("360 deg");
         values_[QStringLiteral("flip")] = false;
+    } else if (type_ == QLatin1String("shell")) {
+        values_[QStringLiteral("thickness")] = inch ? QStringLiteral("0.04 in") : QStringLiteral("1 mm");
+        values_[QStringLiteral("outward")] = false;
     }
     // A sweep on a sketch that lies on a face of a body joins that body by default.
     if (sweepType(type_) || type_ == QLatin1String("hole")) {
@@ -1113,6 +1120,10 @@ void FeatureToolModel::loadFeature(const doc::Feature& f)
         if (p.contains(QStringLiteral("angle")))
             values_[QStringLiteral("angle")] = storedText(p.value(QStringLiteral("angle")), true);
         values_[QStringLiteral("flip")] = p.value(QStringLiteral("reverse")).toBool();
+    } else if (type_ == QLatin1String("shell")) {
+        edges_ = p.value(QStringLiteral("faces")).toArray();
+        values_[QStringLiteral("thickness")] = storedText(p.value(QStringLiteral("thickness")), false);
+        values_[QStringLiteral("outward")] = p.value(QStringLiteral("outward")).toBool();
     }
 }
 
@@ -1825,6 +1836,13 @@ Result<std::string> FeatureToolModel::propsJson() const
             return fail(trf("'count' is empty: give a number"));
         setExpr(p, "angle", QStringLiteral("angle"), true);
         p.insert(QStringLiteral("reverse"), values_.value(QStringLiteral("flip")).toBool());
+    } else if (type_ == QLatin1String("shell")) {
+        if (edges_.isEmpty())
+            return fail(trf("Pick the faces to remove in the view"));
+        p.insert(QStringLiteral("faces"), edges_);
+        if (!setExpr(p, "thickness", QStringLiteral("thickness"), false))
+            return fail(trf("'thickness' is empty: give a length"));
+        p.insert(QStringLiteral("outward"), values_.value(QStringLiteral("outward")).toBool());
     }
     return jsonText(p);
 }

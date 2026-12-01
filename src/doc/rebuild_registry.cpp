@@ -10,6 +10,7 @@
 #include "features/pattern_feature.h"
 #include "features/resize_hole_feature.h"
 #include "features/revolve_feature.h"
+#include "features/shell_feature.h"
 #include "features/sketch_feature.h"
 #include "features/transform_body_feature.h"
 
@@ -84,6 +85,7 @@ Status registerBuiltinFeatureTypes(FeatureRegistry& registry)
         types.push_back(features::makeMirrorFeatureType()); // feature gap 7
         types.push_back(features::makeLinearPatternFeatureType());
         types.push_back(features::makeCircularPatternFeatureType());
+        types.push_back(features::makeShellFeatureType());
         for (const auto& type : types) {
             if (registry.find(type->typeName()) != nullptr) {
                 return tl::unexpected(

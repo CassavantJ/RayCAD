@@ -241,3 +241,51 @@ TEST_CASE("linear pattern of a whole body keeps separate solids in the body", "[
     CHECK(volumeOf(*b, 'b') == Catch::Approx(3 * 40 * 20 * 10).epsilon(1e-6));
     CHECK(bodyOf(*b, 'b').shape.count(kernel::SubKind::Solid) == 3);
 }
+
+namespace {
+
+// A reference to the planar face of body 'b' whose centroid is at `c`, in the build `b`.
+std::string faceRefAt(const BuildResult& b, Vec3 c)
+{
+    const auto face = findFace(bodyOf(b, 'b').shape, [&](const kernel::SurfaceInfo& s) {
+        return s.type == kernel::SurfaceType::Plane && near(s.centroid.x, c.x, 1e-6) && near(s.centroid.y, c.y, 1e-6) &&
+               near(s.centroid.z, c.z, 1e-6);
+    });
+    REQUIRE(face);
+    return refJson(refTo(b, 'b', *face));
+}
+
+} // namespace
+
+TEST_CASE("shell hollows a block open at its top", "[doc][gap7][shell]")
+{
+    Model m;
+    block(m);
+    const std::string top = faceRefAt(*m.build(), Vec3{20, 10, 10});
+    SECTION("inward")
+    {
+        m.run(addFeature("shell", 8, R"({"faces":[)" + top + R"(],"thickness":"1 mm"})"));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 8).status == FeatureStatus::Ok);
+        CHECK(volumeOf(*b, 'b') == Catch::Approx(40 * 20 * 10 - 38 * 18 * 9).epsilon(1e-6));
+    }
+    SECTION("outward")
+    {
+        m.run(addFeature("shell", 8, R"({"faces":[)" + top + R"(],"thickness":1,"outward":true})"));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 8).status == FeatureStatus::Ok);
+        CHECK(volumeOf(*b, 'b') > 40 * 20 * 10 * 0.1);
+        const Box3 box = kernel::bounds(bodyOf(*b, 'b').shape);
+        CHECK(box.max.x == Catch::Approx(41).margin(1e-6));
+    }
+    SECTION("too thick: a message, and the body as it was")
+    {
+        m.run(addFeature("shell", 8, R"({"faces":[)" + top + R"(],"thickness":15})"));
+        const BuildResultPtr b = m.build();
+        CHECK(report(*b, 8).status == FeatureStatus::Failed);
+        CHECK(!report(*b, 8).message.empty());
+        CHECK(volumeOf(*b, 'b') == Catch::Approx(40 * 20 * 10).epsilon(1e-9));
+    }
+}

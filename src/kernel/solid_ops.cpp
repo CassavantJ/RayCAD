@@ -295,7 +295,9 @@ Result<OpResult> shell(const Shape& shape, std::span<const SubId> openFaces, dou
             return tl::unexpected(ok.error());
         const double before = detail::volumeOf(shape);
         const double after = detail::volumeOf(out.shape);
-        if (thickness > 0 ? !(after < before) : !(after > before))
+        // Inward the walls are cut from the body; outward the body's volume becomes the hollow, so the walls may weigh
+        // more or less than it did.
+        if (thickness > 0 && !(after < before))
             return tl::unexpected(kernelFailure("The shell changed the volume the wrong way (" +
                                                     std::to_string(before) + " -> " + std::to_string(after) +
                                                     "). Nothing was changed.",
