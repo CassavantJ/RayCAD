@@ -6,7 +6,7 @@ first one and is the example throughout; the milling types (T-052 to T-056) foll
 
 ## The types
 
-Nine types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin_ops.cpp`), each with its schema in
+Ten types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin_ops.cpp`), each with its schema in
 `schemas/ops/<type>.schema.json` (whose top `description` says what the type reads) and its rules in the header
 `src/cam/ops/<type>.h`:
 
@@ -21,6 +21,7 @@ Nine types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin
 | `chamfer2d` | T-055 | edges | Chamfers or deburrs the top edges of walls with the flank of a chamfer mill or a spot drill |
 | `engrave` | T-056 | edges (or none) | Engraves along edges projected onto a plane and text of one or more lines in the RayCAD Single Line font |
 | `threadmill` | T-056 | faces | Mills internal and external threads with a helix, single-form or multi-form tool, in one or more radial passes |
+| `adaptive3d` | gap B3 | faces (optional) | Roughs the stock round a 3D part level by level with adaptive2d's constant-engagement engine, keeping the radial and axial stock to leave from every part of the part above each level (curved, sloped and overhanging faces included), flat, bull nose or ball end mill, helix, ramp or open-edge entry, extra levels on flat faces, rest machining from earlier operations |
 
 Areas bounded by picked edges (added after T-104, gaps G1 and G2 of `docs/proving/parts.md`): a part's outside cut
 down to its bottom, a hole or slot through it, or the rest of a flipped part's outside has no floor face to pick.
@@ -53,10 +54,24 @@ it. Nothing left: an empty toolpath and a warning. The rules are in `src/cam/ops
 such option: a contour makes the wall, the skin it cuts is thinner than the rest model resolves, and a stretch left out
 would leave the wall unfinished.
 
+3D roughing (gap B3 of `docs/reports/feature-gaps.md`, the first 3-axis type): `adaptive3d` cuts levels from the top
+of the stock down to the lowest point of the picked faces (none picked: of the part) plus the axial stock to leave, one
+every stepdown and one on each flat face the tool reaches, and clears each level with adaptive2d's engine and linking.
+What the tool must keep out of at a level is the part's SHADOW: the projection along Z of every part of the part above
+the level less the axial stock, made from the part's mesh as a union of its clipped triangles' projections (no
+heights are sampled, so a dome, a drafted wall or a sphere's equator between two levels is inside it), grown by the
+radial stock and a margin for the mesh. The tool is taken as a cylinder of its radius from its tip up, which a ball or
+bull nose lies inside. Picked faces bound the area: the tool's centre stays within their outline grown by its radius,
+the stock and small allowances; with none picked it runs out past the stock's edge. Fixture bodies are kept clear like
+the part. The rules are in `src/cam/ops/adaptive3d/op.h`; the 3D base it stands on, the part as a mesh in the WCS with
+a BVH and the shadow of the mesh above a height, is `src/cam/ops/surface3d/` (for the finishing types to come: a
+drop-cutter against the BVH). Its test (`tests/unit/cam/adaptive3d_test.cpp`) runs a part with an overhanging sphere
+cap, a drafted boss and a pocket with a flat, a ball and a bull nose end mill through the invariant checker.
+
 Known limits of the types as they are: `pocket2d` takes the walls as vertical (the footprint at the floor);
 `chamfer2d` and `engrave` take edges only (their generators refuse faces); geometry is picked on model faces and
-edges, never on a sketch; and only `adaptive2d` and `pocket2d` with rest machining know the material earlier
-operations of the setup removed (without it `adaptive2d` knows only stock carried from an earlier setup, and the other
+edges, never on a sketch; and only `adaptive2d`, `adaptive3d` and `pocket2d` with rest machining know the material earlier
+operations of the setup removed (without it `adaptive2d` and `adaptive3d` know only stock carried from an earlier setup, and the other
 types know neither), so the others may cut air where an earlier operation already cut.
 
 ## Files

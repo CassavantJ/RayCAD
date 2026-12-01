@@ -7,6 +7,7 @@
 #include "threadmill.h" // T-056
 // T-055: slot and chamfer2d
 #include "adaptive2d/op.h" // T-061
+#include "adaptive3d/op.h" // gap B3
 #include "chamfer2d.h"
 #include "pocket2d.h"
 #include "slot.h"
@@ -25,6 +26,7 @@ void registerBuiltinOperationTypes(OperationRegistry& registry)
     registry.add(ops::makeChamfer2dOperationType());
     registry.add(ops::makePocket2dOperationType());   // T-054
     registry.add(ops::makeAdaptive2dOperationType()); // T-061
+    registry.add(ops::makeAdaptive3dOperationType()); // gap B3: 3D adaptive roughing
 }
 
 } // namespace ray::cam

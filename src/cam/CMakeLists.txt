@@ -87,6 +87,15 @@ add_library(ray_cam STATIC
     # after M3: the last-resort straight plunge of pocket2d, slot and adaptive2d with a centre-cutting tool
     ops/plunge_entry.cpp
     ops/plunge_entry.h
+    # gap B3: "adaptive3d", 3D adaptive roughing by Z level against the part's shadow, on the shared 3D base (the part
+    # mesh in the WCS with its BVH, and the shadow of the mesh above a height) that the surface operations build on
+    ops/adaptive3d/op.cpp
+    ops/adaptive3d/op.h
+    ops/adaptive3d/op_plan.cpp
+    ops/surface3d/part_mesh.cpp
+    ops/surface3d/part_mesh.h
+    ops/surface3d/shadow.cpp
+    ops/surface3d/shadow.h
 )
 ray_module(ray_cam DETERMINISTIC)
 target_link_libraries(ray_cam PRIVATE ray_core ray_kernel ray_naming ray_lib)
@@ -104,6 +113,7 @@ list(APPEND RAY_CAM_OP_SCHEMAS contour2d) # T-053
 list(APPEND RAY_CAM_OP_SCHEMAS slot chamfer2d) # T-055
 list(APPEND RAY_CAM_OP_SCHEMAS pocket2d) # T-054
 list(APPEND RAY_CAM_OP_SCHEMAS adaptive2d) # T-061
+list(APPEND RAY_CAM_OP_SCHEMAS adaptive3d) # gap B3
 set(_entries "")
 set(_arrays "")
 foreach(_name IN LISTS RAY_CAM_OP_SCHEMAS)

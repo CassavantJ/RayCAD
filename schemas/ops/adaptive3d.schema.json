@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raycad.org/schemas/ops/adaptive3d.schema.json",
+  "title": "3D adaptive roughing",
+  "description": "Parameters of an 'adaptive3d' operation (cam.h Operation::paramsJson; src/cam/ops/adaptive3d/op.h): roughing of the stock round a 3D part level by level from the top down, each level cleared with passes that hold the tool's radial load near a set value (constant engagement, the engine of 2D adaptive roughing), keeping the radial and axial stock to leave from every part of the part above the level (curved and sloped faces included), with extra levels on the part's flat faces. With faces picked, only round those faces (the tool reaches their outline from outside it); with none, the whole part out past the stock's edge. A flat, bull nose or ball end mill. Entered by a helix or a ramp, or from outside the stock where the area is open. Every level ends with one light pass along the part that takes the last tenth of the load. Its heights are measured from the top of the stock: 'clearance', 'retract' and 'feedPlane' as for every milling operation, 'top' where the material starts; 'bottom' is not used (it goes down to the lowest point of the picked faces, or of the part, plus the axial stock to leave). Feeds: the cutting feed for the passes, the reduced feed (a percentage of it, below) where the load rises, the ramp feed for helices and ramps, the plunge feed for descents; links between passes that stay down run at the cutting feed, a quarter of a millimetre (more for a round tool's ridges) above the level. Lengths are millimetres, angles degrees. Annotations for editors: 'x-unit' (length, angle, percent), 'x-enumTitles' (labels of an enum, in order), 'x-enumDescriptions' (a detail line for each enum value), 'x-relevantWhen' (the property matters only when every named property has one of the listed values), 'x-propertyOrder' (the order of the form), 'x-heightsUsed' (the members of the operation's heights this type reads, each with what it is measured from), 'x-cuttingUsed' (the members of its cutting data this type reads), 'x-geometry' (what the geometry picker selects: here faces, optional) and 'x-toolTypes' (the tools the picker offers); docs/operation_types.md defines each.",
+  "type": "object",
+  "additionalProperties": false,
+  "x-heightsUsed": { "clearance": "stockTop", "retract": "stockTop", "feedPlane": "stockTop", "top": "stockTop" },
+  "x-cuttingUsed": ["rpm", "clockwise", "feedCut", "feedPlunge", "feedRamp", "coolant"],
+  "x-geometry": { "kind": "face", "count": "any", "description": "Click the faces to rough round, or pick none to rough the whole part within the stock." },
+  "x-toolTypes": ["flatEndMill", "bullEndMill", "ballEndMill"],
+  "x-propertyOrder": ["restMachining", "stepover", "stepdown", "reducedFeed", "stockToLeaveRadial", "stockToLeaveAxial",
+                      "entry", "helixDiameter", "helixMinDiameter", "rampAngle"],
+  "properties": {
+    "restMachining": {
+      "title": "Rest machining",
+      "description": "Cut only the material the operations before this one in the setup's order leave, worked out by simulating them (at 0.25 mm, rounded toward more material); they are made first, and an edit, reorder or suppression of one makes this one out of date. Off: the whole stock (or the stock carried from an earlier setup). Material thinner than 0.5 mm is left for the finishing operation; linking still counts it as material.",
+      "enum": ["off", "previous"],
+      "x-enumTitles": ["Off", "Earlier operations"],
+      "x-enumDescriptions": ["Rough all the stock round the part",
+                             "What the operations before this one in the setup leave (simulated)"],
+      "default": "off"
+    },
+    "stepover": {
+      "title": "Load (stepover)",
+      "description": "The radial depth of cut the passes hold, in percent of the tool diameter (10 % is an engagement of about 37 degrees). The default of 10 % is the light radial cut that published high-efficiency milling guidance starts from for a deep axial cut.",
+      "type": "number",
+      "minimum": 2,
+      "maximum": 50,
+      "default": 10,
+      "x-unit": "percent"
+    },
+    "stepdown": {
+      "title": "Stepdown",
+      "description": "Largest depth between levels (never deeper than the tool's flutes). Smaller steps leave smaller terraces on sloped and curved faces for the finishing operation; flat faces get a level of their own whatever the step.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 100,
+      "default": 2,
+      "x-unit": "length"
+    },
+    "reducedFeed": {
+      "title": "Feed where the load rises",
+      "description": "The feed, in percent of the cutting feed, on the stretches where the tool's engagement rises above 1.25 times the set load (into corners, where a pass meets the part, along a ramp's full-width cut).",
+      "type": "number",
+      "minimum": 10,
+      "maximum": 100,
+      "default": 50,
+      "x-unit": "percent"
+    },
+    "stockToLeaveRadial": {
+      "title": "Radial stock to leave",
+      "description": "Material left on the part sideways (walls, slopes) for a finishing operation. The tool is kept this far, plus a few hundredths of a millimetre for the part's mesh, from every part of the part above the level it cuts at.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 20,
+      "default": 0.5,
+      "x-unit": "length"
+    },
+    "stockToLeaveAxial": {
+      "title": "Axial stock to leave",
+      "description": "Material left on the part below the tool (flat faces, the tops of slopes) for a finishing operation.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 20,
+      "default": 0.5,
+      "x-unit": "length"
+    },
+    "entry": {
+      "title": "Entry",
+      "description": "How the tool gets down into the material of an area closed all round at a level. Where neither fits and the tool cuts at its centre (its library entry), it plunges straight down there instead and cuts that small area at full width, with a warning; with a tool that does not cut at its centre such an area is left uncut, with a warning. An area that opens to the outside of the stock, or that an earlier operation already cleared in part, is entered from there.",
+      "enum": ["helix", "ramp"],
+      "x-enumTitles": ["Helix", "Ramp"],
+      "x-enumDescriptions": ["A helix first, a ramp along the area's longest straight run where no helix fits",
+                             "A ramp along the area's longest straight run first, then a helix"],
+      "default": "helix"
+    },
+    "helixDiameter": {
+      "title": "Helix diameter",
+      "description": "Diameter of the helix the tool centre follows, in percent of the tool diameter; made smaller, down to the smallest helix, where it does not fit.",
+      "type": "number",
+      "minimum": 30,
+      "maximum": 200,
+      "default": 75,
+      "x-unit": "percent"
+    },
+    "helixMinDiameter": {
+      "title": "Smallest helix",
+      "description": "The smallest helix tried before a ramp, in percent of the tool diameter; at most the helix diameter. The default of 30 % keeps the centre of the bore inside the reach of an end mill's end teeth.",
+      "type": "number",
+      "minimum": 25,
+      "maximum": 200,
+      "default": 30,
+      "x-unit": "percent"
+    },
+    "rampAngle": {
+      "title": "Ramp angle",
+      "description": "How steeply helices and ramps go down. The default of 2 degrees is at the low end of the usual 1 to 5 degrees for solid end mills.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 30,
+      "default": 2,
+      "x-unit": "angle"
+    }
+  }
+}
