@@ -176,7 +176,16 @@ var paths = {
     "op-parallel3d": { d: "M 1.75 13.5 H 14.25 M 3 13.5 C 3 5.5 13 5.5 13 13.5 "
                           + "M 5.5 2.5 V 7 M 8 1.75 V 6.25 M 10.5 2.5 V 7" },
     "op-waterline3d": { d: "M 1.75 13.5 H 14.25 M 3 13.5 C 3 5.5 13 5.5 13 13.5 "
-                           + "M 1.5 11 H 3 M 13 11 H 14.5 M 3.25 8.5 H 4.75 M 11.25 8.5 H 12.75" }
+                           + "M 1.5 11 H 3 M 13 11 H 14.5 M 3.25 8.5 H 4.75 M 11.25 8.5 H 12.75" },
+    // More 3D finishing: scallop, a smaller dome with one pass following it at a constant distance all round.
+    "op-scallop3d": { d: "M 1.75 13.5 H 14.25 M 4.5 13.5 C 4.5 7.75 11.5 7.75 11.5 13.5 "
+                         + "M 2.25 11.75 C 2.25 4 13.75 4 13.75 11.75" },
+    // Pencil: a wall standing on a floor, a ball resting in the corner between them.
+    "op-pencil3d": { d: "M 1.75 13.5 H 14.25 M 10.5 13.5 V 2.5 H 14.25 "
+                        + "M 10.5 10.75 A 2.75 2.75 0 1 1 5 10.75 A 2.75 2.75 0 1 1 10.5 10.75 Z M 7.75 8 V 2" },
+    // Flat area: a stepped block seen from the side, rings drawn above its two flat tops.
+    "op-flatarea3d": { d: "M 1.75 13.5 H 14.25 V 9.5 H 8.5 V 6.5 H 1.75 Z "
+                          + "M 2.5 4.5 H 7.75 M 9.25 7.5 H 13.5 M 3.5 2.5 H 6.75" }
 };
 
 function path(name) {

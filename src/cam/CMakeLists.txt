@@ -108,6 +108,19 @@ add_library(ray_cam STATIC
     ops/surface3d/finishing.h
     ops/waterline3d/op.cpp
     ops/waterline3d/op.h
+    # gap B3: more 3D finishing on the same base: "scallop3d" (a constant 3D stepover), "pencil3d" (along concave
+    # corners), "flatarea3d" (the flat faces, by offset rings), and what they share (the surface on a grid,
+    # contours, the distance along it; a pass laid on the surface, proven)
+    ops/flatarea3d/op.cpp
+    ops/flatarea3d/op.h
+    ops/pencil3d/op.cpp
+    ops/pencil3d/op.h
+    ops/scallop3d/op.cpp
+    ops/scallop3d/op.h
+    ops/surface3d/cl_grid.cpp
+    ops/surface3d/cl_grid.h
+    ops/surface3d/drape.cpp
+    ops/surface3d/drape.h
 )
 ray_module(ray_cam DETERMINISTIC)
 target_link_libraries(ray_cam PRIVATE ray_core ray_kernel ray_naming ray_lib)
@@ -127,6 +140,9 @@ list(APPEND RAY_CAM_OP_SCHEMAS pocket2d) # T-054
 list(APPEND RAY_CAM_OP_SCHEMAS adaptive2d) # T-061
 list(APPEND RAY_CAM_OP_SCHEMAS adaptive3d) # gap B3
 list(APPEND RAY_CAM_OP_SCHEMAS parallel3d waterline3d) # gap B3: 3D finishing
+list(APPEND RAY_CAM_OP_SCHEMAS scallop3d) # gap B3: 3D scallop finishing
+list(APPEND RAY_CAM_OP_SCHEMAS pencil3d) # gap B3: 3D pencil finishing
+list(APPEND RAY_CAM_OP_SCHEMAS flatarea3d) # gap B3: 3D flat-area finishing
 list(APPEND RAY_CAM_OP_SCHEMAS helicalbore) # feature gap 10
 set(_entries "")
 set(_arrays "")
