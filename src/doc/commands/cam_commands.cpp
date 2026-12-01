@@ -362,8 +362,9 @@ Status checkSetup(const Args& args, const DocState& doc, const cam::CamState& ca
                   const std::vector<BodyId>* before = nullptr)
 {
     const cam::Setup& s = cam.setups[index];
-    if (s.partBodies.empty()) {
-        return args.error("partBodies", "must list at least one body");
+    // Gap B7: a setup machined from sketch curves alone may have no part body; its stock is then a body of its own.
+    if (s.partBodies.empty() && !std::holds_alternative<cam::SolidStock>(s.stock)) {
+        return args.error("partBodies", "must list at least one body (or the stock must be a body: a solid stock)");
     }
     for (const auto& [key, list] :
          {std::pair<const char*, const std::vector<BodyId>*>{"partBodies", &s.partBodies},

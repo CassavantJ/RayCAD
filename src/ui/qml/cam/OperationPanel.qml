@@ -188,6 +188,13 @@ Item {
         return out
     }
 
+    // Gap B7: the view, for the sketch markers' places.
+    Binding {
+        target: CamOperation
+        property: "view"
+        value: root.view
+    }
+
     // ---------- the panel ----------
     PanelBase {
         id: panel
@@ -410,7 +417,7 @@ Item {
                     ComboBox {
                         id: sketchCombo
                         objectName: "operationSketchCombo"
-                        width: root.labelWidth + root.fieldWidth - Theme.spacingM - addSketch.width - Theme.spacingS
+                        width: root.labelWidth + root.fieldWidth - Theme.spacingM - 2 * addSketch.width - 2 * Theme.spacingS
                         model: CamOperation.sketchChoices
                         textRole: "name"
                         valueRole: "id"
@@ -423,9 +430,33 @@ Item {
                         compact: true
                         iconName: "plus"
                         enabled: sketchCombo.currentIndex >= 0
-                        toolTipText: qsTr("Machine this sketch's curves")
+                        toolTipText: qsTr("Machine every curve of this sketch")
                         onClicked: CamOperation.addSketch(sketchCombo.currentValue)
                     }
+                    ToolButton {
+                        objectName: "operationSketchPick"
+                        anchors.verticalCenter: parent.verticalCenter
+                        compact: true
+                        iconName: "select"
+                        checked: CamOperation.sketchPicking
+                        toolTipText: CamOperation.sketchPicking
+                                     ? qsTr("Stop picking sketch curves")
+                                     : qsTr("Pick sketch curves and points in the view (Shift+click: the whole chain)")
+                        Accessible.checkable: true
+                        Accessible.checked: checked
+                        onClicked: CamOperation.sketchPicking = !CamOperation.sketchPicking
+                    }
+                }
+                Label {
+                    objectName: "operationSketchOnlyNote"
+                    visible: CamOperation.active && CamOperation.sketchOnly
+                    x: Theme.spacingM
+                    width: root.labelWidth + root.fieldWidth - Theme.spacingM
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                    secondary: true
+                    font: Theme.smallFont
+                    text: qsTr("Note: with sketch curves only, this operation does not check the part bodies for gouges. The sketch says what is cut; fixtures are still checked.")
                 }
                 Repeater {
                     model: CamOperation.active ? CamOperation.sketchPicks : []
@@ -828,6 +859,46 @@ Item {
                 font: Theme.smallFont
                 text: CamOperation.statusLine
                 visible: text !== ""
+            }
+        }
+    }
+
+    // Gap B7: a marker on every sketch curve and point while they are picked in the view; a click adds it or takes it
+    // away, Shift+click every curve joined to it.
+    Repeater {
+        model: CamOperation.active && CamOperation.sketchPicking ? CamOperation.sketchMarkers : []
+        delegate: Rectangle {
+            id: sketchMarker
+            required property var modelData
+            readonly property bool hot: sketchMarkerArea.containsMouse
+            readonly property bool hovered: hot
+            readonly property bool pressed: sketchMarkerArea.pressed
+            objectName: "operationSketchMarker." + modelData.index
+            width: Theme.spacingM + (hot ? Theme.spacingXs : 0)
+            height: width
+            radius: modelData.point ? 0 : width / 2
+            rotation: modelData.point ? 45 : 0
+            x: modelData.x - width / 2
+            y: modelData.y - height / 2
+            color: modelData.picked ? Theme.accent : hot ? Theme.accentFill : Theme.panelBg
+            border.width: Theme.focusRingWidth
+            border.color: Theme.accent
+            Accessible.role: Accessible.CheckBox
+            Accessible.checkable: true
+            Accessible.checked: modelData.picked
+            Accessible.name: modelData.text
+            MouseArea {
+                id: sketchMarkerArea
+                anchors.fill: parent
+                anchors.margins: -Theme.spacingXs
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: mouse => CamOperation.toggleSketchItem(sketchMarker.modelData.index,
+                                                                  (mouse.modifiers & Qt.ShiftModifier) !== 0)
+            }
+            HoverToolTip {
+                target: sketchMarker
+                text: sketchMarker.modelData.text + (sketchMarker.modelData.picked ? " " + qsTr("(picked)") : "")
             }
         }
     }

@@ -3,8 +3,8 @@
 //
 // A sketch's curves are its line, arc, circle and spline entities that are not construction geometry, at their stored
 // (last solved) coordinates, on the sketch's plane as the build places it now (sketch_edit::resolvePlane: a face
-// plane follows its face). Slots are not offered yet (their lines and arcs exist only in a solve). Not one of the
-// contract headers in include/ray/.
+// plane follows its face); a slot entity counts as its four curves. Points that no curve uses are places to drill.
+// Not one of the contract headers in include/ray/.
 #pragma once
 
 #include <ray/api.h>
@@ -19,14 +19,19 @@ namespace ray::api::cam_sketch {
 // (a sketch whose plane does not resolve is left out: its operations' references are broken).
 cam::CamSnapshot camSnapshot(const doc::DocStatePtr& state, const doc::BuildResultPtr& build);
 
-// The curves of a sketch model, by entity id, in the plane (mm).
+// The curves of a sketch model, by entity id, in the plane (mm). A slot gives four: its sides and end half circles,
+// under ids slotCurveId derives from the slot's (k = 0 side from a, 1 end at b, 2 side back, 3 end at a).
 std::map<Uuid, kernel::ProfileCurve> curvesOf(const sketch::Sketch& model);
+Uuid slotCurveId(const Uuid& slot, int k);
+// The standalone points of a sketch model (not construction, used by no curve), by entity id: places to drill.
+std::map<Uuid, Vec2> pointsOf(const sketch::Sketch& model);
 
 // The sketches of a document with curves to machine, in document order.
 struct SketchInfo {
     FeatureId id;
     std::string name;
-    std::vector<Uuid> curves; // the curve entities, in the sketch's order
+    std::vector<Uuid> curves; // the curve entities (a slot's four), in the sketch's order
+    std::vector<Uuid> points; // the standalone points
 };
 std::vector<SketchInfo> sketchesOf(const doc::DocState& state);
 

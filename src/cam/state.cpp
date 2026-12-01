@@ -225,9 +225,9 @@ bool restFromPrevious(std::string_view paramsJson)
     return rest != nullptr && rest->isString() && rest->asString() == kRestFromPrevious;
 }
 
-Result<std::vector<kernel::Profile>> sketchProfiles(const CamSnapshot& snapshot, const Operation& op)
+Result<std::vector<SketchRefGeometry>> sketchProfiles(const CamSnapshot& snapshot, const Operation& op)
 {
-    std::vector<kernel::Profile> out;
+    std::vector<SketchRefGeometry> out;
     for (std::size_t i = 0; i < op.sketchGeometry.size(); ++i) {
         const SketchChainRef& ref = op.sketchGeometry[i];
         const std::string what = "Sketch curves " + std::to_string(i + 1) + " of " + label(op);
@@ -239,19 +239,28 @@ Result<std::vector<kernel::Profile>> sketchProfiles(const CamSnapshot& snapshot,
         if (ref.entities.empty()) {
             return failure(ErrorCode::ReferenceBroken, what + " name no curve: pick them again");
         }
-        kernel::Profile p;
-        p.plane = sketch->second.plane;
+        SketchRefGeometry g;
+        g.profile.plane = sketch->second.plane;
         kernel::ProfileLoop loop;
         for (const Uuid& e : ref.entities) {
+            if (const auto point = sketch->second.points.find(e); point != sketch->second.points.end()) {
+                g.holes.emplace_back(point->second, 0.0);
+                continue;
+            }
             const auto curve = sketch->second.curves.find(e);
             if (curve == sketch->second.curves.end()) {
                 return failure(ErrorCode::ReferenceBroken,
                                what + ": curve " + e.toString() + " is no longer in the sketch; pick the curves again");
             }
+            if (curve->second.kind == kernel::ProfileCurve::Kind::Circle && !curve->second.pts.empty()) {
+                g.holes.emplace_back(curve->second.pts.front(), 2 * curve->second.radius);
+            }
             loop.curves.push_back(curve->second);
         }
-        p.loops.push_back(std::move(loop));
-        out.push_back(std::move(p));
+        if (!loop.curves.empty()) {
+            g.profile.loops.push_back(std::move(loop));
+        }
+        out.push_back(std::move(g));
     }
     return out;
 }
@@ -699,7 +708,11 @@ Result<Hash256> operationHash(const CamSnapshot& snapshot, const naming::IResolv
         }
         h.str("sketch-geometry");
         h.i64(static_cast<std::int64_t>(profiles->size()));
-        for (const kernel::Profile& p : *profiles) {
+        for (const detail::SketchRefGeometry& sg : *profiles) {
+            const kernel::Profile& p = sg.profile;
+            h.i64(static_cast<std::int64_t>(sg.holes.size()));
+            for (const auto& [at, diameter] : sg.holes)
+                h.f64(at.x).f64(at.y).f64(diameter);
             for (const Vec3& v : {p.plane.origin, p.plane.normal, p.plane.xDir})
                 h.f64(v.x).f64(v.y).f64(v.z);
             for (const kernel::ProfileLoop& loop : p.loops) {
