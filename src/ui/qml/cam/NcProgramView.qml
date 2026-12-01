@@ -18,8 +18,8 @@ Item {
     property real leftReserve: 0
     // How much of the view the viewer covers from the right edge: the view frames the backplot beside it.
     readonly property real coverRight: panel.visible ? width - panel.x + Theme.panelGap : 0
-    property bool loading: false
     property bool confirmClose: false
+    property bool loading: false
     // Line (0-based) -> "error" / "warning" / "note", the worst of its issues, for the gutter.
     property var lineMarks: ({})
 
@@ -36,7 +36,7 @@ Item {
     readonly property real lineHeight: editor.lineCount > 0 && editor.contentHeight > 0
                                        ? editor.contentHeight / editor.lineCount : Math.ceil(fm.height)
     readonly property real advance: fm.advanceWidth("0")
-    readonly property real gutterWidth: (Math.max(3, String(editor.lineCount).length) + 2) * advance
+    readonly property real gutterWidth: (Math.max(3, String(NcProgram.lineCount).length) + 2) * advance
 
     function updateMarks() {
         const marks = {}
@@ -68,15 +68,19 @@ Item {
 
     Connections {
         target: NcProgram
-        function onTextLoaded(text) {
+        // The file is in the editor (attachEditor), or in the read-only list when it is large (NcProgram.editable).
+        function onTextLoaded() {
             root.loading = true
-            editor.text = text
+            editor.text = NcProgram.editorText()
             editor.cursorPosition = 0
             root.loading = false
             root.confirmClose = false
         }
         function onLineRequested(line) {
-            root.goToLine(line)
+            if (NcProgram.editable)
+                root.goToLine(line)
+            else
+                lineList.positionViewAtIndex(line, ListView.Contain)
         }
         function onReadingChanged() {
             root.updateMarks()
@@ -356,6 +360,7 @@ Item {
                 // The line numbers of the lines in sight, coloured by the worst issue of each line.
                 Item {
                     id: gutter
+                    visible: NcProgram.editable
                     x: Theme.borderWidth
                     y: Theme.borderWidth
                     width: root.gutterWidth
@@ -384,6 +389,7 @@ Item {
                 Flickable {
                     id: flick
                     objectName: "ncFlick"
+                    visible: NcProgram.editable
                     anchors.fill: parent
                     anchors.leftMargin: root.gutterWidth + Theme.spacingXs
                     anchors.margins: Theme.borderWidth
@@ -442,7 +448,7 @@ Item {
                             event.accepted = true
                         }
                         Accessible.name: qsTr("Program text")
-                        onTextChanged: if (!root.loading) editTimer.restart()
+                        onTextChanged: if (!root.loading && NcProgram.editable) editTimer.restart()
                         onCursorRectangleChanged: {
                             flick.ensureVisible(cursorRectangle)
                             NcProgram.selectLine(root.cursorLine())
@@ -470,6 +476,59 @@ Item {
                         }
                     }
                 }
+
+                // A large file (NcProgram.editable false): read-only, one row per line, any length at once.
+                ListView {
+                    id: lineList
+                    objectName: "ncLines"
+                    visible: !NcProgram.editable
+                    anchors.fill: parent
+                    anchors.margins: Theme.borderWidth
+                    clip: true
+                    model: NcProgram.lines
+                    reuseItems: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    flickableDirection: Flickable.AutoFlickIfNeeded
+                    contentWidth: Math.max(width, Theme.controlHeight * 30)
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: Item {
+                        id: row
+                        required property int index
+                        required property int lineNumber
+                        required property string lineText
+                        width: ListView.view.contentWidth
+                        height: Math.ceil(fm.height + 2)
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: row.index === NcProgram.currentLine
+                            color: Theme.gcodeCurrentLine
+                        }
+                        Text {
+                            width: root.gutterWidth - root.advance
+                            height: parent.height
+                            horizontalAlignment: Text.AlignRight
+                            verticalAlignment: Text.AlignVCenter
+                            font: Theme.monoFont
+                            textFormat: Text.PlainText
+                            color: root.lineMarks[row.index] ? root.markColor(root.lineMarks[row.index])
+                                                             : Theme.gcodeLineNumber
+                            text: row.lineNumber
+                        }
+                        Text {
+                            x: root.gutterWidth + Theme.spacingXs
+                            height: parent.height
+                            verticalAlignment: Text.AlignVCenter
+                            font: Theme.monoFont
+                            textFormat: Text.PlainText
+                            color: Theme.gcodeText
+                            text: row.lineText
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: NcProgram.selectLine(row.index)
+                        }
+                    }
+                }
             }
 
             // ---- undo, redo and the current line ----
@@ -484,7 +543,7 @@ Item {
                     id: undoButton
                     objectName: "ncUndo"
                     text: qsTr("Undo")
-                    enabled: editor.canUndo
+                    enabled: NcProgram.editable && editor.canUndo
                     toolTipText: qsTr("Undo the last edit (Ctrl+Z)")
                     onClicked: editor.undo()
                 }
@@ -492,14 +551,24 @@ Item {
                     id: redoButton
                     objectName: "ncRedo"
                     text: qsTr("Redo")
-                    enabled: editor.canRedo
+                    enabled: NcProgram.editable && editor.canRedo
                     toolTipText: qsTr("Redo (Ctrl+Y)")
                     onClicked: editor.redo()
+                }
+                Button {
+                    id: editLargeButton
+                    objectName: "ncEditLarge"
+                    visible: !NcProgram.editable
+                    width: visible ? implicitWidth : 0
+                    text: qsTr("Edit anyway")
+                    toolTipText: qsTr("A file this large opens read-only. Editing puts it into the editor, which holds "
+                                      + "RayCAD for about a second per megabyte")
+                    onClicked: NcProgram.editLarge()
                 }
                 Label {
                     objectName: "ncLineInfo"
                     anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - undoButton.width - redoButton.width - 2 * Theme.spacingXs
+                    width: parent.width - undoButton.width - redoButton.width - editLargeButton.width - 3 * Theme.spacingXs
                     secondary: true
                     font: Theme.smallFont
                     wrapMode: Text.Wrap

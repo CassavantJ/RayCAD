@@ -242,3 +242,16 @@ if(NOT _mods)
 endif()
 list(APPEND _mods "QSG_NO_VSYNC=set:1")
 set_tests_properties(ray_ui_cam_sim_tests PROPERTIES ENVIRONMENT_MODIFICATION "${_mods}")
+# Feature gap 9: the NC program viewer (src/ui/cam/nc_program.h) on the real window with no document. "[nc5mb]", a 5 MB
+# program's UI-thread stalls, runs as its own test.
+add_executable(ray_ui_cam_nc_tests nc_program_test.cpp)
+target_link_libraries(ray_ui_cam_nc_tests PRIVATE ray_ui ray_render ray_api Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick
+                                                  Qt6::Test Catch2::Catch2)
+target_include_directories(ray_ui_cam_nc_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/ui")
+set_property(TARGET ray_ui_cam_nc_tests PROPERTY FOLDER "tests")
+add_test(NAME ray_ui_cam_nc_tests COMMAND ray_ui_cam_nc_tests "~[nc5mb]")
+add_test(NAME ray_ui_cam_nc_5mb COMMAND ray_ui_cam_nc_tests "[nc5mb]")
+foreach(_t ray_ui_cam_nc_tests ray_ui_cam_nc_5mb)
+    set_tests_properties(${_t} PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 4)
+    ray_test_runtime_path(${_t} QT)
+endforeach()

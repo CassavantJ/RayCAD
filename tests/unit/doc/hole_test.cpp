@@ -11,7 +11,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <iterator>
 #include <set>
+#include <tuple>
+#include <vector>
 
 using namespace ray;
 using namespace ray::doc;
@@ -309,7 +312,7 @@ TEST_CASE("the hole commands check props with messages that name the feature and
           "Hole 1: 'thread' must give exactly one of 'pitch' (metric) and 'tpi' (threads per inch)");
     CHECK(add(R"("kind":"tapped","end":"through","thread":{"designation":"M6x1","standard":"iso",)"
               R"("nominalDiameter":6,"pitch":1,"tapDrill":5})") ==
-          "Hole 1: 'thread.standard' must be one of iso_metric_coarse, iso_metric_fine, unc, unf, custom");
+          "Hole 1: 'thread.standard' must be one of iso_metric_coarse, iso_metric_fine, unc, unf, npt, custom");
     CHECK(add(R"("kind":"tapped","end":"through","thread":{"designation":"M6x1","standard":"custom",)"
               R"("nominalDiameter":6,"pitch":1,"tapDrill":6.2})") ==
           "Hole 1: the tap drill (6.2 mm) must be smaller than the thread's nominal diameter (6 mm).");
@@ -466,6 +469,9 @@ TEST_CASE("every entry of the thread table is consistent", "[doc][hole][threads]
     for (const features::ThreadSeries& s : (*table)->series) {
         ids.insert(s.id);
         INFO(s.id);
+        if (s.id == "npt") {
+            continue; // a tapered pipe thread: its own test below
+        }
         CHECK(s.sizes.size() >= 20);
         std::set<std::string> designations;
         for (const features::ThreadSize& z : s.sizes) {
@@ -497,14 +503,14 @@ TEST_CASE("every entry of the thread table is consistent", "[doc][hole][threads]
             }
         }
     }
-    CHECK(ids == std::set<std::string>{"iso_metric_coarse", "iso_metric_fine", "unc", "unf"});
+    CHECK(ids == std::set<std::string>{"iso_metric_coarse", "iso_metric_fine", "unc", "unf", "npt"});
     // The listing the standards.threads.list action returns.
     auto all = features::threadListJson("");
     REQUIRE(all);
     auto parsed = json::parse(*all);
     REQUIRE(parsed);
     REQUIRE(parsed->find("series") != nullptr);
-    CHECK(parsed->find("series")->asArray().size() == 4);
+    CHECK(parsed->find("series")->asArray().size() == 5);
     CHECK(parsed->find("sources") != nullptr);
     CHECK(parsed->find("method") != nullptr);
     auto unc = features::threadListJson("unc");
@@ -518,4 +524,141 @@ TEST_CASE("every entry of the thread table is consistent", "[doc][hole][threads]
                                              R"("sizes":[{"designation":"M1","nominal":"M1","majorDiameter":1}]}]})");
     REQUIRE(!broken);
     CHECK(broken.error().code == ErrorCode::FormatError);
+}
+
+// Feature gap 10: the NPT taper pipe threads, checked against the National pipe thread page (Wikipedia, "National pipe
+// thread", the table of ASME B1.20.1 sizes: threads per inch, outside diameter, tap drill without a reamer) and, for
+// 1/16, the List of drill and tap sizes (Wikipedia). Values typed here from those pages, not from the generator.
+TEST_CASE("the NPT pipe threads of the thread table", "[doc][hole][threads]")
+{
+    struct Npt {
+        const char* nominal;
+        double tpi, outsideIn;
+        const char* drill;
+        double drillIn;
+    };
+    const Npt expected[] = {{"1/16", 27, 0.3125, "C", 0.242},
+                            {"1/8", 27, 0.405, "R", 0.339},
+                            {"1/4", 18, 0.540, "7/16 in", 0.4375},
+                            {"3/8", 18, 0.675, "37/64 in", 0.578125},
+                            {"1/2", 14, 0.840, "23/32 in", 0.71875},
+                            {"3/4", 14, 1.050, "59/64 in", 0.921875},
+                            {"1", 11.5, 1.315, "1-5/32 in", 1.15625},
+                            {"1-1/4", 11.5, 1.660, "1-1/2 in", 1.5},
+                            {"1-1/2", 11.5, 1.900, "1-47/64 in", 1.734375},
+                            {"2", 11.5, 2.375, "2-7/32 in", 2.21875}};
+    auto table = features::threadTable();
+    REQUIRE(table);
+    const features::ThreadSeries* npt = features::findSeries(**table, "npt");
+    REQUIRE(npt != nullptr);
+    CHECK(npt->system == "inch");
+    REQUIRE(npt->sizes.size() == std::size(expected));
+    for (std::size_t i = 0; i < std::size(expected); ++i) {
+        const Npt& e = expected[i];
+        const features::ThreadSize& z = npt->sizes[i];
+        INFO(z.designation);
+        CHECK(z.nominal == e.nominal);
+        REQUIRE(z.tpi);
+        CHECK(*z.tpi == e.tpi);
+        CHECK(std::abs(z.pitch - 25.4 / e.tpi) <= 1e-12);
+        // The page gives 1/16's outside diameter as 0.313 in (5/16 is 0.3125).
+        CHECK(std::abs(z.majorDiameter - e.outsideIn * 25.4) <= (i == 0 ? 0.02 : 1e-9));
+        CHECK(z.tapDrill.size == e.drill);
+        CHECK(std::abs(z.tapDrill.diameter - e.drillIn * 25.4) <= 1e-9);
+        CHECK(z.designation.find(" NPT") != std::string::npos);
+        // Without a taper reamer the drill is below the thread's diameter at the opening and cuts nothing the tap's
+        // first teeth need: above the minor diameter the file gives, below the outside diameter.
+        CHECK(z.tapDrill.diameter > z.basicMinorDiameter);
+        CHECK(z.tapDrill.diameter < z.majorDiameter - 0.8 * z.pitch);
+        CHECK(features::findThread(**table, "npt", e.nominal) == &z); // one size per nominal
+    }
+    // The listing carries the taper and the engagement lengths for the panel and the tapping note.
+    auto listed = features::threadListJson("npt");
+    REQUIRE(listed);
+    auto parsed = json::parse(*listed);
+    REQUIRE(parsed);
+    for (const json::Value& z : parsed->find("series")->asArray()[0].find("sizes")->asArray()) {
+        INFO(z.find("designation")->asString());
+        REQUIRE(z.find("taper") != nullptr);
+        CHECK(z.find("taper")->asString() == "1:16 on diameter");
+        REQUIRE(z.find("handTightEngagement") != nullptr);
+        REQUIRE(z.find("effectiveThreadLength") != nullptr);
+        CHECK(z.find("handTightEngagement")->asNumber() < z.find("effectiveThreadLength")->asNumber());
+    }
+    // 1/8 NPT: L1 0.1615 in, L2 0.2639 in (the same page).
+    const json::Value& eighth = parsed->find("series")->asArray()[0].find("sizes")->asArray()[1];
+    CHECK(std::abs(eighth.find("handTightEngagement")->asNumber() - 0.1615 * 25.4) <= 1e-4);
+    CHECK(std::abs(eighth.find("effectiveThreadLength")->asNumber() - 0.2639 * 25.4) <= 1e-4);
+}
+
+// Feature gap 10: the screw table (resources/standards/screws.json) against values typed here from the public
+// summaries its README cites: ISO 273 fine / medium / coarse clearance holes (de.wikipedia "Durchgangsbohrung"),
+// ISO 4762 and ISO 10642 head sizes and ASME B18.3 socket heads (engineersedge.com summaries), ASME B18.2.8 inch
+// clearance holes (mechanicalc.com fastener size tables). And the rules every size must keep.
+TEST_CASE("the screw table: spot values from its sources, and its rules", "[doc][hole][screws]")
+{
+    auto text = features::screwListJson();
+    REQUIRE(text);
+    auto root = json::parse(*text);
+    REQUIRE(root);
+    const auto sizeOf = [&](const std::string& series, const std::string& designation) -> const json::Value& {
+        for (const json::Value& s : root->find("series")->asArray()) {
+            if (s.find("id")->asString() != series)
+                continue;
+            for (const json::Value& z : s.find("sizes")->asArray())
+                if (z.find("designation")->asString() == designation)
+                    return z;
+        }
+        FAIL("no " << series << " " << designation);
+        return *root;
+    };
+    const auto num = [](const json::Value& v, const char* a, const char* b) {
+        return v.find(a)->find(b)->asNumber();
+    };
+    // ISO 273: M3 3.2 / 3.4 / 3.6, M6 6.4 / 6.6 / 7, M10 10.5 / 11 / 12, M20 21 / 22 / 24.
+    for (const auto& [d, f, m, c] : std::vector<std::tuple<std::string, double, double, double>>{
+             {"M3", 3.2, 3.4, 3.6}, {"M6", 6.4, 6.6, 7.0}, {"M10", 10.5, 11.0, 12.0}, {"M20", 21.0, 22.0, 24.0}}) {
+        INFO(d);
+        const json::Value& z = sizeOf("iso_metric_socket_head", d);
+        CHECK(num(z, "clearance", "close") == f);
+        CHECK(num(z, "clearance", "normal") == m);
+        CHECK(num(z, "clearance", "loose") == c);
+    }
+    // ISO 4762 heads: M6 10 x 6, M10 16 x 10. ISO 10642: M6 13.44 theoretical, 90 degrees.
+    CHECK(num(sizeOf("iso_metric_socket_head", "M6"), "head", "diameter") == 10.0);
+    CHECK(num(sizeOf("iso_metric_socket_head", "M6"), "head", "height") == 6.0);
+    CHECK(num(sizeOf("iso_metric_socket_head", "M10"), "head", "diameter") == 16.0);
+    CHECK(num(sizeOf("iso_metric_flat_head", "M6"), "countersink", "diameter") == Catch::Approx(13.44));
+    CHECK(num(sizeOf("iso_metric_flat_head", "M6"), "countersink", "angle") == 90.0);
+    // ASME B18.2.8, 1/4 in: close 0.266 (H), normal 0.281 (9/32), loose 0.297 (19/64).
+    const json::Value& quarter = sizeOf("inch_socket_head", "1/4");
+    CHECK(num(quarter, "clearanceIn", "close") == 0.266);
+    CHECK(num(quarter, "clearanceIn", "normal") == 0.281);
+    CHECK(num(quarter, "clearanceIn", "loose") == 0.297);
+    // ASME B18.3 socket heads: #10 0.312 x 0.190 in, 1/4 0.375 x 0.250 in.
+    CHECK(num(sizeOf("inch_socket_head", "#10"), "headIn", "diameter") == 0.312);
+    CHECK(num(sizeOf("inch_socket_head", "#10"), "headIn", "height") == 0.190);
+    CHECK(num(quarter, "headIn", "diameter") == 0.375);
+    CHECK(num(sizeOf("inch_flat_head", "1/4"), "countersink", "angle") == 82.0);
+    // Rules: close < normal < loose; a counterbore wider and deeper than the head and wider than the loose hole; a
+    // countersink wider than the loose hole; inch millimetres are the inches times 25.4.
+    for (const json::Value& s : root->find("series")->asArray()) {
+        for (const json::Value& z : s.find("sizes")->asArray()) {
+            INFO(s.find("id")->asString() << " " << z.find("designation")->asString());
+            const double close = num(z, "clearance", "close"), normal = num(z, "clearance", "normal"),
+                         loose = num(z, "clearance", "loose");
+            CHECK(close < normal);
+            CHECK(normal < loose);
+            CHECK(close > z.find("nominalDiameter")->asNumber());
+            if (const json::Value* cb = z.find("counterbore")) {
+                CHECK(cb->find("diameter")->asNumber() > num(z, "head", "diameter"));
+                CHECK(cb->find("depth")->asNumber() > num(z, "head", "height"));
+                CHECK(cb->find("diameter")->asNumber() > loose);
+            }
+            if (const json::Value* cs = z.find("countersink"); cs != nullptr && cs->find("diameter") != nullptr)
+                CHECK(cs->find("diameter")->asNumber() > loose);
+            if (const json::Value* in = z.find("clearanceIn"))
+                CHECK(std::abs(in->find("normal")->asNumber() * 25.4 - normal) < 1e-9);
+        }
+    }
 }

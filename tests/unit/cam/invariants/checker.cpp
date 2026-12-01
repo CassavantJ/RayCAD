@@ -162,7 +162,7 @@ void moveRules(const CheckInput& in, const Motion& mo, Sink& sink)
     // enum
     for (std::size_t k = 0; k < n; ++k) {
         const Move& m = path.moves[k];
-        const bool bad = static_cast<int>(m.kind) > static_cast<int>(MoveKind::CycleCancel) ||
+        const bool bad = static_cast<int>(m.kind) > static_cast<int>(MoveKind::CycleBackBore) || // feature gap 10
                          static_cast<int>(m.role) > static_cast<int>(MoveRole::Approach) ||
                          static_cast<int>(m.plane) > static_cast<int>(ArcPlane::YZ) || m.compensation > 2 ||
                          static_cast<int>(m.cycleReturn) > static_cast<int>(CycleReturn::Initial);

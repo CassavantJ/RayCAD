@@ -182,7 +182,17 @@ TEST_CASE("drill's form: order, choices, relevance and tools by cycle", "[cam][t
     REQUIRE(form.fieldCount() >= 3);
     CHECK(form.schema().fields[0].key == QStringLiteral("cycle")); // x-propertyOrder
     CHECK(form.schema().fields[1].key == QStringLiteral("depthFrom"));
-    CHECK(fieldOf(form, QStringLiteral("cycle")).value(QStringLiteral("choices")).toList().size() == 7);
+    // Seven cycles, and fine and back boring (feature gap 10): the last two, each with its shift field.
+    const QVariantList cycles = fieldOf(form, QStringLiteral("cycle")).value(QStringLiteral("choices")).toList();
+    CHECK(cycles.size() == 9);
+    CHECK_FALSE(form.isRelevant(QStringLiteral("shift")));
+    form.setValue(QStringLiteral("cycle"), QStringLiteral("backBore"));
+    CHECK(form.isRelevant(QStringLiteral("shift")));
+    CHECK(form.isRelevant(QStringLiteral("backBoreDepth")));
+    form.setValue(QStringLiteral("cycle"), QStringLiteral("fineBore"));
+    CHECK(form.isRelevant(QStringLiteral("shift")));
+    CHECK_FALSE(form.isRelevant(QStringLiteral("backBoreDepth")));
+    form.setValue(QStringLiteral("cycle"), QStringLiteral("drill"));
     // depth matters only when the depth is given as a value; peck only for the peck cycles.
     CHECK_FALSE(form.isRelevant(QStringLiteral("depth")));
     CHECK_FALSE(form.isRelevant(QStringLiteral("peck")));

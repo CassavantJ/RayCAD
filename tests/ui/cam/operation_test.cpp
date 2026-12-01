@@ -616,7 +616,8 @@ void stepDown(const Window& w, const QString& objectName, const std::function<bo
     QQuickItem* combo = w.shown(objectName);
     w.inView(combo);
     combo->forceActiveFocus();
-    for (int i = 0; i < 12 && !done(); ++i) {
+    // Up to 40 steps: the type list grows with every operation type (13 to ui.progress after the 3D types).
+    for (int i = 0; i < 40 && !done(); ++i) {
         QTest::keyClick(w.window(), Qt::Key_Down);
         QTest::qWait(30);
     }
