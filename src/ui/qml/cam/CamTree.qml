@@ -528,6 +528,7 @@ Item {
                                 // T-057: an operation's template.
                                 text: row.bad ? row.message
                                       : row.isSetup ? row.rowDetail + (row.cycleTime !== "" ? "\n" + row.cycleTime : "")
+                                                      + (row.warned ? "\n" + row.warnings : "") // B6: tool changes
                                       : (row.warned ? row.warnings : "")
                                         + (row.warned && row.rowTemplate !== "" ? "\n" : "")
                                         + (row.rowTemplate !== "" ? qsTr("From template %1").arg(row.rowTemplate) : "")

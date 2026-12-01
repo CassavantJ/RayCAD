@@ -87,6 +87,10 @@ Result<cam::Embedded<lib::Holder>> readHolder(const json::Value&, const Source&,
 Result<cam::Embedded<lib::MachineDef>> readMachine(const json::Value&, const Source&, std::string_view field);
 Result<cam::Embedded<lib::Material>> readMaterial(const json::Value&, const Source&, std::string_view field);
 
+// Gap B7: Operation::sketchGeometry, [{"entities": ["<uuid>"...], "sketch": "<uuid>"}]; an operation writes it only
+// when there are sketch curves.
+Result<std::vector<cam::SketchChainRef>> readSketchGeometry(const json::Value&, const Source&, std::string_view field);
+json::Value toJson(const std::vector<cam::SketchChainRef>&);
 // Gap 6: Setup::parts, {"mode":"offsets","order":"byPart"|"byTool","copies":[{"workOffset","x","y"}]} or
 // {"mode":"pattern","order",...,"countX","countY","pitchX","pitchY"}; a setup writes it only for more than one part.
 Result<cam::PartInstances> readParts(const json::Value&, const Source&, std::string_view field);

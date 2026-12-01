@@ -322,6 +322,7 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"cam", "cam.tree.duplicate", 1}, // gap 5
     {"cam", "cam.tree.copy", 1},
     {"cam", "cam.tree.paste", 1},
+    {"cam", "cam.tree.sortByTool", 1}, // gap B6
     {"cam", "cam.tree.generate", 2},
     {"cam", "toolpaths.regenerateStale", 2},
     {"cam", "references.review", 2},
@@ -365,6 +366,7 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"camTree", "cam.tree.suppress", 2, nullptr, kCam},
     {"camTree", "cam.tree.moveUp", 2, nullptr, kCam},
     {"camTree", "cam.tree.moveDown", 2, nullptr, kCam},
+    {"camTree", "cam.tree.sortByTool", 2, nullptr, kCam}, // gap B6
     {"camTree", "cam.templates.saveFrom", 3, nullptr, kCam},
 };
 

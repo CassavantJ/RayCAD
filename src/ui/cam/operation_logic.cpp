@@ -442,6 +442,8 @@ QJsonObject operationArgs(const OperationInput& in, bool adding)
         heights.insert(key, v);
     args.insert(QStringLiteral("heights"), heights);
     args.insert(QStringLiteral("geometry"), in.geometry);
+    if (!in.sketchGeometry.isEmpty() || (!adding && in.clearSketch)) // gap B7
+        args.insert(QStringLiteral("sketchGeometry"), in.sketchGeometry);
     args.insert(QStringLiteral("params"), in.params);
     if (!in.calculated.isUndefined())
         args.insert(QStringLiteral("calculatedFeeds"), in.calculated);
