@@ -395,10 +395,61 @@ Item {
                 }
                 Label {
                     visible: CamOperation.geometryKind !== "none" && CamOperation.picks.length === 0
+                             && CamOperation.sketchPicks.length === 0
                     x: Theme.spacingM
                     secondary: true
                     font: Theme.smallFont
                     text: qsTr("Nothing picked yet")
+                }
+                // Gap B7: a sketch's curves machined directly, without a solid made from them.
+                Row {
+                    objectName: "operationSketchRow"
+                    visible: CamOperation.takesSketch && CamOperation.sketchChoices.length > 0
+                    spacing: Theme.spacingS
+                    leftPadding: Theme.spacingM
+                    ComboBox {
+                        id: sketchCombo
+                        objectName: "operationSketchCombo"
+                        width: root.labelWidth + root.fieldWidth - Theme.spacingM - addSketch.width - Theme.spacingS
+                        model: CamOperation.sketchChoices
+                        textRole: "name"
+                        valueRole: "id"
+                        Accessible.name: qsTr("Sketch whose curves to machine")
+                    }
+                    ToolButton {
+                        id: addSketch
+                        objectName: "operationSketchAdd"
+                        anchors.verticalCenter: parent.verticalCenter
+                        compact: true
+                        iconName: "plus"
+                        enabled: sketchCombo.currentIndex >= 0
+                        toolTipText: qsTr("Machine this sketch's curves")
+                        onClicked: CamOperation.addSketch(sketchCombo.currentValue)
+                    }
+                }
+                Repeater {
+                    model: CamOperation.active ? CamOperation.sketchPicks : []
+                    delegate: Row {
+                        id: sketchPick
+                        required property var modelData
+                        objectName: "operationSketchPick." + modelData.index
+                        spacing: Theme.spacingS
+                        leftPadding: Theme.spacingM
+                        Label {
+                            width: root.labelWidth + root.fieldWidth - Theme.spacingM
+                            anchors.verticalCenter: parent.verticalCenter
+                            wrapMode: Text.Wrap
+                            elide: Text.ElideNone
+                            text: sketchPick.modelData.text
+                        }
+                        ToolButton {
+                            anchors.verticalCenter: parent.verticalCenter
+                            compact: true
+                            iconName: "close"
+                            toolTipText: qsTr("Remove %1").arg(sketchPick.modelData.text)
+                            onClicked: CamOperation.removeSketch(sketchPick.modelData.index)
+                        }
+                    }
                 }
                 // Each pick, marked in the view as well; the row under the pointer marks its own more strongly. A type
                 // that takes several kinds (x-geometry) lists them by kind, each kind under its heading.

@@ -255,6 +255,9 @@ Result<std::vector<EdgeArea>> edgeAreas(const ResolvedGeometry& g, Nm bottomOffs
                     selection = std::min(selection, it->second);
                 }
             }
+            // Gap B7: sketch curves have no material beside them: the area is the chain's inside (a pocket, a hole or
+            // a slot drawn in the sketch).
+            const bool sketch = part >= g.sketchShapesFrom;
             // The side of the material (contour2d.h SIDE): probes either side of the longest span's middle.
             const double s = middleOfLongestSpan(chain.path);
             const Pt p = geom2d::pointAt(chain.path, s);
@@ -262,8 +265,11 @@ Result<std::vector<EdgeArea>> edgeAreas(const ResolvedGeometry& g, Nm bottomOffs
             const double d = static_cast<double>(kEdgeAreaProbeNm);
             const Pt inside{p.x - geom2d::roundNm(t.y * d), p.y + geom2d::roundNm(t.x * d)}; // counter-clockwise: left
             const Pt outsideProbe{p.x + geom2d::roundNm(t.y * d), p.y - geom2d::roundNm(t.x * d)};
-            int side = 0; // 1: material inside the chain; -1: outside it
+            int side = sketch ? -1 : 0; // 1: material inside the chain; -1: outside it
             for (const Nm z : {chain.zMin, chain.zMax - kEdgeAreaProbeBelowNm}) {
+                if (side != 0) {
+                    break;
+                }
                 auto slice = geom2d::sliceRegions(shape, g.wcsFromModel, z, ctx);
                 if (!slice) {
                     return tl::unexpected(slice.error());
@@ -308,7 +314,7 @@ Result<std::vector<EdgeArea>> edgeAreas(const ResolvedGeometry& g, Nm bottomOffs
             a.floorRegion = a.footprint.front();
             // THE OPEN RUNS: where nothing rises above the floor on the material's side, the area runs on across the
             // chain (as an open pocket's strip past its open edges).
-            if (runOut > 0) {
+            if (runOut > 0 && !sketch) {
                 auto above = geom2d::sliceRegions(shape, g.wcsFromModel, a.floor, ctx);
                 if (!above) {
                     return tl::unexpected(above.error());

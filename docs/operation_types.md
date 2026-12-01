@@ -342,3 +342,17 @@ For each type:
    geometry (drill: the hole's thread) makes it stale when it changes.
 6. **The chain** once per type family: the toolpath through `sim::buildBackplot` and the post host with the test post
    (`tests/unit/post/posts/iso-test.post.js`) against a committed G-code golden.
+
+## Sketch curves (gap B7)
+
+contour2d, pocket2d and adaptive2d with `area` "outside" ("Bounded by edges"), engrave and slot take the curves of a
+sketch as well as edges of the model (Operation::sketchGeometry; the operation panel's sketch row adds every curve of a
+sketch that is not construction geometry). The curves are machined where the sketch is now, on its plane: a sketch edit
+makes the operation out of date, and a curve deleted from the sketch makes its reference broken. With only sketch
+curves the part bodies are not the finished part for that operation: nothing is checked against them (the sketch says
+what is cut), fixtures still are. A closed chain bounded by sketch curves is cut inside (a pocket, hole or slot drawn in
+the sketch), to `bottomOffset` below the sketch plane; a contour needs its tool side set (there is no material beside a
+sketch curve to find it from). Not yet: chamfer2d (it needs the wall under the edge), slots and points of a sketch,
+picking single curves (a whole sketch is added), setups without a part body. Proven by tests so far: contour2d and
+pocket2d (tests/unit/cam/sketch_geometry_test.cpp); engrave, adaptive2d and slot take the curves the same way but are
+untested.

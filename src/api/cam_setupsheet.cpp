@@ -5,6 +5,7 @@
 #include <ray_api/cam_parts.h>
 #include <ray_api/cam_setup.h>
 #include <ray_api/cam_setupsheet.h>
+#include <ray_api/cam_sort.h>
 
 #include <algorithm>
 #include <deque>
@@ -249,6 +250,8 @@ Result<Made> make(const Inputs& in, JobContext& ctx)
         s.postShipped = p.shipped;
         s.material = p.material;
         s.partName = p.partName;
+        if (const auto advice = cam_sort::toolChangeAdvice(cam, p.setup.id)) // gap B6
+            s.notes.push_back(*advice + ".");
         inputs.push_back(std::move(s));
     }
     // The stock boxes: the setups resolve (the gate says so).

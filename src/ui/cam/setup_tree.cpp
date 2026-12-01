@@ -12,6 +12,7 @@
 
 #include <ray_api/cam_clipboard.h>
 #include <ray_api/cam_setup.h>
+#include <ray_api/cam_sort.h>
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QJsonArray>
@@ -63,6 +64,10 @@ constexpr UiCommand kCamTreeCommands[] = {
     {"cam.tree.paste", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Paste Operations or Setup"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "CAM"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Pastes copied operations after the selected operation or into the selected setup, or a copied setup after the selected one (Ctrl+V in the CAM tree)"), "", CommandContext::Cam, ""},
+    // Gap B6.
+    {"cam.tree.sortByTool", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sort Operations by Tool"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "CAM"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Orders the selected setup's operations for the fewest tool changes, keeping roughing before finishing, spot and drill before tap, ream and bore, and rest machining after what it follows"), "", CommandContext::Cam, ""},
 };
 
 // Gap 5: the application's clipboard of operations and setups (every open document shares it).
@@ -660,8 +665,15 @@ QVariant SetupTreeModel::data(const QModelIndex& index, int role) const
                    ? badge->message
                    : QString();
     case WarningsRole: {
-        if (r->setup)
-            return QString();
+        if (r->setup) {
+            // Gap B6: the tool changes sorting would save, with what they cost.
+            doc::Document* d = liveDoc();
+            const doc::DocStatePtr state = d ? d->state() : nullptr;
+            if (!state || !state->cam)
+                return QString();
+            const auto advice = api::cam_sort::toolChangeAdvice(*state->cam, r->setupId);
+            return advice ? qs(*advice) : QString();
+        }
         const auto it = statuses_.ops.find(r->opId);
         if (it == statuses_.ops.end() || it->second.status != cam::OpStatus::UpToDate || !it->second.toolpath)
             return QString();
@@ -970,6 +982,17 @@ QString SetupTreeModel::commandReason(const QString& id) const
     }
     if (r == nullptr)
         return trt("Select a setup or an operation in the CAM tree first");
+    if (id == QLatin1String("cam.tree.sortByTool")) { // gap B6
+        doc::Document* d = liveDoc();
+        const doc::DocStatePtr state = d ? d->state() : nullptr;
+        auto sorted = state && state->cam ? api::cam_sort::sortByTool(*state->cam, r->setupId)
+                                          : Result<api::cam_sort::Sorted>(tl::unexpected(Error{}));
+        if (!sorted)
+            return trt("Select a setup first");
+        if (!sorted->changed())
+            return trt("The operations already change tools as little as their order allows");
+        return {};
+    }
     if (id == QLatin1String("cam.tree.copy") || id == QLatin1String("cam.tree.cut") ||
         id == QLatin1String("cam.tree.duplicate")) {
         if (!selectedSetup() && selectedOperations().empty())
@@ -996,6 +1019,8 @@ bool SetupTreeModel::runCommand(const QString& id)
         return paste();
     if (id == QLatin1String("cam.tree.duplicate"))
         return duplicate();
+    if (id == QLatin1String("cam.tree.sortByTool"))
+        return sortByTool();
     const int row = current_;
     const Row* r = rowAt(row);
     if (r == nullptr)
@@ -1252,6 +1277,24 @@ bool SetupTreeModel::duplicate()
         return false;
     }
     return pasteRun(p->command, p->argsJson, p->newIds, trt("Duplicate"));
+}
+
+// ---------- gap B6: sort by tool ----------
+bool SetupTreeModel::sortByTool()
+{
+    const Row* r = rowAt(current_);
+    doc::Document* d = liveDoc();
+    const doc::DocStatePtr state = d ? d->state() : nullptr;
+    if (r == nullptr || !state || !state->cam) {
+        setMessage(trt("Select a setup first"));
+        return false;
+    }
+    auto sorted = api::cam_sort::sortByTool(*state->cam, r->setupId);
+    if (!sorted || !sorted->changed()) {
+        setMessage(trt("The operations already change tools as little as their order allows"));
+        return false;
+    }
+    return run("cam.batch", api::cam_sort::reorderBatchJson(sorted->order), trt("Sort by tool"));
 }
 
 } // namespace ray::ui

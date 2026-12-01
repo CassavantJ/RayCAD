@@ -691,6 +691,36 @@ Result<ResolvedGeometry> resolveSetupGeometry(const GeometryRequest& request, Jo
                 geom.selectedShapeIndex.push_back(static_cast<int>(part - setup.partBodies.begin()));
             }
         }
+        // Gap B7: sketch curves, each reference one more shape of free edges (cam.h resolveSetupGeometry).
+        if (!request.op.sketchGeometry.empty()) {
+            auto profiles = detail::sketchProfiles(snapshot, request.op);
+            if (!profiles) {
+                return tl::unexpected(profiles.error());
+            }
+            if (request.op.geometry.empty()) {
+                // Only sketch curves: no body is the finished part here (cam.h resolveSetupGeometry).
+                geom.partShapes.clear();
+                geom.partNames.clear();
+            }
+            geom.sketchShapesFrom = geom.partShapes.size();
+            for (std::size_t i = 0; i < profiles->size(); ++i) {
+                auto edges = kernel::profileEdges((*profiles)[i]);
+                if (!edges) {
+                    return failure(edges.error().code == ErrorCode::KernelFailure ? ErrorCode::KernelFailure
+                                                                                  : ErrorCode::ReferenceBroken,
+                                   "Sketch curves " + std::to_string(i + 1) + " of " + label(request.op) + ": " +
+                                       edges.error().message);
+                }
+                const int index = static_cast<int>(geom.partShapes.size());
+                const auto curves = static_cast<std::uint32_t>((*profiles)[i].loops.front().curves.size());
+                geom.partShapes.push_back(*edges);
+                geom.partNames.emplace_back();
+                for (std::uint32_t k = 0; k < curves; ++k) {
+                    geom.selected.push_back(kernel::SubId{kernel::SubKind::Edge, k});
+                    geom.selectedShapeIndex.push_back(index);
+                }
+            }
+        }
         return geom;
     } catch (const std::bad_alloc&) {
         return failure(ErrorCode::Internal, "Out of memory while resolving a setup");
