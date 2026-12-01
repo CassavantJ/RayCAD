@@ -172,6 +172,16 @@ Item {
                 onClicked: Commands.trigger("sketch.tool.construction")
             }
             ToolButton {
+                objectName: "sketchTool.grid"
+                iconName: "grid"
+                checked: AppSettings.values["view.sketchGrid"] === true
+                toolTipText: qsTr("Sketch grid in the background") + root.shortcut("view.toggleSketchGrid", hovered)
+                Accessible.name: qsTr("Sketch grid")
+                Accessible.checkable: true
+                Accessible.checked: checked
+                onClicked: Commands.trigger("view.toggleSketchGrid")
+            }
+            ToolButton {
                 objectName: "sketchFinish"
                 iconName: "finish"
                 toolTipText: qsTr("Finish the sketch") + root.shortcut("sketch.mode.finish", hovered)

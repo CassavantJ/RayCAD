@@ -148,6 +148,9 @@ std::vector<KeyDef> makeKeys()
         "Show the model origin in the 3D view of the CAM and Simulate workspaces, where the setup's WCS is the "
         "origin that matters",
         booleanSchema(), Value::boolean(false));
+    add("view.sketchGrid", "Sketch grid",
+        "A grid on the sketch plane behind the geometry while a sketch is edited, its spacing following the zoom",
+        booleanSchema(), Value::boolean(false));
     // ---- window ----
     add("window.x", "Window left", "Left edge of the main window in logical pixels", integerRange(-100000, 100000),
         Value());
@@ -560,6 +563,7 @@ UserSettings SettingsStore::Impl::typed() const
     s.navigationPreset = str("navigation.preset");
     s.originInDesign = optBool("view.origin.model").value_or(true);
     s.originInCam = optBool("view.origin.cam").value_or(false);
+    s.sketchGrid = optBool("view.sketchGrid").value_or(false);
     const auto x = optInt("window.x");
     const auto y = optInt("window.y");
     const auto w = optInt("window.width");

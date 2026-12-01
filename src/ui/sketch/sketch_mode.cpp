@@ -5,6 +5,7 @@
 #include "../scene_controller.h"
 #include "../selection_model.h"
 #include "../session.h"
+#include "../settings.h"
 #include "../theme_object.h"
 #include "../ui_commands.h"
 #include "../units.h"
@@ -199,7 +200,7 @@ SketchModel::SketchModel(SceneController* scene, SelectionModel* selection, Sess
 SketchModel::~SketchModel()
 {
     if (commands_) {
-        for (const char* prefix : {"sketch.tool.", "sketch.mode.", "feature.sketch.add"})
+        for (const char* prefix : {"sketch.tool.", "sketch.mode.", "feature.sketch.add", "view.toggleSketchGrid"})
             commands_->setUiHandler(QString::fromLatin1(prefix), {});
         commands_->setContextProbe({});
     }
@@ -216,6 +217,7 @@ SketchModel* SketchModel::create(QQmlEngine* qml, QJSEngine*)
     CommandCatalog* commands = nullptr;
     UnitsObject* units = nullptr;
     ThemeObject* theme = nullptr;
+    SettingsObject* settings = nullptr;
     if (qml != nullptr) {
         const QString uri = QStringLiteral("RayCad.Ui");
         scene = qml->singletonInstance<SceneController*>(uri, QStringLiteral("Scene"));
@@ -225,11 +227,13 @@ SketchModel* SketchModel::create(QQmlEngine* qml, QJSEngine*)
         commands = qml->singletonInstance<CommandCatalog*>(uri, QStringLiteral("Commands"));
         units = qml->singletonInstance<UnitsObject*>(uri, QStringLiteral("Units"));
         theme = qml->singletonInstance<ThemeObject*>(uri, QStringLiteral("Theme"));
+        settings = qml->singletonInstance<SettingsObject*>(uri, QStringLiteral("AppSettings"));
     }
     auto* model = new SketchModel(scene, selection, session, context);
     model->setCommands(commands);
     model->setUnits(units);
     model->setTheme(theme);
+    model->setSettings(settings);
     return model; // owned by the engine
 }
 
@@ -243,6 +247,23 @@ void SketchModel::setTheme(ThemeObject* theme)
     theme_ = theme;
 }
 
+void SketchModel::setSettings(SettingsObject* settings)
+{
+    if (settings_)
+        disconnect(settings_, nullptr, this, nullptr);
+    settings_ = settings;
+    if (settings_) // the grid's setting: redrawn only when a setting changes
+        connect(settings_, &SettingsObject::changed, this, [this] {
+            if (gridOn() != gridDrawn_)
+                updateOverlay();
+        });
+}
+
+bool SketchModel::gridOn() const
+{
+    return settings_ && settings_->value(QStringLiteral("view.sketchGrid")).toBool();
+}
+
 void SketchModel::setCommands(CommandCatalog* commands)
 {
     commands_ = commands;
@@ -254,7 +275,7 @@ void SketchModel::setCommands(CommandCatalog* commands)
                                                             : trs("The sketch tools are not available");
                                             },
                                             [self](const QString& id) { return self && self->runCommand(id); }};
-    for (const char* prefix : {"sketch.tool.", "sketch.mode.", "feature.sketch.add"})
+    for (const char* prefix : {"sketch.tool.", "sketch.mode.", "feature.sketch.add", "view.toggleSketchGrid"})
         commands_->setUiHandler(QString::fromLatin1(prefix), handler);
     // Which shortcuts work: the sketch tools' while a sketch is edited, the model tools' otherwise (ui_commands.h).
     commands_->setContextProbe(
@@ -1692,6 +1713,52 @@ void SketchModel::updateOverlay()
             return S::Conflict;
         return construction ? S::Construction : base;
     };
+    // The sketch grid (view.sketchGrid): behind everything, through the origin along its axes. The spacing is 1, 2 or
+    // 5 times a power of ten in the document's display unit, the smallest that keeps lines kGridMinPx apart on screen
+    // at the middle of the view; every line on a multiple of the next power of ten is a major one. Display only.
+    gridDrawn_ = gridOn();
+    if (gridDrawn_) {
+        constexpr double kGridMinPx = 14.0;
+        constexpr double kMaxLines = 400; // per direction; past that (a plane seen edge on) no grid
+        std::optional<Vec2> c[4] = {toPlane(QPointF(0, 0)), toPlane(QPointF(w, 0)), toPlane(QPointF(0, h)),
+                                    toPlane(QPointF(w, h))};
+        const auto mid = toPlane(QPointF(w / 2, h / 2)), mid1 = toPlane(QPointF(w / 2 + 1, h / 2));
+        if (c[0] && c[1] && c[2] && c[3] && mid && mid1) {
+            Vec2 lo = *c[0], hi = *c[0];
+            for (const auto& p : c) {
+                lo = {std::min(lo.x, p->x), std::min(lo.y, p->y)};
+                hi = {std::max(hi.x, p->x), std::max(hi.y, p->y)};
+            }
+            const double mmPerPx = su::distance(*mid, *mid1);
+            const double unit = units_ && units_->system() == UnitSystem::Inch ? 25.4 : 1.0;
+            const double wanted = kGridMinPx * mmPerPx / unit; // in the display unit
+            if (wanted > 0 && std::isfinite(wanted)) {
+                const double decade = std::pow(10.0, std::floor(std::log10(wanted)));
+                double step = decade;
+                for (const double f : {1.0, 2.0, 5.0, 10.0}) {
+                    if (decade * f >= wanted) {
+                        step = decade * f;
+                        break;
+                    }
+                }
+                const double major = std::pow(10.0, std::floor(std::log10(step) + 1e-9) + 1.0);
+                const long long every = std::llround(major / step);
+                const double s = step * unit; // mm
+                const long long x0 = static_cast<long long>(std::ceil(lo.x / s)),
+                                x1 = static_cast<long long>(std::floor(hi.x / s));
+                const long long y0 = static_cast<long long>(std::ceil(lo.y / s)),
+                                y1 = static_cast<long long>(std::floor(hi.y / s));
+                if (x1 - x0 < kMaxLines && y1 - y0 < kMaxLines) {
+                    for (long long i = x0; i <= x1; ++i)
+                        polyline({{double(i) * s, lo.y}, {double(i) * s, hi.y}},
+                                 i % every == 0 ? S::GridMajor : S::GridMinor, false);
+                    for (long long i = y0; i <= y1; ++i)
+                        polyline({{lo.x, double(i) * s}, {hi.x, double(i) * s}},
+                                 i % every == 0 ? S::GridMajor : S::GridMinor, false);
+                }
+            }
+        }
+    }
     // The sketch's origin: its x and y axes, short and of one length on screen, in the axis colours.
     if (const su::ViewPoint* o = display_.origin()) {
         const auto q0 = project(o->p), qx = project(su::add(o->p, {1, 0})), qy = project(su::add(o->p, {0, 1}));
@@ -1784,6 +1851,8 @@ std::optional<FeatureId> SketchModel::featureId() const
 // ---------- commands ----------
 QString SketchModel::commandReason(const QString& id) const
 {
+    if (id == QLatin1String("view.toggleSketchGrid"))
+        return active_ ? QString() : trs("Open a sketch first (New Sketch)");
     api::IApp* a = app();
     if (id == QLatin1String("feature.sketch.add") || id == QLatin1String("sketch.mode.new")) {
         if (a == nullptr)
@@ -1808,6 +1877,12 @@ QString SketchModel::commandReason(const QString& id) const
 
 bool SketchModel::runCommand(const QString& id)
 {
+    if (id == QLatin1String("view.toggleSketchGrid")) {
+        if (!active_ || !settings_)
+            return false;
+        settings_->set(QStringLiteral("view.sketchGrid"), !gridOn());
+        return true;
+    }
     if (id == QLatin1String("feature.sketch.add") || id == QLatin1String("sketch.mode.new")) {
         newSketch();
         return true;

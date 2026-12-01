@@ -26,11 +26,14 @@
 #include "scene_controller.h"
 #include "selection_model.h"
 #include "session.h"
+#include "settings.h"
 #include "shortcuts.h"
 #include "sketch/sketch_mode.h"
 #include "sketch/sketch_overlay.h"
+#include "theme_object.h"
 #include "viewport_item.h"
 
+#include <ray_api/settings.h>
 #include <ray_api/sketch_edit.h>
 #include <ray_api/viewer.h>
 #include <ray_render/viewport.h>
@@ -683,4 +686,58 @@ int main(int argc, char** argv)
     QGuiApplication app(argc, argv);
     QGuiApplication::setQuitOnLastWindowClosed(false);
     return Catch::Session().run(argc, argv);
+}
+
+// The sketch grid (view.toggleSketchGrid, the toolbar's grid button): off by default, a command enabled only while a
+// sketch is edited, kept as the view.sketchGrid setting; drawn behind the sketch (minor and major lines) and gone
+// again when toggled off. Screenshots (RAY_T092_SHOTS): sketch_grid_{dark,light}.
+TEST_CASE("the sketch grid: toggled while sketching, kept as a setting, drawn behind the sketch", "[sketch][grid]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.newDocument();
+    ui::CommandCatalog* commands = w.host->commands();
+    const auto grid = [&] {
+        int minor = 0, major = 0;
+        for (const ui::SketchOverlayScene::Line& l : w.sketch()->overlay().lines) {
+            minor += l.style == ui::SketchOverlayScene::Style::GridMinor ? 1 : 0;
+            major += l.style == ui::SketchOverlayScene::Style::GridMajor ? 1 : 0;
+        }
+        return std::make_pair(minor, major);
+    };
+    CHECK(!w.host->settings()->value(QStringLiteral("view.sketchGrid")).toBool()); // off by default
+    CHECK(!commands->info(QStringLiteral("view.toggleSketchGrid")).value(QStringLiteral("enabled")).toBool());
+
+    enterXy(w);
+    REQUIRE(w.run("sketch.tool.rectangle"));
+    w.clickAt({10, 5});
+    w.clickAt({50, 30});
+    REQUIRE(w.settled());
+    CHECK(grid() == std::make_pair(0, 0));
+    CHECK(commands->info(QStringLiteral("view.toggleSketchGrid")).value(QStringLiteral("enabled")).toBool());
+    REQUIRE(w.run("view.toggleSketchGrid"));
+    CHECK(w.host->settings()->value(QStringLiteral("view.sketchGrid")).toBool());
+    CHECK(commands->info(QStringLiteral("view.toggleSketchGrid")).value(QStringLiteral("marked")).toBool());
+    CHECK(w.find(QStringLiteral("sketchTool.grid"))->property("checked").toBool());
+    const auto [minor, major] = grid();
+    CHECK(minor > 4);
+    CHECK(major >= 2);
+    // Behind the sketch: the grid's lines come before the geometry's in the overlay's own order.
+    CHECK(w.sketch()->overlay().lines.front().style != ui::SketchOverlayScene::Style::Geometry);
+    w.moveTo({70, 40});
+    const QString was = w.host->theme()->property("mode").toString();
+    for (const char* mode : {"dark", "light"}) {
+        w.host->theme()->setProperty("mode", QString::fromLatin1(mode));
+        w.shot((std::string("sketch_grid_") + mode).c_str());
+    }
+    w.host->theme()->setProperty("mode", was);
+    auto store = api::settingsOf(*w.host->app());
+    REQUIRE(store);
+    CHECK(store->get().sketchGrid);
+
+    REQUIRE(w.run("view.toggleSketchGrid"));
+    CHECK(grid() == std::make_pair(0, 0));
+    CHECK(!store->get().sketchGrid);
+    REQUIRE(w.run("sketch.mode.finish"));
+    w.checkNoWarnings();
 }

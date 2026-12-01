@@ -62,6 +62,7 @@ class CommandCatalog;
 class SceneController;
 class SelectionModel;
 class Session;
+class SettingsObject;
 class ThemeObject;
 class UnitsObject;
 class ViewportItem;
@@ -81,7 +82,9 @@ struct SketchOverlayScene {
         Guide,
         Highlight,
         OriginX,
-        OriginY
+        OriginY,
+        GridMinor, // the sketch grid (view.sketchGrid), behind everything
+        GridMajor
     };
     struct Line {
         Style style;
@@ -135,6 +138,9 @@ public:
     void setCommands(CommandCatalog* commands);
     void setUnits(UnitsObject* units);
     void setTheme(ThemeObject* theme);
+    // view.sketchGrid (the grid behind the sketch) is read and toggled here.
+    void setSettings(SettingsObject* settings);
+    bool gridOn() const;
 
     bool active() const { return active_; }
     bool placing() const { return placing_; }
@@ -291,6 +297,8 @@ private:
     QPointer<CommandCatalog> commands_;
     QPointer<UnitsObject> units_;
     QPointer<ThemeObject> theme_;
+    QPointer<SettingsObject> settings_;
+    bool gridDrawn_ = false; // what the overlay last drew (a change of another setting redraws nothing)
     QPointer<ViewportItem> view_;
     QList<QMetaObject::Connection> viewConnections_;
 
