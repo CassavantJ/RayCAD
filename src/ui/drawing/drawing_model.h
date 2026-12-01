@@ -362,12 +362,15 @@ public:
     // Shift+F: the section being placed, or the selected section view, looks the other way.
     bool canFlip() const;
     Q_INVOKABLE void flip();
-    // The grips of the selected section or detail view, on its parent, in sheet mm; what dragging one to a sheet
-    // point makes (the sheet item draws it while dragging), and the edit on release (one undo step).
+    // The grips of the selected section or detail view, on its parent, and of the one selected linear dimension (its
+    // dimension line: DimLine, on the line a quarter of its length from the end farther from the text), in sheet mm;
+    // what dragging one to a sheet point makes (the sheet item draws it while dragging), and the edit on release (one
+    // undo step: a dimension line's new Annotation::lineOffset, its text riding on it).
     struct Grip {
-        enum class Kind : std::uint8_t { CutA, CutB, DetailCentre, DetailRim } kind = Kind::CutA;
+        enum class Kind : std::uint8_t { CutA, CutB, DetailCentre, DetailRim, DimLine } kind = Kind::CutA;
         drawing::ViewId view;
         Vec2 at{};
+        std::optional<drawing::AnnotationId> annotation; // DimLine
     };
     struct GripShape {
         bool circle = false;
@@ -489,6 +492,12 @@ private:
     // measures while it keeps an old one has it cleared, when the change came from a new step (not undo or redo)
     // and the build is of the state shown.
     void keepLastValues(const Refreshed& r);
+    // The selected linear dimension's line grip (drawing_annotate.cpp), what dragging it shows, and the edit.
+    std::optional<Grip> dimLineGrip() const;
+    std::optional<GripShape> dimLinePreview(const Grip& grip, Vec2 at) const;
+    bool dropDimLine(const Grip& grip, Vec2 at);
+    // The annotation with its text moved by (dx, dy) sheet mm; one with a line offset takes its line along across.
+    drawing::Annotation textMoved(const drawing::Annotation& a, double dx, double dy) const;
     drawing::View* findViewIn(drawing::Drawing& d, const QString& id) const;
     QVariantMap viewEntry(const drawing::PlacedView& placed) const;
     // drawing_views.cpp

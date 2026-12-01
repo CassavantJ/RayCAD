@@ -94,6 +94,16 @@ struct PlacedAnnotation {
     Box3 box{};              // around its text and symbols (x, y); empty (min > max) when nothing is drawn
     Vec2 textAt{};           // the text position (Annotation::textPos placed): the grip that moves it
     std::vector<Vec2> grips; // the points it is attached to (extension line origins, arrow tips, leader ends)
+    // A linear dimension's line (a set's first), for the grip that moves it apart from its text: from the first
+    // extension line's foot `a` to the second's `b`, its unit `normal` (square to the measuring direction, the side a
+    // positive Annotation::lineOffset is on) and its `offset` from the first extension line's origin along it (what
+    // lineOffset is, or would be: the line through the text).
+    struct DimLine {
+        Vec2 a{}, b{};
+        Vec2 normal{0, 1};
+        double offset = 0;
+    };
+    std::optional<DimLine> line;
 };
 
 // A part of the title block on the sheet, for a double-click that edits it: a cell showing `field`, a line of the

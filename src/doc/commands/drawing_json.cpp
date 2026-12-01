@@ -912,10 +912,14 @@ Result<Annotation> readAnnotation(const Value& v, const std::string& where, bool
         RAY_DJ_TRY(decimals, ranged(r, "decimals", 0, 0, 8, true));
         a.decimals = static_cast<int>(*decimals);
     }
-    a.extraJson =
-        extras(v, {"arrangement", "characteristic", "datums",   "decimals", "diameterZone", "dir",       "id",
-                   "kind",        "label",          "lastGood", "modifier", "prefix",       "process",   "refs",
-                   "roughness",   "suffix",         "text",     "textPos",  "tolValue",     "tolerance", "view"});
+    if (r.find("lineOffset") != nullptr) {
+        RAY_DJ_TRY(offset, ranged(r, "lineOffset", 0, -1e6, 1e6));
+        a.lineOffset = *offset;
+    }
+    a.extraJson = extras(v, {"arrangement", "characteristic", "datums",    "decimals",  "diameterZone", "dir",
+                             "id",          "kind",           "label",     "lastGood",  "lineOffset",   "modifier",
+                             "prefix",      "process",        "refs",      "roughness", "suffix",       "text",
+                             "textPos",     "tolValue",       "tolerance", "view"});
     if (auto ok = checkAnnotation(a, where, args); !ok) {
         return tl::unexpected(ok.error());
     }
@@ -991,6 +995,9 @@ Value toJson(const Annotation& a)
     }
     if (a.decimals) {
         m.push_back({"decimals", num(*a.decimals)});
+    }
+    if (a.lineOffset) {
+        m.push_back({"lineOffset", num(*a.lineOffset)});
     }
     if (!a.lastGood.empty()) {
         Value::Array list;

@@ -297,6 +297,14 @@ command palette. Their keys work while a drawing is open:
   can place several.
 - **Select** a dimension or annotation with a click (Ctrl or Shift adds to the selection). **Drag** its text to move
   it; the arrow keys move it 1 mm (10 mm with Shift). **Delete** removes the selected ones in one step.
+- **Move a dimension's line apart from its text:** a selected horizontal, vertical, aligned, baseline or chain
+  dimension has a square grip on its dimension line, a quarter of the way in from the end away from the text. Drag
+  it to move the line nearer to or farther from the part (straight across the line only): the extension lines
+  follow, and the text rides on the line at the place along it where you put it (it stays centred if you never moved
+  it along). One undo step, "Move Line of Dimension 40". The line's distance from the part is then kept with the
+  dimension. Dragging the text afterwards slides it along the line, and across the line it takes the line with it
+  (the whole dimension moves, as before); a dimension whose line was never dragged works as it always did, its line
+  through its text.
 - **Edit** in the panel (or double-click it): the value written instead of the measured one (`<>` stands for the
   measured value inside other text), a prefix such as `2X` and a suffix such as `TYP`, the tolerance (symmetric,
   deviation, limits or a fit class such as `H7`: choosing Fit class starts it at `H7`, type yours over it), a note's
@@ -361,7 +369,7 @@ the model is still rebuilding.
 
 ## What is not there yet
 
-- Dimensions on section views, and dragging a dimension's line apart from its text.
+- Dimensions on section views; a separate line grip on diameter, radius, angle and ordinate dimensions.
 - Auxiliary views (looking square onto a slanted face) and broken views (a long part with its middle left out).
 - A section or detail on another sheet than the view it was taken from.
 - An editor for title block templates in the window (edit the file; see "Make your own template"), logos and

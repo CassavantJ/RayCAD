@@ -5,6 +5,8 @@
 //     in Pen::Broken (so PDF and DXF mark it alike), never as a value; cleared again by the same command.
 //   - decimals per dimension (Annotation::decimals) and per tolerance (Tolerance::decimals) over the style's: lengths,
 //     angles, tolerances, limits, a hole callout and a feature control frame, ISO and ASME inch; stored only when set.
+//   - the dimension line apart from its text (Annotation::lineOffset): the line and extension lines where the offset
+//     says, the text on the line where its position is along it, PlacedAnnotation::line for the grip.
 #include "drawing_doc.h"
 
 #include <ray_drawing/annotations.h>
@@ -300,6 +302,104 @@ TEST_CASE("Decimals are stored only when set, and checked", "[drawing][annotatio
     d.run(api::drawing::annotationEditCommand(dr.id, a));
     const std::string plain = api::drawing::annotationEditCommand(dr.id, stored(d, 1)).argsJson;
     CHECK(plain.find("decimals") == std::string::npos);
+}
+
+TEST_CASE("A dimension line apart from its text: its offset stored, the text on it, the extension lines to it",
+          "[drawing][annotations][lineoffset]")
+{
+    Doc d;
+    blockWithHole(d);
+    const Drawing dr = addDrawing(d, UnitSystem::Metric, "Hole");
+    const ViewId front = dr.sheets[0].views[0].id;
+    const SheetGraphics plain = sheetOf(d);
+    const PlacedView* pv = nullptr;
+    for (const PlacedView& p : plain.views) {
+        if (p.id == front) {
+            pv = &p;
+        }
+    }
+    REQUIRE(pv != nullptr);
+    const auto onSheet = [&](Vec2 v) {
+        return Vec2{pv->position.x + pv->scale * (v.x - pv->anchor.x),
+                    pv->position.y + pv->scale * (v.y - pv->anchor.y)};
+    };
+    // The top edge's width (front view: x right, z up), the text 8 view mm above it.
+    const Vec2 P1 = onSheet({0, 20}), P2 = onSheet({40, 20});
+    const Vec2 textSheet = onSheet({20, 28});
+    Annotation a = annotation(1, AnnotationKind::Linear, front,
+                              {refTo(d, vertexAt(d.shape(), {0, 0, 20})), refTo(d, vertexAt(d.shape(), {40, 0, 20}))},
+                              {textSheet.x - pv->position.x, textSheet.y - pv->position.y});
+    d.run(api::drawing::annotationAddCommand(dr.id, dr.sheets[0].id, a));
+    const auto placedOf = [&](const SheetGraphics& g) {
+        for (const PlacedAnnotation& p : g.annotations) {
+            if (p.id == idOf(1)) {
+                return p;
+            }
+        }
+        FAIL("not placed");
+        return g.annotations.front();
+    };
+    // The line through the text: its offset is the text's height over the edge; no key stored.
+    {
+        const SheetGraphics g = sheetOf(d);
+        const PlacedAnnotation p = placedOf(g);
+        REQUIRE(p.line);
+        CHECK(p.line->normal.x == Approx(0).margin(1e-12));
+        CHECK(p.line->normal.y == Approx(1));
+        CHECK(p.line->offset == Approx(textSheet.y - P1.y));
+        CHECK(p.line->a.x == Approx(P1.x));
+        CHECK(p.line->b.x == Approx(P2.x));
+        CHECK(doc::drawingToJson(drawingOf(d)).find("lineOffset") == std::string::npos);
+    }
+    // The line 20 mm above the edge, the text left where it was: the line and its text move, the text keeps its
+    // place along it, the extension lines reach past it.
+    a.lineOffset = 20;
+    d.run(api::drawing::annotationEditCommand(dr.id, a));
+    CHECK(doc::drawingToJson(drawingOf(d)).find(R"("lineOffset":20)") != std::string::npos);
+    auto back = doc::drawingFromJson(doc::drawingToJson(drawingOf(d)));
+    REQUIRE(back);
+    CHECK(findAnnotation(back->sheets[0], idOf(1))->lineOffset == 20);
+    const DimStyle style = drawingOf(d).style;
+    const auto check = [&](double alongX) {
+        const SheetGraphics g = sheetOf(d);
+        const PlacedAnnotation p = placedOf(g);
+        REQUIRE(p.line);
+        CHECK(p.line->offset == Approx(20));
+        CHECK(p.line->a.y == Approx(P1.y + 20));
+        bool dimLine = false, ext1 = false, ext2 = false;
+        const Prim* text = nullptr;
+        for (const Prim* x : primsOf(g, 1)) {
+            if (x->kind == Prim::Kind::Text) {
+                text = x;
+            }
+            if (x->kind != Prim::Kind::Line) {
+                continue;
+            }
+            const Vec2 s = x->pts[0], e = x->pts[1];
+            dimLine = dimLine || (std::abs(s.y - (P1.y + 20)) < 1e-9 && std::abs(e.y - (P1.y + 20)) < 1e-9);
+            for (const auto& [P, hit] : {std::pair{P1, &ext1}, std::pair{P2, &ext2}}) {
+                *hit = *hit || (std::abs(s.x - P.x) < 1e-9 && std::abs(e.x - P.x) < 1e-9 &&
+                                std::abs(s.y - (P.y + style.extensionGap)) < 1e-9 &&
+                                std::abs(e.y - (P.y + 20 + style.extensionOvershoot)) < 1e-9);
+            }
+        }
+        CHECK(dimLine);
+        CHECK(ext1);
+        CHECK(ext2);
+        REQUIRE(text != nullptr);
+        CHECK(text->text == "40");
+        CHECK(text->pts[0].x == Approx(alongX)); // where the text is along the line
+        CHECK(text->pts[0].y > P1.y + 20);       // on the line (above it, ISO)
+        CHECK(text->pts[0].y < P1.y + 20 + style.textHeight * 2);
+        CHECK(p.textAt.y == Approx(textSheet.y)); // its own position is as it was
+    };
+    check(textSheet.x);
+    // The text moved along: the line stays.
+    a.textPos.x += 5;
+    d.run(api::drawing::annotationEditCommand(dr.id, a));
+    check(textSheet.x + 5);
+    // The value is the same whatever the line's place.
+    CHECK(resolvedOf(d, 1).text == std::vector<std::string>{"40"});
 }
 
 TEST_CASE("drawing.annotation.remember refuses what is not an annotation's value", "[drawing][annotations][lastgood]")

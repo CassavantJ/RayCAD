@@ -25,7 +25,9 @@
 //              Shift+F turns the section being placed (or the selected one) round. The selected section view's
 //              cutting line has a grip at each end, the selected detail view's circle one at its centre and one on
 //              its rim, drawn on the parent: a drag moves them with a live outline and commits one edit on release
-//              (a cut end stays horizontal or vertical with the other unless Ctrl is held).
+//              (a cut end stays horizontal or vertical with the other unless Ctrl is held). The one selected linear
+//              dimension has a grip on its dimension line: a drag moves the line square to it (a live outline), its
+//              text riding on it, one edit on release (DrawingModel::Grip::Kind::DimLine).
 //   Cursors    a crosshair while a tool is active, an open hand while Space is held, a closed hand while panning,
 //              the move cursor over a view, an annotation or a grip that a drag moves (a detail's rim grip: the
 //              resize cursor).

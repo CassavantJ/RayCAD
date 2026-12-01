@@ -8,7 +8,8 @@
 //   - Export PDF and DXF write their files; Undo of the drawing's creation closes the view; undo steps name the view
 //   - dimensions and annotations with the mouse (the part with an 8 mm hole): Smart Dimension on two snapped vertices
 //     (the value is the model's 40 mm), Vertical, Diameter and Hole Callout on the hole, a Note with a leader typed in
-//     its field; a dimension's text dragged and undone; one re-attached; the model changed (the height follows); PDF
+//     its field; a dimension's text dragged and undone; its dimension line dragged by its grip apart from the text
+//     (one step, the text riding on it) and undone; one re-attached; the model changed (the height follows); PDF
 //     (more text than without) and DXF (the values on the DIMENSION layer); the hole deleted (its dimensions broken,
 //     drawn in Pen::Broken, counted in the status line, their reason in the panel; the value each last measured kept
 //     with it in one undo step and drawn struck through in parentheses, on the BROKEN layer in a DXF, and named in
@@ -378,6 +379,63 @@ TEST_CASE("dimensions and annotations placed with the mouse: snapped, previewed,
             return p != nullptr && std::abs(p->textAt.y - grip.y) < 1e-6 && idle();
         },
         kTimeoutMs));
+
+    // ---- The width's dimension line dragged 10 mm up by its grip, apart from its text: one step; undone ----
+    {
+        const drawing::PlacedAnnotation* before = placedAnnotation(drawings, width.id);
+        REQUIRE(before != nullptr);
+        REQUIRE(before->line.has_value());
+        const drawing::PlacedAnnotation was = *before;
+        QTest::mouseClick(w.window(), Qt::LeftButton, Qt::NoModifier,
+                          screen(sheet, {(was.box.min.x + was.box.max.x) / 2, (was.box.min.y + was.box.max.y) / 2}));
+        std::optional<DrawingModel::Grip> lineGrip;
+        REQUIRE(QTest::qWaitFor(
+            [&] {
+                for (const DrawingModel::Grip& g : drawings->grips()) {
+                    if (g.kind == DrawingModel::Grip::Kind::DimLine && g.annotation == width.id)
+                        lineGrip = g;
+                }
+                return lineGrip.has_value();
+            },
+            5000));
+        // On the line, clear of the text.
+        CHECK(std::abs(lineGrip->at.y - was.line->a.y) < 1e-6);
+        CHECK((lineGrip->at.x < was.box.min.x || lineGrip->at.x > was.box.max.x));
+        const QPoint at = screen(sheet, lineGrip->at);
+        const int up = static_cast<int>(std::lround(10 * sheet->zoom()));
+        QTest::mousePress(w.window(), Qt::LeftButton, Qt::NoModifier, at);
+        for (int i = 1; i <= 10; ++i)
+            QTest::mouseMove(w.window(), at - QPoint(0, up * i / 10), 10);
+        QTest::mouseRelease(w.window(), Qt::LeftButton, Qt::NoModifier, at - QPoint(0, up), 10);
+        const double lifted = up / sheet->zoom();
+        REQUIRE(QTest::qWaitFor(
+            [&] {
+                const drawing::Annotation* a = drawing::findAnnotation(*drawings->sheet(), width.id);
+                const drawing::PlacedAnnotation* p = placedAnnotation(drawings, width.id);
+                return a != nullptr && a->lineOffset && std::abs(*a->lineOffset - (was.line->offset + lifted)) < 0.05 &&
+                       p != nullptr && p->line && std::abs(p->line->offset - *a->lineOffset) < 1e-6 && idle();
+            },
+            kTimeoutMs));
+        CHECK(undoIs(w, QStringLiteral("Move Line of Dimension ") + len(40)));
+        const drawing::PlacedAnnotation* now = placedAnnotation(drawings, width.id);
+        // The text rode up with the line, where it was along it; its own position is as it was; the value the same.
+        CHECK(now->textAt.y == Approx(was.textAt.y).margin(1e-9));
+        CHECK(now->box.min.y == Approx(was.box.min.y + lifted).margin(0.05));
+        CHECK((now->box.min.x + now->box.max.x) / 2 == Approx((was.box.min.x + was.box.max.x) / 2).margin(0.05));
+        CHECK(texts(drawings, width.id).contains(len(40)));
+        QTest::qWait(200);
+        w.window()->grabWindow().save(QStringLiteral(RAY_SHOTS_DIR "/drawing_annotate_line.png"));
+        // Undo: the line through the text again.
+        REQUIRE(w.host->commands()->trigger(QStringLiteral("edit.undo")));
+        REQUIRE(QTest::qWaitFor(
+            [&] {
+                const drawing::Annotation* a = drawing::findAnnotation(*drawings->sheet(), width.id);
+                const drawing::PlacedAnnotation* p = placedAnnotation(drawings, width.id);
+                return a != nullptr && !a->lineOffset && p != nullptr &&
+                       std::abs(p->box.min.y - was.box.min.y) < 1e-6 && idle();
+            },
+            kTimeoutMs));
+    }
 
     // ---- Re-attach: the width's references picked again (the bottom corners); the rest of it kept ----
     REQUIRE(drawings->reattach(QString::fromStdString(width.id.value.toString())));

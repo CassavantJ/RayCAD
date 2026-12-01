@@ -572,8 +572,23 @@ Vec2 originOf(const RefGeom& g, Vec2 T)
     return T;
 }
 
+// Where a linear dimension's line goes: through T, or (Annotation::lineOffset) at that distance from P1 square to u,
+// with T moved onto it (its place along the line kept). Also what the line's grip needs.
+Vec2 lineThrough(const Annotation& a, Vec2 P1, Vec2 P2, Vec2 u, Vec2 T, std::optional<PlacedAnnotation::DimLine>& line)
+{
+    const Vec2 n = perp(u);
+    const Vec2 onLine = a.lineOffset ? add(T, mul(n, dot(sub(P1, T), n) + *a.lineOffset)) : T;
+    PlacedAnnotation::DimLine l;
+    l.normal = n;
+    l.offset = dot(sub(onLine, P1), n);
+    l.a = add(P1, mul(n, l.offset));
+    l.b = add(P2, mul(n, dot(sub(onLine, P2), n)));
+    line = l;
+    return onLine;
+}
+
 void drawOk(Ctx& c, const Annotation& a, const ResolvedAnnotation& r, const std::vector<RefGeom>& g, Vec2 T,
-            UnitSystem units, std::vector<Vec2>& grips)
+            UnitSystem units, std::vector<Vec2>& grips, std::optional<PlacedAnnotation::DimLine>& line)
 {
     const DimStyle& s = c.s;
     const double h = s.textHeight;
@@ -586,13 +601,16 @@ void drawOk(Ctx& c, const Annotation& a, const ResolvedAnnotation& r, const std:
         if (a.arrangement == Arrangement::Single) {
             auto lg = g.size() == 1 ? dimgeom::edgeLength(g[0], a.dir, T) : dimgeom::linearPair(g[0], g[1], a.dir, T);
             if (lg) {
-                linearDim(c, lg->p1, lg->p2, lg->u, T, vblock(0, false), false);
+                const Vec2 at = lineThrough(a, lg->p1, lg->p2, lg->u, T, line);
+                linearDim(c, lg->p1, lg->p2, lg->u, at, vblock(0, false), false);
                 grips.insert(grips.end(), {lg->p1, lg->p2});
             }
             break;
         }
-        // A set: the first line through T, a baseline set's further lines baselineSpacing apart away from the part.
+        // A set: the first line through T (or at its line offset), a baseline set's further lines baselineSpacing
+        // apart away from the part.
         double sideSign = 1;
+        Vec2 at = T;
         for (std::size_t i = 0; i + 1 < g.size(); ++i) {
             const RefGeom& from = a.arrangement == Arrangement::Chain ? g[i] : g[0];
             auto lg = dimgeom::linearPair(from, g[i + 1], a.dir, T);
@@ -601,11 +619,12 @@ void drawOk(Ctx& c, const Annotation& a, const ResolvedAnnotation& r, const std:
             }
             const Vec2 n = perp(lg->u);
             if (i == 0) {
-                sideSign = dot(sub(T, lg->p1), n) >= 0 ? 1 : -1;
+                at = lineThrough(a, lg->p1, lg->p2, lg->u, T, line);
+                sideSign = dot(sub(at, lg->p1), n) >= 0 ? 1 : -1;
                 grips.push_back(lg->p1);
             }
             const double k = a.arrangement == Arrangement::Baseline ? static_cast<double>(i) * s.baselineSpacing : 0;
-            linearDim(c, lg->p1, lg->p2, lg->u, add(T, mul(n, sideSign * k)), vblock(i, false), true);
+            linearDim(c, lg->p1, lg->p2, lg->u, add(at, mul(n, sideSign * k)), vblock(i, false), true);
             grips.push_back(lg->p2);
         }
         break;
@@ -898,7 +917,7 @@ void composeAnnotations(const Drawing& drawing, const Sheet& sheet, const std::m
             for (const RefGeom& x : r.refs) {
                 geo.push_back(toSheet(x, at->second));
             }
-            drawOk(c, a, r, geo, T, drawing.units, pa.grips);
+            drawOk(c, a, r, geo, T, drawing.units, pa.grips, pa.line);
         } else {
             // Broken: the text with "?" for each value, in a box, at the text position; no lines to geometry that
             // may no longer be there. The value it last measured (Annotation::lastGood), when it kept one, follows

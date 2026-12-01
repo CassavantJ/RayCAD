@@ -649,19 +649,105 @@ bool DrawingModel::selectNextBroken()
     return true;
 }
 
+// ---------- the dimension line's grip ----------
+namespace {
+const PlacedAnnotation* placedIn(const SheetGraphics* g, const AnnotationId& id)
+{
+    if (g == nullptr)
+        return nullptr;
+    for (const PlacedAnnotation& p : g->annotations) {
+        if (p.id == id)
+            return &p;
+    }
+    return nullptr;
+}
+} // namespace
+
+std::optional<DrawingModel::Grip> DrawingModel::dimLineGrip() const
+{
+    if (!graphics_ || selectedAnnotations_.size() != 1 || !tool_.name.isEmpty())
+        return std::nullopt;
+    const AnnotationId id{Uuid::fromString(selectedAnnotations_.front().toStdString())};
+    const PlacedAnnotation* p = placedIn(graphics_.get(), id);
+    if (p == nullptr || !p->line || p->status != AnnotationStatus::Ok)
+        return std::nullopt;
+    // A quarter of the line in from the end farther from the text, so the grip is clear of it.
+    const Vec2 a = p->line->a, b = p->line->b;
+    const Vec2 ab{b.x - a.x, b.y - a.y};
+    const double l2 = ab.x * ab.x + ab.y * ab.y;
+    const double t = l2 > 1e-12 ? ((p->textAt.x - a.x) * ab.x + (p->textAt.y - a.y) * ab.y) / l2 : 0.5;
+    const double k = t >= 0.5 ? 0.25 : 0.75;
+    Grip g;
+    g.kind = Grip::Kind::DimLine;
+    g.view = p->view;
+    g.at = Vec2{a.x + ab.x * k, a.y + ab.y * k};
+    g.annotation = p->id;
+    return g;
+}
+
+std::optional<DrawingModel::GripShape> DrawingModel::dimLinePreview(const Grip& grip, Vec2 at) const
+{
+    const PlacedAnnotation* p = grip.annotation ? placedIn(graphics_.get(), *grip.annotation) : nullptr;
+    if (p == nullptr || !p->line)
+        return std::nullopt;
+    const Vec2 n = p->line->normal;
+    const double delta = (at.x - grip.at.x) * n.x + (at.y - grip.at.y) * n.y;
+    GripShape out;
+    out.a = Vec2{p->line->a.x + n.x * delta, p->line->a.y + n.y * delta};
+    out.b = Vec2{p->line->b.x + n.x * delta, p->line->b.y + n.y * delta};
+    return out;
+}
+
+bool DrawingModel::dropDimLine(const Grip& grip, Vec2 at)
+{
+    const PlacedAnnotation* p = grip.annotation ? placedIn(graphics_.get(), *grip.annotation) : nullptr;
+    const Annotation* cur = grip.annotation ? findAnnotationById(idText(grip.annotation->value)) : nullptr;
+    if (p == nullptr || !p->line || cur == nullptr || !drawing_)
+        return false;
+    const Vec2 n = p->line->normal;
+    const double delta = (at.x - grip.at.x) * n.x + (at.y - grip.at.y) * n.y;
+    if (!std::isfinite(delta) || std::abs(delta) < 1e-6)
+        return false;
+    Annotation a = *cur;
+    a.lineOffset = p->line->offset + delta; // the text rides on the line, where it is along it
+    std::string text;
+    if (shown_) {
+        if (auto r = shown_->sheetState.annotations.find(a.id); r != shown_->sheetState.annotations.end())
+            text = r->second.text.empty() ? std::string() : r->second.text.front();
+    }
+    const doc::Command cmd = api::drawing::annotationEditCommand(*drawing_, a);
+    return runEdit(cmd.name, cmd.argsJson, tr("Move Line of %1").arg(annotationTitle(*cur, text)));
+}
+
+Annotation DrawingModel::textMoved(const Annotation& a, double dx, double dy) const
+{
+    Annotation moved = a;
+    moved.textPos = Vec2{a.textPos.x + dx, a.textPos.y + dy};
+    // A dimension whose line has its own place: the text moves along the line, and across it takes the line along
+    // (a text drag still moves the whole dimension; the line's grip moves the line alone).
+    if (a.lineOffset) {
+        if (const PlacedAnnotation* p = placedIn(graphics_.get(), a.id); p != nullptr && p->line)
+            moved.lineOffset = *a.lineOffset + dx * p->line->normal.x + dy * p->line->normal.y;
+    }
+    return moved;
+}
+
 // ---------- edits ----------
 bool DrawingModel::moveAnnotation(const QString& id, double dx, double dy)
 {
     const Annotation* a = findAnnotationById(id);
     if (a == nullptr || !std::isfinite(dx) || !std::isfinite(dy) || (dx == 0 && dy == 0))
         return false;
-    const Vec2 to{a->textPos.x + dx, a->textPos.y + dy};
+    const Annotation shifted = textMoved(*a, dx, dy);
+    const Vec2 to = shifted.textPos;
     std::string text;
     if (shown_) {
         if (auto r = shown_->sheetState.annotations.find(a->id); r != shown_->sheetState.annotations.end())
             text = r->second.text.empty() ? std::string() : r->second.text.front();
     }
-    const doc::Command cmd = api::drawing::annotationMoveCommand(*drawing_, a->id, to);
+    const doc::Command cmd = shifted.lineOffset != a->lineOffset
+                                 ? api::drawing::annotationEditCommand(*drawing_, shifted)
+                                 : api::drawing::annotationMoveCommand(*drawing_, a->id, to);
     pendingMove_ = std::make_pair(a->id, to);
     const AnnotationId moved = a->id;
     QPointer<DrawingModel> self(this);
@@ -1661,9 +1747,7 @@ void DrawingModel::dragPreview(const QString& id, double dx, double dy)
     const Annotation* a = findAnnotationById(id);
     if (a == nullptr || !tool_.name.isEmpty())
         return;
-    Annotation moved = *a;
-    moved.textPos = Vec2{a->textPos.x + dx, a->textPos.y + dy};
-    runPreview(moved, a->id);
+    runPreview(textMoved(*a, dx, dy), a->id);
 }
 
 void DrawingModel::endDragPreview()

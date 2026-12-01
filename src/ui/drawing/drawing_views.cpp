@@ -521,6 +521,8 @@ std::vector<DrawingModel::Grip> DrawingModel::grips() const
 {
     std::vector<Grip> out;
     const Sheet* s = sheet();
+    if (const auto line = dimLineGrip())
+        out.push_back(*line);
     if (s == nullptr || selected_.isEmpty() || !tool_.name.isEmpty())
         return out;
     const View* v = findView(*s, ViewId{Uuid::fromString(selected_.toStdString())});
@@ -545,6 +547,8 @@ std::vector<DrawingModel::Grip> DrawingModel::grips() const
 
 std::optional<DrawingModel::GripShape> DrawingModel::gripPreview(const Grip& grip, Vec2 at, bool free) const
 {
+    if (grip.kind == Grip::Kind::DimLine)
+        return dimLinePreview(grip, at);
     const Sheet* s = sheet();
     const View* v = s != nullptr ? findView(*s, grip.view) : nullptr;
     if (v == nullptr || !v->parent)
@@ -580,12 +584,16 @@ std::optional<DrawingModel::GripShape> DrawingModel::gripPreview(const Grip& gri
         out.radius = length({at.x - c->x, at.y - c->y});
         return out;
     }
+    case Grip::Kind::DimLine:
+        break;
     }
     return std::nullopt;
 }
 
 bool DrawingModel::dropGrip(const Grip& grip, Vec2 at, bool free)
 {
+    if (grip.kind == Grip::Kind::DimLine)
+        return dropDimLine(grip, at);
     const Sheet* s = sheet();
     const View* v = s != nullptr ? findView(*s, grip.view) : nullptr;
     if (v == nullptr || !v->parent)
@@ -633,6 +641,8 @@ bool DrawingModel::dropGrip(const Grip& grip, Vec2 at, bool free)
             },
             tr("Resize Detail Circle %1").arg(letter));
     }
+    case Grip::Kind::DimLine:
+        break;
     }
     return false;
 }

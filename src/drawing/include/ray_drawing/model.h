@@ -226,6 +226,11 @@ struct Annotation {
     std::vector<GeomRef> refs;
     // Where the text is (a dimension: its dimension line passes through it), sheet mm from the view's position.
     Vec2 textPos{};
+    // Linear only: where its dimension line is, apart from its text: the line's distance in sheet mm from the first
+    // extension line's origin, square to the measuring direction (positive on the side to the left of it: above a
+    // horizontal dimension, left of a vertical one). The text then sits on that line where textPos is along it (a
+    // set: the first line; a baseline set's others follow it). nullopt: the line passes through textPos.
+    std::optional<double> lineOffset;
     std::string text;           // Note: the text; others: replaces the measured value (empty: the value)
     std::string prefix, suffix; // around the value ("2X ", " TYP")
     // Decimal places of its values (0 to 8): lengths, or degrees of an angle; also a hole callout's sizes and a feature
