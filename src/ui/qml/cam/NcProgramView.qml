@@ -130,10 +130,18 @@ Item {
         }
     }
 
+    // The edits not yet passed on (the timer waits for a pause in typing), before a save.
+    function flushEdits() {
+        editTimer.stop()
+        if (NcProgram.editable)
+            NcProgram.documentEdited(editor.textDocument)
+    }
+
     Timer {
         id: editTimer
         interval: 250
-        onTriggered: NcProgram.textEdited(editor.text)
+        // The document's own text: TextEdit.text turns a no-break space into a space.
+        onTriggered: NcProgram.documentEdited(editor.textDocument)
     }
 
     PanelBase {
@@ -206,13 +214,19 @@ Item {
                         text: qsTr("Save")
                         enabled: NcProgram.modified
                         toolTipText: qsTr("Save the program as edited (Ctrl+S)")
-                        onClicked: NcProgram.save()
+                        onClicked: {
+                            root.flushEdits()
+                            NcProgram.save()
+                        }
                     }
                     Button {
                         objectName: "ncSaveAs"
                         text: qsTr("Save As…")
                         enabled: NcProgram.path !== ""
-                        onClicked: NcProgram.chooseSaveAs()
+                        onClicked: {
+                            root.flushEdits()
+                            NcProgram.chooseSaveAs()
+                        }
                     }
                     ToolButton {
                         objectName: "ncClose"
@@ -465,8 +479,7 @@ Item {
                         Keys.onPressed: event => {
                             const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
                             if (ctrl && event.key === Qt.Key_S) {
-                                editTimer.stop()
-                                NcProgram.textEdited(editor.text)
+                                root.flushEdits()
                                 NcProgram.save()
                                 event.accepted = true
                             } else if (ctrl && event.key === Qt.Key_Y) {

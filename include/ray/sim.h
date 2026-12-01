@@ -37,6 +37,7 @@
 //  - SimProgram::stockCellMm, added at the end: a carried stock's cell, which the fixture check allows for.
 //  - ISimulator::seekReport() and SeekReport, added at the end: whether the run's keyframes were thinned and an
 //    estimate of its slowest seek, so a caller can say when jumping around the timeline will be slow.
+// Amended for gap B8 (as-machined against design colour map): DeviationField. Additive.
 #pragma once
 #include "core.h"
 #include "kernel.h"
@@ -304,5 +305,27 @@ std::unique_ptr<ISimulator> makeSimulator(IJobSystem&, std::unique_ptr<IStockMod
 
 // As-machined vs design comparison (v2): signed distance per display vertex.
 struct DeviationMap { std::vector<float> perVertexMm; double maxLeftover, maxGouge; };
+
+// Added for gap B8 (as-machined against design colour map; also in docs/interfaces/sim.h): how far a point of the
+// machined stock is from the design part. Built once from the part (a closed soup, mm, in the frame the points come
+// in: SimProgram::partSolid, the setup WCS). at(p): the distance from p to the part's surface, signed: positive outside
+// the part (stock left there), negative inside it (a gouge), clamped to +-maxDistanceMm (a point farther than that from
+// the part reads the clamp: "at least"). Inside or outside by the parity of the part's triangles above p along +Z
+// (the soup must be closed). Deterministic (dmath, no threads); thread-safe to read once made.
+class DeviationField {
+public:
+    // InvalidArgument for an empty soup or a maxDistanceMm not above 0.
+    static Result<std::shared_ptr<const DeviationField>> make(const kernel::TriSoup& part, double maxDistanceMm);
+    ~DeviationField();
+    double at(Vec3 p) const;
+    double maxDistanceMm() const;
+    // at() of every point of `positions` (xyz triples), with the largest stock left and the deepest gouge (positive
+    // numbers, 0 when none). Polls ctx.cancel.
+    Result<DeviationMap> map(std::span<const double> positions, JobContext& ctx) const;
+    struct Impl;
+private:
+    explicit DeviationField(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> impl_;
+};
 
 } // namespace ray::sim

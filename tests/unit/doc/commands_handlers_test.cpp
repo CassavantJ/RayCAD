@@ -120,6 +120,7 @@ TEST_CASE("the built-in registry has the seven model commands and document.impor
                                                         "param.remove",
                                                         "param.rename",
                                                         "param.set",
+                                                        "sketch.chamfer",
                                                         "sketch.constraint.add",
                                                         "sketch.constraint.remove",
                                                         "sketch.constraint.set",

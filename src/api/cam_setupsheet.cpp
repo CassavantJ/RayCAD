@@ -252,6 +252,13 @@ Result<Made> make(const Inputs& in, JobContext& ctx)
         s.partName = p.partName;
         if (const auto advice = cam_sort::toolChangeAdvice(cam, p.setup.id)) // gap B6
             s.notes.push_back(*advice + ".");
+        // Gap B7: operations on sketch curves alone are not checked against the part bodies: said, never silent.
+        for (const post::PostSection& sec : p.job.sections) {
+            if (sec.op != nullptr && !sec.op->sketchGeometry.empty() && sec.op->geometry.empty())
+                s.notes.push_back("Operation '" + sec.op->name +
+                                  "' machines sketch curves only: it does not check the part bodies for gouges (the "
+                                  "sketch says what is cut; fixtures are still checked).");
+        }
         inputs.push_back(std::move(s));
     }
     // The stock boxes: the setups resolve (the gate says so).

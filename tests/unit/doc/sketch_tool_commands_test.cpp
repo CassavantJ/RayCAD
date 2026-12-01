@@ -270,3 +270,63 @@ TEST_CASE("sketch.fillet rounds the corner of two lines with a tangent arc", "[d
                   .message.find("too large") != std::string::npos);
     }
 }
+
+TEST_CASE("sketch.chamfer cuts the corner of two lines and keeps it dimensioned", "[doc][sketch][tools][chamfer]")
+{
+    Model m;
+    SketchJson s;
+    s.point(1, 0, 0).point(2, 10, 0).point(3, 10, 10).line(4, 1, 2).line(5, 2, 3);
+    m.run(addFeature("sketch", 2, sketchProps(R"({"principal":"xy"})", s)));
+
+    SECTION("equal distances: both lines end 2 from the corner, a new line joins them")
+    {
+        m.run(cmd("sketch.chamfer", R"({"id":")" + sk() + R"(","point":")" + ent(2) +
+                                        R"(","distance":2,"newEntity":")" + ent(20) + R"("})"));
+        const sketch::Sketch t = m.sketch();
+        const sketch::Entity* cut = find(t, ent(20));
+        REQUIRE(cut != nullptr);
+        const auto& c = std::get<sketch::Line>(cut->geom);
+        const auto& l4 = std::get<sketch::Line>(find(t, ent(4))->geom);
+        const auto& l5 = std::get<sketch::Line>(find(t, ent(5))->geom);
+        CHECK(l4.b == c.a); // shared end points: the profile stays closed
+        CHECK(l5.a == c.b);
+        CHECK(pointOf(t, c.a).x == Approx(8));
+        CHECK(pointOf(t, c.a).y == Approx(0).margin(1e-12));
+        CHECK(pointOf(t, c.b).x == Approx(10));
+        CHECK(pointOf(t, c.b).y == Approx(2));
+        // The corner stays as a construction point (the virtual sharp) on both lines, 2 from each new end.
+        const sketch::Entity* corner = find(t, ent(2));
+        REQUIRE(corner != nullptr);
+        CHECK(corner->construction);
+        CHECK(count(t, sketch::ConstraintType::PointOnCurve) == 2);
+        CHECK(count(t, sketch::ConstraintType::Distance) == 2);
+        for (const sketch::Constraint& k : t.constraints) {
+            if (k.type == sketch::ConstraintType::Distance) {
+                CHECK(k.value == Approx(2));
+            }
+        }
+        RebuildEnv env;
+        auto build = env.rebuild(m.state);
+        REQUIRE(build);
+        REQUIRE(!build->reports.empty());
+        CHECK(build->reports.back().status != FeatureStatus::Failed);
+    }
+    SECTION("two distances")
+    {
+        m.run(cmd("sketch.chamfer",
+                  R"({"id":")" + sk() + R"(","point":")" + ent(2) + R"(","distance":3,"distance2":1})"));
+        const sketch::Sketch t = m.sketch();
+        CHECK(countOf<sketch::Line>(t) == 3);
+        const auto& l4 = std::get<sketch::Line>(find(t, ent(4))->geom);
+        const auto& l5 = std::get<sketch::Line>(find(t, ent(5))->geom);
+        CHECK(pointOf(t, l4.b).x == Approx(7));
+        CHECK(pointOf(t, l5.a).y == Approx(1));
+    }
+    SECTION("too large a distance, or a point that is not a corner of two lines, is refused")
+    {
+        CHECK(m.refused(cmd("sketch.chamfer", R"({"id":")" + sk() + R"(","point":")" + ent(2) + R"(","distance":20})"))
+                  .message.find("too large") != std::string::npos);
+        CHECK(m.refused(cmd("sketch.chamfer", R"({"id":")" + sk() + R"(","point":")" + ent(1) + R"(","distance":1})"))
+                  .code == ErrorCode::InvalidArgument);
+    }
+}

@@ -197,6 +197,22 @@ public:
     // The display at the current position without moving (a full refresh after playback).
     Result<Frame> refresh(const MeshAsk& ask);
 
+    // ---- Gap B8: the as-machined stock against the design part ----
+    // The stock at the run's end (ISimulator::finalStock) coloured by how far each place is from the part
+    // (sim::DeviationField of SimProgram::partSolid, clamped at clampMm): three meshes in the setup WCS, each triangle
+    // in one by its corners: `gouge` where a corner is more than toleranceMm inside the part, `left` where their mean
+    // is more than toleranceMm outside it, `within` the rest. InvalidArgument before a successful run or without a
+    // part.
+    struct Deviation {
+        std::shared_ptr<const kernel::Mesh> gouge, within, left;
+        double maxLeftover = 0, maxGouge = 0; // mm, at the stock's vertices (maxLeftover reads the clamp: at least)
+        double toleranceMm = 0, clampMm = 0;
+        std::size_t triangles = 0;
+    };
+    Result<Deviation> deviation(double toleranceMm, double clampMm, JobContext& ctx);
+    // The signed distance (+ stock left, - gouge) at a point of the setup WCS, after deviation(); nullopt before.
+    std::optional<double> deviationAt(Vec3 wcs) const;
+
 private:
     Frame frameNow(const MeshAsk& ask);
     struct Impl;

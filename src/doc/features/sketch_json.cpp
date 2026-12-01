@@ -110,7 +110,7 @@ Result<Entity> readEntity(const PropsReader& r, const Value& item, const std::st
     e.id = *id;
     const Value* type = item.find("type");
     if (type == nullptr || !type->isString()) {
-        return r.error(at + ".type", "must be one of point, line, arc, circle, spline, slot");
+        return r.error(at + ".type", "must be one of point, line, arc, circle, spline, slot, ellipse");
     }
     const std::string& t = type->asString();
     auto construction = flag(r, item, "construction", at, false);
@@ -208,8 +208,19 @@ Result<Entity> readEntity(const PropsReader& r, const Value& item, const std::st
             return tl::unexpected(!a ? a.error() : !b ? b.error() : width.error());
         }
         e.geom = Slot{*a, *b, *width};
+    } else if (t == "ellipse") {
+        if (auto ok = only({"center", "major", "minorRadius"}); !ok) {
+            return tl::unexpected(ok.error());
+        }
+        auto c = entityRef(r, item, "center", at);
+        auto m = entityRef(r, item, "major", at);
+        auto minor = finiteNumber(r, item, "minorRadius", at, true);
+        if (!c || !m || !minor) {
+            return tl::unexpected(!c ? c.error() : !m ? m.error() : minor.error());
+        }
+        e.geom = Ellipse{*c, *m, *minor};
     } else {
-        return r.error(at + ".type", "must be one of point, line, arc, circle, spline, slot");
+        return r.error(at + ".type", "must be one of point, line, arc, circle, spline, slot, ellipse");
     }
     return e;
 }
@@ -293,6 +304,9 @@ std::vector<SketchEntId> pointRefs(const Entity& e)
     }
     if (const auto* s = std::get_if<Slot>(&e.geom)) {
         return {s->a, s->b};
+    }
+    if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
+        return {el->center, el->majorEnd};
     }
     return {};
 }
@@ -476,6 +490,11 @@ Value sketchToJson(const Sketch& input)
             m.push_back({"a", idValue(sl->a.value)});
             m.push_back({"b", idValue(sl->b.value)});
             m.push_back({"width", Value::number(sl->width)});
+        } else if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
+            m.push_back({"type", Value::string("ellipse")});
+            m.push_back({"center", idValue(el->center.value)});
+            m.push_back({"major", idValue(el->majorEnd.value)});
+            m.push_back({"minorRadius", Value::number(el->minorRadius)});
         }
         entities.push_back(Value::object(std::move(m)));
     }

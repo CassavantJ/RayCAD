@@ -1,6 +1,7 @@
 # sim unit tests: backplot (task T-037); tool shapes and the tri-dexel stock model (task T-070); safety checks (T-071);
 # the simulator (T-072).
 add_executable(ray_sim_tests
+    deviation_test.cpp # gap B8: as-machined against design
     backplot_test_util.h
     backplot_test.cpp
     backplot_property_test.cpp

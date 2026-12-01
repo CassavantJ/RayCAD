@@ -165,6 +165,33 @@ TEST_CASE("an outside NC program: read, backplot, linked lines, edit and save as
     CHECK_FALSE(selection->pathHighlight().has_value());
 }
 
+TEST_CASE("an edit saved from the viewer keeps no-break spaces", "[nc]")
+{
+    Window w;
+    NcProgramModel* nc = w.nc();
+    QTemporaryDir dir;
+    // A no-break space (U+00A0) in a comment, and one between words of a block.
+    const QByteArray program = "%\nO1001 (PART\xC2\xA0"
+                               "A)\nG0 X1.\xC2\xA0Y1.\nM30\n%\n";
+    const QString path = writeFile(dir, QStringLiteral("nbsp.nc"), program);
+    REQUIRE(nc->openFile(path));
+    REQUIRE(w.waitRead());
+    REQUIRE(nc->editable());
+    QQuickItem* editor = w.find(QStringLiteral("ncEditor"));
+    REQUIRE(editor != nullptr);
+    // A line typed in before M30 (line 3), through the editor as a person would.
+    const int at = nc->positionOfLine(3);
+    REQUIRE(at > 0);
+    REQUIRE(QMetaObject::invokeMethod(editor, "insert", Q_ARG(int, at), Q_ARG(QString, QStringLiteral("G0 Z1.\n"))));
+    REQUIRE(QTest::qWaitFor([&] { return nc->modified(); }, 5000));
+    const QString copy = dir.filePath(QStringLiteral("copy.nc"));
+    REQUIRE(nc->saveAs(copy));
+    QByteArray expected = program;
+    expected.replace("M30\n", "G0 Z1.\nM30\n");
+    CHECK(readFile(copy) == expected);
+    nc->close();
+}
+
 TEST_CASE("a 5 MB program: the UI thread while it opens and is read", "[nc5mb]")
 {
     Window w;

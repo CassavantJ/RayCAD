@@ -667,6 +667,28 @@ TEST_CASE("a setup is posted from the CAM tree: post, properties, notice, folder
 // M3 closeout: whether a post is proven on a machine comes from its declaration (verifiedOn) and only for the posts
 // shipped with RayCAD; a post in the user's own library, even a copy of a shipped one or one with a shipped post's
 // name, is not labelled either way (the machine definition's own notice stays). The notice never blocks posting.
+// Feature B14: "Verify posted program" in the post dialog: the setup posted in memory (no folder needed, nothing
+// written), read back, compared with its toolpaths and simulated; the report in the dialog.
+TEST_CASE("verify posted program: read back, compared and simulated, nothing written", "[cam][post][verify]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    drillSetup(w);
+    openFromRow(w);
+    PostToolModel* p = w.post();
+    w.postRead();
+    REQUIRE(QTest::qWaitFor([&] { return p->blockerList().empty() && !p->checking(); }, kTimeoutMs));
+    QQuickItem* button = w.shown(QStringLiteral("postVerify"));
+    CHECK(button->isEnabled()); // no folder chosen: verifying writes nothing
+    w.click(button);
+    REQUIRE(QTest::qWaitFor([&] { return p->verifyState() != QStringLiteral("running"); }, kTimeoutMs));
+    INFO(p->verifyText().toStdString());
+    CHECK(p->verifyState() == QStringLiteral("matches"));
+    CHECK(p->verifyText().contains(QStringLiteral("The program matches its toolpaths")));
+    CHECK(p->verifyFirstLine() == -1);
+    CHECK(w.shown(QStringLiteral("postVerifyReport"))->property("text").toString() == p->verifyText());
+    CHECK(QDir(w.out.path()).entryList(QDir::Files).isEmpty());
+}
 TEST_CASE("the notice: every post unproven unless its own file says otherwise; a replaced shipped post is named",
           "[cam][post][notice]")
 {

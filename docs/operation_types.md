@@ -24,7 +24,7 @@ Thirteen types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/bui
 | `adaptive3d` | gap B3 | faces (optional) | Roughs the stock round a 3D part level by level with adaptive2d's constant-engagement engine, keeping the radial and axial stock to leave from every part of the part above each level (curved, sloped and overhanging faces included), flat, bull nose or ball end mill, helix, ramp or open-edge entry, extra levels on flat faces, rest machining from earlier operations |
 | `parallel3d` | gap B3 | faces (optional) | "3D parallel finishing": straight passes at an angle one stepover apart (zigzag or one way, an optional cross pass at 90 degrees), the tip following the part as a drop-cutter finds it for the tool's true shape (flat, bull nose or ball end mill) with the radial and axial stock to leave, refined where the height changes fast so no move cuts below it; links stay down only where proven clear, else retract |
 | `waterline3d` | gap B3 | faces (optional) | "3D waterline finishing": closed contours at Z levels one stepdown apart from the top down, where the tool's true shape touches the part with its stock to leave, kept where the part is steeper than a slope limit (shallow areas are left to `parallel3d`), climb or conventional, every point and move checked with the drop-cutter, arcs fitted where they check free, stepping down from level to level where proven clear |
-| `helicalbore` | feature gap 10 | holes | "Bore (helical)": mills a round hole or its counterbore to size with an end mill on one helix to depth, a flat circle at the bottom and an optional finishing pass (out to the wall, a circle, a helix up), climb or conventional, compensation in the computer, the control or for wear. `pocket2d` was not used: it picks floors or outlines (a through hole has none) and clears in rings per step-down |
+| `helicalbore` | feature gap 10 | holes | "Bore (helical)": mills a round hole or its counterbore to size with an end mill on one helix to depth, a flat circle at the bottom and an optional finishing pass (out to the wall, a circle, a helix up), climb or conventional, compensation in the computer, the control or for wear; refused when the clearance height is below the top of the stock, the part or a fixture. `pocket2d` was not used: it picks floors or outlines (a through hole has none) and clears in rings per step-down |
 
 Areas bounded by picked edges (added after T-104, gaps G1 and G2 of `docs/proving/parts.md`): a part's outside cut
 down to its bottom, a hole or slot through it, or the rest of a flipped part's outside has no floor face to pick.
@@ -345,14 +345,20 @@ For each type:
 
 ## Sketch curves (gap B7)
 
-contour2d, pocket2d and adaptive2d with `area` "outside" ("Bounded by edges"), engrave and slot take the curves of a
-sketch as well as edges of the model (Operation::sketchGeometry; the operation panel's sketch row adds every curve of a
-sketch that is not construction geometry). The curves are machined where the sketch is now, on its plane: a sketch edit
-makes the operation out of date, and a curve deleted from the sketch makes its reference broken. With only sketch
-curves the part bodies are not the finished part for that operation: nothing is checked against them (the sketch says
-what is cut), fixtures still are. A closed chain bounded by sketch curves is cut inside (a pocket, hole or slot drawn in
-the sketch), to `bottomOffset` below the sketch plane; a contour needs its tool side set (there is no material beside a
-sketch curve to find it from). Not yet: chamfer2d (it needs the wall under the edge), slots and points of a sketch,
-picking single curves (a whole sketch is added), setups without a part body. Proven by tests so far: contour2d and
-pocket2d (tests/unit/cam/sketch_geometry_test.cpp); engrave, adaptive2d and slot take the curves the same way but are
-untested.
+contour2d, pocket2d and adaptive2d with `area` "outside" ("Bounded by edges"), engrave and slot with `slotFrom` "edges"
+take the curves of a sketch as well as edges of the model, and drill takes its points and circles (Operation::
+sketchGeometry). In the operation panel, the sketch row adds every curve and point of a sketch, or, with its pick
+button, shows a marker on every curve and standalone point in the view: a click adds or removes one, Shift+click every
+curve joined to it end to end. Curves are lines, arcs, circles, splines and slots (a slot entity is its two sides and
+two end half circles); construction geometry is left out. The curves are machined where the sketch is now, on its
+plane: a sketch edit makes the operation out of date, and a curve deleted from the sketch makes its reference broken.
+- With only sketch curves, the operation does not check the part bodies for gouges (the sketch says what is cut);
+  fixtures still are. The operation panel and the setup sheet say so for every such operation.
+- A closed chain of sketch curves is cut inside (a pocket, hole or slot drawn in the sketch) down to `bottomOffset`
+  below the sketch plane; a slot's outline counts as its walls. A contour needs its tool side set.
+- Drilling at sketch points (standalone points) and circle centres takes `depthFrom` "value": the model has no hole
+  there to give a depth.
+- A setup may have no part body when its stock is a solid body (a plate or soft jaw machined from sketch curves alone).
+- Not yet: chamfer2d (it needs the wall under the edge), and sketch ellipses (their points are not offered to drill).
+Tests: tests/unit/cam/sketch_geometry_test.cpp (contour2d, pocket2d, adaptive2d, engrave, slot, drill, a setup without
+part bodies, slot entities and points) and the operation panel's sketch row (tests/ui/cam/operation_test.cpp).

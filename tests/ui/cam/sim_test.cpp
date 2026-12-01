@@ -813,6 +813,41 @@ TEST_CASE(
     w.checkNoWarnings();
 }
 
+// Gap B8: the stock at the run's end against the design: the colour bands, the summary in words, and a probed value.
+TEST_CASE("as machined against the design: colour bands, the summary and a probed point", "[ui][cam][sim][compare]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.open(kPlate);
+    w.toWorkspace(ui::kCamWorkspace);
+    buildPlateJob(w, 8.0);
+    w.toWorkspace(ui::kSimWorkspace);
+    SimToolModel* s = w.sim();
+    w.runSim();
+    REQUIRE(s->result());
+    w.click(QStringLiteral("simCompareOn"));
+    REQUIRE(s->compareOn());
+    REQUIRE(QTest::qWaitFor(
+        [&] { return !s->compareBusy() && s->compareText().startsWith(QStringLiteral("Stock left")); }, kTimeoutMs));
+    INFO(s->compareText().toStdString());
+    const auto items = s->compareItems();
+    CHECK((items[0] != 0 || items[1] != 0 || items[2] != 0));
+    CHECK(items[2] != 0); // the plate's stock above and beside the part is left
+    w.shown(QStringLiteral("simCompareText"));
+    // Probing: a click on the stock in the middle of the view reads its distance.
+    s->setProbing(true);
+    w.view()->fitAll();
+    w.settle();
+    s->probeAt(w.view()->width() / 2, w.view()->height() / 2);
+    REQUIRE(QTest::qWaitFor([&] { return !s->probeText().isEmpty(); }, 5000));
+    INFO(s->probeText().toStdString());
+    CHECK((s->probeText().contains(QStringLiteral("mm")) || s->probeText().startsWith(QStringLiteral("Nothing"))));
+    w.shot(QStringLiteral("b8_compare"));
+    // Off: the bands go, the stock is back.
+    s->setCompareOn(false);
+    CHECK(s->compareItems()[2] == 0);
+    w.checkNoWarnings();
+}
 TEST_CASE("the clean twin: no marker; play, pause, speed, scrub, steps, the toggles, cancel, out of date",
           "[ui][cam][sim][twin]")
 {
