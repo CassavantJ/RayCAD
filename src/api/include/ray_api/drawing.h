@@ -44,16 +44,18 @@ struct NewDrawingOptions {
     bool iso = true; // an isometric view as well
     // Ids are made from this seed (a drawing made twice from the same seed is the same); a nil seed makes random ids.
     Uuid seed{};
-    // The title block template; nullopt: the default (ray_drawing/titleblock.h) for a metric drawing, the ANSI style
-    // one for an inch drawing. The default is not stored in the drawing (Drawing::titleBlock stays empty).
+    // The title block template; nullopt: ray_drawing/titleblock.h newDrawingTitleTemplate (the metric one with notes
+    // and zones, or the ANSI style one for an inch drawing). defaultTitleTemplate() is not stored in the drawing
+    // (Drawing::titleBlock stays empty), so a drawing given it looks as a drawing made before templates.
     std::optional<ray::drawing::TitleTemplate> titleBlock;
 };
 // A drawing of the document's part: one sheet with a front view, the views from the top and the right (projected,
 // placed by the projection angle), and an isometric view, at the largest standard scale (1:1, 1:2, 1:5, 1:10, ...,
 // or 2:1, 5:1, 10:1) whose views fit the sheet clear of the title block, its notes and a revision table in the top
 // corner. Fields: the title and part number from the first part body's name, the date and drawn-by given (the
-// material is not stored: documentFields fills it in until the drawing is given its own). InvalidArgument when the
-// build has no part body.
+// material is not stored: documentFields fills it in until the drawing is given its own). The dimension style: ASME
+// in inches (defaultDimStyle(Asme, Inch)), so its automatic notes follow ASME; ISO (the default, not stored) in
+// millimetres. InvalidArgument when the build has no part body.
 Result<Drawing> newDrawing(const doc::DocState&, const doc::BuildResult&, const NewDrawingOptions&);
 
 // The title block fields the document fills in while the drawing has none of its own (SheetState::fromDocument):

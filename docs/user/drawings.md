@@ -22,9 +22,11 @@ RayCAD lays out one sheet:
   then written under it.
 - **Projection:** third angle (the view from the top goes above the front view, the view from the right goes to its
   right). The projection symbol in the title block says which.
-- **Title block:** RayCAD's metric template for a metric document, its inch (ANSI style) template for an inch one
-  (see "The title block" below). The part's name as the title and part number, the material set on the document,
-  today's date, the scale, "1 of 1", the sheet size and the units.
+- **Title block:** RayCAD's metric template with general notes and zones for a metric document, its inch (ANSI style)
+  template for an inch one (see "The title block" below). The part's name as the title and part number, the material
+  set on the document, today's date, the scale, "1 of 1", the sheet size and the units.
+- **Dimension style:** ISO for a metric document; ASME for an inch one (values such as `.500`, text horizontal, `2X`
+  in hole callouts), so the general notes follow ASME too. Change it in the dimension style panel.
 
 Making the drawing is one step on the Edit menu's undo list, like any other change.
 
@@ -144,6 +146,12 @@ RayCAD's templates were drawn for RayCAD; they are not copies of any other progr
   tolerances, material, part number, revision, the projection symbol, drawn by, date, scale, sheet and size. Once the
   drawing has revisions, a revision table (Rev, Description, Date, Approved) grows up from the top of the block. A
   drawing made before templates existed uses this one and looks as it did.
+- **RayCAD metric with notes and zones (ISO style)**, `raycad-metric-notes`: a 20 mm filing margin on the left and
+  10 mm elsewhere, zone markers in the margin (numbers along the top and bottom counted from the left, letters down
+  the sides), a 180 x 44 mm block (title, drawing number, company, material, revision, size, drawn, checked, approved,
+  date, units, scale, sheet and the projection symbol), the general notes in a frame above the block (GENERAL NOTES:,
+  then the same notes as the inch template, from the drawing's standard and units) and, once the drawing has
+  revisions, the revision table in the top-right corner.
 - **RayCAD inch (ANSI style)**, `raycad-ansi`: zone markers in the margin (numbers along the top and bottom counted
   from the right, letters up the sides), a 180 x 48 mm block (company, title, drawing number, material, drawn,
   checked, size, revision, date, approved, scale, sheet, units, projection), the revision table in the top-right
@@ -170,7 +178,9 @@ RayCAD's templates were drawn for RayCAD; they are not copies of any other progr
 
   These are common starting values, not your shop's: check them, and type your own where they differ.
 
-A new drawing of a metric document gets the metric template, of an inch document the inch one.
+A new drawing of a metric document gets the metric template with notes and zones, of an inch document the inch one.
+A drawing made before keeps the template it has (one without a template of its own keeps RayCAD metric), and its
+dimension style (ISO unless it was changed).
 
 ### Make your own template
 

@@ -1,0 +1,201 @@
+{
+  "block": {
+    "cells": [
+      {
+        "field": "title",
+        "height": 12,
+        "label": "Title",
+        "lineWeight": "thick",
+        "textHeight": 5,
+        "width": 120,
+        "x": 0,
+        "y": 32
+      },
+      {
+        "field": "partNumber",
+        "height": 12,
+        "label": "Drawing number",
+        "textHeight": 4,
+        "width": 60,
+        "x": 120,
+        "y": 32
+      },
+      {
+        "field": "company",
+        "height": 12,
+        "label": "Company",
+        "width": 70,
+        "x": 0,
+        "y": 20
+      },
+      {
+        "field": "material",
+        "height": 12,
+        "label": "Material",
+        "textHeight": 3,
+        "width": 60,
+        "x": 70,
+        "y": 20
+      },
+      {
+        "align": "centre",
+        "field": "revision",
+        "height": 12,
+        "label": "Rev.",
+        "width": 20,
+        "x": 130,
+        "y": 20
+      },
+      {
+        "align": "centre",
+        "field": "size",
+        "height": 12,
+        "label": "Size",
+        "width": 30,
+        "x": 150,
+        "y": 20
+      },
+      {
+        "field": "drawnBy",
+        "height": 10,
+        "label": "Drawn",
+        "textHeight": 2.5,
+        "width": 35,
+        "x": 0,
+        "y": 10
+      },
+      {
+        "field": "checkedBy",
+        "height": 10,
+        "label": "Checked",
+        "textHeight": 2.5,
+        "width": 35,
+        "x": 35,
+        "y": 10
+      },
+      {
+        "field": "approvedBy",
+        "height": 10,
+        "label": "Approved",
+        "textHeight": 2.5,
+        "width": 35,
+        "x": 70,
+        "y": 10
+      },
+      {
+        "field": "date",
+        "height": 10,
+        "label": "Date",
+        "textHeight": 2.5,
+        "width": 25,
+        "x": 105,
+        "y": 10
+      },
+      {
+        "align": "centre",
+        "field": "units",
+        "height": 10,
+        "label": "Units",
+        "textHeight": 3,
+        "width": 30,
+        "x": 0,
+        "y": 0
+      },
+      {
+        "align": "centre",
+        "field": "scale",
+        "height": 10,
+        "label": "Scale",
+        "textHeight": 3,
+        "width": 45,
+        "x": 30,
+        "y": 0
+      },
+      {
+        "align": "centre",
+        "field": "sheet",
+        "height": 10,
+        "label": "Sheet",
+        "textHeight": 3,
+        "width": 55,
+        "x": 75,
+        "y": 0
+      },
+      {
+        "height": 20,
+        "label": "Projection",
+        "projectionSymbol": true,
+        "width": 50,
+        "x": 130,
+        "y": 0
+      }
+    ],
+    "height": 44,
+    "width": 180
+  },
+  "comment": "RayCAD's metric title block, drawn for RayCAD: a filing margin, zones, general notes above the block.",
+  "id": "raycad-metric-notes",
+  "margins": {
+    "bottom": 10,
+    "left": 20,
+    "right": 10,
+    "top": 10
+  },
+  "name": "RayCAD metric with notes and zones (ISO style)",
+  "notes": {
+    "lines": [
+      {
+        "text": "GENERAL NOTES:"
+      },
+      {
+        "field": "unitsNote"
+      },
+      {
+        "field": "toleranceNote"
+      },
+      {
+        "field": "edgeNote"
+      },
+      {
+        "field": "finishNote"
+      },
+      {
+        "field": "standardNote"
+      }
+    ],
+    "width": 180,
+    "x": 0,
+    "y": 46
+  },
+  "revisions": {
+    "anchor": "topRight",
+    "columns": [
+      {
+        "key": "rev",
+        "title": "Rev.",
+        "width": 15
+      },
+      {
+        "key": "description",
+        "title": "Description",
+        "width": 95
+      },
+      {
+        "key": "date",
+        "title": "Date",
+        "width": 30
+      },
+      {
+        "key": "approved",
+        "title": "Approved",
+        "width": 40
+      }
+    ],
+    "rowHeight": 6,
+    "title": "Revisions"
+  },
+  "schema": 1,
+  "zones": {
+    "size": 50
+  }
+}
