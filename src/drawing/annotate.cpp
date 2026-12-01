@@ -901,12 +901,28 @@ void composeAnnotations(const Drawing& drawing, const Sheet& sheet, const std::m
             drawOk(c, a, r, geo, T, drawing.units, pa.grips);
         } else {
             // Broken: the text with "?" for each value, in a box, at the text position; no lines to geometry that
-            // may no longer be there.
+            // may no longer be there. The value it last measured (Annotation::lastGood), when it kept one, follows
+            // under it as stale: in parentheses and struck through, never as a value.
             pa.status = AnnotationStatus::Broken;
-            const std::vector<std::string> text =
+            std::vector<std::string> text =
                 r.text.empty() ? annotationText(a, r, drawing.style, drawing.units) : r.text;
-            const Block b = lines(text.empty() ? std::vector<std::string>{"?"} : text, drawing.style.textHeight);
+            if (text.empty()) {
+                text.push_back("?");
+            }
+            const std::size_t live = text.size();
+            for (const std::string& s : a.lastGood) {
+                text.push_back("(" + s + ")");
+            }
+            const double h = drawing.style.textHeight;
+            const Block b = lines(text, h);
             const auto corners = c.centred(b, T, 0);
+            // The block's own frame on the sheet: its first line's baseline starts at `o`.
+            const Vec2 o{corners[0].x, corners[0].y - b.bottom};
+            for (std::size_t i = live; i < b.items.size(); ++i) {
+                const Item& it = b.items[i];
+                const Vec2 base = add(o, it.at);
+                c.line({base.x, base.y + 0.4 * it.h}, {base.x + textWidth(it.s, it.h), base.y + 0.4 * it.h});
+            }
             std::vector<Vec2> frame;
             for (const Vec2& k : corners) {
                 frame.push_back(k);

@@ -2,7 +2,8 @@
 // kind, and Delete. A dimension: the value written instead of the measured one ("<>" stands for it), prefix, suffix,
 // the tolerance (symmetric, deviation, limits or a fit class). A hole callout: value, prefix and suffix. A note: its
 // text. A datum: its letter. A surface finish: roughness and process. A feature control frame: FcfFields. A broken one
-// says why, and offers Re-attach (pick its references again) and Delete. Each change is one undo step
+// says why and what it last measured (when it kept that), and offers Re-attach (pick its references again) and
+// Delete. Each change is one undo step
 // (Drawings.editAnnotation), made when a field is left or Enter is pressed.
 import QtQuick
 import QtQuick.Templates as T
@@ -68,6 +69,15 @@ Column {
         wrapMode: Text.Wrap
         color: Theme.error
         text: qsTr("Needs attention: %1").arg(root.ann.reason !== undefined ? root.ann.reason : "")
+    }
+    // What it said when it last measured: stale, shown struck through on the sheet.
+    Label {
+        objectName: "drawingAnnotationLastGood"
+        visible: root.broken && root.ann.lastGood !== undefined && root.ann.lastGood !== ""
+        width: root.width
+        wrapMode: Text.Wrap
+        secondary: true
+        text: qsTr("Last measured value (out of date): %1").arg(root.ann.lastGood !== undefined ? root.ann.lastGood : "")
     }
     Flow {
         visible: root.broken

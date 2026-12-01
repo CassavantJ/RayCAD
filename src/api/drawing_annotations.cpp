@@ -834,4 +834,20 @@ doc::Command annotationMoveCommand(const DrawingId& drawing, const AnnotationId&
                         label};
 }
 
+doc::Command annotationRememberCommand(const DrawingId& drawing,
+                                       const std::vector<std::pair<AnnotationId, std::vector<std::string>>>& values,
+                                       const std::string& label)
+{
+    json::Value list = json::Value::array();
+    for (const auto& [id, text] : values) {
+        json::Value lines = json::Value::array();
+        for (const std::string& t : text) {
+            lines.push(json::Value::string(t));
+        }
+        list.push(json::Value::object({{"id", json::Value::string(id.value.toString())}, {"text", std::move(lines)}}));
+    }
+    return doc::Command{"drawing.annotation.remember",
+                        R"({"drawing":)" + quoted(drawing.value) + R"(,"values":)" + json::write(list) + "}", label};
+}
+
 } // namespace ray::api::drawing

@@ -311,6 +311,21 @@ measure anything else: it turns red, shows `?` instead of a number, and the stat
 attention. **Show** selects the next one; its panel says why, and offers **Re-attach** (pick its references again;
 the rest of it is kept) and **Delete**. On PDF and paper a broken dimension is drawn dashed with its `?`.
 
+### The last value of a broken dimension
+
+When the drawing view sees a dimension break (it measured on the sheet shown, and a change you made, not an undo or
+redo, broke it), it keeps the value the dimension last showed, with the dimension in the `.raycad` file. That is one
+step on the undo list, "Keep Last Value of Broken Dimension" (or "Keep Last Values of 2 Dimensions" when several broke
+at once). The broken dimension then shows its `?` with the old value under it, in parentheses and struck through, all
+in red and dashed, for example `Ø?` over a struck `(Ø8)`. The old value is never drawn as a value: it is there to
+say what the dimension said before, not what the part measures now. Its panel says "Last measured value (out of
+date): Ø8". PDF and DXF draw it the same way (in DXF on the BROKEN layer, with the line through it).
+
+The kept value goes again when the dimension measures again (the view clears it in another "Clear Last Value" step),
+when you re-attach it, or when you edit it while it measures. A dimension that breaks while its sheet is not shown,
+or by a script, keeps no new value: it shows `?` (with an older kept value, if it had one). Undoing the keep step
+leaves the dimension broken with `?` alone; a document saved with a kept value opens with it.
+
 Every change is one undo step named after what it changed: "Add Dimension 40", "Move View Front", "Edit Note",
 "Sheet Scale 1:2", "Add View Section A-A", "Move Cutting Line A-A", "Add Sheet 2".
 

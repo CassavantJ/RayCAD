@@ -332,6 +332,22 @@ Result<double> ranged(const Reader& r, std::string_view key, double fallback, do
     return *x;
 }
 
+// Lines of text as written (an annotation's last good value): at most 64 strings of at most 2000 bytes each.
+Result<std::vector<std::string>> readTextLines(const Reader& r, std::string_view key, const Value& x)
+{
+    if (!x.isArray() || x.asArray().size() > 64) {
+        return r.error(key, "must be an array of at most 64 strings");
+    }
+    std::vector<std::string> out;
+    for (const Value& e : x.asArray()) {
+        if (!e.isString() || e.asString().size() > 2000) {
+            return r.error(key, "must be an array of strings of at most 2000 bytes");
+        }
+        out.push_back(e.asString());
+    }
+    return out;
+}
+
 Result<DimStyle> readDimStyle(const Value& v, const std::string& where, bool args)
 {
     Reader r(v, where, args);
@@ -816,6 +832,11 @@ Status checkAnnotation(const Annotation& a, const std::string& where, bool args)
 
 } // namespace
 
+Result<std::vector<std::string>> readLastGood(const Value& v, const std::string& where, bool args)
+{
+    return readTextLines(Reader(v, where, args), "lastGood", v);
+}
+
 Result<Annotation> readAnnotation(const Value& v, const std::string& where, bool args)
 {
     Reader r(v, where, args);
@@ -879,9 +900,14 @@ Result<Annotation> readAnnotation(const Value& v, const std::string& where, bool
             a.refs.push_back(std::move(*g));
         }
     }
-    a.extraJson = extras(v, {"arrangement", "characteristic", "datums", "diameterZone", "dir", "id", "kind", "label",
-                             "modifier", "prefix", "process", "refs", "roughness", "suffix", "text", "textPos",
-                             "tolValue", "tolerance", "view"});
+    if (const Value* last = r.find("lastGood")) {
+        RAY_DJ_TRY(lines, readTextLines(r, "lastGood", *last));
+        a.lastGood = std::move(*lines);
+    }
+    a.extraJson =
+        extras(v, {"arrangement", "characteristic", "datums",   "diameterZone", "dir",       "id",   "kind",
+                   "label",       "lastGood",       "modifier", "prefix",       "process",   "refs", "roughness",
+                   "suffix",      "text",           "textPos",  "tolValue",     "tolerance", "view"});
     if (auto ok = checkAnnotation(a, where, args); !ok) {
         return tl::unexpected(ok.error());
     }
@@ -951,6 +977,13 @@ Value toJson(const Annotation& a)
             list.push_back(str(x));
         }
         m.push_back({"datums", Value::array(std::move(list))});
+    }
+    if (!a.lastGood.empty()) {
+        Value::Array list;
+        for (const std::string& x : a.lastGood) {
+            list.push_back(str(x));
+        }
+        m.push_back({"lastGood", Value::array(std::move(list))});
     }
     return withExtras(std::move(m), a.extraJson);
 }

@@ -367,6 +367,8 @@ void DrawingModel::detach()
     docId_.clear();
     ++docGeneration_;
     failed_.clear();
+    lastOk_.clear();
+    keptFor_.reset();
     if (cache_)
         cache_->clear();
 }
@@ -972,6 +974,7 @@ void DrawingModel::applyRefresh(std::shared_ptr<const Refreshed> r)
     if (!selectedThere)
         selected_.clear();
     updateAnnotationState();
+    keepLastValues(*r);
     ++revision_;
     emit sheetChanged();
     emit selectionChanged();

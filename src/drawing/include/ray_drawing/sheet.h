@@ -8,7 +8,10 @@
 // and the symbols as lines (counterbore, countersink and depth signs inside text, the surface texture tick, the datum
 // triangle, feature control frames and their characteristic symbols), so no output needs a font that has them. Each
 // prim of an annotation carries its id (Prim::annotation) and its view (it moves with the view);
-// SheetGraphics::annotations says where each one's text and attachment points are, for picking and dragging.
+// SheetGraphics::annotations says where each one's text and attachment points are, for picking and dragging. A broken
+// annotation is its text with "?" for each value in a box at its text position; the value it last measured, when it
+// kept one (Annotation::lastGood), is under it in parentheses with a line through it, all in Pen::Broken, so every
+// output marks it stale the same way.
 //
 // Line conventions follow ISO 128 from general knowledge: visible edges 0.5 mm wide, thin lines 0.25 mm (hidden edges
 // dashed, centre lines long-dash-dot, tangent edges, hatching, dimensions), the border 0.7 mm.

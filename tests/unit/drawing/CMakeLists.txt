@@ -4,8 +4,10 @@
 # (tests/golden/drawing; RAYCAD_GOLDEN_PRODUCED and tools/update_golden.py --suite drawing update it).
 # annotation_refs_test.cpp: Split, Merged and confirmed or unconfirmed Repaired references of annotations;
 # asme_drawing_test.cpp: one whole ASME inch drawing (tapped and counterbored holes) and its DXF golden.
+# dimension_test.cpp: a broken dimension's last good value, decimals per dimension, the dimension line dragged apart
+# from its text, text placed clear of the views and other dimensions, and how values are written.
 add_executable(ray_drawing_tests drawing_test.cpp annotation_test.cpp titleblock_test.cpp annotation_refs_test.cpp
-                                 asme_drawing_test.cpp)
+                                 asme_drawing_test.cpp dimension_test.cpp)
 target_link_libraries(ray_drawing_tests PRIVATE ray_api ray_doc ray_drawing ray_kernel ray_naming ray_core
     Catch2::Catch2WithMain)
 target_include_directories(ray_drawing_tests PRIVATE "${CMAKE_SOURCE_DIR}/tests/unit/core_jobs")

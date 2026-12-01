@@ -26,7 +26,7 @@
 //            "dir":"vertical"|"aligned","arrangement":"baseline"|"chain","roughness" (Ra, um),
 //            "process":"removalRequired"|"removalProhibited","label","characteristic" (feature control: "position",
 //            "flatness", ... model.h Gdt in lower camel case),"tolValue","diameterZone":true,"modifier":"mmc"|"lmc",
-//            "datums":["A",...]}
+//            "datums":["A",...], "lastGood":["<text as written>",...] (its last value while Broken, model.h)}
 //   Ref  {"point":"edge"|"start"|"end"|"mid"|"centre","ref":TopoRef (naming.h's JSON form, an edge or a vertex)} or
 //        {"free":[x,y]} (sheet mm from the view's position; notes, surface finish, datum and feature control only)
 //   Title block (only when set): Drawing "titleBlock"?: Template (the drawing's template, a copy), Sheet
@@ -60,6 +60,8 @@ Result<drawing::Drawing> readDrawing(const json::Value&, const std::string& wher
 Result<drawing::View> readView(const json::Value&, const std::string& where, bool args);
 // An annotation on its own (its references counted for its kind; its view is checked by checkDrawing).
 Result<drawing::Annotation> readAnnotation(const json::Value&, const std::string& where, bool args);
+// An annotation's "lastGood": at most 64 strings of at most 2000 bytes.
+Result<std::vector<std::string>> readLastGood(const json::Value&, const std::string& where, bool args);
 // The whole drawing's consistency (ids, parents, cycles); the error names the view.
 Status checkDrawing(const drawing::Drawing&, const std::string& where, bool args);
 // A title block template (ray_drawing/titleblock.h's form; FormatTooNew for a newer one) and a revision row.

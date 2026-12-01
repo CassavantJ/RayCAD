@@ -185,5 +185,19 @@ doc::Command annotationRemoveCommand(const DrawingId&, const std::vector<ray::dr
                                      const std::string& label = "Delete Dimensions");
 doc::Command annotationMoveCommand(const DrawingId&, const ray::drawing::AnnotationId&, Vec2 textPos,
                                    const std::string& label = "Move Dimension Text");
+// The last good values kept with annotations (Annotation::lastGood: the text as written when it last measured; empty
+// clears it), several in one undo step (drawing.annotation.remember).
+//
+// Why a command: the last good value must survive save and reload, so it is part of the document (and its hash), and
+// a rebuild must never change the document by itself. So it is written by explicit steps only: the drawing view
+// (src/ui DrawingModel), when it sees an annotation that measured in its last sheet break after a new change (not an
+// undo or redo), keeps the text it showed with this command; when it sees one measure again that still keeps one, it
+// clears it the same way; a re-attach and an edit of one that measures clear it too. A break the view did not see
+// (its sheet not shown, a script) keeps no new value: the annotation shows "?" with whatever it kept before, if
+// anything. The kept text is always drawn as stale (ray_drawing/sheet.h), never as a value.
+doc::Command
+annotationRememberCommand(const DrawingId&,
+                          const std::vector<std::pair<ray::drawing::AnnotationId, std::vector<std::string>>>&,
+                          const std::string& label = "Keep Last Dimension Values");
 
 } // namespace ray::api::drawing

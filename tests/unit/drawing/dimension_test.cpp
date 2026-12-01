@@ -1,0 +1,213 @@
+// Dimensions as the drafter works them (feature-gaps.md 2.4), on documents built by the real features (a 40 x 30 x 20
+// block with a 10 mm hole made by the hole feature):
+//   - the last good value: a dimension broken by a model edit keeps the text it last measured (Annotation::lastGood,
+//     drawing.annotation.remember), stored only when kept, drawn after its "?" in parentheses and struck through, all
+//     in Pen::Broken (so PDF and DXF mark it alike), never as a value; cleared again by the same command.
+#include "drawing_doc.h"
+
+#include <ray_drawing/annotations.h>
+#include <ray_drawing/output.h>
+#include <ray_drawing/sheet.h>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+
+using namespace ray;
+using namespace ray::drawing;
+using namespace ray::drawtest;
+using Catch::Approx;
+
+namespace {
+
+// The block with the hole: sketch 1 extruded by 2 (body 'b' 1), datum plane 3 on its top, sketch 4 the hole's centre at
+// (15, 12), hole feature 5 (10 mm, through).
+void blockWithHole(Doc& d)
+{
+    d.addSketch(1, rectangle(1, 0, 0, 40, 30));
+    d.addExtrude(2, 1, 20, "new");
+    d.addFeature("datum_plane", 3, R"({"base":{"principal":"xy"},"offset":"20 mm"})");
+    d.addSketch(4, point(20, 15, 12), 3);
+    d.addFeature("hole", 5,
+                 R"({"diameter":10,"end":"through","kind":"simple","sketch":")" + uuidText('f', 4) + R"(","target":")" +
+                     uuidText('b', 1) + R"("})");
+    d.build();
+}
+
+AnnotationId idOf(int n)
+{
+    return AnnotationId{uuidOf('c', static_cast<std::uint64_t>(n))};
+}
+
+Annotation annotation(int n, AnnotationKind kind, const ViewId& view, std::vector<GeomRef> refs, Vec2 textPos)
+{
+    Annotation a;
+    a.id = idOf(n);
+    a.view = view;
+    a.kind = kind;
+    a.refs = std::move(refs);
+    a.textPos = textPos;
+    return a;
+}
+
+const Drawing& drawingOf(const Doc& d)
+{
+    return d.state->drawings->drawings[0];
+}
+
+const Annotation& stored(const Doc& d, int n)
+{
+    const Annotation* a = findAnnotation(drawingOf(d).sheets[0], idOf(n));
+    REQUIRE(a != nullptr);
+    return *a;
+}
+
+ResolvedAnnotation resolvedOf(const Doc& d, int n)
+{
+    auto r = api::drawing::resolveAnnotations(*d.state, *d.built, drawingOf(d), 0);
+    REQUIRE(r);
+    const auto it = r->find(idOf(n));
+    REQUIRE(it != r->end());
+    return it->second;
+}
+
+SheetGraphics sheetOf(const Doc& d)
+{
+    JobContext ctx;
+    auto s = api::drawing::makeSheet(*d.state, *d.built, drawingOf(d).id, 0, ctx);
+    REQUIRE(s);
+    return *s;
+}
+
+std::vector<const Prim*> primsOf(const SheetGraphics& g, int n)
+{
+    std::vector<const Prim*> out;
+    for (const Prim& p : g.prims) {
+        if (p.annotation == idOf(n)) {
+            out.push_back(&p);
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("A broken dimension shows the value it last measured, struck through, never as a value",
+          "[drawing][annotations][lastgood]")
+{
+    Doc d;
+    blockWithHole(d);
+    const Drawing dr = addDrawing(d, UnitSystem::Metric, "Hole");
+    const ViewId top = dr.sheets[0].views[1].id;
+    const GeomRef hole = refTo(d, circleEdge(d.shape(), {15, 12, 20}, 5));
+    d.run(api::drawing::annotationAddCommand(dr.id, dr.sheets[0].id,
+                                             annotation(1, AnnotationKind::Diameter, top, {hole}, {40, 30})));
+    // Nothing kept: nothing stored (an older document keeps its bytes and hash).
+    CHECK(stored(d, 1).lastGood.empty());
+    CHECK(doc::drawingToJson(drawingOf(d)).find("lastGood") == std::string::npos);
+    const ResolvedAnnotation ok = resolvedOf(d, 1);
+    REQUIRE(ok.status == AnnotationStatus::Ok);
+    REQUIRE(ok.text == std::vector<std::string>{"Ø10"});
+
+    // The hole deleted: Broken. The drawing view keeps what it showed (the command it runs).
+    d.run("feature.remove", R"({"id":")" + uuidText('f', 5) + R"("})");
+    d.build();
+    REQUIRE(resolvedOf(d, 1).status == AnnotationStatus::Broken);
+    d.run(api::drawing::annotationRememberCommand(dr.id, {{idOf(1), ok.text}}));
+    CHECK(stored(d, 1).lastGood == std::vector<std::string>{"Ø10"});
+    // Stored with the annotation: it comes back from the stored form (a save and an open read the same).
+    const std::string json = doc::drawingToJson(drawingOf(d));
+    CHECK(json.find(R"("lastGood":["Ø10"])") != std::string::npos);
+    auto back = doc::drawingFromJson(json);
+    REQUIRE(back);
+    REQUIRE(findAnnotation(back->sheets[0], idOf(1)) != nullptr);
+    CHECK(findAnnotation(back->sheets[0], idOf(1))->lastGood == std::vector<std::string>{"Ø10"});
+    // Still Broken, and its resolved text has no value.
+    const ResolvedAnnotation broken = resolvedOf(d, 1);
+    CHECK(broken.status == AnnotationStatus::Broken);
+    CHECK(broken.values.empty());
+    CHECK(broken.text == std::vector<std::string>{"Ø?"});
+
+    // Drawn: "Ø?" then "(Ø10)" struck through, every prim in Pen::Broken; never a bare "Ø10".
+    const SheetGraphics g = sheetOf(d);
+    const auto prims = primsOf(g, 1);
+    REQUIRE_FALSE(prims.empty());
+    const Prim* question = nullptr;
+    const Prim* stale = nullptr;
+    for (const Prim* p : prims) {
+        CHECK(p->pen == Pen::Broken);
+        if (p->kind == Prim::Kind::Text) {
+            CHECK(p->text != "Ø10");
+            if (p->text == "Ø?") {
+                question = p;
+            } else if (p->text == "(Ø10)") {
+                stale = p;
+            }
+        }
+    }
+    REQUIRE(question != nullptr);
+    REQUIRE(stale != nullptr);
+    CHECK(stale->pts[0].y < question->pts[0].y); // under the "?"
+    // A line through the stale text: level with its middle, across its width.
+    const double w = textWidth("(Ø10)", stale->height);
+    bool struck = false;
+    for (const Prim* p : prims) {
+        if (p->kind == Prim::Kind::Line && p->pts.size() == 2) {
+            const double y = stale->pts[0].y + 0.4 * stale->height;
+            struck = struck || (std::abs(p->pts[0].y - y) < 1e-9 && std::abs(p->pts[1].y - y) < 1e-9 &&
+                                std::abs(p->pts[0].x - stale->pts[0].x) < 1e-9 &&
+                                std::abs(p->pts[1].x - (stale->pts[0].x + w)) < 1e-9);
+        }
+    }
+    CHECK(struck);
+    // Its box holds both lines; it is still Broken on the sheet.
+    for (const PlacedAnnotation& p : g.annotations) {
+        if (p.id == idOf(1)) {
+            CHECK(p.status == AnnotationStatus::Broken);
+            CHECK(p.box.min.y < stale->pts[0].y);
+        }
+    }
+    // DXF: the stale text on the BROKEN layer, as on the screen and the PDF (the same prims).
+    const std::string dxf = sheetDxf(g, UnitSystem::Metric);
+    const std::size_t at = dxf.find("(%%c10)");
+    REQUIRE(at != std::string::npos);
+    const std::size_t entity = dxf.rfind("0\nTEXT\n", at);
+    REQUIRE(entity != std::string::npos);
+    CHECK(dxf.substr(entity, at - entity).find("\nBROKEN\n") != std::string::npos);
+
+    // Cleared by the same command (an empty text): "?" alone again, and nothing stored.
+    d.run(api::drawing::annotationRememberCommand(dr.id, {{idOf(1), {}}}));
+    CHECK(stored(d, 1).lastGood.empty());
+    CHECK(doc::drawingToJson(drawingOf(d)).find("lastGood") == std::string::npos);
+    const SheetGraphics cleared = sheetOf(d);
+    for (const Prim* p : primsOf(cleared, 1)) {
+        if (p->kind == Prim::Kind::Text) {
+            CHECK(p->text == "Ø?");
+        }
+    }
+}
+
+TEST_CASE("drawing.annotation.remember refuses what is not an annotation's value", "[drawing][annotations][lastgood]")
+{
+    Doc d;
+    blockWithHole(d);
+    const Drawing dr = addDrawing(d, UnitSystem::Metric, "Hole");
+    const ViewId top = dr.sheets[0].views[1].id;
+    const GeomRef hole = refTo(d, circleEdge(d.shape(), {15, 12, 20}, 5));
+    d.run(api::drawing::annotationAddCommand(dr.id, dr.sheets[0].id,
+                                             annotation(1, AnnotationKind::Diameter, top, {hole}, {40, 30})));
+    const doc::ICommandHandler* h = doc::builtinCommandRegistry()->find("drawing.annotation.remember");
+    REQUIRE(h != nullptr);
+    CHECK_FALSE(h->changesToolpathsOrGcode());
+    const std::string drawing = R"({"drawing":")" + dr.id.value.toString() + R"(",)";
+    // No such annotation; a text that is not lines of text; nothing given.
+    CHECK_FALSE(h->apply(d.state, drawing + R"("values":[{"id":")" + uuidText('c', 9) + R"(","text":["1"]}]})"));
+    CHECK_FALSE(h->apply(d.state, drawing + R"("values":[{"id":")" + uuidText('c', 1) + R"(","text":[1]}]})"));
+    CHECK_FALSE(h->apply(d.state, drawing + R"("values":[]})"));
+    // Several at once, one step.
+    auto next = h->apply(d.state, drawing + R"("values":[{"id":")" + uuidText('c', 1) + R"(","text":["A","B"]}]})");
+    REQUIRE(next);
+    CHECK(findAnnotation((*next)->drawings->drawings[0].sheets[0], idOf(1))->lastGood ==
+          std::vector<std::string>{"A", "B"});
+}

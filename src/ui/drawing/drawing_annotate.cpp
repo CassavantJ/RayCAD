@@ -478,6 +478,10 @@ QVariantMap DrawingModel::annotation() const
     for (std::size_t i = 0; i < 3; ++i)
         datums << (i < a->datums.size() ? qs(a->datums[i]) : QString());
     m[QStringLiteral("datums")] = datums;
+    QStringList last;
+    for (const std::string& line : a->lastGood)
+        last << qs(line);
+    m[QStringLiteral("lastGood")] = last.join(QLatin1Char(' ')); // kept while broken ("" none)
     m[QStringLiteral("isValue")] = isDimension(a->kind);
     m[QStringLiteral("angle")] = angle;
     m[QStringLiteral("unit")] = angle                          ? QStringLiteral("°")
@@ -532,6 +536,52 @@ void DrawingModel::updateAnnotationState()
             }
         }
     }
+}
+
+void DrawingModel::keepLastValues(const Refreshed& r)
+{
+    doc::Document* d = liveDoc();
+    const Drawing* dr = r.state && r.state->drawings ? r.state->drawings->find(r.drawingId) : nullptr;
+    // Only a sheet made from the document's state and its own build says what measures now.
+    if (d == nullptr || dr == nullptr || r.sheetIndex >= dr->sheets.size() || !r.build || r.state != d->state() ||
+        d->builtState() != r.state)
+        return;
+    // A new step (not an undo or redo, nor a document just opened) may keep or clear values; any other only notes them.
+    const bool fresh = d->undoCount() > 0 && d->redoCount() == 0 && keptFor_ != r.state;
+    std::vector<std::pair<AnnotationId, std::vector<std::string>>> changes;
+    int kept = 0;
+    for (const Annotation& a : dr->sheets[r.sheetIndex].annotations) {
+        const auto res = r.sheetState.annotations.find(a.id);
+        if (res == r.sheetState.annotations.end())
+            continue;
+        if (res->second.status == AnnotationStatus::Ok) {
+            lastOk_[a.id] = res->second.text;
+            if (!a.lastGood.empty())
+                changes.emplace_back(a.id, std::vector<std::string>{}); // it measures again: the old one goes
+        } else if (res->second.status == AnnotationStatus::Broken) {
+            const auto was = lastOk_.find(a.id);
+            if (was != lastOk_.end()) {
+                if (!was->second.empty() && was->second != a.lastGood) {
+                    changes.emplace_back(a.id, was->second);
+                    ++kept;
+                }
+                lastOk_.erase(was); // kept once: an undo of the keep step is not done again
+            }
+        }
+    }
+    api::IApp* a = app();
+    const api::OpenDocument* od = a != nullptr ? a->findDocument(docId_) : nullptr;
+    if (!fresh || changes.empty() || od == nullptr || od->readOnly)
+        return;
+    keptFor_ = r.state;
+    const int n = static_cast<int>(changes.size());
+    QString label;
+    if (kept == 0)
+        label = n == 1 ? tr("Clear Last Value of Dimension") : tr("Clear Last Values of %1 Dimensions").arg(n);
+    else
+        label = n == 1 ? tr("Keep Last Value of Broken Dimension") : tr("Keep Last Values of %1 Dimensions").arg(n);
+    const doc::Command cmd = api::drawing::annotationRememberCommand(r.drawingId, changes);
+    runEdit(cmd.name, cmd.argsJson, label);
 }
 
 // ---------- selection ----------
@@ -734,6 +784,12 @@ bool DrawingModel::editAnnotation(const QString& id, const QString& field, const
             a.datums.pop_back();
     } else {
         return false;
+    }
+    // One that measures keeps no old value: an edit of it takes the old one away.
+    if (shown_) {
+        if (auto r = shown_->sheetState.annotations.find(a.id);
+            r != shown_->sheetState.annotations.end() && r->second.status == AnnotationStatus::Ok)
+            a.lastGood.clear();
     }
     // Nothing changed: no undo step.
     const std::string before = api::drawing::annotationEditCommand(*drawing_, *cur).argsJson;
@@ -1083,6 +1139,7 @@ std::optional<Annotation> DrawingModel::buildAnnotation(Vec2 textAt, QString* wh
         if (picks.size() < static_cast<std::size_t>(std::max(1, t->minRefs)))
             return say(toolPrompt());
         a.view = picks.front().view;
+        a.lastGood.clear(); // its new references measure afresh
         a.refs = isDimension(a.kind) ? dimensionRefs(a.kind) : std::vector<GeomRef>{};
         if (!isDimension(a.kind)) {
             for (const ToolPick& p : picks)

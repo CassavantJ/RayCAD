@@ -10,7 +10,9 @@
 //     (the value is the model's 40 mm), Vertical, Diameter and Hole Callout on the hole, a Note with a leader typed in
 //     its field; a dimension's text dragged and undone; one re-attached; the model changed (the height follows); PDF
 //     (more text than without) and DXF (the values on the DIMENSION layer); the hole deleted (its dimensions broken,
-//     drawn in Pen::Broken, counted in the status line, their reason in the panel); undo steps named after them
+//     drawn in Pen::Broken, counted in the status line, their reason in the panel; the value each last measured kept
+//     with it in one undo step and drawn struck through in parentheses, on the BROKEN layer in a DXF, and named in
+//     the panel as out of date); undo steps named after them
 //   - the title block: a double-click on a cell opens its panel at that field; fields and a revision row typed in the
 //     panel, on the sheet and in the PDF (more text) and DXF (TEXT layer), undone and redone; RayCAD's ANSI style
 //     template chosen; the template saved to a library folder in a temporary directory, edited there by hand and used;
@@ -437,8 +439,45 @@ TEST_CASE("dimensions and annotations placed with the mouse: snapped, previewed,
     drawing::Pen pen = drawing::Pen::Visible;
     const QStringList brokenTexts = texts(drawings, diameter.id, &pen);
     CHECK(pen == drawing::Pen::Broken);
+    // Never a number as its value: the only text with one is the value it last measured, in parentheses (stale).
+    const QString live = QChar(0xD8) + len(8);
     for (const QString& t : brokenTexts)
-        CHECK_FALSE(t.contains(len(8))); // never a number for a broken one
+        CHECK((!t.contains(len(8)) || t == QLatin1Char('(') + live + QLatin1Char(')')));
+    // The view saw it break: what it showed is kept with it (one undo step), drawn under its "?" in parentheses and
+    // struck through, in Pen::Broken.
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            const drawing::Annotation* a = drawing::findAnnotation(*drawings->sheet(), diameter.id);
+            return a != nullptr && a->lastGood == std::vector<std::string>{live.toStdString()} && idle() &&
+                   texts(drawings, diameter.id).contains(QLatin1Char('(') + live + QLatin1Char(')'));
+        },
+        kTimeoutMs));
+    CHECK(session->undoText().startsWith(QStringLiteral("Keep Last Value")));
+    {
+        drawing::Pen stalePen = drawing::Pen::Visible;
+        const QStringList shown = texts(drawings, diameter.id, &stalePen);
+        INFO(shown.join(QStringLiteral(" | ")).toStdString());
+        CHECK(stalePen == drawing::Pen::Broken);
+        CHECK(shown.contains(QChar(0xD8) + QStringLiteral("?")));
+        CHECK_FALSE(shown.contains(live));
+        int lines = 0;
+        for (const drawing::Prim& p : drawings->graphics()->prims) {
+            if (p.annotation == diameter.id) {
+                CHECK(p.pen == drawing::Pen::Broken);
+                lines += p.kind == drawing::Prim::Kind::Line ? 1 : 0;
+            }
+        }
+        CHECK(lines >= 1); // the line through the stale value
+        // A DXF marks it so too: the stale text on the BROKEN layer, never on DIMENSION.
+        const QString brokenDxf = dir.filePath(QStringLiteral("broken.dxf"));
+        const int before = static_cast<int>(finished.count());
+        REQUIRE(drawings->exportDxf(brokenDxf));
+        REQUIRE(QTest::qWaitFor([&] { return finished.count() == before + 1; }, kTimeoutMs));
+        const QByteArray bytes = readFile(brokenDxf);
+        CHECK(dxfTexts(bytes, QStringLiteral("BROKEN")).contains(QStringLiteral("(%%c") + len(8) + QLatin1Char(')')));
+        for (const QString& t : dxfTexts(bytes, QStringLiteral("DIMENSION")))
+            CHECK_FALSE(t.contains(QStringLiteral("%%c") + len(8)));
+    }
     QQuickItem* brokenLabel = w.find(QStringLiteral("drawingBroken"));
     REQUIRE(brokenLabel != nullptr);
     CHECK(brokenLabel->isVisible());
@@ -448,6 +487,9 @@ TEST_CASE("dimensions and annotations placed with the mouse: snapped, previewed,
     QQuickItem* reason = w.find(QStringLiteral("drawingAnnotationReason"));
     CHECK(reason->isVisible());
     CHECK_FALSE(reason->property("text").toString().isEmpty());
+    // ... and what it last measured, said to be out of date.
+    QQuickItem* lastGood = shownItem(w, QStringLiteral("drawingAnnotationLastGood"));
+    CHECK(lastGood->property("text").toString().contains(live));
     QTest::qWait(200);
     w.window()->grabWindow().save(QStringLiteral(RAY_SHOTS_DIR "/drawing_annotate_broken.png"));
     // Delete removes the selected one (the sheet has the keys), in one step named after it.
