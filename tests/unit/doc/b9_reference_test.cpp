@@ -675,3 +675,96 @@ TEST_CASE("the faces of the B9 extents follow upstream edits", "[doc][b9][extent
         });
     }
 }
+
+namespace {
+
+// Simpson's rule over [a, b], 2000 intervals.
+double integral(const std::function<double(double)>& f, double a, double b)
+{
+    const int n = 2000;
+    const double h = (b - a) / n;
+    double s = f(a) + f(b);
+    for (int i = 1; i < n; ++i) {
+        s += f(a + i * h) * (i % 2 == 1 ? 4 : 2);
+    }
+    return s * h / 3;
+}
+
+} // namespace
+
+TEST_CASE("revolve up to a planar face off the axis, and up to a cylindrical face", "[doc][b9][extent]")
+{
+    Model m;
+    // The 10 x 10 square from x = 10 to 20 on the XZ plane, turned about Z from the +X side.
+    m.run(addFeature("sketch", 2, sketchProps(R"({"principal":"xz"})", SketchJson().rect(1, 10, 0, 20, 10))));
+    const auto revolveTo = [&](const std::string& face) {
+        m.run(addFeature("revolve", 6,
+                         R"({"sketch":")" + uuid('f', 2) +
+                             R"(","axis":{"principal":"z"},"operation":"new","target":")" + uuid('b', 1) +
+                             R"(","extent":"up_to_face","to":)" + face + "}"));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 6).status == FeatureStatus::Ok);
+        return b;
+    };
+    SECTION("the plane y = 5")
+    {
+        // A plate 'c' far off whose face lies on y = 5.
+        m.run(addFeature("sketch", 4, sketchProps(R"({"principal":"xy"})", SketchJson().rect(1, -40, 5, -30, 7))));
+        m.run(addFeature("extrude", 5, extrudeProps(4, "10", "new", 'c')));
+        const BuildResultPtr before = m.build();
+        const std::string face =
+            ref(*before, 'c',
+                planarFaceAt(*before, 'c', [](const kernel::SurfaceInfo& s) { return near(s.centroid.y, 5, 1e-6); }));
+        const BuildResultPtr b = revolveTo(face);
+        // Each radius r turns until y = 5: asin(5 / r).
+        const double expected = 10 * integral([](double r) { return r * std::asin(5 / r); }, 10, 20);
+        CHECK(volumeOf(*b, 'b') == Catch::Approx(expected).epsilon(1e-6));
+        const auto end =
+            planarFaceAt(*b, 'b', [](const kernel::SurfaceInfo& s) { return near(s.centroid.y, 5, 1e-6); });
+        // Its end follows a taller profile.
+        const naming::TopoRef endRef = refTo(*b, 'b', end);
+        m.run(editFeature("sketch", 2, R"({"sketch":)" + SketchJson().rect(1, 10, 0, 20, 12).json() + "}"));
+        const BuildResultPtr after = m.build();
+        INFO(reports(*after));
+        REQUIRE(report(*after, 6).status == FeatureStatus::Ok);
+        CHECK(volumeOf(*after, 'b') == Catch::Approx(expected * 1.2).epsilon(1e-6));
+        const naming::Resolved got = resolveOn(*after, 'b', endRef);
+        INFO(static_cast<int>(got.state) << ": " << got.reason);
+        CHECK(got.state == naming::ResolveState::Exact);
+    }
+    SECTION("a cylinder about the vertical line x = 0, y = 22, radius 14")
+    {
+        m.run(addFeature("sketch", 4, sketchProps(R"({"principal":"xy"})", SketchJson().circleAt(1, 0, 22, 14))));
+        m.run(addFeature("extrude", 5, extrudeProps(4, "10", "new", 'c')));
+        const BuildResultPtr before = m.build();
+        const auto cylFace = findFace(bodyOf(*before, 'c').shape, [](const kernel::SurfaceInfo& s) {
+            return s.type == kernel::SurfaceType::Cylinder;
+        });
+        REQUIRE(cylFace);
+        const BuildResultPtr b = revolveTo(ref(*before, 'c', *cylFace));
+        // Radius r meets the circle where r^2 + 22^2 - 44 r sin(t) = 14^2.
+        const double expected = 10 * integral([](double r) { return r * std::asin((r * r + 288) / (44 * r)); }, 10, 20);
+        CHECK(volumeOf(*b, 'b') == Catch::Approx(expected).epsilon(1e-6));
+        const auto end = findFace(bodyOf(*b, 'b').shape, [](const kernel::SurfaceInfo& s) {
+            return s.type == kernel::SurfaceType::Cylinder && near(s.radius, 14, 1e-6);
+        });
+        CHECK(end);
+    }
+    SECTION("a plane that leaves part of the profile unstopped is refused")
+    {
+        m.run(addFeature("sketch", 4, sketchProps(R"({"principal":"xy"})", SketchJson().rect(1, -40, 15, -30, 17))));
+        m.run(addFeature("extrude", 5, extrudeProps(4, "10", "new", 'c')));
+        const BuildResultPtr before = m.build();
+        const std::string face =
+            ref(*before, 'c',
+                planarFaceAt(*before, 'c', [](const kernel::SurfaceInfo& s) { return near(s.centroid.y, 15, 1e-6); }));
+        m.run(addFeature("revolve", 6,
+                         R"({"sketch":")" + uuid('f', 2) +
+                             R"(","axis":{"principal":"z"},"operation":"new","target":")" + uuid('b', 1) +
+                             R"(","extent":"up_to_face","to":)" + face + "}"));
+        const BuildResultPtr b = m.build();
+        CHECK(report(*b, 6).status == FeatureStatus::Failed);
+        CHECK(report(*b, 6).message.find("does not stop the whole profile") != std::string::npos);
+    }
+}

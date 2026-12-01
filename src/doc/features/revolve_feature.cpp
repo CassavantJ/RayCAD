@@ -4,10 +4,14 @@
 #include "extrude_feature.h"
 #include "sketch_json.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <exception>
 #include <new>
+#include <set>
 #include <utility>
+#include <vector>
 
 namespace ray::doc::features {
 namespace {
@@ -29,11 +33,148 @@ const std::string& schema()
             angleSchema("Angle to turn; default one full turn") +
             R"(,"symmetric":{"type":"boolean","default":false,"description":"Half the angle to each side of the )"
             R"j(sketch, mid-plane"},"extent":{"enum":["angle","up_to_face"],"default":"angle","description":)j"
-            R"("angle: turn by 'angle'; up_to_face: turn until the profile reaches the planar face 'to', which )"
-            R"(must hold the axis"},"to":)" +
+            R"("angle: turn by 'angle'; up_to_face: turn until the profile reaches the face 'to': a planar face )"
+            R"(that holds the axis, or any other planar or cylindrical face (its surface extended) that stops the )"
+            R"(whole profile within a turn"},"to":)" +
             topoRefSchema() + R"(,"direction":{"enum":["normal","reverse"],"default":"normal"},"operation":)" +
             operationSchema() + R"(,"target":)" + uuidSchema());
     return text;
+}
+
+// Feature gap B9: a revolve up to a face whose surface (a plane off the axis, or a cylinder) cuts the turn: almost a
+// whole turn (the caps stay apart), cut by the solid on the profile's side of that surface (the half-space of the
+// plane, or the cylinder's inside or outside), and the pieces that hold the start cap kept (piecesAsSweep: the faces
+// it leaves from the surface are the end cap). Refused when the surface crosses the profile or does not stop the whole
+// profile within the turn.
+Result<kernel::SweepResult> revolveUpTo(const kernel::Profile& profile, Vec3 origin, Vec3 dir, double sign,
+                                        const std::optional<kernel::Plane>& face, const std::optional<Cylinder>& cyl,
+                                        const std::string& where, JobContext& job)
+{
+    auto turned = kernel::revolve(profile, origin, dir, sign * (kTwoPi - 1e-3), job);
+    if (!turned) {
+        return turned;
+    }
+    const Box3 box = kernel::bounds(turned->op.shape);
+    const double size = vnorm(vsub(box.max, box.min)) + 1.0;
+    // The profile's points (a circle's: its centre and the ends of two diameters).
+    std::vector<Vec3> points;
+    const Vec3 y = planeYDir(profile.plane);
+    for (const kernel::ProfileLoop& loop : profile.loops) {
+        for (const kernel::ProfileCurve& c : loop.curves) {
+            for (const Vec2& q : c.pts) {
+                points.push_back(planePoint(profile.plane, q));
+            }
+            if (c.kind == kernel::ProfileCurve::Kind::Circle && !c.pts.empty()) {
+                const Vec3 m = planePoint(profile.plane, c.pts[0]);
+                for (const Vec3& off : {profile.plane.xDir, y}) {
+                    points.push_back(vadd(m, vmul(off, c.radius)));
+                    points.push_back(vsub(m, vmul(off, c.radius)));
+                }
+            }
+        }
+    }
+    Result<kernel::Shape> region = kernel::Shape{};
+    kernel::BoolOp op = kernel::BoolOp::Intersect;
+    if (cyl) {
+        const auto fromAxis = [&](Vec3 q) {
+            const Vec3 v = vsub(q, cyl->origin);
+            return vnorm(vsub(v, vmul(cyl->axis, vdot(v, cyl->axis))));
+        };
+        bool inside = false, outside = false;
+        for (const Vec3& q : points) {
+            inside = inside || fromAxis(q) < cyl->radius - 1e-6;
+            outside = outside || fromAxis(q) > cyl->radius + 1e-6;
+        }
+        if (inside == outside) {
+            return invalid(where + ": the face's cylinder crosses the profile; pick a face the whole profile lies "
+                                   "inside or outside of.");
+        }
+        op = inside ? kernel::BoolOp::Intersect : kernel::BoolOp::Cut;
+        // Its seam away from the revolve's axis (or anywhere square to its own axis when they meet).
+        Vec3 seam = vsub(vsub(cyl->origin, origin), vmul(dir, vdot(vsub(cyl->origin, origin), dir)));
+        if (vnorm(vsub(seam, vmul(cyl->axis, vdot(seam, cyl->axis)))) < 1e-6) {
+            seam = std::abs(cyl->axis.x) < 0.9 ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+        }
+        const double half = size + vnorm(vsub(cyl->origin, vmul(vadd(box.min, box.max), 0.5)));
+        region = cylinderSolid(*cyl, cyl->radius, half, seam, job);
+    } else {
+        // The half-space on the profile's side of the plane: a box on it.
+        double lo = 1e300, hi = -1e300;
+        for (const Vec3& q : points) {
+            const double s = vdot(vsub(q, face->origin), face->normal);
+            lo = std::min(lo, s);
+            hi = std::max(hi, s);
+        }
+        if (lo < -1e-6 && hi > 1e-6) {
+            return invalid(where + ": the face's plane crosses the profile; pick a face the whole profile lies on one "
+                                   "side of.");
+        }
+        kernel::Plane keep = *face;
+        if (hi <= 1e-6) {
+            keep.normal = vmul(face->normal, -1.0);
+            keep.xDir = vmul(face->xDir, -1.0);
+        }
+        const double h = 2 * (size + vnorm(vsub(face->origin, vmul(vadd(box.min, box.max), 0.5))));
+        kernel::ProfileLoop square;
+        const std::array<Vec2, 4> c{Vec2{-h, -h}, Vec2{h, -h}, Vec2{h, h}, Vec2{-h, h}};
+        for (std::size_t i = 0; i < 4; ++i) {
+            square.curves.push_back(kernel::ProfileCurve{kernel::ProfileCurve::Kind::Line,
+                                                         {c[i], c[(i + 1) % 4]},
+                                                         0.0,
+                                                         false,
+                                                         static_cast<std::uint64_t>(i + 1)});
+        }
+        auto half = kernel::extrude(kernel::Profile{keep, {square}}, h, 0.0, job);
+        if (!half) {
+            return tl::unexpected(half.error());
+        }
+        region = half->op.shape;
+    }
+    if (!region) {
+        return tl::unexpected(region.error());
+    }
+    auto cut = kernel::boolean(op, turned->op.shape, *region, job);
+    if (!cut) {
+        if (cut.error().code == ErrorCode::Cancelled) {
+            return tl::unexpected(cut.error());
+        }
+        return invalid(where + ": the turn does not meet the face; reverse the direction or pick another face.");
+    }
+    // The images of the caps in the cut.
+    std::set<kernel::SubId> starts, ends;
+    for (const kernel::HistoryEntry& e : cut->history.entries) {
+        if (e.relation != kernel::HistoryEntry::Relation::Modified || e.inputIndex != 0 ||
+            e.source.kind != kernel::SubKind::Face) {
+            continue;
+        }
+        for (const kernel::SweepFaceOrigin& o : turned->origins) {
+            if (o.face == e.source && o.role != kernel::SweepFaceOrigin::Role::Side) {
+                (o.role == kernel::SweepFaceOrigin::Role::StartCap ? starts : ends)
+                    .insert(e.results.begin(), e.results.end());
+            }
+        }
+    }
+    std::vector<std::uint32_t> keep;
+    for (std::uint32_t s = 0; s < cut->shape.count(kernel::SubKind::Solid); ++s) {
+        bool start = false, end = false;
+        for (const kernel::SubId& f :
+             kernel::adjacent(cut->shape, kernel::SubId{kernel::SubKind::Solid, s}, kernel::SubKind::Face)) {
+            start = start || starts.count(f) != 0;
+            end = end || ends.count(f) != 0;
+        }
+        if (!start) {
+            continue;
+        }
+        if (end) {
+            return invalid(where + ": the face does not stop the whole profile within a turn; pick a face every "
+                                   "point of the profile meets as it turns.");
+        }
+        keep.push_back(s);
+    }
+    if (keep.empty()) {
+        return invalid(where + ": the turn does not meet the face; reverse the direction or pick another face.");
+    }
+    return piecesAsSweep(*turned, *cut, 0, keep, origin, Vec3{0, 0, 0});
 }
 
 struct RevolveProps {
@@ -248,14 +389,28 @@ public:
             const Vec3 dir = axis->second;
             kernel::Plane plane = (*artifact)->plane;
             if (props->to) {
-                // Feature gap B9: up to a planar face through the axis: the turn from the profile to it.
-                auto fp = facePlane(ctx, *props->to, where + ": the face it turns up to");
-                if (!fp) {
-                    return tl::unexpected(fp.error());
+                // Feature gap B9: up to a planar face through the axis: the turn from the profile to it. Any other
+                // planar face, or a cylindrical one: revolveUpTo.
+                auto cyl = faceCylinder(ctx, *props->to, where + ": the face it turns up to");
+                if (!cyl) {
+                    return tl::unexpected(cyl.error());
                 }
-                if (std::abs(vdot(fp->normal, dir)) > 1e-6 ||
-                    std::abs(vdot(vsub(origin, fp->origin), fp->normal)) > 1e-4) {
-                    return invalid(where + ": the face must be planar and hold the revolve's axis.");
+                std::optional<kernel::Plane> other;
+                if (!*cyl) {
+                    auto fp = facePlane(ctx, *props->to, where + ": the face it turns up to");
+                    if (!fp) {
+                        return tl::unexpected(fp.error());
+                    }
+                    other = *fp;
+                }
+                if (*cyl || std::abs(vdot(other->normal, dir)) > 1e-6 ||
+                    std::abs(vdot(vsub(origin, other->origin), other->normal)) > 1e-4) {
+                    const double sign = props->reverse ? -1.0 : 1.0;
+                    const std::optional<Cylinder> c = *cyl;
+                    return buildSweep(f, ctx, props->common, plane, *regions, "revolve",
+                                      [&](const kernel::Profile& profile, JobContext& job) {
+                                          return revolveUpTo(profile, origin, dir, sign, other, c, where, job);
+                                      });
                 }
                 // The profile's side of the axis, and the face's (from its centre).
                 Vec3 sum{};
