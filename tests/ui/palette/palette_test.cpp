@@ -1091,8 +1091,8 @@ TEST_CASE("the menu bar's menus list the catalog's commands, with its titles, ke
         CHECK_FALSE(CommandCatalog::menuIds(key).isEmpty());
     CHECK(CommandCatalog::menuIds(QStringLiteral("nonsense")).isEmpty());
 
-    // T-019's File menu, without Undo and Redo (now in Edit), with Replace (T-084) and Open NC Program (feature gap 9)
-    // beside Import.
+    // T-019's File menu, without Undo and Redo (now in Edit), with Replace (T-084) beside Import and Open NC Program
+    // (feature gap 9) after them. DXF goes through Open and Import; its sketch commands are in the Model menu.
     CHECK(entryIds(commands.menuEntries(QStringLiteral("file"))) ==
           QStringList({"file.new", "file.open", "file.import", "replaceImport.open", "nc.open", "file.save",
                        "file.saveAs", "file.exportStep", "file.exportIges", "file.exportStl", "file.close"}));

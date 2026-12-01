@@ -1346,9 +1346,19 @@ QString SketchModel::projectSelection()
         return trs("There is no session");
     const kernel::Plane plane = plane_;
     const FeatureId feature = feature_;
+    // A sketch in the document: the picks are found again in the model just before it (it may be early in the
+    // history). A new sketch, not in the document yet, goes at the end: the model shown is the one.
+    api::IApp* a = app();
+    doc::Document* d = pending_ ? nullptr : liveDoc();
+    const doc::DocStatePtr state = d != nullptr ? d->state() : nullptr;
+    const std::string docId = docId_;
     JobHandle<api::sketch_edit::Projection> job = jobs->submit<api::sketch_edit::Projection>(
         JobInfo{"Project into sketch", JobPriority::Interactive, false},
-        [picks = std::move(picks), plane](JobContext&) { return api::sketch_edit::projectPicks(picks, plane); });
+        [picks = std::move(picks), plane, a, state, docId, feature](JobContext& ctx) {
+            if (a != nullptr && state != nullptr)
+                return api::sketch_edit::projectPicksInto(*a, docId, state, feature, picks, plane, ctx);
+            return api::sketch_edit::projectPicks(picks, plane);
+        });
     QPointer<SketchModel> self(this);
     job.then([self, feature](Result<api::sketch_edit::Projection> r) {
         if (!self || !self->active_ || self->feature_ != feature)

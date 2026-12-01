@@ -10,6 +10,7 @@
 #include "app_context.h"
 #include "app_host.h"
 #include "app_options.h"
+#include "cam/nc_program.h"
 #include "cam/post_tool.h"
 #include "cam/setup_tree.h"
 #include "files.h"
@@ -594,6 +595,13 @@ void walkFeatures(Window& w, const Check& check)
     show(w, "model.tool.fillet", "featurePanel");
     check(w, "fillet tool");
     escape(w);
+    // Feature gap 7: the mirror, pattern, shell, draft and split tools' panels.
+    for (const char* tool : {"model.tool.mirror", "model.tool.linearPattern", "model.tool.circularPattern",
+                             "model.tool.shell", "model.tool.draft", "model.tool.splitBody"}) {
+        show(w, tool, "featurePanel");
+        check(w, tool);
+        escape(w);
+    }
     REQUIRE(w.run("sketch.mode.new"));
     QQuickItem* plane = nullptr;
     REQUIRE(QTest::qWaitFor([&] { return (plane = w.find(QStringLiteral("sketchPlane.xy"))) && plane->isVisible(); },
@@ -632,6 +640,47 @@ void walkFeatures(Window& w, const Check& check)
         check(w, "sketch: drawing a circle, its size field", nullptr, false, true);
         escape(w);
     }
+    // Feature gaps A3 and A4: the options panel of the mirror, the patterns and Project, and the polygon tool's.
+    const std::pair<const char*, const char*> operations[] = {
+        {"sketch.tool.linearPattern", "sketch: linear pattern options"},
+        {"sketch.tool.circularPattern", "sketch: circular pattern options"},
+        {"sketch.tool.mirror", "sketch: mirror options"},
+        {"sketch.tool.project", "sketch: project options"},
+        {"sketch.tool.polygon", "sketch: polygon tool options"}};
+    for (const auto& [command, state] : operations) {
+        REQUIRE(w.run(command));
+        REQUIRE(QTest::qWaitFor(
+            [&] {
+                QQuickItem* p = w.find(QStringLiteral("sketchOperationPanel"));
+                return p != nullptr && p->isVisible();
+            },
+            5000));
+        QTest::qWait(200);
+        check(w, state);
+    }
+    REQUIRE(w.run("sketch.tool.select"));
+    REQUIRE(w.run("sketch.mode.finish"));
+
+    // Feature gap 9: an outside NC program open beside the model, with a line it does not read.
+    QTemporaryDir nc;
+    REQUIRE(nc.isValid());
+    const QString program = QDir(nc.path()).filePath(QStringLiteral("plate.nc"));
+    {
+        QFile f(program);
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write("%\nO1000\nG21 G90 G17\nG0 X0 Y0 Z5\nG1 Z-1 F200\nG1 X20 Y10\nQ99\nG0 Z5\nM30\n%\n");
+    }
+    auto* ncModel = w.singleton<ui::NcProgramModel>("NcProgram");
+    REQUIRE(ncModel->openFile(program));
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            QQuickItem* v = w.find(QStringLiteral("ncProgramView"));
+            return v != nullptr && v->isVisible() && !ncModel->busy();
+        },
+        20000));
+    QTest::qWait(300);
+    check(w, "NC program view");
+    ncModel->close();
 }
 
 // The recovery prompt (a crashed session's journals) and the notice of a document another session holds.

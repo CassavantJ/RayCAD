@@ -1,6 +1,7 @@
 // Feature gap A4: model edges projected into a sketch ("projections" props, sketch_feature.h) follow the model through
 // the rebuild, and a reference that breaks fails the sketch instead of leaving the geometry where it was.
 #include "parametric_test_util.h"
+#include "rebuild_test_util.h"
 
 #include "features/feature_props.h"
 #include "features/sketch_feature.h"
@@ -141,4 +142,66 @@ TEST_CASE("Projections in sketch props are checked", "[doc][sketch][projection]"
     const ICommandHandler* handler = builtinCommandRegistry()->find("feature.sketch.add");
     REQUIRE(handler != nullptr);
     CHECK_FALSE(handler->apply(m.state, addFeature("sketch", 2, bad).argsJson).has_value());
+}
+
+TEST_CASE("Edges of an imported STEP body project and follow through their references", "[doc][sketch][projection]")
+{
+    DocEnv env;
+    REQUIRE(env.import(dataFile("box_hole.step"), 1));
+    REQUIRE(env.settle());
+    const BuildResultPtr b0 = env.doc->build();
+    REQUIRE(b0);
+    REQUIRE_FALSE(b0->bodies.empty());
+    const auto& [bodyIdOf, body] = *b0->bodies.begin();
+    // Any line or circle of the body that is not along Z projects onto XY.
+    std::optional<kernel::SubId> edge;
+    for (std::uint32_t i = 0; i < body.shape.count(kernel::SubKind::Edge) && !edge; ++i) {
+        const kernel::SubId e{kernel::SubKind::Edge, i};
+        if (fx::projectElement(body.shape, e, kXYPlane)) {
+            edge = e;
+        }
+    }
+    REQUIRE(edge);
+    auto projected = fx::projectElement(body.shape, *edge, kXYPlane);
+    REQUIRE(projected);
+    auto resolver = naming::makeResolver({naming::ResolverBody{bodyIdOf, body.map, body.shape}});
+    const naming::TopoRef ref = resolver->makeRef(bodyIdOf, *edge);
+
+    sketch::Sketch model;
+    model.entities = projected->entities;
+    model.constraints = {projected->fix};
+    std::sort(model.entities.begin(), model.entities.end(),
+              [](const sketch::Entity& x, const sketch::Entity& y) { return x.id < y.id; });
+    std::string entities = "[";
+    for (std::size_t i = 0; i < projected->entities.size(); ++i) {
+        entities += (i ? ",\"" : "\"") + projected->entities[i].id.value.toString() + "\"";
+    }
+    entities += "]";
+    const std::string props = R"({"plane":)" + kXY + R"(,"projections":[{"ref":)" + refJson(ref) + R"(,"entities":)" +
+                              entities + R"(}],"sketch":)" + json::write(fx::sketchToJson(model)) + "}";
+    REQUIRE(env.run(addFeature("sketch", 2, props)));
+    REQUIRE(env.settle());
+    const BuildResultPtr b1 = env.doc->build();
+    INFO(reportOf(*b1, featureId(2)).message);
+    // Built (a single projected line is an open curve: a warning, not a failure).
+    CHECK(reportOf(*b1, featureId(2)).status != FeatureStatus::Failed);
+    // Resolved again, the projection lands where it was made.
+    const Feature& f = env.doc->state()->features.back();
+    auto stored = fx::sketchOfFeature(f, false);
+    auto projections = fx::sketchProjections(f);
+    REQUIRE(stored);
+    REQUIRE(projections);
+    sketch::Sketch again = *stored;
+    std::vector<std::string> warnings;
+    REQUIRE(fx::applyProjections(
+        again, *projections, kXYPlane, *resolver, [&](BodyId) -> Result<kernel::Shape> { return body.shape; },
+        CancelToken{}, "test", &warnings));
+    for (std::size_t i = 0; i < again.entities.size(); ++i) {
+        if (const auto* p = std::get_if<sketch::Point>(&again.entities[i].geom)) {
+            const auto* q = std::get_if<sketch::Point>(&stored->entities[i].geom);
+            REQUIRE(q != nullptr);
+            CHECK(near(p->p.x, q->p.x));
+            CHECK(near(p->p.y, q->p.y));
+        }
+    }
 }

@@ -454,9 +454,20 @@ TEST_CASE("opening a STEP file shows staged progress; Esc cancels it at once", "
 TEST_CASE("dropping files opens them; further STEP files are imported into the first", "[drop]")
 {
     Window w("dark");
+    // A file RayCAD does not open is refused. A DXF drawing is accepted (feature gap A1: it opens as a sketch); only
+    // asked here, so the document flow below starts from the start page.
+    QTemporaryDir notes;
+    REQUIRE(notes.isValid());
+    const QString text = QDir(notes.path()).filePath(QStringLiteral("notes.txt"));
+    {
+        QFile f(text);
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write("not a model\n");
+    }
     bool accepted = true;
-    dragAndDrop(w, {QUrl::fromLocalFile(QStringLiteral(RAY_CORPUS_DIR "/ezdxf/Minimal_DXF_AC1009.dxf"))}, &accepted);
+    dragAndDrop(w, {QUrl::fromLocalFile(text)}, &accepted);
     CHECK_FALSE(accepted);
+    CHECK(w.files()->canOpen(QUrl::fromLocalFile(QStringLiteral(RAY_CORPUS_DIR "/ezdxf/Minimal_DXF_AC1009.dxf"))));
 
     dragAndDrop(w, {QUrl::fromLocalFile(kBoxHole)}, &accepted);
     CHECK(accepted);

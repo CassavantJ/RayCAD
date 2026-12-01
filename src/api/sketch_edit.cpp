@@ -517,6 +517,73 @@ Result<Projection> projectPicks(const std::vector<ProjectPick>& picks, const ker
     return out;
 }
 
+Result<Projection> projectPicksInto(IApp& app, const std::string& documentId, const doc::DocStatePtr& state,
+                                    const FeatureId& sketchId, const std::vector<ProjectPick>& picks,
+                                    const kernel::Plane& plane, JobContext& ctx)
+{
+    auto build = feature_edit::buildSnapshot(app, documentId, feature_edit::stateBefore(*state, sketchId), ctx);
+    if (!build) {
+        return tl::unexpected<Error>(build.error());
+    }
+    const doc::BuildResultPtr before = *build;
+    std::vector<naming::ResolverBody> bodies;
+    for (const auto& [id, body] : before->bodies) {
+        bodies.push_back(naming::ResolverBody{id, body.map, body.shape});
+    }
+    const auto resolverBefore = naming::makeResolver(std::move(bodies));
+    Projection out;
+    json::Value::Array entries;
+    for (const ProjectPick& pick : picks) {
+        if (!pick.map) {
+            out.refused.push_back("a body without naming data cannot be referenced");
+            continue;
+        }
+        std::vector<kernel::SubId> elements;
+        if (pick.element.kind == kernel::SubKind::Face) {
+            elements = kernel::adjacent(pick.shape, pick.element, kernel::SubKind::Edge);
+        } else {
+            elements.push_back(pick.element);
+        }
+        const auto shown = naming::makeResolver({naming::ResolverBody{pick.body, *pick.map, pick.shape}});
+        const auto body = before->bodies.find(pick.body);
+        for (const kernel::SubId& element : elements) {
+            if (body == before->bodies.end()) {
+                out.refused.push_back("the body is made after this sketch");
+                continue;
+            }
+            auto there = resolverBefore->resolve(shown->makeRef(pick.body, element), ctx.cancel);
+            if (!there) {
+                return tl::unexpected<Error>(there.error());
+            }
+            if (!there->usable() || there->elements.size() != 1) {
+                out.refused.push_back("an edge or vertex made after this sketch (in a later feature)");
+                continue;
+            }
+            const kernel::SubId at = there->elements.front();
+            auto projected = features::projectElement(body->second.shape, at, plane);
+            if (!projected) {
+                out.refused.push_back(projected.error().message);
+                continue;
+            }
+            auto refJson = json::parse(naming::toJson(resolverBefore->makeRef(pick.body, at)));
+            if (!refJson) {
+                out.refused.push_back("the reference could not be written");
+                continue;
+            }
+            json::Value::Array ids;
+            for (const sketch::Entity& e : projected->entities) {
+                ids.push_back(json::Value::string(e.id.value.toString()));
+                out.entities.push_back(e);
+            }
+            out.constraints.push_back(projected->fix);
+            entries.push_back(
+                json::Value::object({{"ref", std::move(*refJson)}, {"entities", json::Value::array(ids)}}));
+        }
+    }
+    out.projectionsJson = json::write(json::Value::array(std::move(entries)));
+    return out;
+}
+
 std::string entityAddArgs(const FeatureId& sketchId, const std::vector<sketch::Entity>& entities,
                           const std::vector<sketch::Constraint>& constraints, std::string_view projectionsJson)
 {
