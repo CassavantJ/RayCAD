@@ -329,11 +329,6 @@ invariants::Claims claims(const Operation& op, const ResolvedGeometry& g, double
     k.stockToLeaveFloor = axial;
     k.direction = invariants::Direction::Any;
     k.initialStock = invariants::InitialStock::Part; // finishing: the roughing left the part (and its stock)
-    // 0.02 mm, not the default 0.01: a finishing path touches the part everywhere, where the checker's measure reads
-    // a contact on a ball's flank up to 1 / sin(angle) deeper than it is and, on a sloped piece (splitSteep), reports
-    // its upper bound when undecided (seen: 0.0103 mm on the cap's 45 degree flank). The tight check is the analytic
-    // one (analyticGouge, 0.002 mm).
-    k.tolerance = 0.02;
     return k;
 }
 
@@ -622,46 +617,14 @@ TEST_CASE("finish3d: registered with their schemas, and their refusals", "[cam][
 
 namespace {
 
-// The same motion with every straight, not vertical, feed move that changes Z by more than 0.01 mm cut into pieces
-// that change it by at most that (the points rounded to the nanometre on the line). For the checker: its bound for one
-// piece pairs the piece's lowest tip with its nearest distance to the part, which on a long steep piece beside a wall
-// never meets the lower bound, and at its finest square it then reports the upper bound "on the side of safety"
-// (checker.h): a steep climb past a sloped wall read as a 0.2 mm gouge that a brute-force evaluation of the checker's
-// own measure along the move puts at -0.003 mm. Short pieces let its bounds meet.
-Toolpath splitSteep(const Toolpath& p)
-{
-    Toolpath out = p;
-    out.moves.clear();
-    Nm x = p.startX, y = p.startY, z = p.startZ;
-    for (const Move& m : p.moves) {
-        const Nm dz = m.z - z;
-        if (m.kind == MoveKind::Linear && std::abs(dz) > 10'000 && (m.x != x || m.y != y)) {
-            const auto n = static_cast<int>((std::abs(dz) + 9'999) / 10'000);
-            for (int k = 1; k < n; ++k) {
-                Move piece = m;
-                piece.x = x + static_cast<Nm>(std::llround(static_cast<double>(m.x - x) * k / n));
-                piece.y = y + static_cast<Nm>(std::llround(static_cast<double>(m.y - y) * k / n));
-                piece.z = z + static_cast<Nm>(std::llround(static_cast<double>(dz) * k / n));
-                out.moves.push_back(piece);
-            }
-        }
-        out.moves.push_back(m);
-        x = m.x;
-        y = m.y;
-        z = m.z;
-    }
-    return out;
-}
-
 // The checks every finishing toolpath gets (the gouge tests).
 void checkFinish(const char* what, const Toolpath& p, const Operation& op, const ResolvedGeometry& g,
                  const ToolCase& tc, double radial, double axial, double seconds)
 {
     const lib::MachineDef machine = ct::machine();
     const auto t0 = std::chrono::steady_clock::now();
-    const Toolpath split = splitSteep(p);
     const auto found =
-        invariants::check(invariants::CheckInput{split, g, tc.tool, nullptr, &machine, claims(op, g, radial, axial)});
+        invariants::check(invariants::CheckInput{p, g, tc.tool, nullptr, &machine, claims(op, g, radial, axial)});
     const double checkSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     INFO(invariants::describe(found));
     CHECK(found.empty());
@@ -905,8 +868,7 @@ std::vector<invariants::Finding> checkWith(const Toolpath& p, const Operation& o
                                            double axial = 0)
 {
     const lib::MachineDef machine = ct::machine();
-    return invariants::check(
-        invariants::CheckInput{splitSteep(p), g, tool, holder, &machine, claims(op, g, radial, axial)});
+    return invariants::check(invariants::CheckInput{p, g, tool, holder, &machine, claims(op, g, radial, axial)});
 }
 
 bool warns(const Toolpath& p, const std::string& text)
