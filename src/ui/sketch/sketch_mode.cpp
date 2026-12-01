@@ -264,6 +264,40 @@ bool SketchModel::gridOn() const
     return settings_ && settings_->value(QStringLiteral("view.sketchGrid")).toBool();
 }
 
+bool SketchModel::gridSnapOn() const
+{
+    return settings_ && settings_->value(QStringLiteral("view.sketchGridSnap")).toBool();
+}
+
+std::optional<su::GridSpacing> SketchModel::gridNow() const
+{
+    if (!view_)
+        return std::nullopt;
+    const double w = view_->width(), h = view_->height();
+    const auto a = toPlane(QPointF(w / 2, h / 2)), b = toPlane(QPointF(w / 2 + 1, h / 2));
+    if (!a || !b)
+        return std::nullopt;
+    return su::gridSpacing(su::distance(*a, *b), units_ && units_->system() == UnitSystem::Inch ? 25.4 : 1.0);
+}
+
+void SketchModel::hoverTool(Vec2 uv, double tol, bool snapping)
+{
+    // Snap to Grid: the step of the grid drawn now (whether the grid is shown or not).
+    const auto g = gridSnapOn() ? gridNow() : std::nullopt;
+    engine_.setGrid(g ? std::optional<double>(g->minor) : std::nullopt);
+    engine_.hover(display_, uv, tol, snapping);
+}
+
+Vec2 SketchModel::dragTarget(Vec2 target, Qt::KeyboardModifiers mods) const
+{
+    // A point dragged with Snap to Grid goes to grid crossings (Alt: as the pointer is); a curve dragged by its
+    // middle follows the pointer.
+    if (!gridSnapOn() || (mods & Qt::AltModifier) || dragTempPoint_)
+        return target;
+    const auto g = gridNow();
+    return g ? su::nearestGridPoint(target, g->minor) : target;
+}
+
 void SketchModel::setCommands(CommandCatalog* commands)
 {
     commands_ = commands;
@@ -1131,7 +1165,7 @@ void SketchModel::setTool(const QString& name)
     hover_ = {};
     if (pointerIn_) {
         if (const auto uv = toPlane(pointer_))
-            engine_.hover(display_, *uv, snapTolerance(pointer_), true);
+            hoverTool(*uv, snapTolerance(pointer_), true);
     }
     emit toolChanged();
     emit fieldsChanged();
@@ -1252,7 +1286,7 @@ void SketchModel::applyTyped()
     }
     if (pointerIn_) {
         if (const auto uv = toPlane(pointer_))
-            engine_.hover(display_, *uv, snapTolerance(pointer_), true);
+            hoverTool(*uv, snapTolerance(pointer_), true);
     }
 }
 
@@ -1325,7 +1359,7 @@ void SketchModel::pointerMove(QPointF pos, Qt::KeyboardModifiers mods)
         return;
     if (dragging_) {
         if (drag_ && !dragFinishing_)
-            drag_->move(su::add(*uv, dragGrabOffset_));
+            drag_->move(dragTarget(su::add(*uv, dragGrabOffset_), mods));
         return;
     }
     const double tol = snapTolerance(pos);
@@ -1338,7 +1372,7 @@ void SketchModel::pointerMove(QPointF pos, Qt::KeyboardModifiers mods)
                     const auto start = toPlane(press_.at);
                     startDrag(press_.hit, start.value_or(*uv));
                     if (drag_)
-                        drag_->move(su::add(*uv, dragGrabOffset_));
+                        drag_->move(dragTarget(su::add(*uv, dragGrabOffset_), mods));
                 }
             }
         }
@@ -1352,7 +1386,7 @@ void SketchModel::pointerMove(QPointF pos, Qt::KeyboardModifiers mods)
         }
         return;
     }
-    engine_.hover(display_, *uv, tol, !(mods & Qt::AltModifier));
+    hoverTool(*uv, tol, !(mods & Qt::AltModifier));
     updateOverlay();
     emit fieldsChanged();
 }
@@ -1383,7 +1417,7 @@ void SketchModel::pointerRelease(QPointF pos, Qt::KeyboardModifiers mods)
     if (dragging_) {
         if (drag_ && !dragFinishing_) {
             if (const auto uv = toPlane(pos))
-                drag_->move(su::add(*uv, dragGrabOffset_));
+                drag_->move(dragTarget(su::add(*uv, dragGrabOffset_), mods));
             dragFinishing_ = true;
             drag_->finish();
         }
@@ -1415,7 +1449,7 @@ void SketchModel::pointerRelease(QPointF pos, Qt::KeyboardModifiers mods)
         updateOverlay();
         return;
     }
-    engine_.hover(display_, *uv, snapTolerance(pos), !(mods & Qt::AltModifier));
+    hoverTool(*uv, snapTolerance(pos), !(mods & Qt::AltModifier));
     apply(engine_.click(display_));
     afterToolInput();
 }
@@ -1635,7 +1669,7 @@ bool SketchModel::keyPress(QKeyEvent* e)
             engine_.setTyped(f.key, std::nullopt);
         if (pointerIn_) {
             if (const auto uv = toPlane(pointer_))
-                engine_.hover(display_, *uv, snapTolerance(pointer_), true);
+                hoverTool(*uv, snapTolerance(pointer_), true);
         }
         afterToolInput();
         return true;
@@ -1713,49 +1747,31 @@ void SketchModel::updateOverlay()
             return S::Conflict;
         return construction ? S::Construction : base;
     };
-    // The sketch grid (view.sketchGrid): behind everything, through the origin along its axes. The spacing is 1, 2 or
-    // 5 times a power of ten in the document's display unit, the smallest that keeps lines kGridMinPx apart on screen
-    // at the middle of the view; every line on a multiple of the next power of ten is a major one. Display only.
+    // The sketch grid (view.sketchGrid): behind everything, through the origin along its axes, spaced as
+    // sketch_geom.h gridSpacing says (the step Snap to Grid snaps to). Display only.
     gridDrawn_ = gridOn();
-    if (gridDrawn_) {
-        constexpr double kGridMinPx = 14.0;
+    if (const auto g = gridDrawn_ ? gridNow() : std::nullopt) {
         constexpr double kMaxLines = 400; // per direction; past that (a plane seen edge on) no grid
         std::optional<Vec2> c[4] = {toPlane(QPointF(0, 0)), toPlane(QPointF(w, 0)), toPlane(QPointF(0, h)),
                                     toPlane(QPointF(w, h))};
-        const auto mid = toPlane(QPointF(w / 2, h / 2)), mid1 = toPlane(QPointF(w / 2 + 1, h / 2));
-        if (c[0] && c[1] && c[2] && c[3] && mid && mid1) {
+        if (c[0] && c[1] && c[2] && c[3]) {
             Vec2 lo = *c[0], hi = *c[0];
             for (const auto& p : c) {
                 lo = {std::min(lo.x, p->x), std::min(lo.y, p->y)};
                 hi = {std::max(hi.x, p->x), std::max(hi.y, p->y)};
             }
-            const double mmPerPx = su::distance(*mid, *mid1);
-            const double unit = units_ && units_->system() == UnitSystem::Inch ? 25.4 : 1.0;
-            const double wanted = kGridMinPx * mmPerPx / unit; // in the display unit
-            if (wanted > 0 && std::isfinite(wanted)) {
-                const double decade = std::pow(10.0, std::floor(std::log10(wanted)));
-                double step = decade;
-                for (const double f : {1.0, 2.0, 5.0, 10.0}) {
-                    if (decade * f >= wanted) {
-                        step = decade * f;
-                        break;
-                    }
-                }
-                const double major = std::pow(10.0, std::floor(std::log10(step) + 1e-9) + 1.0);
-                const long long every = std::llround(major / step);
-                const double s = step * unit; // mm
-                const long long x0 = static_cast<long long>(std::ceil(lo.x / s)),
-                                x1 = static_cast<long long>(std::floor(hi.x / s));
-                const long long y0 = static_cast<long long>(std::ceil(lo.y / s)),
-                                y1 = static_cast<long long>(std::floor(hi.y / s));
-                if (x1 - x0 < kMaxLines && y1 - y0 < kMaxLines) {
-                    for (long long i = x0; i <= x1; ++i)
-                        polyline({{double(i) * s, lo.y}, {double(i) * s, hi.y}},
-                                 i % every == 0 ? S::GridMajor : S::GridMinor, false);
-                    for (long long i = y0; i <= y1; ++i)
-                        polyline({{lo.x, double(i) * s}, {hi.x, double(i) * s}},
-                                 i % every == 0 ? S::GridMajor : S::GridMinor, false);
-                }
+            const double s = g->minor;
+            const long long x0 = static_cast<long long>(std::ceil(lo.x / s)),
+                            x1 = static_cast<long long>(std::floor(hi.x / s));
+            const long long y0 = static_cast<long long>(std::ceil(lo.y / s)),
+                            y1 = static_cast<long long>(std::floor(hi.y / s));
+            if (x1 - x0 < kMaxLines && y1 - y0 < kMaxLines) {
+                for (long long i = x0; i <= x1; ++i)
+                    polyline({{double(i) * s, lo.y}, {double(i) * s, hi.y}},
+                             i % g->majorEvery == 0 ? S::GridMajor : S::GridMinor, false);
+                for (long long i = y0; i <= y1; ++i)
+                    polyline({{lo.x, double(i) * s}, {hi.x, double(i) * s}},
+                             i % g->majorEvery == 0 ? S::GridMajor : S::GridMinor, false);
             }
         }
     }
@@ -1851,7 +1867,7 @@ std::optional<FeatureId> SketchModel::featureId() const
 // ---------- commands ----------
 QString SketchModel::commandReason(const QString& id) const
 {
-    if (id == QLatin1String("view.toggleSketchGrid"))
+    if (id.startsWith(QLatin1String("view.toggleSketchGrid"))) // the grid and Snap to Grid
         return active_ ? QString() : trs("Open a sketch first (New Sketch)");
     api::IApp* a = app();
     if (id == QLatin1String("feature.sketch.add") || id == QLatin1String("sketch.mode.new")) {
@@ -1881,6 +1897,12 @@ bool SketchModel::runCommand(const QString& id)
         if (!active_ || !settings_)
             return false;
         settings_->set(QStringLiteral("view.sketchGrid"), !gridOn());
+        return true;
+    }
+    if (id == QLatin1String("view.toggleSketchGridSnap")) {
+        if (!active_ || !settings_)
+            return false;
+        settings_->set(QStringLiteral("view.sketchGridSnap"), !gridSnapOn());
         return true;
     }
     if (id == QLatin1String("feature.sketch.add") || id == QLatin1String("sketch.mode.new")) {

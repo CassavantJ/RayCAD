@@ -6,6 +6,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace ray;
@@ -411,5 +412,84 @@ TEST_CASE("the sketch's origin: shown, snapped to with a coincident constraint, 
         const SketchView view(m, origin);
         CHECK(view.points().size() == 1);
         CHECK(view.points()[0].origin);
+    }
+}
+
+TEST_CASE("snap to grid: the weakest snap, coordinates only, on the step drawn", "[sketch][tools][grid]")
+{
+    SECTION("the spacing: 1, 2 or 5 in the display unit; major lines on the next power of ten")
+    {
+        const auto mm = gridSpacing(0.1, 1.0); // 14 px = 1.4 mm: the next of 1, 2, 5 is 2 mm
+        REQUIRE(mm);
+        CHECK(mm->minor == Approx(2));
+        CHECK(mm->major == Approx(10));
+        CHECK(mm->majorEvery == 5);
+        const auto inch = gridSpacing(0.1, 25.4); // 1.4 mm = 0.055 in: 0.1 in
+        REQUIRE(inch);
+        CHECK(inch->minor == Approx(2.54));
+        CHECK(inch->major == Approx(25.4));
+        CHECK(inch->majorEvery == 10);
+        CHECK(!gridSpacing(0, 1.0));
+    }
+    SECTION("free space: the nearest crossing, no constraint, its own glyph")
+    {
+        const SketchView view(sketch::Sketch{}, newId());
+        SnapOptions o;
+        o.grid = 5.0;
+        const Snap s = snapAt(view, {23.1, -11.8}, 1.0, o);
+        CHECK(s.kind == Snap::Kind::Free);
+        CHECK(s.grid);
+        CHECK(s.p.x == Approx(25));
+        CHECK(s.p.y == Approx(-10));
+        CHECK(!s.alignH);
+        CHECK(!s.alignV);
+    }
+    SECTION("a nearer point, the origin and alignment win over the grid")
+    {
+        Rect r;
+        const SketchEntId origin = newId();
+        const SketchView view(r.s, origin);
+        SnapOptions o;
+        o.grid = 7.0;
+        const Snap p = snapAt(view, {40.3, 19.8}, 1.0, o);
+        CHECK(p.kind == Snap::Kind::Point);
+        CHECK(!p.grid);
+        const SketchView empty(sketch::Sketch{}, origin);
+        const Snap at = snapAt(empty, {0.3, -0.2}, 1.0, o);
+        CHECK(at.kind == Snap::Kind::Origin);
+        CHECK(!at.grid);
+        const Snap lined = snapAt(view, {60, 19.6}, 1.0, o); // lined up with the corner at y = 20
+        CHECK(lined.alignH.has_value());
+        CHECK(!lined.grid);
+        CHECK(lined.p.y == Approx(20));
+        SnapOptions off = o;
+        off.enabled = false; // Alt held: the pointer as it is
+        CHECK(!snapAt(empty, {23.1, -11.8}, 1.0, off).grid);
+    }
+    SECTION("a line drawn on grid crossings: its points there, no constraint")
+    {
+        const SketchView view(sketch::Sketch{}, newId());
+        ToolEngine t;
+        t.setKind(ToolKind::Line);
+        t.setGrid(5.0);
+        t.hover(view, {4.1, 6.2}, 1.0, true);
+        CHECK(t.snap().grid);
+        // Shown with its own glyph (not the coincident dot of a point snap).
+        CHECK(std::any_of(t.draft().glyphs.begin(), t.draft().glyphs.end(),
+                          [](const Glyph& g) { return g.kind == Glyph::Kind::Grid; }));
+        CHECK(t.click(view).kind == Action::Kind::None);
+        t.hover(view, {21.8, 31.3}, 1.0, true);
+        const Action a = t.click(view);
+        REQUIRE(a.kind == Action::Kind::Add);
+        CHECK(a.batch.constraints.empty());
+        int points = 0;
+        for (const sketch::Entity& e : a.batch.entities) {
+            if (const auto* p = std::get_if<sketch::Point>(&e.geom)) {
+                ++points;
+                CHECK(std::fmod(std::abs(p->p.x), 5.0) == Approx(0).margin(1e-9));
+                CHECK(std::fmod(std::abs(p->p.y), 5.0) == Approx(0).margin(1e-9));
+            }
+        }
+        CHECK(points == 2);
     }
 }

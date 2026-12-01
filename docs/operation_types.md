@@ -37,10 +37,27 @@ keep their params, state hashes and toolpaths byte for byte. The benchmark docum
 their outsides and BP3's through slot this way; that page has the times and the sweep checker's figures before and
 after.
 
+Rest machining within a setup (gap A2 of `docs/reports/feature-gaps.md`): `adaptive2d` and `pocket2d` have
+`restMachining` ("Rest machining"): "off" (the default), "previous" ("Earlier operations": what the operations before
+this one in the setup's order leave) or "tool" ("A larger tool": what a tool of `restToolDiameter` and
+`restToolCornerRadius` leaves in these areas). With "previous" the CAM engine generates (or takes from its cache) the
+toolpaths of every operation before it that is not suppressed, simulates the setup's starting stock (a carried stock
+included) through them at 0.25 mm and hands the operation the slices of what is left (`src/cam/stock.h` REST STOCK);
+their input hashes are part of the operation's own, so an edit, a reorder or a suppression of one of them makes it
+out of date, and its generation makes them first. "tool" is geometry inside the operation and assumes that tool
+roughed the same areas to the same floors with no more stock to leave. Every approximation errs toward more material;
+material thinner than 0.5 mm is not chased but is still material to linking. `adaptive2d` clears only the zone round
+what is left (without its light pass along the walls); `pocket2d` keeps only the stretches of its rings that come near
+it. Nothing left: an empty toolpath and a warning. The rules are in `src/cam/ops/rest.h`; the three parameters carry
+`"x-storeDefault": false`, so documents made before them keep their params, hashes and toolpaths. `contour2d` has no
+such option: a contour makes the wall, the skin it cuts is thinner than the rest model resolves, and a stretch left out
+would leave the wall unfinished.
+
 Known limits of the types as they are: `pocket2d` takes the walls as vertical (the footprint at the floor);
 `chamfer2d` and `engrave` take edges only (their generators refuse faces); geometry is picked on model faces and
-edges, never on a sketch; and no type knows the material earlier
-operations removed (linking is told nothing of it, `src/cam/link.h`), so a later operation may cut air.
+edges, never on a sketch; and only `adaptive2d` and `pocket2d` with rest machining know the material earlier
+operations of the setup removed (without it `adaptive2d` knows only stock carried from an earlier setup, and the other
+types know neither), so the others may cut air where an earlier operation already cut.
 
 ## Files
 

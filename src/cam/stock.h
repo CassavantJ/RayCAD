@@ -43,11 +43,24 @@
 // WHERE IT IS COARSER THAN THE STOCK. Material thinner than one cell of the simulation between two cuts (a wall, a fin)
 // can be missing from the soup altogether (the stock model's rays both fall in the cuts); no growth brings it back.
 // At kCarriedStockCellMm that is a wall under 0.25 mm (0.010 in). Everything else errs toward more material.
+//
+// REST STOCK (rest machining within a setup, gap A2 of docs/reports/feature-gaps.md). An operation whose params say
+// "restMachining": "previous" (kRestParamKey, kRestFromPrevious; adaptive2d and pocket2d have it, schemas/ops) starts
+// from the material the operations before it in its setup leave: the engine (engine.cpp) takes the toolpaths of every
+// operation before it in the setup's order that is not suppressed (from its cache, or generated there, as a carried
+// stock's are), has the setup simulated through them from its own starting stock (box, cylinder or solid stock; the
+// carried stock for a FromSetupStock setup) at kCarriedStockCellMm, and slices the result as SLICES above with no top
+// pad (the same frame): ResolvedGeometry::stockSlices, which then replace a carried stock's. The slices are kept by
+// the rest key (detail::restStockKey: the input hashes of those operations in order, with kRestStockRulesVersion and
+// the cell), which is also part of the operation's input hash (state.cpp putRest), so an edit, a reorder or a
+// suppression of an operation before it makes it stale, and its generation makes the earlier toolpaths first. With no
+// operation before it the setup's own stock is what is left (no simulation; the slices are as without rest).
 #pragma once
 
 #include <ray/cam.h>
 
 #include <array>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -62,6 +75,11 @@ inline constexpr std::size_t kCarriedExactLevels = 64;
 // The rules of carrying and slicing; part of the input hash of every operation of a FromSetupStock setup, so a change
 // of these rules (or of kCarriedStockCellMm) makes them stale. Raise it when either changes what a generator receives.
 inline constexpr std::int64_t kCarriedRulesVersion = 1;
+// REST STOCK: the params key and value that ask for it, and the version of its rules (part of the input hash of every
+// operation that asks for it; raise it when the rule changes what a generator receives).
+inline constexpr std::string_view kRestParamKey = "restMachining";
+inline constexpr std::string_view kRestFromPrevious = "previous";
+inline constexpr std::int64_t kRestStockRulesVersion = 1;
 
 using StockSlices = std::vector<std::pair<double, std::vector<kernel::ProfileLoop>>>;
 

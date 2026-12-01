@@ -72,6 +72,25 @@
 // ring of every part of the region that has a point inside it (or a point in the room whose straight line to it stays
 // in the room) starts at that point with a straight cut to the ring's nearest point, so a pre-drilled entry can be made
 // there (link.h: the pass must start inside the hole).
+// REST MACHINING (gap A2; rest.h says the rules, "restMachining", off by default: the type as above). "previous": the
+// material the operations before it in the setup leave (ResolvedGeometry::stockSlices, which the engine fills);
+// "tool": what a larger tool of the given diameter and corner radius leaves in these pockets (keeping this operation's
+// stock to leave and wall allowance from the walls). At each depth the rings are made as above; a stretch of a ring is
+// kept where the tool centre comes within r + rest::kThinNm + rest::kKeepMarginNm of the material worth cutting there
+// (rest.h WHAT IS WORTH CUTTING; tested every 0.1 mm), the rest dropped: a ring kept whole is a closed rotatable pass
+// as before (its pre-drilled start included), the stretches of one that is not are open passes with its level and room
+// and a lead-in (a quarter circle of the tool radius on the side away from the material, made smaller by linking down
+// to 10 um where it does not fit), so each starts a radius in from its ring, clear of the thin material a ring beside a
+// wall runs along; linking enters them as any pass (a feed descent through the area it is told is free, else the entry
+// order). The link clusters are the connected parts of the zones of every depth (one per corner, say): the rings'
+// levels hold inside each, so a corner is cut ring after ring and depth after depth before the next; the wall
+// finishing passes then come after all of it (sequence 1). maxStayDown is at least 16 r (8 D): linking tests every
+// stay-down link. A depth with nothing worth cutting has no rings. Linking is told what is free: Stock::cleared from
+// the slices (the box less the material at each listed Z and above) and, for "tool", what the larger tool cleared at
+// each depth. The wall finishing passes are kept whole (the skin they cut is below what the rest model resolves).
+// Nothing worth cutting anywhere: a warning, and the toolpath has only the wall finishing passes, or no moves at all
+// (starting at the clearance height). The coverage check and the narrow-area warning are those of the whole rings, as
+// before.
 // CHECKS (refusals name the cause): the tool (a flat or bull nose end mill with a diameter, a corner radius under its
 // radius, flutes at least the stepdown, a shank no wider than the cut unless the pocket is shallower than the
 // shoulder or the end of a neck the tool states (after M3; a neck wider than the cut counts from the flutes' top), a

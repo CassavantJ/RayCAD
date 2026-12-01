@@ -8,6 +8,7 @@
 #include "op_params.h"
 #include "plunge_entry.h"
 #include "pocket2d.h"
+#include "rest.h"
 
 #include <algorithm>
 #include <charconv>
@@ -186,6 +187,7 @@ struct Params {
     double rampAngle = 2;
     std::string preDrillPoints;
     double preDrillDiameter = 0;
+    rest::Params rest; // rest machining (rest.h; pocket2d.h REST MACHINING)
 };
 
 const OpSchema* pocketSchema()
@@ -226,6 +228,11 @@ Result<Params> readParams(std::string_view paramsJson)
     out.rampAngle = p->number("rampAngle");
     out.preDrillPoints = p->text("preDrillPoints");
     out.preDrillDiameter = p->number("preDrillDiameter");
+    auto rest = rest::readParams(*p);
+    if (!rest) {
+        return tl::unexpected(rest.error());
+    }
+    out.rest = *rest;
     return out;
 }
 
@@ -339,9 +346,12 @@ public:
         if (stage == PlanStage::Regions) {
             return std::move(plan_);
         }
+        RAY_P2D_TRY(restMaterial());
         RAY_P2D_TRY(passes());
         options();
         plan_.stock = link::stockOf(in_.geom);
+        // Rest machining: what linking may take as free (rest.h; empty without rest).
+        plan_.stock.cleared.insert(plan_.stock.cleared.end(), restCleared_.begin(), restCleared_.end());
         plan_.warnings.insert(plan_.warnings.end(), preDrillWarnings_.begin(), preDrillWarnings_.end());
         return std::move(plan_);
     }
@@ -1102,6 +1112,7 @@ private:
             usablePreDrills_.push_back(p);
             plan_.options.preDrills.push_back(link::PreDrill{p, preDrillDiameter_, *bottom});
         }
+        nextCluster_ = static_cast<int>(pockets_.size());
         for (std::size_t pi = 0; pi < pockets_.size(); ++pi) {
             Pocket& pk = pockets_[pi];
             PocketReport& report = plan_.pockets[pi];
@@ -1115,9 +1126,40 @@ private:
             }
             RAY_P2D_TRY(narrow(pk, report));
             const int stride = maxH + 2;
+            // Rest machining (pocket2d.h REST MACHINING): where a ring must come to be kept at each depth, and the
+            // link clusters: one per connected part of those zones (all depths together), so the stretches round one
+            // corner are cut there, depth after depth, before the next corner.
+            std::vector<std::optional<Regions>> zones;
+            Regions zoneAll;
+            bool zoned = false;
+            for (std::size_t d = 0; d < pk.depths.size(); ++d) {
+                std::optional<Regions> zone;
+                RAY_P2D_ASSIGN(zone, restZone(pk, d));
+                zoned = zoned || zone.has_value();
+                zones.push_back(std::move(zone));
+            }
+            if (zoned) {
+                for (std::optional<Regions>& zone : zones) {
+                    if (!zone) {
+                        zone = link::unbounded(); // nothing known at this depth: every ring whole
+                    }
+                    RAY_P2D_ASSIGN(zoneAll, geom2d::unite(zoneAll, *zone, ctx_));
+                }
+            }
+            const int clusterBase = nextCluster_;
+            nextCluster_ += static_cast<int>(zoneAll.size());
+            const auto clusterAt = [&](Pt p) {
+                for (std::size_t i = 0; i < zoneAll.size(); ++i) {
+                    if (geom2d::locate(p, zoneAll[i]) != Where::Outside) {
+                        return clusterBase + static_cast<int>(i);
+                    }
+                }
+                return static_cast<int>(pi);
+            };
             for (std::size_t d = 0; d < pk.depths.size(); ++d) {
                 const RingSet& rs = ringSets_[sets[d]];
                 const Nm z = pk.depths[d];
+                const std::optional<Regions>& zone = zones[d];
                 for (std::size_t ri = 0; ri < rs.rings.size(); ++ri) {
                     RAY_P2D_TRY(ctx_.cancel.check());
                     const auto& [h, regs] = rs.rings[ri];
@@ -1139,11 +1181,28 @@ private:
                         }
                         const std::vector<const Path*> loops = loopsOf(part);
                         for (std::size_t li = 0; li < loops.size(); ++li) {
+                            if (zone) {
+                                std::vector<Path> kept = rest::keptStretches(*loops[li], *zone);
+                                if (!(kept.size() == 1 && kept[0] == *loops[li])) {
+                                    // Stretches of the ring (or none): open passes at its levels.
+                                    for (const Path& piece : kept) {
+                                        link::Pass pass = link::passFromPath(oriented(piece), z, feedCut_);
+                                        pass.cluster = clusterAt(geom2d::pointAt(piece, geom2d::length(piece) / 2));
+                                        pass.level = static_cast<int>(d) * stride + (maxH - h);
+                                        pass.room = pk.roughRoom[d];
+                                        pass.leadIn = restLead();
+                                        plan_.passes.push_back(std::move(pass));
+                                        ++restKept_;
+                                    }
+                                    continue;
+                                }
+                                ++restKept_; // kept whole: as without rest
+                            }
                             link::Pass pass = drill && drill->loop == li
                                                   ? drillPass(*loops[li], *drill, z)
                                                   : link::passFromPath(oriented(*loops[li]), z, feedCut_);
                             pass.rotatable = !(drill && drill->loop == li);
-                            pass.cluster = static_cast<int>(pi);
+                            pass.cluster = zoned ? clusterAt(loops[li]->start) : static_cast<int>(pi);
                             pass.level = static_cast<int>(d) * stride + (maxH - h);
                             pass.room = pk.roughRoom[d];
                             plan_.passes.push_back(std::move(pass));
@@ -1161,6 +1220,7 @@ private:
                             pass.rotatable = true;
                             pass.cluster = static_cast<int>(pi);
                             pass.level = base + static_cast<int>(d);
+                            pass.sequence = zoned ? 1 : 0; // rest: after the roughing of every cluster
                             pass.room = pk.finishRoom[d];
                             link::Lead lead;
                             lead.kind = link::LeadKind::Arc;
@@ -1184,7 +1244,87 @@ private:
                 }
             }
         }
+        if (restUsed_ && restKept_ == 0) {
+            plan_.warnings.push_back(std::string("Rest machining: nothing is left for ") + toolText() +
+                                     " to cut (what is left is out of its reach or thinner than " +
+                                     mmText(2 * rest::kThinNm) + " mm)" +
+                                     (p_.finishWalls ? std::string("; only the walls are finished")
+                                                     : std::string("; the toolpath is empty")));
+        }
         return {};
+    }
+
+    // ---------- Rest machining (pocket2d.h REST MACHINING, rest.h) ----------
+
+    // The lead-in of a ring's stretch: a quarter circle of the tool radius on the side away from the material (made
+    // smaller by linking down to 10 um where the room is narrower), so it starts a radius in from the ring, clear of
+    // the thin material a ring next to a wall runs along, where a feed descent through free area can reach it.
+    link::Lead restLead() const
+    {
+        link::Lead lead;
+        lead.kind = link::LeadKind::Arc;
+        lead.radius = r_;
+        lead.sweepDeg = 90;
+        lead.side = p_.climb ? geom2d::Side::Left : geom2d::Side::Right;
+        lead.minRadius = std::min<Nm>(r_, 10'000);
+        return lead;
+    }
+
+    // The stock box and the material the slices say is left, once.
+    Status restMaterial()
+    {
+        if (p_.rest.mode == rest::Mode::Off) {
+            return {};
+        }
+        const Box3& b = in_.geom.stockBounds;
+        for (const double v : {b.min.x, b.min.y, b.max.x, b.max.y}) {
+            if (!std::isfinite(v) || std::abs(v) > 1e6) {
+                return failure(ErrorCode::Internal, "The setup has no usable stock");
+            }
+        }
+        const Pt lo{toNm(b.min.x), toNm(b.min.y)}, hi{toNm(b.max.x), toNm(b.max.y)};
+        Path p;
+        p.start = lo;
+        p.closed = true;
+        for (const Pt& q : {Pt{hi.x, lo.y}, hi, Pt{lo.x, hi.y}, lo}) {
+            p.spans.push_back(geom2d::Span{geom2d::SpanKind::Line, q, {}, 0});
+        }
+        box_ = Regions{geom2d::canonicalize(Region{geom2d::canonicalize(std::move(p)), {}})};
+        RAY_P2D_ASSIGN(sliceMaterial_, rest::sliceMaterial(in_.geom, box_, ctx_));
+        restCleared_ = sliceMaterial_.cleared;
+        return {};
+    }
+
+    // Where the tool centre must come for a ring's stretch to be kept at depth d of the pocket: within r + kThinNm +
+    // kKeepMarginNm of what is worth cutting there, grown by half a sample step (rest.h keptStretches); empty when
+    // nothing is; nullopt when nothing is known of what is left (rest off; "previous" with no slice at or below the
+    // depth): every ring whole, as without rest. "tool" also tells linking what the earlier tool cleared there.
+    Result<std::optional<Regions>> restZone(const Pocket& pk, std::size_t d)
+    {
+        const Nm z = pk.depths[d];
+        const Regions* m = sliceMaterial_.at(z);
+        Regions left;
+        if (p_.rest.mode == rest::Mode::Previous && m != nullptr) {
+            left = *m;
+        } else if (p_.rest.mode == rest::Mode::Tool) {
+            Regions cleared;
+            RAY_P2D_ASSIGN(cleared, rest::toolCleared(pk.region[d], p_.rest, stockWall_ + wallAllowance_, ctx_));
+            RAY_P2D_ASSIGN(left, geom2d::subtract(m != nullptr ? *m : box_, cleared, ctx_));
+            if (!cleared.empty()) {
+                restCleared_.push_back(link::Cleared{z, std::move(cleared)});
+            }
+        } else {
+            return std::optional<Regions>{};
+        }
+        restUsed_ = true;
+        Regions reach, worth, zone;
+        RAY_P2D_ASSIGN(reach, geom2d::offset(pk.roughRoom[d], r_, ctx_));
+        RAY_P2D_ASSIGN(worth, rest::worthCutting(left, reach, ctx_));
+        if (!worth.empty()) {
+            RAY_P2D_ASSIGN(zone,
+                           geom2d::offset(worth, r_ + rest::kThinNm + rest::kKeepMarginNm + rest::kSampleNm / 2, ctx_));
+        }
+        return std::optional<Regions>{std::move(zone)};
     }
 
     void options()
@@ -1202,6 +1342,11 @@ private:
         o.feeds = feeds_;
         o.feeds.link = 0;
         o.maxStayDown = std::max<Nm>(4 * r_, 3 * s_);
+        if (restUsed_) {
+            // Rest machining: the stretches of the rings round one corner start and end beside each other's ends a
+            // few diameters apart, through area linking is told is free (it tests every stay-down link).
+            o.maxStayDown = std::max<Nm>(o.maxStayDown, 16 * r_);
+        }
         o.stayDownLift = 0;
         o.stepIn = true;
         o.stepInSlot = true; // a stepover above the tool radius steps sideways into the next ring's cut
@@ -1247,6 +1392,14 @@ private:
     std::vector<Pocket> pockets_;
     std::map<std::pair<std::size_t, Nm>, Regions> slices_;
     std::vector<RingSet> ringSets_;
+    // Rest machining (rest.h): the stock box, the material the slices say is left, what linking may take as free, and
+    // whether a depth had its rings tested and how many roughing passes were kept.
+    Regions box_;
+    rest::SliceMaterial sliceMaterial_;
+    std::vector<link::Cleared> restCleared_;
+    bool restUsed_ = false;
+    std::size_t restKept_ = 0;
+    int nextCluster_ = 0; // link clusters of rest stretches: after the pockets' own (set in passes())
 };
 
 } // namespace

@@ -172,16 +172,6 @@ Item {
                 onClicked: Commands.trigger("sketch.tool.construction")
             }
             ToolButton {
-                objectName: "sketchTool.grid"
-                iconName: "grid"
-                checked: AppSettings.values["view.sketchGrid"] === true
-                toolTipText: qsTr("Sketch grid in the background") + root.shortcut("view.toggleSketchGrid", hovered)
-                Accessible.name: qsTr("Sketch grid")
-                Accessible.checkable: true
-                Accessible.checked: checked
-                onClicked: Commands.trigger("view.toggleSketchGrid")
-            }
-            ToolButton {
                 objectName: "sketchFinish"
                 iconName: "finish"
                 toolTipText: qsTr("Finish the sketch") + root.shortcut("sketch.mode.finish", hovered)
@@ -195,50 +185,86 @@ Item {
         id: status
         objectName: "sketchStatus"
         visible: SketchTool.active
-        // Top centre: where the selection filter is outside the sketch (it is hidden while sketching).
+        // Top centre: where the selection filter is outside the sketch (it is hidden while sketching); clear of the
+        // tool column, which reaches the top when the UI is scaled up.
+        readonly property real leftClear: toolbar.visible ? toolbar.x + toolbar.width + Theme.panelGap : Theme.spacingL
         anchors.top: parent.top
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(parent.width - 2 * Theme.spacingL, statusColumn.implicitWidth + 2 * Theme.spacingM)
-        height: statusColumn.implicitHeight + 2 * Theme.spacingS
+        x: Math.max(leftClear, (parent.width - width) / 2)
+        width: Math.min(parent.width - leftClear - Theme.spacingL, statusRow.implicitWidth + 2 * Theme.spacingM)
+        height: statusRow.implicitHeight + 2 * Theme.spacingS
 
-        Column {
-            id: statusColumn
+        Row {
+            id: statusRow
             anchors.left: parent.left
             anchors.leftMargin: Theme.spacingM
             anchors.verticalCenter: parent.verticalCenter
-            spacing: Theme.spacingXs / 2
+            spacing: Theme.spacingM
 
-            Row {
-                spacing: Theme.spacingS
-                Rectangle {
-                    width: Theme.spacingS
-                    height: width
-                    radius: width / 2
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: SketchTool.status === "full" ? Theme.sketchConstrained
-                           : SketchTool.status === "over" || SketchTool.status === "conflict"
-                             || SketchTool.status === "failed" ? Theme.sketchConflict
-                           : Theme.sketchGeometry
+            Column {
+                id: statusColumn
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.spacingXs / 2
+
+                Row {
+                    spacing: Theme.spacingS
+                    Rectangle {
+                        width: Theme.spacingS
+                        height: width
+                        radius: width / 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: SketchTool.status === "full" ? Theme.sketchConstrained
+                               : SketchTool.status === "over" || SketchTool.status === "conflict"
+                                 || SketchTool.status === "failed" ? Theme.sketchConflict
+                               : Theme.sketchGeometry
+                    }
+                    Label {
+                        font: Theme.strongFont
+                        text: SketchTool.sketchName
+                    }
+                    Label {
+                        objectName: "sketchStatusText"
+                        secondary: true
+                        text: SketchTool.statusText
+                    }
                 }
                 Label {
-                    font: Theme.strongFont
-                    text: SketchTool.sketchName
-                }
-                Label {
-                    objectName: "sketchStatusText"
+                    objectName: "sketchHint"
                     secondary: true
-                    text: SketchTool.statusText
+                    font: Theme.smallFont
+                    text: SketchTool.hint
                 }
             }
-            Label {
-                objectName: "sketchHint"
-                secondary: true
-                font: Theme.smallFont
-                text: SketchTool.hint
+            // The grid and Snap to Grid: view settings of the sketch, beside its status (the tool column is full at
+            // 200 % scaling).
+            Row {
+                objectName: "sketchGridToggles"
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.spacingXs / 2
+
+                ToolButton {
+                    objectName: "sketchTool.grid"
+                    iconName: "grid"
+                    checked: AppSettings.values["view.sketchGrid"] === true
+                    toolTipText: qsTr("Sketch grid in the background") + root.shortcut("view.toggleSketchGrid", hovered)
+                    Accessible.name: qsTr("Sketch grid")
+                    Accessible.checkable: true
+                    Accessible.checked: checked
+                    onClicked: Commands.trigger("view.toggleSketchGrid")
+                }
+                ToolButton {
+                    objectName: "sketchTool.gridSnap"
+                    iconName: "gridSnap"
+                    checked: AppSettings.values["view.sketchGridSnap"] === true
+                    toolTipText: qsTr("Snap to the grid's crossings (hold Alt not to snap)")
+                                 + root.shortcut("view.toggleSketchGridSnap", hovered)
+                    Accessible.name: qsTr("Snap to grid")
+                    Accessible.checkable: true
+                    Accessible.checked: checked
+                    onClicked: Commands.trigger("view.toggleSketchGridSnap")
+                }
             }
         }
     }
-
     // T-093: the constraint toolbar and the list of conflicting constraints (ConstraintsPanel.qml).
     ConstraintsPanel {
         anchors.fill: parent

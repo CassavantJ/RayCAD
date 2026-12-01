@@ -43,7 +43,9 @@ The small X (red), Y (green) and Z (blue) axes with a dot are the model origin, 
 shows or hides it; RayCAD remembers the choice, separately for the CAM workspace, where it starts hidden because the
 setup's WCS is the origin that matters there. In a sketch, the sketch's own origin is drawn with its X and Y axes:
 start a line or a shape on it, or dimension from it, and that geometry is tied to the origin. **View > Sketch Grid**
-(or the grid button on the sketch toolbar) shows a grid behind the sketch; its spacing follows the zoom.
+(or the grid button on the sketch toolbar) shows a grid behind the sketch; its spacing follows the zoom. **View > Snap
+to Grid** (the button beside it) sends points to the grid's crossings when nothing else is snapped to; hold **Alt**
+not to snap.
 
 Every command is in the menus at the top left (**File**, **Edit**, **View**, the workspace's own menu and **Help**;
 **Alt** with the underlined letter opens one) and in the command palette (**Ctrl+K**, or **Search commands**).

@@ -90,7 +90,11 @@ PropertyPlugin adaptivePlugin()
     p.tools = {lib::ToolType::FlatEndMill, lib::ToolType::BullEndMill};
     p.needs = {Feature::Kind::Pocket};
     p.geometry = pick::pocketFloors;
-    p.fixed = {{"area", "\"floors\""}, {"bottomOffset", "0"}}; // the floors (the edges: below)
+    p.fixed = {{"area", "\"floors\""},
+               {"bottomOffset", "0"},
+               {"restMachining", "\"off\""},
+               {"restToolDiameter", "0"},
+               {"restToolCornerRadius", "0"}}; // the floors (the edges: below)
     p.ranges = {{"stepover", {8, 40}},           {"stepdown", {1.5, 5}},       {"stockToLeaveWall", {0, 0.4}},
                 {"stockToLeaveFloor", {0, 0.3}}, {"helixDiameter", {40, 150}}, {"helixMinDiameter", {25, 40}},
                 {"rampAngle", {1, 6}},           {"reducedFeed", {20, 100}},   {"preDrillDiameter", {0, 0}}};
@@ -160,7 +164,11 @@ PropertyPlugin adaptiveEdgesPlugin()
     PropertyPlugin p = adaptivePlugin();
     p.needs = {Feature::Kind::Pocket};
     p.geometry = edge_area::pickEdges;
-    p.fixed = {{"area", "\"outside\""}, {"bottomOffset", "0"}};
+    p.fixed = {{"area", "\"outside\""},
+               {"bottomOffset", "0"},
+               {"restMachining", "\"off\""},
+               {"restToolDiameter", "0"},
+               {"restToolCornerRadius", "0"}};
     p.adjust = [](PropertyCase& c) {
         edge_area::adjust(c, pocketFit(c));
         std::string& json = c.op.paramsJson;
