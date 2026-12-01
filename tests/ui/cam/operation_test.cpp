@@ -3044,18 +3044,65 @@ TEST_CASE("the operation panel's sketch row: a whole sketch, then curves picked 
     REQUIRE(QTest::qWaitFor([&] { return w.op()->sketchPicks().size() == 1; }, 5000));
     CHECK(w.op()->sketchPicks().front().toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("4")));
     w.shown(QStringLiteral("operationSketchOnlyNote"));
-    // Removed again, then picked in the view: one line by its marker, then the chain with Shift.
+    // Removed again, then picked in the view: one line clicked where it is drawn, then the chain with Shift+click, and
+    // the point by its marker (the only marker: the lines are long enough on screen to click).
     w.op()->removeSketch(0);
     REQUIRE(w.op()->sketchPicks().isEmpty());
     w.click("operationSketchPick");
-    REQUIRE(QTest::qWaitFor([&] { return w.op()->sketchPicking() && w.op()->sketchMarkers().size() == 5; }, 5000));
-    QQuickItem* marker = w.shown(QStringLiteral("operationSketchMarker.0"));
-    w.click(marker);
+    REQUIRE(QTest::qWaitFor([&] { return w.op()->sketchPicking() && w.op()->sketchMarkers().size() == 1; }, 5000));
+    CHECK(w.op()->sketchMarkers().front().toMap().value(QStringLiteral("point")).toBool());
+    QQuickItem* view = w.view();
+    const auto placeOf = [&](int index) {
+        const std::optional<QPointF> p = w.op()->sketchItemPlace(index);
+        REQUIRE(p);
+        return view->mapToScene(*p);
+    };
+    // The pointer over the first line: it is named, and a click takes it.
+    w.sendMouse(QEvent::MouseMove, placeOf(0), Qt::NoButton, Qt::NoButton);
+    QCoreApplication::processEvents();
+    INFO("hover: " << w.op()->sketchHoverText().toStdString());
+    CHECK(w.op()->sketchHoverText().contains(QStringLiteral("a line")));
+    CHECK(w.find(QStringLiteral("operationSketchHint"))->property("text").toString() == w.op()->sketchHoverText());
+    w.clickScene(placeOf(0));
     REQUIRE(QTest::qWaitFor([&] { return w.op()->sketchPicks().size() == 1; }, 5000));
     CHECK(w.op()->sketchPicks().front().toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("1")));
-    w.op()->toggleSketchItem(1, true); // Shift+click: the rest of the chain
+    // Shift+click on the next: the rest of the chain.
+    const QPointF next = placeOf(1);
+    for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+        QMouseEvent e(type, next, w.window()->mapToGlobal(next), Qt::LeftButton,
+                      type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::ShiftModifier);
+        QGuiApplication::sendEvent(w.window(), &e);
+    }
+    QCoreApplication::processEvents();
+    CHECK(w.op()->sketchPicks().front().toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("4")));
+    w.shot(QStringLiteral("b7_sketch_curves_picked"));
+    // The point, by its marker: in, then out again.
+    QQuickItem* marker = w.shown(QStringLiteral("operationSketchMarker.4"));
+    w.click(marker);
+    CHECK(w.op()
+              ->sketchPicks()
+              .front()
+              .toMap()
+              .value(QStringLiteral("text"))
+              .toString()
+              .contains(QStringLiteral("4 curves, 1 point")));
+    w.click(marker);
+    CHECK_FALSE(w.op()
+                    ->sketchPicks()
+                    .front()
+                    .toMap()
+                    .value(QStringLiteral("text"))
+                    .toString()
+                    .contains(QStringLiteral("point")));
+    // A drag (a box) picks nothing.
+    const QPointF from = placeOf(0);
+    w.sendMouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+    w.sendMouse(QEvent::MouseMove, from + QPointF(30, 30), Qt::NoButton, Qt::LeftButton);
+    w.sendMouse(QEvent::MouseButtonRelease, from + QPointF(30, 30), Qt::LeftButton, Qt::NoButton);
+    QCoreApplication::processEvents();
     CHECK(w.op()->sketchPicks().front().toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("4")));
     w.op()->setSketchPicking(false);
+    CHECK(w.op()->sketchHoverText().isEmpty());
     // A tool, its feeds, side outside, then OK: the operation keeps the four curves.
     w.op()->form()->setValue(QStringLiteral("side"), QStringLiteral("outside"));
     REQUIRE(QTest::qWaitFor([&] { return pickerList(w)->count() > 0; }, 10000));

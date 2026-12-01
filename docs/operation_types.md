@@ -385,13 +385,16 @@ For each type:
 
 ## Sketch curves (gap B7)
 
-contour2d, pocket2d and adaptive2d with `area` "outside" ("Bounded by edges"), engrave and slot with `slotFrom` "edges"
-take the curves of a sketch as well as edges of the model, and drill takes its points and circles (Operation::
-sketchGeometry). In the operation panel, the sketch row adds every curve and point of a sketch, or, with its pick
-button, shows a marker on every curve and standalone point in the view: a click adds or removes one, Shift+click every
-curve joined to it end to end. Curves are lines, arcs, circles, splines and slots (a slot entity is its two sides and
-two end half circles); construction geometry is left out. The curves are machined where the sketch is now, on its
-plane: a sketch edit makes the operation out of date, and a curve deleted from the sketch makes its reference broken.
+contour2d, pocket2d and adaptive2d with `area` "outside" ("Bounded by edges"), engrave, chamfer2d and slot with
+`slotFrom` "edges" take the curves of a sketch as well as edges of the model, and drill takes its points and circles
+(Operation::sketchGeometry). In the operation panel, the sketch row adds every curve and point of a sketch, or, with
+its pick button, draws the sketches in the view: a click on a drawn curve adds or removes it (the curve under the
+pointer is drawn stronger and named in the panel), Shift+click every curve joined to it end to end. Markers are the
+fallback where a click on the drawing cannot reach: every standalone point, and curves under 16 px long on screen.
+Curves are lines, arcs, circles, splines, ellipses and slots (a slot entity is its two sides and two end half circles;
+an ellipse is 16 cubic pieces within a few nanometres of it, picked together); construction geometry is left out. The
+curves are machined where the sketch is now, on its plane: a sketch edit makes the operation out of date, and a curve
+deleted from the sketch makes its reference broken.
 - With only sketch curves, the operation does not check the part bodies for gouges (the sketch says what is cut);
   fixtures still are. The operation panel and the setup sheet say so for every such operation.
 - A closed chain of sketch curves is cut inside (a pocket, hole or slot drawn in the sketch) down to `bottomOffset`
@@ -399,6 +402,10 @@ plane: a sketch edit makes the operation out of date, and a curve deleted from t
 - Drilling at sketch points (standalone points) and circle centres takes `depthFrom` "value": the model has no hole
   there to give a depth.
 - A setup may have no part body when its stock is a solid body (a plate or soft jaw machined from sketch curves alone).
-- Not yet: chamfer2d (it needs the wall under the edge), and sketch ellipses (their points are not offered to drill).
-Tests: tests/unit/cam/sketch_geometry_test.cpp (contour2d, pocket2d, adaptive2d, engrave, slot, drill, a setup without
-part bodies, slot entities and points) and the operation panel's sketch row (tests/ui/cam/operation_test.cpp).
+- chamfer2d on sketch curves has no wall to show the material's side: the outline must close, and its
+  `sketchMaterial` says whether the material is inside it (a plate's or boss's outline) or outside it (a hole's or
+  pocket's rim). The width is `width`, the depth follows from the tool's angle, as on the model.
+- An ellipse's own centre and axis points are not places to drill.
+Tests: tests/unit/cam/sketch_geometry_test.cpp (contour2d, pocket2d, adaptive2d, engrave, slot, chamfer2d, drill, a
+setup without part bodies, slot entities, ellipses and points), the operation panel's sketch row
+(tests/ui/cam/operation_test.cpp) and a setup without a part body in the setup panel (tests/ui/cam/cam_test.cpp).

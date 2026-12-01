@@ -11,6 +11,7 @@
 #include <map>
 #include <set>
 #include <span>
+#include <string_view>
 
 namespace ray::api::cam_sketch {
 
@@ -51,6 +52,33 @@ std::map<Uuid, kernel::ProfileCurve> curvesOf(const sketch::Sketch& model)
             c.kind = Kind::Bspline;
             for (const SketchEntId& p : s->controlPoints)
                 c.pts.push_back(at(p, &ok));
+        } else if (const auto* el = std::get_if<sketch::Ellipse>(&e.geom)) {
+            // An ellipse: kEllipsePieces cubic Bezier pieces counter-clockwise from the end of its major axis, under
+            // ids derived from the ellipse's (ellipseCurveId). Each is the ellipse's affine image of a circle arc's
+            // Bezier (control points at 4/3 tan(step / 4) along the tangents), so it stays within 1e-7 of the
+            // ellipse's major radius of it; neighbours share their end points exactly.
+            const Vec2 centre = at(el->center, &ok), major = at(el->majorEnd, &ok);
+            const double ux = major.x - centre.x, uy = major.y - centre.y, ra = std::sqrt(ux * ux + uy * uy);
+            const double rb = el->minorRadius;
+            if (!ok || !(ra > 1e-9) || !(rb > 1e-9))
+                continue;
+            const Vec2 ex{ux / ra, uy / ra}, ey{-ex.y, ex.x};
+            const auto place = [&](double x, double y) {
+                return Vec2{centre.x + ex.x * ra * x + ey.x * rb * y, centre.y + ex.y * ra * x + ey.y * rb * y};
+            };
+            constexpr double kPi = 3.14159265358979323846;
+            const double step = 2 * kPi / kEllipsePieces, k = 4.0 / 3.0 * std::tan(step / 4);
+            const Vec2 first = place(1, 0);
+            Vec2 from = first;
+            for (int i = 0; i < kEllipsePieces; ++i) {
+                const double t0 = step * i, t1 = step * (i + 1);
+                const double c0 = std::cos(t0), s0 = std::sin(t0), c1 = std::cos(t1), s1 = std::sin(t1);
+                const Vec2 to = i + 1 == kEllipsePieces ? first : place(c1, s1);
+                out[ellipseCurveId(e.id.value, i)] = kernel::ProfileCurve{
+                    Kind::Bspline, {from, place(c0 - k * s0, s0 + k * c0), place(c1 + k * s1, s1 - k * c1), to}};
+                from = to;
+            }
+            continue;
         } else if (const auto* sl = std::get_if<sketch::Slot>(&e.geom)) {
             // A slot: its two sides and two end half circles, under ids derived from the slot's (slotCurveId).
             const Vec2 pa = at(sl->a, &ok), pb = at(sl->b, &ok);
@@ -74,11 +102,13 @@ std::map<Uuid, kernel::ProfileCurve> curvesOf(const sketch::Sketch& model)
     return out;
 }
 
-Uuid slotCurveId(const Uuid& slot, int k)
+namespace {
+// A curve id derived from an entity's: the hash of `salt`, its id and k, as a version 4 UUID.
+Uuid derivedCurveId(std::string_view salt, const Uuid& from, int k)
 {
     Hasher h;
-    h.str("raycad.cam.sketch.slot");
-    h.bytes(std::as_bytes(std::span<const std::uint8_t>(slot.bytes.data(), slot.bytes.size())));
+    h.str(salt);
+    h.bytes(std::as_bytes(std::span<const std::uint8_t>(from.bytes.data(), from.bytes.size())));
     h.i64(k);
     const Hash256 hash = h.finish();
     Uuid out;
@@ -86,6 +116,17 @@ Uuid slotCurveId(const Uuid& slot, int k)
     out.bytes[6] = static_cast<std::uint8_t>((out.bytes[6] & 0x0f) | 0x40);
     out.bytes[8] = static_cast<std::uint8_t>((out.bytes[8] & 0x3f) | 0x80);
     return out;
+}
+} // namespace
+
+Uuid slotCurveId(const Uuid& slot, int k)
+{
+    return derivedCurveId("raycad.cam.sketch.slot", slot, k);
+}
+
+Uuid ellipseCurveId(const Uuid& ellipse, int k)
+{
+    return derivedCurveId("raycad.cam.sketch.ellipse", ellipse, k);
 }
 
 std::map<Uuid, Vec2> pointsOf(const sketch::Sketch& model)
@@ -142,6 +183,12 @@ std::vector<SketchInfo> sketchesOf(const doc::DocState& state)
                 for (int k = 0; k < 4; ++k) {
                     if (curves.count(slotCurveId(e.id.value, k)) != 0)
                         info.curves.push_back(slotCurveId(e.id.value, k));
+                }
+            }
+            if (std::holds_alternative<sketch::Ellipse>(e.geom) && !e.construction) {
+                for (int k = 0; k < kEllipsePieces; ++k) {
+                    if (curves.count(ellipseCurveId(e.id.value, k)) != 0)
+                        info.curves.push_back(ellipseCurveId(e.id.value, k));
                 }
             }
             if (points.count(e.id.value) != 0)

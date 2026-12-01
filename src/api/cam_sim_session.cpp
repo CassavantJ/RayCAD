@@ -656,6 +656,69 @@ Result<Frame> SimSession::refresh(const MeshAsk& ask)
 }
 
 // ---------- Gap B8: as-machined against design ----------
+void splitIntoBands(const std::array<BandCorner, 3>& tri, double toleranceMm, kernel::Mesh& gouge, kernel::Mesh& within,
+                    kernel::Mesh& left)
+{
+    const Vec3 pa = tri[0].p, pb = tri[1].p, pc = tri[2].p;
+    const Vec3 u{pb.x - pa.x, pb.y - pa.y, pb.z - pa.z}, v{pc.x - pa.x, pc.y - pa.y, pc.z - pa.z};
+    Vec3 n{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+    const double l = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+    if (l > 0)
+        n = Vec3{n.x / l, n.y / l, n.z / l};
+    const double lo = std::min({tri[0].d, tri[1].d, tri[2].d}), hi = std::max({tri[0].d, tri[1].d, tri[2].d});
+    const auto put = [&](kernel::Mesh& m, const std::vector<BandCorner>& poly) {
+        // Fan from the first corner; a piece of (nearly) no area is left out.
+        double area2 = 0;
+        for (std::size_t i = 1; i + 1 < poly.size(); ++i) {
+            const Vec3 a{poly[i].p.x - poly[0].p.x, poly[i].p.y - poly[0].p.y, poly[i].p.z - poly[0].p.z};
+            const Vec3 b{poly[i + 1].p.x - poly[0].p.x, poly[i + 1].p.y - poly[0].p.y, poly[i + 1].p.z - poly[0].p.z};
+            const Vec3 c{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+            area2 += std::sqrt(c.x * c.x + c.y * c.y + c.z * c.z);
+        }
+        if (poly.size() < 3 || area2 <= 1e-12 * std::max(l, 1e-300))
+            return;
+        for (std::size_t i = 1; i + 1 < poly.size(); ++i) {
+            for (const BandCorner* q : {&poly[0], &poly[i], &poly[i + 1]}) {
+                m.indices.push_back(static_cast<std::uint32_t>(m.positions.size() / 3));
+                m.positions.insert(m.positions.end(), {static_cast<float>(q->p.x), static_cast<float>(q->p.y),
+                                                       static_cast<float>(q->p.z)});
+                m.normals.insert(m.normals.end(),
+                                 {static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)});
+            }
+        }
+    };
+    const std::vector<BandCorner> whole{tri[0], tri[1], tri[2]};
+    // All in one band (the common case): the triangle as it is.
+    if (lo >= -toleranceMm && hi <= toleranceMm)
+        return put(within, whole);
+    if (hi < -toleranceMm)
+        return put(gouge, whole);
+    if (lo > toleranceMm)
+        return put(left, whole);
+    // Keeps the part of `poly` with d >= t (above) or d <= t (!above), cutting edges where d crosses t.
+    const auto clip = [](const std::vector<BandCorner>& poly, double t, bool above) {
+        std::vector<BandCorner> out;
+        const auto in = [&](const BandCorner& c) {
+            return above ? c.d >= t : c.d <= t;
+        };
+        for (std::size_t i = 0; i < poly.size(); ++i) {
+            const BandCorner& a = poly[i];
+            const BandCorner& b = poly[(i + 1) % poly.size()];
+            if (in(a))
+                out.push_back(a);
+            if (in(a) != in(b)) {
+                const double s = (t - a.d) / (b.d - a.d);
+                out.push_back(BandCorner{
+                    Vec3{a.p.x + s * (b.p.x - a.p.x), a.p.y + s * (b.p.y - a.p.y), a.p.z + s * (b.p.z - a.p.z)}, t});
+            }
+        }
+        return out;
+    };
+    put(gouge, clip(whole, -toleranceMm, false));
+    put(within, clip(clip(whole, -toleranceMm, true), toleranceMm, false));
+    put(left, clip(whole, toleranceMm, true));
+}
+
 Result<SimSession::Deviation> SimSession::deviation(double toleranceMm, double clampMm, JobContext& ctx)
 {
     std::lock_guard<std::mutex> lock(impl_->mutex);
@@ -671,7 +734,8 @@ Result<SimSession::Deviation> SimSession::deviation(double toleranceMm, double c
                 return tl::unexpected(field.error());
             impl_->field = *field;
         }
-        const kernel::TriSoup stock = impl_->simulator->finalStock();
+        // The stock where the timeline is (a seek leaves it there; after the run, at its end).
+        const kernel::TriSoup stock = impl_->simulator->stock().toSolid();
         if (stock.indices.empty())
             return failure(ErrorCode::InvalidArgument, "The simulation has no stock to compare");
         ctx.progress.set(0.2, "Measuring the stock");
@@ -683,32 +747,17 @@ Result<SimSession::Deviation> SimSession::deviation(double toleranceMm, double c
         out.maxGouge = map->maxGouge;
         out.toleranceMm = toleranceMm;
         out.clampMm = clampMm;
+        out.position = impl_->simulator->position();
         auto gouge = std::make_shared<kernel::Mesh>(), within = std::make_shared<kernel::Mesh>(),
              left = std::make_shared<kernel::Mesh>();
-        const auto put = [&](kernel::Mesh& m, std::uint32_t a, std::uint32_t b, std::uint32_t c) {
+        const std::vector<float>& d = map->perVertexMm;
+        for (std::size_t t = 0; t + 2 < stock.indices.size(); t += 3) {
             const auto p = [&](std::uint32_t k) {
                 return Vec3{stock.positions[k * 3], stock.positions[k * 3 + 1], stock.positions[k * 3 + 2]};
             };
-            const Vec3 pa = p(a), pb = p(b), pc = p(c);
-            const Vec3 u{pb.x - pa.x, pb.y - pa.y, pb.z - pa.z}, v{pc.x - pa.x, pc.y - pa.y, pc.z - pa.z};
-            Vec3 n{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
-            const double l = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
-            if (l > 0)
-                n = Vec3{n.x / l, n.y / l, n.z / l};
-            for (const Vec3& q : {pa, pb, pc}) {
-                m.indices.push_back(static_cast<std::uint32_t>(m.positions.size() / 3));
-                m.positions.insert(m.positions.end(),
-                                   {static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z)});
-                m.normals.insert(m.normals.end(),
-                                 {static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)});
-            }
-        };
-        const std::vector<float>& d = map->perVertexMm;
-        for (std::size_t t = 0; t + 2 < stock.indices.size(); t += 3) {
             const std::uint32_t a = stock.indices[t], b = stock.indices[t + 1], c = stock.indices[t + 2];
-            const double da = d[a], db = d[b], dc = d[c];
-            const double low = std::min({da, db, dc}), mean = (da + db + dc) / 3;
-            put(low < -toleranceMm ? *gouge : mean > toleranceMm ? *left : *within, a, b, c);
+            const std::array<BandCorner, 3> tri{BandCorner{p(a), d[a]}, BandCorner{p(b), d[b]}, BandCorner{p(c), d[c]}};
+            splitIntoBands(tri, toleranceMm, *gouge, *within, *left);
         }
         for (const auto& m : {gouge, within, left}) {
             if (!m->indices.empty())
