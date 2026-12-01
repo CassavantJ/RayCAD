@@ -7,9 +7,10 @@
 //     panel), Datum Feature (its letter typed), Feature Control Frame (its form filled: characteristic, tolerance,
 //     diameter zone, modifier, datums), Centre Mark and a hand Centre Line through the two holes: each one's model
 //     fields, values written as the drawing writes them, the kind it is placed as on the sheet, and its undo step.
-//   - Tolerances edited in the selected dimension's panel with the mouse and keyboard: symmetric, deviation, limits
-//     and a fit class, then prefix, suffix and the value override; the text composed on the sheet after each, one undo
-//     step each, undone and redone.
+//   - Tolerances edited in the selected dimension's panel with the mouse and keyboard: symmetric, its decimals and the
+//     tolerance's own chosen in their lists and set back to the style's, deviation, limits and a fit class, then
+//     prefix, suffix and the value override; the text composed on the sheet after each, one undo step each, undone
+//     and redone.
 // Windows go on RAY_TEST_SCREEN (tests/ui/screen). Screenshots: build/shots/drawing_tools*.png.
 #include "drawing_window.h"
 
@@ -384,7 +385,8 @@ TEST_CASE("the placement tools with the mouse: angle, ordinate, baseline, chain,
     CHECK(w.host->warnings().isEmpty());
 }
 
-TEST_CASE("tolerances, prefix, suffix and the value override edited in the dimension's panel", "[drawing][tools]")
+TEST_CASE("tolerances, decimals, prefix, suffix and the value override edited in the dimension's panel",
+          "[drawing][tools]")
 {
     Window w;
     makePart(w);
@@ -470,6 +472,22 @@ TEST_CASE("tolerances, prefix, suffix and the value override edited in the dimen
     CHECK(shows(expected()));
     REQUIRE(w.host->commands()->trigger(QStringLiteral("edit.redo")));
     REQUIRE(QTest::qWaitFor([&] { return stored().tolerance.upper != 0 && s.idle(); }, kTimeoutMs));
+
+    // ---- Decimals: its own (4 places: the tolerance follows), the tolerance's own (3), the style's again ----
+    before = steps();
+    chooseInCombo(w, QStringLiteral("drawingAnnotationDecimals"), 5);
+    REQUIRE(QTest::qWaitFor([&] { return stored().decimals == 4; }, 10000));
+    CHECK(undoIs(w, QStringLiteral("Edit Dimension %1 ±%2").arg(width, s.len(0.002 * 25.4))));
+    const QString four = QString::fromStdString(drawing::formatNumber(40 / 25.4, 4, false, true));
+    CHECK(shows({QStringLiteral("%1 ±.0020").arg(four)}));
+    chooseInCombo(w, QStringLiteral("drawingAnnotationTolDecimals"), 4);
+    REQUIRE(QTest::qWaitFor([&] { return stored().tolerance.decimals == 3; }, 10000));
+    CHECK(shows({QStringLiteral("%1 ±.002").arg(four)}));
+    chooseInCombo(w, QStringLiteral("drawingAnnotationDecimals"), 0);
+    REQUIRE(QTest::qWaitFor([&] { return !stored().decimals.has_value(); }, 10000));
+    CHECK(shows({QStringLiteral("%1 ±.002").arg(width)}));
+    CHECK(shows(expected()));
+    CHECK(steps() == before + 3);
 
     // ---- Deviation: the upper kept, the lower typed; stacked after the value ----
     before = steps();

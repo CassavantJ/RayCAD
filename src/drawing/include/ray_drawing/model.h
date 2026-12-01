@@ -193,6 +193,9 @@ struct Tolerance {
     } kind = Kind::None;
     double upper = 0, lower = 0; // mm (lengths) or radians (angles)
     std::string fit;
+    // Decimal places of a symmetric or deviation tolerance (0 to 8); nullopt: as the value's (Annotation::decimals,
+    // else the style's).
+    std::optional<int> decimals;
     auto operator<=>(const Tolerance&) const = default;
 };
 
@@ -225,6 +228,10 @@ struct Annotation {
     Vec2 textPos{};
     std::string text;           // Note: the text; others: replaces the measured value (empty: the value)
     std::string prefix, suffix; // around the value ("2X ", " TYP")
+    // Decimal places of its values (0 to 8): lengths, or degrees of an angle; also a hole callout's sizes and a feature
+    // control frame's tolerance. nullopt: the dimension style's (DimStyle::decimals, angleDecimals). Zeros follow the
+    // style's rules as ever (ASME inches keep trailing zeros to this many places).
+    std::optional<int> decimals;
     Tolerance tolerance;
     LinearDir dir = LinearDir::Horizontal; // Linear, Ordinate
     Arrangement arrangement = Arrangement::Single;

@@ -1,6 +1,7 @@
 // The selected annotation's panel (drawing/DrawingView.qml; Drawings.annotation): what it is and says, its fields by
 // kind, and Delete. A dimension: the value written instead of the measured one ("<>" stands for it), prefix, suffix,
-// the tolerance (symmetric, deviation, limits or a fit class). A hole callout: value, prefix and suffix. A note: its
+// its decimal places (or the style's), the tolerance (symmetric, deviation, limits or a fit class) and the
+// tolerance's decimal places (or the value's). A hole callout: value, prefix, suffix and decimals. A note: its
 // text. A datum: its letter. A surface finish: roughness and process. A feature control frame: FcfFields. A broken one
 // says why and what it last measured (when it kept that), and offers Re-attach (pick its references again) and
 // Delete. Each change is one undo step
@@ -130,6 +131,22 @@ Column {
         Accessible.name: qsTr("Suffix")
         onEditingFinished: root.edit("suffix", text)
     }
+    // Its own decimal places, or the dimension style's.
+    ComboBox {
+        objectName: "drawingAnnotationDecimals"
+        visible: root.valued || root.hole || root.ann.kind === "featureControl"
+        width: root.width
+        model: {
+            const out = [qsTr("Decimals as the style (%1)").arg(root.ann.styleDecimals !== undefined
+                                                                   ? root.ann.styleDecimals : 2)]
+            for (let n = 0; n <= 8; ++n)
+                out.push(qsTr("%n decimal place(s)", "", n))
+            return out
+        }
+        currentIndex: root.ann.decimals !== undefined && root.ann.decimals >= 0 ? root.ann.decimals + 1 : 0
+        accessibleLabel: qsTr("Decimal places")
+        onActivated: index => root.edit("decimals", index - 1)
+    }
     ComboBox {
         id: toleranceBox
         objectName: "drawingAnnotationTolerance"
@@ -163,6 +180,21 @@ Column {
         stepSize: root.ann.unit === "in" ? 0.001 : 0.01
         value: root.ann.lower !== undefined ? root.ann.lower : 0
         onValueModified: v => root.edit("lower", v)
+    }
+    // The tolerance's own decimal places, or the value's.
+    ComboBox {
+        objectName: "drawingAnnotationTolDecimals"
+        visible: root.valued && ["symmetric", "deviation"].indexOf(root.ann.tolerance) >= 0
+        width: root.width
+        model: {
+            const out = [qsTr("Tolerance decimals as the value's")]
+            for (let n = 0; n <= 8; ++n)
+                out.push(qsTr("Tolerance: %n decimal place(s)", "", n))
+            return out
+        }
+        currentIndex: root.ann.tolDecimals !== undefined && root.ann.tolDecimals >= 0 ? root.ann.tolDecimals + 1 : 0
+        accessibleLabel: qsTr("Tolerance decimal places")
+        onActivated: index => root.edit("tolDecimals", index - 1)
     }
     TextField {
         id: fitField

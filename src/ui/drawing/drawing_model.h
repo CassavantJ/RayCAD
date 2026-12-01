@@ -133,7 +133,9 @@ class DrawingModel : public QObject {
     // prefix, suffix, tolerance ("none" | "symmetric" | "deviation" | "limits" | "fit"), upper, lower (in the
     // drawing's units, or degrees for an angle), fit, roughness, process ("any" | "required" | "prohibited"), label,
     // characteristic (gdtNames' index), tolValue, diameterZone, modifier ("none" | "mmc" | "lmc"), datums [3], isValue
-    // (a measured dimension), angle, unit ("mm" | "in" | "°").
+    // (a measured dimension), angle, unit ("mm" | "in" | "°"), decimals (its own, -1: the style's), tolDecimals (the
+    // tolerance's own, -1: the value's), styleDecimals (the style's for its kind), lastGood (the value it last
+    // measured, kept while broken, one line; "" none).
     Q_PROPERTY(QVariantMap annotation READ annotation NOTIFY selectionChanged)
     // The annotation tool in use ("" none), its title, what it asks for now, whether Enter finishes it now, whether it
     // waits for the note's text (toolTyping), and its options (the note's text, the finish, the datum letter and the

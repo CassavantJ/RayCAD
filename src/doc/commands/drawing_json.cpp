@@ -459,6 +459,10 @@ Result<Tolerance> readTolerance(const Value& v, const std::string& where, bool a
     t.upper = *upper;
     t.lower = *lower;
     t.fit = std::move(*fit);
+    if (r.find("decimals") != nullptr) {
+        RAY_DJ_TRY(decimals, ranged(r, "decimals", 0, 0, 8, true));
+        t.decimals = static_cast<int>(*decimals);
+    }
     if (t.kind == Tolerance::Kind::Fit && t.fit.empty()) {
         return r.error("fit", "must be given for a fit tolerance (\"H7\")");
     }
@@ -904,10 +908,14 @@ Result<Annotation> readAnnotation(const Value& v, const std::string& where, bool
         RAY_DJ_TRY(lines, readTextLines(r, "lastGood", *last));
         a.lastGood = std::move(*lines);
     }
+    if (r.find("decimals") != nullptr) {
+        RAY_DJ_TRY(decimals, ranged(r, "decimals", 0, 0, 8, true));
+        a.decimals = static_cast<int>(*decimals);
+    }
     a.extraJson =
-        extras(v, {"arrangement", "characteristic", "datums",   "diameterZone", "dir",       "id",   "kind",
-                   "label",       "lastGood",       "modifier", "prefix",       "process",   "refs", "roughness",
-                   "suffix",      "text",           "textPos",  "tolValue",     "tolerance", "view"});
+        extras(v, {"arrangement", "characteristic", "datums",   "decimals", "diameterZone", "dir",       "id",
+                   "kind",        "label",          "lastGood", "modifier", "prefix",       "process",   "refs",
+                   "roughness",   "suffix",         "text",     "textPos",  "tolValue",     "tolerance", "view"});
     if (auto ok = checkAnnotation(a, where, args); !ok) {
         return tl::unexpected(ok.error());
     }
@@ -941,6 +949,9 @@ Value toJson(const Annotation& a)
                               {"upper", num(a.tolerance.upper)}};
         if (!a.tolerance.fit.empty()) {
             t.push_back({"fit", str(a.tolerance.fit)});
+        }
+        if (a.tolerance.decimals) {
+            t.push_back({"decimals", num(*a.tolerance.decimals)});
         }
         m.push_back({"tolerance", Value::object(std::move(t))});
     }
@@ -977,6 +988,9 @@ Value toJson(const Annotation& a)
             list.push_back(str(x));
         }
         m.push_back({"datums", Value::array(std::move(list))});
+    }
+    if (a.decimals) {
+        m.push_back({"decimals", num(*a.decimals)});
     }
     if (!a.lastGood.empty()) {
         Value::Array list;

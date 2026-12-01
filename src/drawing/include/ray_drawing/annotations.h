@@ -81,6 +81,10 @@ std::string formatNumber(double value, int decimals, bool leadingZero, bool trai
 std::string formatLength(double mm, const DimStyle&, UnitSystem);
 // An angle (radians) in degrees with the style's angle decimals: "30°", "22.5°".
 std::string formatAngle(double radians, const DimStyle&);
+// The style an annotation's values are written with: the drawing's, with the annotation's own decimals
+// (Annotation::decimals) for lengths and angles when it has them; `tolerance`: for its symmetric or deviation
+// tolerance, whose own decimals (Tolerance::decimals) come first.
+DimStyle valueStyle(const Annotation&, const DimStyle&, bool tolerance = false);
 
 // A dimension's value as written: `text` is the prefix, the value (or the annotation's text, where "<>" stands for
 // the value), a symmetric tolerance ("40 ±0.1") or fit ("Ø10 H7"), and the suffix. A deviation is stacked after it

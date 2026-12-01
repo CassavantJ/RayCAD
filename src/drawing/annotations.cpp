@@ -200,8 +200,24 @@ std::string ValueText::plain() const
     return text;
 }
 
-ValueText valueText(const Annotation& a, std::optional<double> value, bool angle, const DimStyle& s, UnitSystem u)
+DimStyle valueStyle(const Annotation& a, const DimStyle& style, bool tolerance)
 {
+    DimStyle s = style;
+    std::optional<int> d = a.decimals;
+    if (tolerance && a.tolerance.decimals) {
+        d = a.tolerance.decimals;
+    }
+    if (d) {
+        s.decimals = std::clamp(*d, 0, 8);
+        s.angleDecimals = std::clamp(*d, 0, 8);
+    }
+    return s;
+}
+
+ValueText valueText(const Annotation& a, std::optional<double> value, bool angle, const DimStyle& style, UnitSystem u)
+{
+    const DimStyle s = valueStyle(a, style);
+    const DimStyle ts = valueStyle(a, style, true);
     auto fmt = [&](double v) {
         return angle ? formatAngle(v, s) : formatLength(v, s, u);
     };
@@ -224,7 +240,7 @@ ValueText valueText(const Annotation& a, std::optional<double> value, bool angle
     if (value) {
         switch (t.kind) {
         case Tolerance::Kind::Symmetric:
-            body += " ±" + (angle ? formatAngle(std::abs(t.upper), s) : formatLength(std::abs(t.upper), s, u));
+            body += " ±" + (angle ? formatAngle(std::abs(t.upper), ts) : formatLength(std::abs(t.upper), ts, u));
             break;
         case Tolerance::Kind::Fit:
             if (!t.fit.empty()) {
@@ -232,8 +248,8 @@ ValueText valueText(const Annotation& a, std::optional<double> value, bool angle
             }
             break;
         case Tolerance::Kind::Deviation:
-            out.upper = angle ? signedAngle(t.upper, s) : signedLength(t.upper, s, u);
-            out.lower = angle ? signedAngle(t.lower, s) : signedLength(t.lower, s, u);
+            out.upper = angle ? signedAngle(t.upper, ts) : signedLength(t.upper, ts, u);
+            out.lower = angle ? signedAngle(t.lower, ts) : signedLength(t.lower, ts, u);
             break;
         default:
             break;
@@ -347,7 +363,7 @@ std::vector<std::string> annotationText(const Annotation& a, const ResolvedAnnot
         break;
     case AnnotationKind::HoleCallout:
         if (ok && r.hole) {
-            out = holeCalloutLines(*r.hole, s, u);
+            out = holeCalloutLines(*r.hole, valueStyle(a, s), u);
             if (!a.prefix.empty() && !out.empty()) {
                 out.front() = a.prefix + out.front();
             }
@@ -386,7 +402,7 @@ std::vector<std::string> annotationText(const Annotation& a, const ResolvedAnnot
         std::string t = gdtName(a.characteristic);
         t += "|";
         t += a.diameterZone ? "Ø" : "";
-        t += formatLength(a.tolValue, s, u);
+        t += formatLength(a.tolValue, valueStyle(a, s), u);
         t += a.modifier == MaterialModifier::Mmc ? " (M)" : a.modifier == MaterialModifier::Lmc ? " (L)" : "";
         for (const std::string& d : a.datums) {
             t += "|" + d;

@@ -22,7 +22,8 @@
 //   Annotation {"id","kind":"linear"|"diameter"|"radius"|"angular"|"ordinate"|"holeCallout"|"note"|"surfaceFinish"|
 //            "datum"|"featureControl"|"centreMark"|"centreLine","refs":[Ref...],"textPos":[x,y] (sheet mm from the
 //            view's position),"view":"<uuid>", and only when not the default: "text","prefix","suffix",
-//            "tolerance":{"kind":"symmetric"|"deviation"|"limits"|"fit","upper":0,"lower":0,"fit"?:"H7"},
+//            "tolerance":{"kind":"symmetric"|"deviation"|"limits"|"fit","upper":0,"lower":0,"fit"?:"H7",
+//            "decimals"?:3}, "decimals":3 (its own decimal places, 0 to 8),
 //            "dir":"vertical"|"aligned","arrangement":"baseline"|"chain","roughness" (Ra, um),
 //            "process":"removalRequired"|"removalProhibited","label","characteristic" (feature control: "position",
 //            "flatness", ... model.h Gdt in lower camel case),"tolValue","diameterZone":true,"modifier":"mmc"|"lmc",

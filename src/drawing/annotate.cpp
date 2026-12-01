@@ -784,7 +784,7 @@ void drawOk(Ctx& c, const Annotation& a, const ResolvedAnnotation& r, const std:
     }
     case AnnotationKind::FeatureControl: {
         const double H = 2 * h;
-        const std::string tol = (a.diameterZone ? "Ø" : "") + formatLength(a.tolValue, s, units);
+        const std::string tol = (a.diameterZone ? "Ø" : "") + formatLength(a.tolValue, valueStyle(a, s), units);
         const double modW = a.modifier == MaterialModifier::None ? 0 : 1.6 * h;
         std::vector<double> widths{H, textWidth(tol, h) + h + modW};
         for (const std::string& d : a.datums) {

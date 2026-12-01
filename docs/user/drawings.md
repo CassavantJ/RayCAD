@@ -301,6 +301,12 @@ command palette. Their keys work while a drawing is open:
   measured value inside other text), a prefix such as `2X` and a suffix such as `TYP`, the tolerance (symmetric,
   deviation, limits or a fit class such as `H7`: choosing Fit class starts it at `H7`, type yours over it), a note's
   text, a datum's letter, a finish's roughness and process, a frame's fields.
+- **Decimals per dimension:** the **Decimals** list in a dimension's panel (also a hole callout's and a feature control
+  frame's) gives it its own number of decimal places, 0 to 8, instead of the style's ("Decimals as the style (2)"
+  goes back). An angle takes it in degrees. A symmetric or deviation tolerance follows the dimension's places, or
+  has its own in **Tolerance decimals** (limits are values, so they follow the dimension's). Zeros follow the
+  standard as ever: ISO and millimetres drop trailing zeros (`12.5` with 3 places), ASME in inches keeps them
+  (`.5000` with 4 places). Each change is one undo step; a dimension that never had its own keeps the style's.
 - **Dimension style:** the toolbar's style button opens the drawing's style: ISO or ASME (switching resets the style
   to that standard's defaults), decimals for lengths and angles, text height and arrow length.
 - Values are written in the drawing's units (millimetres, or inches for an inch document).
@@ -355,8 +361,7 @@ the model is still rebuilding.
 
 ## What is not there yet
 
-- Dimensions on section views, a decimals setting per dimension, and dragging a dimension's line apart from its
-  text.
+- Dimensions on section views, and dragging a dimension's line apart from its text.
 - Auxiliary views (looking square onto a slanted face) and broken views (a long part with its middle left out).
 - A section or detail on another sheet than the view it was taken from.
 - An editor for title block templates in the window (edit the file; see "Make your own template"), logos and

@@ -467,6 +467,10 @@ QVariantMap DrawingModel::annotation() const
     m[QStringLiteral("upper")] = a->tolerance.upper * k;
     m[QStringLiteral("lower")] = a->tolerance.lower * k;
     m[QStringLiteral("fit")] = qs(a->tolerance.fit);
+    // Its own decimal places, -1 for the style's (styleDecimals) and the tolerance's, -1 for the value's.
+    m[QStringLiteral("decimals")] = a->decimals ? *a->decimals : -1;
+    m[QStringLiteral("tolDecimals")] = a->tolerance.decimals ? *a->tolerance.decimals : -1;
+    m[QStringLiteral("styleDecimals")] = angle ? d->style.angleDecimals : d->style.decimals;
     m[QStringLiteral("roughness")] = a->roughness;
     m[QStringLiteral("process")] = QString::fromLatin1(processName(a->process));
     m[QStringLiteral("label")] = qs(a->label);
@@ -752,6 +756,12 @@ bool DrawingModel::editAnnotation(const QString& id, const QString& field, const
             return false;
     } else if (field == QLatin1String("fit")) {
         a.tolerance.fit = value.toString().trimmed().toStdString();
+    } else if (field == QLatin1String("decimals") || field == QLatin1String("tolDecimals")) {
+        // 0 to 8 places; anything else (-1, "") goes back to the style's (the value's for the tolerance).
+        bool ok = false;
+        const int n = value.toInt(&ok);
+        std::optional<int>& slot = field == QLatin1String("decimals") ? a.decimals : a.tolerance.decimals;
+        slot = ok && n >= 0 && n <= 8 ? std::optional<int>(n) : std::nullopt;
     } else if (field == QLatin1String("roughness")) {
         if (!number(&a.roughness, 1.0) || a.roughness < 0)
             return false;

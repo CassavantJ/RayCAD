@@ -3,6 +3,8 @@
 //   - the last good value: a dimension broken by a model edit keeps the text it last measured (Annotation::lastGood,
 //     drawing.annotation.remember), stored only when kept, drawn after its "?" in parentheses and struck through, all
 //     in Pen::Broken (so PDF and DXF mark it alike), never as a value; cleared again by the same command.
+//   - decimals per dimension (Annotation::decimals) and per tolerance (Tolerance::decimals) over the style's: lengths,
+//     angles, tolerances, limits, a hole callout and a feature control frame, ISO and ASME inch; stored only when set.
 #include "drawing_doc.h"
 
 #include <ray_drawing/annotations.h>
@@ -13,6 +15,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <numbers>
 
 using namespace ray;
 using namespace ray::drawing;
@@ -186,6 +189,117 @@ TEST_CASE("A broken dimension shows the value it last measured, struck through, 
             CHECK(p->text == "Ø?");
         }
     }
+}
+
+TEST_CASE("A dimension's own decimals, and its tolerance's, over the style's", "[drawing][annotations][decimals]")
+{
+    const DimStyle iso = defaultDimStyle(DimStandard::Iso, UnitSystem::Metric);
+    const DimStyle asme = defaultDimStyle(DimStandard::Asme, UnitSystem::Inch);
+    Annotation a;
+    a.kind = AnnotationKind::Linear;
+    // ISO, the style's 2 places; its own 3, 0; trailing zeros still removed.
+    CHECK(valueText(a, 12.3456, false, iso, UnitSystem::Metric).plain() == "12.35");
+    a.decimals = 3;
+    CHECK(valueText(a, 12.3456, false, iso, UnitSystem::Metric).plain() == "12.346");
+    CHECK(valueText(a, 12.5, false, iso, UnitSystem::Metric).plain() == "12.5");
+    a.decimals = 0;
+    CHECK(valueText(a, 12.3456, false, iso, UnitSystem::Metric).plain() == "12");
+    // The tolerance follows the value's places, or has its own.
+    a.decimals = 1;
+    a.tolerance.kind = Tolerance::Kind::Symmetric;
+    a.tolerance.upper = 0.0123;
+    CHECK(valueText(a, 12.3456, false, iso, UnitSystem::Metric).plain() == "12.3 ±0");
+    a.tolerance.decimals = 3;
+    CHECK(valueText(a, 12.3456, false, iso, UnitSystem::Metric).plain() == "12.3 ±0.012");
+    a.tolerance.kind = Tolerance::Kind::Deviation;
+    a.tolerance.lower = -0.0234;
+    const ValueText dev = valueText(a, 12.3456, false, iso, UnitSystem::Metric);
+    CHECK(dev.text == "12.3");
+    CHECK(dev.upper == "+0.012");
+    CHECK(dev.lower == "-0.023");
+    // Limits are values: the value's places.
+    a.tolerance.kind = Tolerance::Kind::Limits;
+    a.tolerance.upper = 0.1;
+    a.tolerance.lower = -0.1;
+    const ValueText lim = valueText(a, 12.3456, false, iso, UnitSystem::Metric);
+    CHECK(lim.upper == "12.4");
+    CHECK(lim.lower == "12.2");
+    // ASME inches keep trailing zeros to the dimension's own places.
+    Annotation b;
+    b.kind = AnnotationKind::Linear;
+    CHECK(valueText(b, 12.7, false, asme, UnitSystem::Inch).plain() == ".500");
+    b.decimals = 4;
+    CHECK(valueText(b, 12.7, false, asme, UnitSystem::Inch).plain() == ".5000");
+    b.tolerance.kind = Tolerance::Kind::Symmetric;
+    b.tolerance.upper = 0.127;
+    CHECK(valueText(b, 12.7, false, asme, UnitSystem::Inch).plain() == ".5000 ±.0050");
+    b.tolerance.decimals = 3;
+    CHECK(valueText(b, 12.7, false, asme, UnitSystem::Inch).plain() == ".5000 ±.005");
+    // An angle: degrees to its own places.
+    Annotation c;
+    c.kind = AnnotationKind::Angular;
+    CHECK(valueText(c, 30.123 * std::numbers::pi / 180, true, iso, UnitSystem::Metric).plain() == "30.1°");
+    c.decimals = 2;
+    CHECK(valueText(c, 30.123 * std::numbers::pi / 180, true, iso, UnitSystem::Metric).plain() == "30.12°");
+    // A hole callout's sizes and a feature control frame's tolerance.
+    Annotation callout;
+    callout.kind = AnnotationKind::HoleCallout;
+    ResolvedAnnotation r;
+    r.status = AnnotationStatus::Ok;
+    r.hole = HoleSpec{};
+    r.hole->diameter = 6.35;
+    r.hole->through = true;
+    CHECK(annotationText(callout, r, asme, UnitSystem::Inch) == std::vector<std::string>{"Ø.250 THRU"});
+    callout.decimals = 2;
+    CHECK(annotationText(callout, r, asme, UnitSystem::Inch) == std::vector<std::string>{"Ø.25 THRU"});
+    Annotation fcf;
+    fcf.kind = AnnotationKind::FeatureControl;
+    fcf.tolValue = 0.0254;
+    CHECK(annotationText(fcf, r, asme, UnitSystem::Inch) == std::vector<std::string>{"position|.001"});
+    fcf.decimals = 4;
+    CHECK(annotationText(fcf, r, asme, UnitSystem::Inch) == std::vector<std::string>{"position|.0010"});
+}
+
+TEST_CASE("Decimals are stored only when set, and checked", "[drawing][annotations][decimals]")
+{
+    Doc d;
+    blockWithHole(d);
+    const Drawing dr = addDrawing(d, UnitSystem::Metric, "Hole");
+    const ViewId front = dr.sheets[0].views[0].id;
+    Annotation a =
+        annotation(1, AnnotationKind::Linear, front, {refTo(d, lineEdge(d.shape(), {0, 0, 0}, {40, 0, 0}))}, {0, -15});
+    d.run(api::drawing::annotationAddCommand(dr.id, dr.sheets[0].id, a));
+    // Not set: no key (the ISO style is the default, not stored either).
+    CHECK(doc::drawingToJson(drawingOf(d)).find(R"("decimals")") == std::string::npos);
+    // Set: written on the annotation and in its tolerance; read back the same.
+    a.decimals = 3;
+    a.tolerance.kind = Tolerance::Kind::Symmetric;
+    a.tolerance.upper = 0.05;
+    a.tolerance.decimals = 4;
+    d.run(api::drawing::annotationEditCommand(dr.id, a));
+    CHECK(stored(d, 1).decimals == 3);
+    CHECK(stored(d, 1).tolerance.decimals == 4);
+    const std::string json = doc::drawingToJson(drawingOf(d));
+    CHECK(json.find(R"("decimals":3)") != std::string::npos);
+    CHECK(json.find(R"("decimals":4)") != std::string::npos);
+    auto back = doc::drawingFromJson(json);
+    REQUIRE(back);
+    CHECK(findAnnotation(back->sheets[0], idOf(1))->decimals == 3);
+    CHECK(findAnnotation(back->sheets[0], idOf(1))->tolerance.decimals == 4);
+    // Measured and written with them.
+    CHECK(resolvedOf(d, 1).text == std::vector<std::string>{"40 ±0.05"});
+    // Out of range: refused.
+    std::string bad = api::drawing::annotationEditCommand(dr.id, a).argsJson;
+    const std::size_t at = bad.find(R"("decimals":3)");
+    REQUIRE(at != std::string::npos);
+    bad.replace(at, 12, R"("decimals":9)");
+    CHECK_FALSE(doc::builtinCommandRegistry()->find("drawing.annotation.edit")->apply(d.state, bad));
+    // Unset again: no key.
+    a.decimals.reset();
+    a.tolerance = {};
+    d.run(api::drawing::annotationEditCommand(dr.id, a));
+    const std::string plain = api::drawing::annotationEditCommand(dr.id, stored(d, 1)).argsJson;
+    CHECK(plain.find("decimals") == std::string::npos);
 }
 
 TEST_CASE("drawing.annotation.remember refuses what is not an annotation's value", "[drawing][annotations][lastgood]")
