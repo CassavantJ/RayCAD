@@ -1,5 +1,6 @@
 // B10: Paste Feature of a feature that cuts or joins a body this document does not have: which of this document's
-// bodies it works on (FeatureTool.pasteBodies), or Cancel.
+// bodies it works on (FeatureTool.pasteBodies), or Cancel. In the feature panel's place: right of the model tools
+// column, below the selection filter; the shell keeps the view cube clear of it (coverLeft, Shell.qml panelsLeft).
 import QtQuick
 import RayCad.Ui
 
@@ -7,15 +8,19 @@ Item {
     id: root
 
     readonly property var bodies: FeatureTool.pasteBodies
+    // As FeaturePanel.qml: the model tools column on the left, the selection filter above while there are bodies.
+    property real leftInset: Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap
+    property real topInset: (Scene.bodyCount > 0 && !SketchTool.active
+                             ? Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap : 0)
+    readonly property real coverLeft: panel.visible ? panel.x + panel.width + Theme.panelGap : 0
 
     PanelBase {
         id: panel
         objectName: "pasteTarget"
         visible: root.bodies.length > 0
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: parent.top
-        anchors.topMargin: Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap
-        width: Math.min(parent.width - 2 * Theme.spacingL, Theme.controlHeight * 12)
+        x: root.leftInset
+        y: root.topInset
+        width: Math.min(parent.width - root.leftInset - Theme.spacingL, Theme.controlHeight * 12)
         height: column.implicitHeight + 2 * Theme.spacingM
 
         Column {
