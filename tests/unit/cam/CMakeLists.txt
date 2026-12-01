@@ -399,8 +399,8 @@ add_executable(ray_cam_carried_tests
     carried_engine_test.cpp
     carried_stock_test.cpp
     rest_engine_test.cpp # rest machining within a setup (gap A2) through the engine, the same stand-in simulator
-    # adaptive3d's rest after a larger adaptive3d through the engine with the app's simulator, checked against the
-    # slices it was given and by the invariant checker
+    # adaptive3d's rest after a larger adaptive3d through the engine with the app's simulator, and adaptive3d on stock
+    # carried from an earlier setup, checked against the slices they were given and by the invariant checker
     rest3d_engine_test.cpp
 )
 target_link_libraries(ray_cam_carried_tests PRIVATE ray_cam_invariants ray_api ray_render ray_store ray_doc ray_cam

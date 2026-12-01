@@ -7,6 +7,9 @@
 //     kKeepMarginNm of material worth cutting): every cutting move's tool centre is within that of the material the
 //     slices hold at its height;
 //   - the independent invariant checker finds no gouge (the part with its stock to leave) and no other fault.
+// And the same 6 mm adaptive3d, rest off, in a second setup whose stock is carried from the first (FromSetupStock,
+// T-075): it cuts only where the carried material is (to the engine's and the slices' tolerances), never rapids into
+// it, and the checker finds nothing.
 // The generator's input is recorded by a stand-in type that runs adaptive3d (so the test checks against the geometry
 // and slices the engine gave it).
 #include "engine_test_util.h"
@@ -140,7 +143,8 @@ struct Env {
         engine.reset();
         jobs.reset();
     }
-    std::shared_ptr<const Toolpath> generate(const Job& j, std::uint64_t op)
+    template <class J> // Job or CarriedJob
+    std::shared_ptr<const Toolpath> generate(const J& j, std::uint64_t op)
     {
         auto job = engine->generate(j.state, j.build, opId(op));
         auto slot = std::make_shared<std::optional<Result<std::shared_ptr<const Toolpath>>>>();
@@ -325,6 +329,169 @@ TEST_CASE("adaptive3d rest after a larger adaptive3d through the engine: only wh
     k.helixMinDiameter = 6 * 0.30 - 1e-5;
     k.centreCutting = true; // the checker's stock is the box: descents through what the 16 mm tool cleared
     const auto found = invariants::check(invariants::CheckInput{*rest, seen.geom, tool, nullptr, &machine, k});
+    INFO(invariants::describe(found));
+    CHECK(found.empty());
+}
+
+namespace {
+
+// T-075 with adaptive3d: setup 1 roughs pocketBlock's block with adaptive3d and a 16 mm end mill; setup 2 starts from
+// the stock setup 1 leaves (FromSetupStock, the same orientation) and runs adaptive3d with a 6 mm one, rest off: its
+// slices are the carried stock's (cam.h resolveSetupGeometry). Setup 3 runs the same 6 mm operation on the fresh stock
+// box, for comparison.
+doc::Command add3dIn(std::uint64_t n, std::uint64_t setup, std::uint64_t tool)
+{
+    return command("cam.operation.add",
+                   R"({"id":")" + id('c', n) + R"(","setup":")" + id('a', setup) + R"(","type":")" +
+                       (n == 11 ? "adaptive3d" : "test.adaptive3d") + R"(","name":"Rough )" + std::to_string(n) +
+                       R"(","tool":{"tool":")" + id('d', tool) +
+                       R"("},"cutting":{"rpm":8000,"feedCut":1200,"feedPlunge":300},"heights":)" + kHeights +
+                       R"(,"params":{"stepdown":4,"stepover":25,"stockToLeaveRadial":0.3,"stockToLeaveAxial":0.2}})");
+}
+
+struct CarriedJob {
+    doc::DocStatePtr state = std::make_shared<const doc::DocState>();
+    doc::BuildResultPtr build;
+
+    CarriedJob()
+    {
+        state = exec(state, command("body.set", R"({"id":")" + id('b', 1) + R"(","name":"Body 1","role":"part"})"));
+        auto b = std::make_shared<doc::BuildResult>();
+        b->bodies[body('b', 1)] =
+            doc::BuiltBody{part(), naming::nameImported(FeatureId{Uuid::fromString(id('f', 1))}, part())};
+        build = b;
+        state = exec(state, command("cam.library.embed",
+                                    library(tool3d(1, 16) + "," + tool3d(2, 6), holderJson(1), machineJson(1))));
+        const std::string partRef = "\"" + id('b', 1) + "\"";
+        state = exec(state, setupAdd(1, partRef, R"(,"stock":{"type":"box","zPos":2,"zNeg":0})"));
+        state = exec(state, add3dIn(11, 1, 1)); // setup 1: the rough, 16 mm
+        state = exec(state, setupAdd(2, partRef, R"(,"stock":{"type":"fromSetup","setup":")" + id('a', 1) + R"("})"));
+        state = exec(state, add3dIn(12, 2, 2)); // setup 2: 6 mm on what setup 1 left
+        state = exec(state, setupAdd(3, partRef, R"(,"stock":{"type":"box","zPos":2,"zNeg":0})"));
+        state = exec(state, add3dIn(13, 3, 2)); // setup 3: 6 mm on the whole stock
+    }
+};
+
+// The tool centre's positions along a move, every `step` mm or closer (lines and XY arcs; Z linear), with the XY
+// length each stands for.
+template <class F>
+void alongMove(Nm x, Nm y, Nm z, const Move& m, double step, F&& f)
+{
+    const double x0 = static_cast<double>(x) / kNmPerMm, y0 = static_cast<double>(y) / kNmPerMm,
+                 z0 = static_cast<double>(z) / kNmPerMm;
+    const double x1 = static_cast<double>(m.x) / kNmPerMm, y1 = static_cast<double>(m.y) / kNmPerMm,
+                 z1 = static_cast<double>(m.z) / kNmPerMm;
+    if (m.kind == MoveKind::ArcCW || m.kind == MoveKind::ArcCCW) {
+        const double cx = static_cast<double>(m.i) / kNmPerMm, cy = static_cast<double>(m.j) / kNmPerMm;
+        const double r = std::hypot(x0 - cx, y0 - cy);
+        const double a0 = std::atan2(y0 - cy, x0 - cx);
+        const double a1 = std::atan2(y1 - cy, x1 - cx);
+        double sweep = m.kind == MoveKind::ArcCCW ? a1 - a0 : a0 - a1;
+        while (sweep <= 1e-12) {
+            sweep += 2 * kPi;
+        }
+        const int n = std::max(1, static_cast<int>(std::ceil(r * sweep / step)));
+        for (int k = 0; k <= n; ++k) {
+            const double a = a0 + (m.kind == MoveKind::ArcCCW ? 1 : -1) * sweep * k / n;
+            f(cx + r * std::cos(a), cy + r * std::sin(a), z0 + (z1 - z0) * k / n, k == 0 ? 0 : r * sweep / n);
+        }
+        return;
+    }
+    const double len = std::hypot(x1 - x0, y1 - y0);
+    const int n = std::max(1, static_cast<int>(std::ceil(std::max(len, std::abs(z1 - z0)) / step)));
+    for (int k = 0; k <= n; ++k) {
+        f(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, z0 + (z1 - z0) * k / n, k == 0 ? 0 : len / n);
+    }
+}
+
+} // namespace
+
+TEST_CASE("adaptive3d on stock carried from an earlier setup through the engine: only what is left, no air, no gouge",
+          "[cam][carried][engine][adaptive3d]")
+{
+    CarriedJob j;
+    Env e;
+    const auto carried = e.generate(j, 12);
+    const auto fresh = e.generate(j, 13);
+    const Recorded seen = recorded(12);
+    REQUIRE(seen.geom.stockSlices.has_value());
+    REQUIRE_FALSE(seen.geom.stockSlices->empty());
+    const double carriedLen = cutLength(*carried), freshLen = cutLength(*fresh);
+    std::printf("adaptive3d on carried stock: %zu moves, cutting moves %.1f mm (on the fresh box %.1f mm), %zu slices, "
+                "%zu warnings\n",
+                carried->moves.size(), carriedLen, freshLen, seen.geom.stockSlices->size(), carried->warnings.size());
+    for (const std::string& w : carried->warnings) {
+        std::printf("  warning: %s\n", w.c_str());
+    }
+    CHECK(carriedLen > 0);
+    CHECK(carriedLen < 0.5 * freshLen);
+    // Cutting only where carried material is. The slices err toward more material by up to a cell and a half (cam.h
+    // kCarriedStockCellMm), so a cut in air reads nearer to it than it is, never farther. Every cutting move's tool
+    // centre, every 0.25 mm: within the tool's radius of the material the slices hold above its tip, plus the engine's
+    // tolerance and the arc fitting's (0.1 mm and 0.02 mm); the engine's passes curve into the material from outside it
+    // (its stock is that material united with the part grown by the stock to leave), so a few short stretches reach a
+    // little farther: at most a cell beyond that, and at most 5 mm of cutting in all beyond it (seen: 1.0 mm in 884 mm,
+    // at most 0.23 mm beyond). The same 6 mm operation on the fresh stock box cuts 3,896 mm.
+    // Rapids: never with material above the tip within the tool's radius, less the slices' cell and a half. (Links at
+    // feed are not judged against the slices: the engine's links within a level run through what this operation has
+    // just cleared, which the slices, the stock before it, still hold.)
+    const double r = 3.0, cell = kCarriedStockCellMm;
+    const double reach = r + 0.1 + 0.02;
+    double worst = 0, air = 0, clearWorst = std::numeric_limits<double>::infinity();
+    Vec3 worstAt{}, clearAt{};
+    Nm x = carried->startX, y = carried->startY, z = carried->startZ;
+    for (const Move& m : carried->moves) {
+        const bool cutting = m.role == MoveRole::Cut &&
+                             (m.kind == MoveKind::Linear || m.kind == MoveKind::ArcCW || m.kind == MoveKind::ArcCCW);
+        if (cutting || m.kind == MoveKind::Rapid) {
+            alongMove(x, y, z, m, 0.25, [&](double px, double py, double pz, double ds) {
+                const auto* loops = sliceAt(seen.geom, pz);
+                const double d = loops != nullptr ? distanceToSlice(*loops, px, py) : 0;
+                if (!cutting) {
+                    if (d < clearWorst) {
+                        clearWorst = d;
+                        clearAt = Vec3{px, py, pz};
+                    }
+                    return;
+                }
+                if (d > worst) {
+                    worst = d;
+                    worstAt = Vec3{px, py, pz};
+                }
+                if (d > reach) {
+                    air += ds;
+                }
+            });
+        }
+        x = m.x;
+        y = m.y;
+        z = m.z;
+    }
+    std::printf("adaptive3d on carried stock: cutting up to %.3f mm from the material (at %.2f %.2f %.2f), %.1f mm of "
+                "cutting farther than %.2f; rapids at least %.3f mm from material above the tip\n",
+                worst, worstAt.x, worstAt.y, worstAt.z, air, reach, clearWorst);
+    INFO("farthest cutting point from the carried material: " << worst << " mm at (" << worstAt.x << ", " << worstAt.y
+                                                              << ", " << worstAt.z << ")");
+    CHECK(worst <= reach + cell);
+    CHECK(air <= 5);
+    INFO("nearest rapid to the carried material above its tip: " << clearWorst << " mm at (" << clearAt.x << ", "
+                                                                 << clearAt.y << ", " << clearAt.z << ")");
+    CHECK(clearWorst >= r - 1.5 * cell);
+
+    // The independent checker: no gouge into the part with its stock to leave, nothing else wrong.
+    lib::Tool tool = endMill(6, 30);
+    tool.shoulderLength = 30;
+    tool.overallLength = 80;
+    const lib::MachineDef machine = ray::cam::test::machine();
+    invariants::Claims k = invariants::claimsFor(seen.op, seen.geom);
+    k.wcsInMachine = Vec3{100, 100, -400};
+    k.stockToLeaveWall = 0.3;
+    k.stockToLeaveFloor = 0.2;
+    k.direction = invariants::Direction::Any;
+    k.maxRampAngleDeg = 2 + 1e-6;
+    k.helixMinDiameter = 6 * 0.30 - 1e-5;
+    k.centreCutting = true; // the checker's stock is the box: descents through what setup 1 cleared
+    const auto found = invariants::check(invariants::CheckInput{*carried, seen.geom, tool, nullptr, &machine, k});
     INFO(invariants::describe(found));
     CHECK(found.empty());
 }
