@@ -5,6 +5,7 @@
 #include "files.h"
 #include "json.h"
 
+#include <ray_api/cam_parts.h>
 #include <ray_api/cam_post.h>
 #include <ray_api/cam_setup.h>
 #include <ray_api/settings.h>
@@ -579,6 +580,9 @@ Result<Posted> run(const Inputs& in, const Settings& settings, JobContext& ctx)
     job.properties = settings.properties;
     job.documentName = in.documentName;
     job.fixedDate = settings.date;
+    std::vector<post::PostSection> picked;
+    std::vector<std::shared_ptr<const cam::Toolpath>> toolpaths;
+    std::vector<int> toolNumbers;
     for (const OperationId& id : setup->operations) {
         const auto op = cam.operations.find(id);
         if (op == cam.operations.end())
@@ -593,12 +597,27 @@ Result<Posted> run(const Inputs& in, const Settings& settings, JobContext& ctx)
                 posted.notes.push_back(op->second.name + " is suppressed and was left out");
             continue;
         }
-        post::PostSection section{&op->second, st->second.toolpath.get(), toolOf(cam, op->second),
-                                  holderOf(cam, op->second)};
+        picked.push_back(post::PostSection{&op->second, st->second.toolpath.get(), toolOf(cam, op->second),
+                                           holderOf(cam, op->second)});
+        toolpaths.push_back(st->second.toolpath);
+        toolNumbers.push_back(op->second.tool.toolNumber);
+    }
+    // Gap 6: the program over the setup's parts (each section once, as before, for a setup of one part). The moved
+    // toolpaths of a pattern live in `laid` until the run is over.
+    const std::vector<cam_parts::Laid> laid = cam_parts::layout(*setup, toolpaths, toolNumbers, false);
+    const std::size_t parts = cam_parts::partCount(*setup);
+    for (const cam_parts::Laid& l : laid) {
+        post::PostSection section = picked[l.op];
+        section.toolpath = l.toolpath.get();
+        if (parts > 1) {
+            section.workOffset = l.workOffset;
+            section.part = static_cast<int>(l.part) + 1;
+            section.partCount = static_cast<int>(parts);
+        }
         job.sections.push_back(section);
-        posted.sectionOps.push_back(id);
-        posted.sectionNames.push_back(op->second.name);
-        posted.sectionInputs.push_back(st->second.toolpath->inputHash);
+        posted.sectionOps.push_back(section.op->id);
+        posted.sectionNames.push_back(section.op->name + cam_parts::partSuffix(*setup, l.part));
+        posted.sectionInputs.push_back(l.toolpath->inputHash);
     }
     ctx.progress.set(0.1, "Posting");
     auto output = engine->run(script, job, ctx);
@@ -638,8 +657,8 @@ Status stillCurrent(const Posted& posted, const doc::DocState& now, bool built,
         return changed("the setup was removed");
     // What the post reads that the toolpaths' input hashes do not cover (cam.h operationInputHash "Not in it").
     if (setup->wcs.workOffset != before->wcs.workOffset || setup->machine != before->machine ||
-        setup->name != before->name)
-        return changed("its work offset, machine or name");
+        setup->name != before->name || !cam_parts::sameParts(setup->parts, before->parts))
+        return changed("its work offset, parts, machine or name");
     const lib::MachineDef* m0 = machineOf(*posted.basis, posted.setup);
     const lib::MachineDef* m1 = machineOf(now, posted.setup);
     if ((m0 == nullptr) != (m1 == nullptr) || (m0 != nullptr && lib::toJson(*m0) != lib::toJson(*m1)))
@@ -653,15 +672,25 @@ Status stillCurrent(const Posted& posted, const doc::DocState& now, bool built,
             continue;
         ops.push_back(id);
     }
-    if (ops != posted.sectionOps)
+    // Gap 6: a setup of several parts posts each operation more than once; each is compared at its first section.
+    std::vector<OperationId> postedOps;
+    std::vector<std::size_t> first;
+    for (std::size_t k = 0; k < posted.sectionOps.size(); ++k) {
+        if (std::find(postedOps.begin(), postedOps.end(), posted.sectionOps[k]) == postedOps.end()) {
+            postedOps.push_back(posted.sectionOps[k]);
+            first.push_back(k);
+        }
+    }
+    if (ops != postedOps)
         return changed("its operations or their order");
-    for (std::size_t i = 0; i < ops.size(); ++i) {
-        const auto st = nowStatuses.find(ops[i]);
+    for (std::size_t n = 0; n < ops.size(); ++n) {
+        const std::size_t i = first[n];
+        const auto st = nowStatuses.find(ops[n]);
         if (st == nowStatuses.end() || st->second.status != cam::OpStatus::UpToDate || !st->second.toolpath ||
             st->second.toolpath->inputHash != posted.sectionInputs[i])
             return changed(posted.sectionNames[i] + " has another toolpath");
-        const cam::Operation& a = posted.basis->cam->operations.at(ops[i]);
-        const cam::Operation& b = now.cam->operations.at(ops[i]);
+        const cam::Operation& a = posted.basis->cam->operations.at(ops[n]);
+        const cam::Operation& b = now.cam->operations.at(ops[n]);
         if (a.name != b.name || a.tool.toolNumber != b.tool.toolNumber || a.tool.lengthOffset != b.tool.lengthOffset ||
             a.tool.diameterOffset != b.tool.diameterOffset || a.tool.tool != b.tool.tool ||
             a.tool.holder != b.tool.holder)

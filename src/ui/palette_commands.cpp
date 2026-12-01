@@ -241,6 +241,10 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"edit", "directEdit.deleteFaces", 1, nullptr, kDesign},
     {"edit", "model.feature.delete", 1, nullptr, kDesign},
     {"edit", "cam.tree.delete", 1, nullptr, kCam},
+    {"edit", "cam.tree.cut", 1, nullptr, kCam}, // gap 5
+    {"edit", "cam.tree.copy", 1, nullptr, kCam},
+    {"edit", "cam.tree.paste", 1, nullptr, kCam},
+    {"edit", "cam.tree.duplicate", 1, nullptr, kCam},
     {"edit", "selection.selectBody", 2},
     {"edit", "selection.clear", 2},
     {"edit", "selection.copyProperties", 3},
@@ -271,12 +275,25 @@ constexpr MenuBarEntry kMenuBar[] = {
     // Model: the Design workspace's menu (sketch, the feature tools, the direct edits, the model tree's feature).
     {"model", "sketch.mode.new", 0},
     {"model", "sketch.mode.finish", 0},
+    {"model", "sketch.file.importDxf", 0}, // feature gap A1
+    {"model", "sketch.file.exportDxf", 0},
+    {"model", "sketch.tool.polygon", 0}, // feature gap A3
+    {"model", "sketch.tool.mirror", 0},
+    {"model", "sketch.tool.linearPattern", 0},
+    {"model", "sketch.tool.circularPattern", 0},
+    {"model", "sketch.tool.project", 0}, // feature gap A4
     {"model", "model.tool.extrude", 1},
     {"model", "model.tool.revolve", 1},
     {"model", "model.tool.fillet", 1},
     {"model", "model.tool.chamfer", 1},
     {"model", "model.tool.hole", 1},
     {"model", "model.tool.datumPlane", 1},
+    {"model", "model.tool.mirror", 1}, // feature gap 7
+    {"model", "model.tool.linearPattern", 1},
+    {"model", "model.tool.circularPattern", 1},
+    {"model", "model.tool.shell", 1},
+    {"model", "model.tool.draft", 1},
+    {"model", "model.tool.splitBody", 1},
     {"model", "directEdit.pushPull", 2}, // T-083
     {"model", "directEdit.resizeHole", 2},
     {"model", "model.feature.edit", 3},
@@ -295,6 +312,9 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"cam", "cam.tree.suppress", 1},
     {"cam", "cam.tree.moveUp", 1},
     {"cam", "cam.tree.moveDown", 1},
+    {"cam", "cam.tree.duplicate", 1}, // gap 5
+    {"cam", "cam.tree.copy", 1},
+    {"cam", "cam.tree.paste", 1},
     {"cam", "cam.tree.generate", 2},
     {"cam", "toolpaths.regenerateStale", 2},
     {"cam", "references.review", 2},
@@ -326,6 +346,19 @@ constexpr MenuBarEntry kMenuBar[] = {
     // Help.
     {"help", "help.licenses", 0},
     {"help", "app.about", 1},
+    // Gap 5: the CAM tree's context menu (not a menu of the bar; cam/CamTree.qml asks for it by name).
+    {"camTree", "cam.tree.edit", 0, nullptr, kCam},
+    {"camTree", "cam.tree.rename", 0, nullptr, kCam},
+    {"camTree", "cam.tree.generate", 0, nullptr, kCam},
+    {"camTree", "cam.tree.cut", 1, nullptr, kCam},
+    {"camTree", "cam.tree.copy", 1, nullptr, kCam},
+    {"camTree", "cam.tree.paste", 1, nullptr, kCam},
+    {"camTree", "cam.tree.duplicate", 1, nullptr, kCam},
+    {"camTree", "cam.tree.delete", 1, nullptr, kCam},
+    {"camTree", "cam.tree.suppress", 2, nullptr, kCam},
+    {"camTree", "cam.tree.moveUp", 2, nullptr, kCam},
+    {"camTree", "cam.tree.moveDown", 2, nullptr, kCam},
+    {"camTree", "cam.templates.saveFrom", 3, nullptr, kCam},
 };
 
 unsigned scopeOf(kernel::SubKind kind)

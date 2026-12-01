@@ -581,11 +581,21 @@ void SimToolModel::updateOutOfDate()
                 if (op != state->cam->operations.end() && !op->second.suppressed)
                     ops.push_back(id);
             }
-            if (ops != result_->ops) {
+            // Gap 6: a setup of several parts runs each operation more than once; each is compared at its first run.
+            std::vector<OperationId> ran;
+            std::vector<std::size_t> first;
+            for (std::size_t k = 0; k < result_->ops.size(); ++k) {
+                if (std::find(ran.begin(), ran.end(), result_->ops[k]) == ran.end()) {
+                    ran.push_back(result_->ops[k]);
+                    first.push_back(k);
+                }
+            }
+            if (ops != ran) {
                 reason = trs("The setup's operations changed since this simulation ran.");
             } else {
-                for (std::size_t i = 0; i < ops.size() && reason.isEmpty(); ++i) {
-                    const auto st = statuses_.find(ops[i]);
+                for (std::size_t n = 0; n < ops.size() && reason.isEmpty(); ++n) {
+                    const std::size_t i = first[n];
+                    const auto st = statuses_.find(ops[n]);
                     const bool same = st != statuses_.end() && st->second.status == cam::OpStatus::UpToDate &&
                                       st->second.toolpath && st->second.toolpath->inputHash == result_->inputs[i];
                     if (!same)

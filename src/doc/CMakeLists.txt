@@ -15,7 +15,9 @@ add_library(ray_doc STATIC
     features/chamfer_feature.cpp
     features/datum_plane_feature.cpp
     features/delete_face_feature.cpp # T-082: delete_face, and the code the direct edits share
+    features/draft_feature.cpp # feature gap 7
     features/extrude_feature.cpp
+    features/face_refs.cpp # feature gap 7: shell and draft
     features/feature_props.cpp
     features/fillet_feature.cpp
     features/hole_feature.cpp
@@ -23,12 +25,17 @@ add_library(ray_doc STATIC
     features/import_command.cpp
     features/import_feature.cpp
     features/import_props.cpp
+    features/mirror_feature.cpp # feature gap 7
     features/offset_face_feature.cpp # T-082
+    features/pattern_feature.cpp # feature gap 7
+    features/replicate.cpp # feature gap 7: mirror and pattern
     features/resize_hole_feature.cpp # T-082
     features/revolve_feature.cpp
+    features/shell_feature.cpp # feature gap 7
     features/sketch_commands.cpp
     features/sketch_feature.cpp
     features/sketch_json.cpp
+    features/split_body_feature.cpp # feature gap 7
     features/transform_body_feature.cpp # T-077
     json.cpp
     json_number.cpp

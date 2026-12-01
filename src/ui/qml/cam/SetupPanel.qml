@@ -532,6 +532,58 @@ Item {
                         { value: 4, text: "G57" }, { value: 5, text: "G58" }, { value: 6, text: "G59" }
                     ]
                 }
+                // Gap 6: work offsets / parts. The same program on several copies of the part: each at a work offset
+                // of its own (two vises), or on a grid from the first part at one offset (a plate of parts).
+                ChoiceRow {
+                    key: "partsMode"
+                    label: qsTr("Parts")
+                    choices: [
+                        { value: "single", text: qsTr("One part") },
+                        { value: "offsets", text: qsTr("Several work offsets") },
+                        { value: "pattern", text: qsTr("Grid of parts") }
+                    ]
+                }
+                FieldRow {
+                    visible: root.values["partsMode"] === "offsets"
+                    key: "partOffsets"
+                    label: qsTr("Other offsets")
+                    placeholder: qsTr("G55 G56")
+                }
+                FieldRow {
+                    visible: root.values["partsMode"] === "offsets"
+                    key: "partSpacing"
+                    label: qsTr("Shown apart")
+                    placeholder: qsTr("X distance in the view only")
+                }
+                FieldRow {
+                    visible: root.values["partsMode"] === "pattern"
+                    key: "partCountX"
+                    label: qsTr("Parts along X")
+                }
+                FieldRow {
+                    visible: root.values["partsMode"] === "pattern"
+                    key: "partPitchX"
+                    label: qsTr("X spacing")
+                }
+                FieldRow {
+                    visible: root.values["partsMode"] === "pattern"
+                    key: "partCountY"
+                    label: qsTr("Parts along Y")
+                }
+                FieldRow {
+                    visible: root.values["partsMode"] === "pattern"
+                    key: "partPitchY"
+                    label: qsTr("Y spacing")
+                }
+                ChoiceRow {
+                    visible: root.values["partsMode"] === "offsets" || root.values["partsMode"] === "pattern"
+                    key: "partsOrder"
+                    label: qsTr("Order")
+                    choices: [
+                        { value: "byTool", text: qsTr("Each tool on every part") },
+                        { value: "byPart", text: qsTr("Whole program per part") }
+                    ]
+                }
                 FieldRow {
                     key: "programNumber"
                     label: qsTr("Program")

@@ -620,6 +620,27 @@ void writeSheet(Html& h, const SetupSheetInput& in, bool newPage, const std::vec
         h.line("</td></tr>");
     };
     fact("Work offset", sheet::workOffsetCode(setup.wcs.workOffset));
+    // Gap 6: several parts (only when there are; a setup of one part has the sheet it had).
+    if (!setup.parts.single()) {
+        const cam::PartInstances& pi = setup.parts;
+        const std::string order = pi.order == cam::PartInstances::Order::ByTool
+                                      ? "each tool on every part before the next tool"
+                                      : "the whole program on each part in turn";
+        std::string text;
+        if (pi.mode == cam::PartInstances::Mode::Offsets) {
+            text = std::to_string(pi.copies.size() + 1) +
+                   " parts, each at its own work offset: " + sheet::workOffsetCode(setup.wcs.workOffset);
+            for (const cam::PartCopy& c : pi.copies)
+                text += ", " + sheet::workOffsetCode(c.workOffset);
+            text += ". Set every offset on the machine.";
+        } else {
+            text = std::to_string(pi.countX * pi.countY) + " parts, " + std::to_string(pi.countX) + " along X by " +
+                   std::to_string(pi.countY) + " along Y from the first part, all at " +
+                   sheet::workOffsetCode(setup.wcs.workOffset) + "; " + lengthNumberMm(pi.pitchX, units) +
+                   " apart along X, " + lengthNumberMm(pi.pitchY, units) + " along Y" + unitName(units) + ".";
+        }
+        fact("Parts", text + "<br>Order: " + order + ".");
+    }
     fact("Origin (X0 Y0 Z0)", sheet::originWords(setup.wcs));
     fact("Stock, in work coordinates", "X " + lengthNumberMm(b.min.x, units) + " to " + lengthNumberMm(b.max.x, units) +
                                            "<br>Y " + lengthNumberMm(b.min.y, units) + " to " +

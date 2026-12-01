@@ -106,4 +106,37 @@ sketch::Sketch storedSketch(const DocState& state, sketch::Sketch model, StoredS
 // the calling thread, like the sketch commands' (sketch_commands.h); Cancelled when `job` is cancelled.
 Status storeDependentSketches(const DocState& before, DocState& next, JobContext* job = nullptr);
 
+// ---------- Model geometry projected into a sketch (feature gap A4) ----------
+// Props "projections"?: [{"ref": <TopoRef of an edge or a vertex>, "entities": [<entity ids>]}]: sketch entities that
+// are a model edge or vertex projected onto the sketch plane along its normal. The entities, in order: a vertex
+// [point] (construction); a line [start, end, line]; an arc [centre, start, end, arc]; a circle [centre, circle]. The
+// curve (the point for a vertex) is held by a Fix. The rebuild resolves each ref just before the sketch and rewrites
+// those coordinates before it solves, so the projection follows the model; a ref that does not resolve (Broken, or
+// Repaired and not confirmed yet) fails the sketch, naming it, and the reference review lists it (it finds TopoRefs
+// in the props). An entry whose entities were deleted is ignored. Files without the member read as before; a build
+// from before this member ignores it (the projection then keeps its stored coordinates).
+struct SketchProjection {
+    naming::TopoRef ref;
+    std::vector<SketchEntId> entities;
+};
+Result<std::vector<SketchProjection>> sketchProjections(const Feature& f);
+// The props of `f` with `entries` (JSON objects as above, checked) added to its projections.
+Result<std::string> withProjectionsAdded(const Feature& f, const json::Value& entries);
+// Model coordinates -> the plane's (x, y, height along the normal).
+Xform sketchPlaneFrame(const kernel::Plane& plane);
+struct ProjectedElement {
+    std::vector<sketch::Entity> entities; // in the order above
+    sketch::Constraint fix;
+};
+// One edge or vertex of `shape` projected onto `plane`: lines, arcs and circles exactly, and any curve that projects to
+// one line or arc within 5e-4 mm (kernel::edgeCurves). Anything else (a curve that projects to several pieces, an edge
+// along the normal, a face) is refused with InvalidArgument saying why.
+Result<ProjectedElement> projectElement(const kernel::Shape& shape, kernel::SubId element, const kernel::Plane& plane);
+// Rewrites the coordinates of `model`'s projected entities from the model as `resolver` sees it. Split, merged or
+// confirmed repaired refs add a warning; broken ones fail (ReferenceBroken).
+Status applyProjections(sketch::Sketch& model, const std::vector<SketchProjection>& projections,
+                        const kernel::Plane& plane, const naming::IResolver& resolver,
+                        const std::function<Result<kernel::Shape>(BodyId)>& shapeOf, const CancelToken& cancel,
+                        const std::string& where, std::vector<std::string>* warnings);
+
 } // namespace ray::doc::features

@@ -36,6 +36,22 @@
 // names an earlier setup; the machine, tool and holder named are embedded (or come in "library"); an operation's
 // geometry lies on its setup's part bodies. Params and the order of the heights are not checked against the operation
 // type's schema here (the document has no operation registry: the engine and the API do that).
+// Gap 5 (duplicate, copy and paste):
+//   cam.operation.paste  {"setup", "operations": [Operation], "index"?: <end>, "library"?: Library}: adds the
+//   operations,
+//                        in order, at `index` of the setup's list. Each Operation is the stored form (cam_json.h; "id"
+//                        a new one, unknown keys kept). Parameters, tool, cutting data and heights are kept as given.
+//                        Their geometry references are kept as they are, never pointed at other geometry: a reference
+//                        on a body the setup does not machine stays, and the engine reports the operation's reference
+//                        broken
+//                        ("not on a part body of setup ...") until it is selected again.
+//   cam.setup.paste      {"setup": Setup, "operations": [Operation], "index"?: <end>, "library"?: Library}: adds the
+//                        setup (stored form, "id" new, "operations" the new ids in order) and its operations.
+// Duplicating is a paste of copies made by the caller (ray_api/cam_clipboard.h makes the arguments). A reference a
+// paste carried over onto a body its setup does not machine is not refused by later edits that leave it as it is
+// (checkOperation's `kept`, checkSetup's `before`): only a reference or a body change made by the edit is checked.
+// Gap 6: cam.setup.add / edit take "parts"?: Parts (cam_json.h readParts; the copies of the part the program runs on);
+// {"mode":"offsets","copies":[]} is one part again. Not in an input hash: changing it makes nothing stale.
 // Every command here changes toolpaths or G-code (changesToolpathsOrGcode() is true), so automation asks the user.
 // A state whose CAM state becomes empty stores none (DocState::cam null), so it hashes like one that never had any.
 #include "args.h"
@@ -86,6 +102,28 @@ std::map<FeatureId, cam::HoleThread> holeThreadsOf(const DocState& state)
         if (thread && *thread) {
             const features::HoleThread& t = **thread;
             out[f.id] = cam::HoleThread{t.designation, t.pitch, t.nominalDiameter, t.depth.value_or(0.0)};
+        }
+    }
+    // Feature gap 7: the copies a mirror or pattern makes of a tapped hole are named by the mirror or pattern
+    // (replicate.h NAMING, role "hole.*"), so they get the thread of the first tapped hole among the features copied.
+    for (const Feature& f : state.features) {
+        if (f.suppressed || (f.type != "mirror" && f.type != "linear_pattern" && f.type != "circular_pattern")) {
+            continue;
+        }
+        auto props = json::parse(f.propsJson.empty() ? std::string_view("{}") : std::string_view(f.propsJson));
+        const json::Value* seeds = props && props->isObject() ? props->find("features") : nullptr;
+        if (seeds == nullptr || !seeds->isArray()) {
+            continue;
+        }
+        for (const json::Value& s : seeds->asArray()) {
+            if (!s.isString()) {
+                continue;
+            }
+            const auto it = out.find(FeatureId{Uuid::fromString(s.asString())});
+            if (it != out.end()) {
+                out[f.id] = it->second;
+                break;
+            }
         }
     }
     return out;
@@ -175,6 +213,8 @@ constexpr std::string_view kOpRemove = "cam.operation.remove";
 constexpr std::string_view kOpReorder = "cam.operation.reorder";
 constexpr std::string_view kOpSuppress = "cam.operation.suppress";
 constexpr std::string_view kLibraryEmbed = "cam.library.embed";
+constexpr std::string_view kOpPaste = "cam.operation.paste"; // gap 5
+constexpr std::string_view kSetupPaste = "cam.setup.paste";
 
 Source argsSource(const Args& args)
 {
@@ -315,8 +355,11 @@ const Body* bodyOf(const DocState& doc, const BodyId& id)
     return it == doc.bodies.end() ? nullptr : &*it;
 }
 
-// The checks every setup must pass after an edit (index: where it is in cam.setups).
-Status checkSetup(const Args& args, const DocState& doc, const cam::CamState& cam, std::size_t index)
+// The checks every setup must pass after an edit (index: where it is in cam.setups). `before`: the setup's part bodies
+// before the edit (gap 5): a body an operation machines may not be dropped from them; an operation reference on a body
+// that was not among them (carried over by a paste) is left to the engine to report. Null: every reference is checked.
+Status checkSetup(const Args& args, const DocState& doc, const cam::CamState& cam, std::size_t index,
+                  const std::vector<BodyId>* before = nullptr)
 {
     const cam::Setup& s = cam.setups[index];
     if (s.partBodies.empty()) {
@@ -373,6 +416,9 @@ Status checkSetup(const Args& args, const DocState& doc, const cam::CamState& ca
     for (const OperationId& opId : s.operations) {
         const cam::Operation& op = cam.operations.at(opId);
         for (std::size_t i = 0; i < op.geometry.size(); ++i) {
+            if (before != nullptr && std::find(before->begin(), before->end(), op.geometry[i].body) == before->end()) {
+                continue; // not machined before the edit either: a pasted reference to select again
+            }
             if (std::find(s.partBodies.begin(), s.partBodies.end(), op.geometry[i].body) == s.partBodies.end()) {
                 return args.error("partBodies", "must keep body " + op.geometry[i].body.value.toString() +
                                                     ", which operation '" + op.name + "' machines");
@@ -397,8 +443,20 @@ Status checkStockChain(const Args& args, const cam::CamState& cam)
     return {};
 }
 
+// The JSON of each reference, to tell the ones an edit kept from those it made.
+std::set<std::string> refTexts(const std::vector<naming::TopoRef>& refs)
+{
+    std::set<std::string> out;
+    for (const naming::TopoRef& r : refs) {
+        out.insert(naming::toJson(r));
+    }
+    return out;
+}
+
+// `kept` (gap 5): references (refTexts) the operation had before the edit or that a paste carries over; those are not
+// checked against the setup's bodies (the engine reports one that is not on a part body as a broken reference).
 Status checkOperation(const Args& args, const DocState& doc, const cam::CamState& cam, const cam::Operation& op,
-                      const cam::Setup& setup)
+                      const cam::Setup& setup, const std::set<std::string>* kept = nullptr)
 {
     if (cam.tools.count(op.tool.tool) == 0) {
         return args.error("tool.tool", "names tool " + op.tool.tool.value.toString() +
@@ -420,7 +478,8 @@ Status checkOperation(const Args& args, const DocState& doc, const cam::CamState
                                   "': fixtures are never machining geometry; pick on the part");
         }
         if (std::find(setup.partBodies.begin(), setup.partBodies.end(), op.geometry[i].body) ==
-            setup.partBodies.end()) {
+                setup.partBodies.end() &&
+            (kept == nullptr || kept->count(naming::toJson(op.geometry[i])) == 0)) {
             return args.error("geometry[" + std::to_string(i) + "]",
                               "is on body " + op.geometry[i].body.value.toString() +
                                   ", which is not a part body of setup '" + setup.name + "'");
@@ -496,6 +555,11 @@ Status readSetupMembers(const Args& args, cam::Setup& s, bool adding, const cam:
     if (*comment) {
         s.programComment = std::move(**comment);
     }
+    RAY_CAM_TRY(parts, args.optValue("parts")); // gap 6
+    if (*parts != nullptr) {
+        RAY_CAM_TRY(read, camjson::readParts(**parts, source, "parts"));
+        s.parts = std::move(*read);
+    }
     return {};
 }
 
@@ -505,7 +569,7 @@ Result<DocStatePtr> setupAdd(const DocState& before, std::string_view argsJson)
 {
     RAY_CAM_TRY(args, Args::parse(kSetupAdd, argsJson,
                                   {"fixtureBodies", "id", "index", "library", "machine", "material", "name",
-                                   "partBodies", "post", "programComment", "programNumber", "stock", "wcs"}));
+                                   "partBodies", "parts", "post", "programComment", "programNumber", "stock", "wcs"}));
     RAY_CAM_TRY(id, args->id("id"));
     Edit e = edit(before);
     if (setupIndex(*e.cam, SetupId{*id}) >= 0) {
@@ -529,17 +593,18 @@ Result<DocStatePtr> setupEdit(const DocState& before, std::string_view argsJson)
 {
     RAY_CAM_TRY(args, Args::parse(kSetupEdit, argsJson,
                                   {"fixtureBodies", "id", "library", "machine", "material", "name", "partBodies",
-                                   "post", "programComment", "programNumber", "stock", "wcs"}));
+                                   "parts", "post", "programComment", "programNumber", "stock", "wcs"}));
     Edit e = edit(before);
     RAY_CAM_TRY(index, existingSetup(*args, *e.cam));
     if (!args->has("fixtureBodies") && !args->has("library") && !args->has("machine") && !args->has("material") &&
         !args->has("name") && !args->has("partBodies") && !args->has("post") && !args->has("programComment") &&
-        !args->has("programNumber") && !args->has("stock") && !args->has("wcs")) {
+        !args->has("programNumber") && !args->has("stock") && !args->has("wcs") && !args->has("parts")) {
         return args->error("nothing to change: give at least one member of the setup");
     }
     RAY_CAM_CHECK(embedFromArgs(*args, *e.cam));
+    const std::vector<BodyId> partsBefore = e.cam->setups[*index].partBodies;
     RAY_CAM_CHECK(readSetupMembers(*args, e.cam->setups[*index], false, *e.cam));
-    RAY_CAM_CHECK(checkSetup(*args, *e.doc, *e.cam, *index));
+    RAY_CAM_CHECK(checkSetup(*args, *e.doc, *e.cam, *index, &partsBefore));
     RAY_CAM_CHECK(checkStockChain(*args, *e.cam));
     return e.finish();
 }
@@ -688,12 +753,13 @@ Result<DocStatePtr> operationEdit(const DocState& before, std::string_view argsJ
     }
     RAY_CAM_CHECK(embedFromArgs(*args, *e.cam));
     cam::Operation& op = e.cam->operations.at(*id);
+    const std::set<std::string> kept = refTexts(op.geometry); // gap 5: only references the edit makes are checked
     RAY_CAM_CHECK(readOperationMembers(*args, op, false, *e.cam));
     const std::ptrdiff_t setup = setupOfOp(*e.cam, *id);
     if (setup < 0) {
         return args->error("id", "names an operation that no setup lists");
     }
-    RAY_CAM_CHECK(checkOperation(*args, *e.doc, *e.cam, op, e.cam->setups[static_cast<std::size_t>(setup)]));
+    RAY_CAM_CHECK(checkOperation(*args, *e.doc, *e.cam, op, e.cam->setups[static_cast<std::size_t>(setup)], &kept));
     return e.finish();
 }
 
@@ -745,6 +811,115 @@ Result<DocStatePtr> operationSuppress(const DocState& before, std::string_view a
     RAY_CAM_TRY(id, existingOperation(*args, *e.cam));
     RAY_CAM_TRY(suppressed, args->boolean("suppressed"));
     e.cam->operations.at(*id).suppressed = *suppressed;
+    return e.finish();
+}
+
+// ---------- cam.operation.paste, cam.setup.paste (gap 5) ----------
+
+// Reads `key` of the arguments: an array of operations in the stored form, each with an id no operation has yet.
+Result<std::vector<cam::Operation>> readPastedOperations(const Args& args, const cam::CamState& cam)
+{
+    RAY_CAM_TRY(value, args.optValue("operations"));
+    if (*value == nullptr || !(*value)->isArray() || (*value)->asArray().empty()) {
+        return args.error("operations", "must be a non-empty array of operations");
+    }
+    std::vector<cam::Operation> out;
+    std::set<OperationId> ids;
+    for (std::size_t i = 0; i < (*value)->asArray().size(); ++i) {
+        const std::string field = "operations[" + std::to_string(i) + "]";
+        auto op = camjson::readOperation((*value)->asArray()[i], Source{Source::Kind::Stored, field});
+        if (!op) {
+            std::string message = op.error().message;
+            if (const std::string prefix = "Invalid document: "; message.rfind(prefix, 0) == 0) {
+                message = message.substr(prefix.size());
+            }
+            return invalidArgument(args.command() + ": " + message);
+        }
+        if (op->id.value == Uuid{} || cam.operations.count(op->id) != 0 || !ids.insert(op->id).second) {
+            return args.error(field + ".id", "must be a new operation id (" + op->id.value.toString() + ")");
+        }
+        if (!validTypeName(op->type)) {
+            return args.error(field + ".type", "must be 1 to 64 of the characters A-Z a-z 0-9 _ . -");
+        }
+        if (op->name.empty()) {
+            return args.error(field + ".name", "must not be empty");
+        }
+        out.push_back(std::move(*op));
+    }
+    return out;
+}
+
+// Adds `ops` to setup `setupIndex` at `at`, each checked with its pasted references kept as they are.
+Status insertPasted(const Args& args, Edit& e, std::size_t setupIndex, std::size_t at, std::vector<cam::Operation> ops)
+{
+    cam::Setup& s = e.cam->setups[setupIndex];
+    for (std::size_t i = 0; i < ops.size(); ++i) {
+        const std::set<std::string> kept = refTexts(ops[i].geometry);
+        RAY_CAM_CHECK(checkOperation(args, *e.doc, *e.cam, ops[i], s, &kept));
+    }
+    for (std::size_t i = 0; i < ops.size(); ++i) {
+        s.operations.insert(s.operations.begin() + static_cast<std::ptrdiff_t>(at + i), ops[i].id);
+        const OperationId id = ops[i].id;
+        e.cam->operations.emplace(id, std::move(ops[i]));
+    }
+    return {};
+}
+
+Result<DocStatePtr> operationPaste(const DocState& before, std::string_view argsJson)
+{
+    RAY_CAM_TRY(args, Args::parse(kOpPaste, argsJson, {"index", "library", "operations", "setup"}));
+    Edit e = edit(before);
+    RAY_CAM_TRY(setup, existingSetup(*args, *e.cam, "setup"));
+    RAY_CAM_TRY(index, args->optIndex("index", e.cam->setups[*setup].operations.size()));
+    RAY_CAM_CHECK(embedFromArgs(*args, *e.cam));
+    RAY_CAM_TRY(ops, readPastedOperations(*args, *e.cam));
+    const std::size_t at = index->value_or(e.cam->setups[*setup].operations.size());
+    RAY_CAM_CHECK(insertPasted(*args, e, *setup, at, std::move(*ops)));
+    return e.finish();
+}
+
+Result<DocStatePtr> setupPaste(const DocState& before, std::string_view argsJson)
+{
+    RAY_CAM_TRY(args, Args::parse(kSetupPaste, argsJson, {"index", "library", "operations", "setup"}));
+    Edit e = edit(before);
+    RAY_CAM_TRY(index, args->optIndex("index", e.cam->setups.size()));
+    RAY_CAM_CHECK(embedFromArgs(*args, *e.cam));
+    RAY_CAM_TRY(value, args->optValue("setup"));
+    if (*value == nullptr) {
+        return args->error("setup", "is required");
+    }
+    auto s = camjson::readSetup(**value, Source{Source::Kind::Stored, "setup"});
+    if (!s) {
+        std::string message = s.error().message;
+        if (const std::string prefix = "Invalid document: "; message.rfind(prefix, 0) == 0) {
+            message = message.substr(prefix.size());
+        }
+        return invalidArgument(args->command() + ": " + message);
+    }
+    if (s->id.value == Uuid{} || setupIndex(*e.cam, s->id) >= 0) {
+        return args->error("setup.id", "must be a new setup id (" + s->id.value.toString() + ")");
+    }
+    if (s->name.empty()) {
+        return args->error("setup.name", "must not be empty");
+    }
+    std::vector<cam::Operation> ops;
+    if (args->has("operations")) {
+        RAY_CAM_TRY(read, readPastedOperations(*args, *e.cam));
+        ops = std::move(*read);
+    }
+    // The setup lists exactly the pasted operations, in their order.
+    std::vector<OperationId> listed = s->operations;
+    if (listed.size() != ops.size() ||
+        !std::equal(listed.begin(), listed.end(), ops.begin(),
+                    [](const OperationId& id, const cam::Operation& op) { return id == op.id; })) {
+        return args->error("setup.operations", "must list the ids of 'operations', in their order");
+    }
+    s->operations.clear();
+    const std::size_t at = index->value_or(e.cam->setups.size());
+    e.cam->setups.insert(e.cam->setups.begin() + static_cast<std::ptrdiff_t>(at), std::move(*s));
+    RAY_CAM_CHECK(checkSetup(*args, *e.doc, *e.cam, at));
+    RAY_CAM_CHECK(checkStockChain(*args, *e.cam));
+    RAY_CAM_CHECK(insertPasted(*args, e, at, 0, std::move(ops)));
     return e.finish();
 }
 
@@ -865,6 +1040,23 @@ std::string calculatedFeedsSchema()
            nonNegative + "}}";
 }
 
+// Gap 6: Setup::parts (cam_json.h readParts).
+std::string partsSchema()
+{
+    return R"({"type":"object","additionalProperties":false,"description":"Copies of the part the setup's program runs )"
+           R"(on: each at a work offset of its own, mode offsets, or on a grid from the first part, mode pattern",)"
+           R"("properties":{"mode":{"enum":["offsets","pattern"]},"order":{"enum":["byPart","byTool"],)"
+           R"("description":"byPart: the whole program on each part in turn; byTool: each tool on every part"},)"
+           R"("copies":{"type":"array","items":{"type":"object","additionalProperties":false,"required":[)"
+           R"("workOffset"],"properties":{"workOffset":{"type":"integer","minimum":1,"maximum":999,"description":)"
+           R"("1 is G54"},"x":)" +
+           number("Where this offset's zero is from the first part's along WCS X, for the view only (mm)") +
+           R"(,"y":)" + number("The same along WCS Y (mm)") +
+           R"(}}},"countX":{"type":"integer","minimum":1},"countY":{"type":"integer","minimum":1},"pitchX":)" +
+           number("Distance between parts along WCS X (mm)") + R"(,"pitchY":)" +
+           number("Distance between parts along WCS Y (mm)") + "}}";
+}
+
 std::string setupProperties(bool withIndex)
 {
     return R"("id":)" + uuid() + R"(,"name":{"type":"string","minLength":1},"partBodies":)" +
@@ -873,7 +1065,8 @@ std::string setupProperties(bool withIndex)
            R"(,"wcs":)" + wcsSchema() + R"(,"machine":)" + nullableUuid() + R"(,"material":)" + nullableUuid() +
            R"(,"post":{"type":"string"},)" +
            R"("programNumber":{"type":"integer","minimum":0,"maximum":99999999},"programComment":{"type":"string"},)" +
-           R"("library":)" + librarySchema() + (withIndex ? R"(,"index":{"type":"integer","minimum":0})" : "");
+           R"("library":)" + librarySchema() + R"(,"parts":)" + partsSchema() +
+           (withIndex ? R"(,"index":{"type":"integer","minimum":0})" : "");
 }
 
 std::string operationProperties()
@@ -917,6 +1110,22 @@ std::vector<std::unique_ptr<ICommandHandler>> makeCamCommandHandlers()
         kOpReorder, head(R"("id","index")", id + "," + index + R"(,"setup":)" + uuid()), &operationReorder));
     out.push_back(std::make_unique<CamCommand>(
         kOpSuppress, head(R"("id","suppressed")", id + R"(,"suppressed":{"type":"boolean"})"), &operationSuppress));
+    // Gap 5: paste (and duplicate) of operations and setups, in their stored form.
+    const std::string pasted =
+        R"("operations":{"type":"array","minItems":1,"items":{"type":"object","required":["id","name","type","tool",)"
+        R"("cutting","heights"]},"description":"Operations in the document's stored form, each with a new id"})";
+    out.push_back(
+        std::make_unique<CamCommand>(kOpPaste,
+                                     head(R"("setup","operations")", R"("setup":)" + uuid() + "," + pasted + "," +
+                                                                         index + R"(,"library":)" + librarySchema()),
+                                     &operationPaste));
+    out.push_back(std::make_unique<CamCommand>(
+        kSetupPaste,
+        head(R"("setup")",
+             R"("setup":{"type":"object","required":["id","name","partBodies"],"description":"A setup in the )"
+             R"(document's stored form, with a new id; 'operations' lists the new ids of the pasted operations"},)" +
+                 pasted + "," + index + R"(,"library":)" + librarySchema()),
+        &setupPaste));
     const std::string item = R"({"type":"array","items":{"type":"object","required":["id","name"]}})";
     out.push_back(std::make_unique<CamCommand>(
         kLibraryEmbed,

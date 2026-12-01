@@ -359,7 +359,20 @@ Result<PostOutput> runProgram(Session& s, const Declaration& decl, const PostJob
         const int number = ps.op->tool.toolNumber;
         JSValue sec = JS_NewObject(c);
         setInt(c, sec, "index", static_cast<std::int64_t>(i));
-        setStr(c, sec, "name", ps.op->name);
+        // Gap 6: with several parts the name says which part (a setup of one part keeps the operation's name), and
+        // every section carries its work offset and whether it differs from the section before.
+        const int parts = ps.partCount > 1 ? ps.partCount : 1;
+        const int part = parts > 1 && ps.part >= 1 ? ps.part : 1;
+        setStr(c, sec, "name",
+               parts > 1 ? ps.op->name + " - part " + std::to_string(part) + " of " + std::to_string(parts)
+                         : ps.op->name);
+        const auto offsetOf = [&](const PostSection& x) {
+            return x.workOffset > 0 ? x.workOffset : job.setup->wcs.workOffset;
+        };
+        setInt(c, sec, "workOffset", offsetOf(ps));
+        setBool(c, sec, "workOffsetChanged", i > 0 && offsetOf(job.sections[i - 1]) != offsetOf(ps));
+        setInt(c, sec, "part", part);
+        setInt(c, sec, "partCount", parts);
         setStr(c, sec, "opType", ps.op->type);
         setVal(c, sec, "tool", toolInfo(c, u, ps));
         setBool(c, sec, "toolChanged", plan.toolChanged[i]);

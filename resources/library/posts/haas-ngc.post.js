@@ -271,16 +271,25 @@ definePost({
       out.fail("section " + section.index + " (" + section.name + "): " + rpm + " rpm is above the machine's " +
         this.maxRpm + " rpm");
     }
+    // Gap 6: the work offset of this section's part (the setup's own when it has one part).
+    this.wcs = this.wcsCode(section.workOffset, out);
     out.comment(section.name);
-    if (section.toolChanged || !this.toolLoaded) {
-      if (!this.toolLoaded) {
+    const changeTool = section.toolChanged || !this.toolLoaded;
+    if (changeTool || section.workOffsetChanged) {
+      if (!changeTool) {
+        // Gap 6: the next part at another work offset with the same tool. onSectionEnd took Z to machine zero and
+        // stopped the spindle as for a tool change; every mode is restated below as after one, with the new offset.
+        out.comment("Work offset " + this.wcs);
+      } else if (!this.toolLoaded) {
         this.retract(p.toolChangeRetract, out);
       } else if (p.optionalStop) {
         out.block("M01");
       }
-      out.comment("T" + t.number + " " + t.description + (t.holderDescription !== "" ? " in " + t.holderDescription : ""));
-      out.block("T" + t.number, "M06");
-      if (p.toolPreselect && section.nextTool !== null) out.block("T" + section.nextTool.number);
+      if (changeTool) {
+        out.comment("T" + t.number + " " + t.description + (t.holderDescription !== "" ? " in " + t.holderDescription : ""));
+        out.block("T" + t.number, "M06");
+        if (p.toolPreselect && section.nextTool !== null) out.block("T" + section.nextTool.number);
+      }
       this.toolLoaded = true;
       this.spindle = null;
       this.h = null;
@@ -372,10 +381,13 @@ definePost({
     }
     const next = ctx.sections[section.index + 1];
     const last = next === undefined;
-    if (!last && !next.toolChanged) return;
+    if (!last && !next.toolChanged && !next.workOffsetChanged) return;
     const p = ctx.properties;
-    // Z to machine zero first, then spindle and coolant off [H1 p.43, one M code per block].
-    this.retract(last ? p.endRetract : p.toolChangeRetract, out);
+    // Z to machine zero first, then spindle and coolant off [H1 p.43, one M code per block]. Gap 6: a work offset
+    // change without a tool change has no M06 to take Z up, so it retracts as the program end does when
+    // toolChangeRetract is none.
+    const offsetOnly = !last && !next.toolChanged;
+    this.retract(last || (offsetOnly && p.toolChangeRetract === "none") ? p.endRetract : p.toolChangeRetract, out);
     out.block("M05");
     this.spindle = null;
     this.coolantOff(out);

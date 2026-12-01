@@ -124,9 +124,29 @@ Item {
                 Accessible.role: Accessible.Tree
                 Accessible.name: qsTr("Setups and operations")
 
+                // Gap 5: the clipboard keys are the tree's while it has the focus (a text field keeps its own).
+                Keys.onShortcutOverride: event => {
+                    if ((event.modifiers & Qt.ControlModifier) && !(event.modifiers & (Qt.AltModifier | Qt.ShiftModifier))
+                            && (event.key === Qt.Key_C || event.key === Qt.Key_X || event.key === Qt.Key_V
+                                || event.key === Qt.Key_D))
+                        event.accepted = true
+                }
                 Keys.onPressed: event => {
                     const cur = CamTreeModel.currentIndex
-                    if (event.key === Qt.Key_F2 && cur >= 0) {
+                    const ctrl = (event.modifiers & Qt.ControlModifier) && !(event.modifiers & (Qt.AltModifier | Qt.ShiftModifier))
+                    if (ctrl && event.key === Qt.Key_C) {
+                        Commands.trigger("cam.tree.copy")
+                        event.accepted = true
+                    } else if (ctrl && event.key === Qt.Key_X) {
+                        Commands.trigger("cam.tree.cut")
+                        event.accepted = true
+                    } else if (ctrl && event.key === Qt.Key_V) {
+                        Commands.trigger("cam.tree.paste")
+                        event.accepted = true
+                    } else if (ctrl && event.key === Qt.Key_D) {
+                        Commands.trigger("cam.tree.duplicate")
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_F2 && cur >= 0) {
                         rows.itemAt(cur).startRename()
                         event.accepted = true
                     } else if ((event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) && cur >= 0) {
@@ -176,6 +196,7 @@ Item {
                             required property string rowTemplate // T-057: the template it came from, "" none
                             required property string cycleTime    // T-059: a setup's estimate, "est. h:mm:ss"
                             required property string cycleTimeTip // and in full, with what it assumed
+                            required property bool selected       // gap 5: one of the selected rows
 
                             readonly property bool isSetup: rowKind === "setup"
                             readonly property bool current: CamTreeModel.currentIndex === index
@@ -215,7 +236,8 @@ Item {
                                 anchors.leftMargin: Theme.spacingXs
                                 anchors.rightMargin: Theme.spacingXs
                                 radius: Theme.radiusSmall
-                                color: row.current ? Theme.selectionFill : row.hovered ? Theme.controlBgHover : "transparent"
+                                color: row.current || row.selected ? Theme.selectionFill
+                                       : row.hovered ? Theme.controlBgHover : "transparent"
                                 Rectangle {
                                     visible: row.current
                                     width: Theme.focusRingWidth
@@ -235,8 +257,9 @@ Item {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 acceptedButtons: Qt.LeftButton
-                                onPressed: {
-                                    CamTreeModel.currentIndex = row.index
+                                onPressed: mouse => {
+                                    // Gap 5: Ctrl+click adds or removes a row, Shift+click selects a range.
+                                    CamTreeModel.select(row.index, mouse.modifiers)
                                     scope.forceActiveFocus()
                                 }
                                 onDoubleClicked: CamTreeModel.edit(row.index)
@@ -570,6 +593,22 @@ Item {
                     onClicked: CamTemplates.dismissStatus()
                 }
             }
+        }
+    }
+
+    // Gap 5: right-click (or the Menu key) in the tree: the CAM tree's menu (kMenuBar "camTree": edit, generate, cut,
+    // copy, paste, duplicate, delete, suppress, move). A click on a row that is not selected selects it first.
+    ContextMenu {
+        objectName: "camTreeContextMenu"
+        anchors.fill: parent
+        menuName: "camTree"
+        onAboutToOpen: (x, y) => {
+            const p = mapToItem(rowColumn, x, y)
+            const item = rowColumn.childAt(p.x, p.y)
+            if (item && item.index !== undefined && !item.selected)
+                CamTreeModel.select(item.index, 0)
+            if (CamTreeModel.count > 0)
+                scope.forceActiveFocus()
         }
     }
 

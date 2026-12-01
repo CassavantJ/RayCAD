@@ -33,6 +33,10 @@ const std::string& schema()
                 // T-093: where the dimensions' value labels sit (offsets in mm from their anchors; display only).
                 R"(,"labels":{"type":"object","additionalProperties":{"type":"object","additionalProperties":false,)"
                 R"("required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}}})"
+                // Feature gap A4: model edges and vertices projected into the sketch (sketch_feature.h).
+                R"(,"projections":{"type":"array","items":{"type":"object","required":["ref","entities"],)"
+                R"("properties":{"ref":{"type":"object"},"entities":{"type":"array","items":)" +
+                u + R"(}}}})" +
                 R"(,"sketch":{"type":"object","additionalProperties":false,"properties":{"schema":{"const":1},)"
                 R"("entities":{"type":"array","items":{"type":"object","required":["id","type"],"properties":{"id":)" +
                 u + R"(,"type":{"enum":["point","line","arc","circle","spline","slot"]},)" +
@@ -70,7 +74,7 @@ Result<SketchProps> parse(const Feature& f, bool strict)
     }
     const PropsReader r(where, *root);
     if (strict) {
-        if (auto ok = r.onlyKeys({"labels", "plane", "sketch"}); !ok) {
+        if (auto ok = r.onlyKeys({"labels", "plane", "projections", "sketch"}); !ok) {
             return tl::unexpected(ok.error());
         }
     }
@@ -169,6 +173,9 @@ public:
         if (!props) {
             return tl::unexpected(props.error());
         }
+        if (auto projections = sketchProjections(f); !projections) {
+            return tl::unexpected(projections.error());
+        }
         if (props->plane.datum) {
             auto datum = earlierFeature(state, f, *props->plane.datum, "datum_plane", "datum plane");
             if (!datum) {
@@ -224,6 +231,19 @@ public:
                 return tl::unexpected(ok.error());
             }
             FeatureOutput out;
+            // Feature gap A4: projected model geometry as the model is now, before the solve.
+            auto projections = sketchProjections(f);
+            if (!projections) {
+                return tl::unexpected(projections.error());
+            }
+            if (!projections->empty()) {
+                if (auto ok = applyProjections(
+                        props->model, *projections, *plane, ctx.resolver,
+                        [&ctx](BodyId body) { return ctx.shapeOf(body); }, ctx.job.cancel, where, &out.warnings);
+                    !ok) {
+                    return tl::unexpected(ok.error());
+                }
+            }
             auto artifact = std::make_shared<SketchArtifact>();
             artifact->plane = *plane;
             JobContext solveCtx{ctx.job.cancel, ctx.job.progress.sub(0.8)};
@@ -654,6 +674,278 @@ std::unique_ptr<IFeatureType> makeSketchFeatureType()
 std::string_view sketchPropsSchema()
 {
     return schema();
+}
+
+// ---------- Projected model geometry (feature gap A4) ----------
+
+namespace {
+
+Result<SketchProjection> projectionFromJson(const PropsReader& r, const Value& v, const std::string& field)
+{
+    if (!v.isObject()) {
+        return r.error(field, "must be an object {\"ref\", \"entities\"}");
+    }
+    for (const Member& m : v.asObject()) {
+        if (m.key != "ref" && m.key != "entities") {
+            return r.error(field, "has an unknown member '" + m.key + "'");
+        }
+    }
+    const Value* ref = v.find("ref");
+    const Value* entities = v.find("entities");
+    if (ref == nullptr || entities == nullptr || !entities->isArray() || entities->asArray().empty()) {
+        return r.error(field, "needs a \"ref\" and a non-empty \"entities\" list");
+    }
+    SketchProjection out;
+    auto parsed = topoRefFromJson(r, *ref, field + ".ref");
+    if (!parsed) {
+        return tl::unexpected(parsed.error());
+    }
+    if (parsed->kind != kernel::SubKind::Edge && parsed->kind != kernel::SubKind::Vertex) {
+        return r.error(field + ".ref", "must be an edge or a vertex");
+    }
+    out.ref = std::move(*parsed);
+    for (const Value& e : entities->asArray()) {
+        const Uuid id = e.isString() ? Uuid::fromString(e.asString()) : Uuid{};
+        if (!e.isString() || id == Uuid{} || id.toString() != e.asString()) {
+            return r.error(field + ".entities", "must list lower-case UUIDs");
+        }
+        out.entities.push_back(SketchEntId{id});
+    }
+    return out;
+}
+
+Vec3 sub3(Vec3 a, Vec3 b)
+{
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+double dot3(Vec3 a, Vec3 b)
+{
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+const char* kindWord(kernel::SubKind k)
+{
+    return k == kernel::SubKind::Vertex ? "vertex" : "edge";
+}
+
+} // namespace
+
+Result<std::vector<SketchProjection>> sketchProjections(const Feature& f)
+{
+    const std::string where = featureLabel(f);
+    auto root = PropsReader::parse(where, f.propsJson);
+    if (!root) {
+        return tl::unexpected(root.error());
+    }
+    const PropsReader r(where, *root);
+    std::vector<SketchProjection> out;
+    const Value* list = r.find("projections");
+    if (list == nullptr) {
+        return out;
+    }
+    if (!list->isArray()) {
+        return r.error("projections", "must be an array");
+    }
+    for (std::size_t i = 0; i < list->asArray().size(); ++i) {
+        auto p = projectionFromJson(r, list->asArray()[i], "projections[" + std::to_string(i) + "]");
+        if (!p) {
+            return tl::unexpected(p.error());
+        }
+        out.push_back(std::move(*p));
+    }
+    return out;
+}
+
+Result<std::string> withProjectionsAdded(const Feature& f, const json::Value& entries)
+{
+    const std::string where = featureLabel(f);
+    auto root = PropsReader::parse(where, f.propsJson);
+    if (!root) {
+        return tl::unexpected(root.error());
+    }
+    const PropsReader r(where, *root);
+    if (!entries.isArray()) {
+        return r.error("projections", "must be an array");
+    }
+    Value::Array all;
+    if (const Value* old = r.find("projections"); old != nullptr && old->isArray()) {
+        all = old->asArray();
+    }
+    for (const Value& e : entries.asArray()) {
+        if (auto ok = projectionFromJson(r, e, "projections"); !ok) {
+            return tl::unexpected(ok.error());
+        }
+        all.push_back(e);
+    }
+    Value::Object members;
+    for (const Member& m : root->asObject()) {
+        if (m.key != "projections") {
+            members.push_back(m);
+        }
+    }
+    if (!all.empty()) {
+        members.push_back({"projections", Value::array(std::move(all))});
+    }
+    return json::write(Value::object(std::move(members)));
+}
+
+Xform sketchPlaneFrame(const kernel::Plane& plane)
+{
+    const Vec3 x = plane.xDir;
+    const Vec3 y = planeYDir(plane);
+    const Vec3 n = plane.normal;
+    const Vec3 o = plane.origin;
+    Xform m{};
+    const Vec3 rows[3] = {x, y, n};
+    for (int i = 0; i < 3; ++i) {
+        m.m[i * 4 + 0] = rows[i].x;
+        m.m[i * 4 + 1] = rows[i].y;
+        m.m[i * 4 + 2] = rows[i].z;
+        m.m[i * 4 + 3] = -dot3(rows[i], o);
+    }
+    return m;
+}
+
+Result<ProjectedElement> projectElement(const kernel::Shape& shape, kernel::SubId element, const kernel::Plane& plane)
+{
+    ProjectedElement out;
+    const auto newId = [] {
+        return SketchEntId{Uuid::generate()};
+    };
+    const auto point = [&](Vec2 p, bool construction) {
+        const SketchEntId id = newId();
+        out.entities.push_back(sketch::Entity{id, sketch::Point{p}, construction});
+        return id;
+    };
+    out.fix.id = Uuid::generate();
+    out.fix.type = sketch::ConstraintType::Fix;
+    if (element.kind == kernel::SubKind::Vertex) {
+        auto at = kernel::vertexPoint(shape, element);
+        if (!at) {
+            return tl::unexpected(at.error());
+        }
+        const Vec3 d = sub3(*at, plane.origin);
+        out.fix.refs = {point({dot3(d, plane.xDir), dot3(d, planeYDir(plane))}, true)};
+        return out;
+    }
+    if (element.kind != kernel::SubKind::Edge) {
+        return failed(ErrorCode::InvalidArgument, "Only edges and vertices can be projected (a face by its edges)");
+    }
+    auto curves = kernel::edgeCurves(shape, element, sketchPlaneFrame(plane));
+    if (!curves) {
+        return tl::unexpected(curves.error());
+    }
+    if (curves->curves.empty()) {
+        return failed(ErrorCode::InvalidArgument,
+                      "The edge runs along the sketch's normal and projects to a point; project its vertex instead");
+    }
+    if (curves->curves.size() != 1) {
+        return failed(ErrorCode::InvalidArgument,
+                      "The edge does not project to a line, arc or circle (it would take " +
+                          std::to_string(curves->curves.size()) +
+                          " pieces); RayCAD projects lines, arcs and circles and curves close to one of them");
+    }
+    const kernel::ProfileCurve& c = curves->curves.front();
+    sketch::Entity curve;
+    curve.id = newId();
+    curve.construction = false;
+    switch (c.kind) {
+    case kernel::ProfileCurve::Kind::Line: {
+        const SketchEntId a = point(c.pts.at(0), false), b = point(c.pts.at(1), false);
+        curve.geom = sketch::Line{a, b};
+        break;
+    }
+    case kernel::ProfileCurve::Kind::Arc: {
+        const SketchEntId ctr = point(c.pts.at(2), false), s = point(c.pts.at(0), false), e = point(c.pts.at(1), false);
+        curve.geom = sketch::Arc{ctr, s, e, c.ccw};
+        break;
+    }
+    case kernel::ProfileCurve::Kind::Circle: {
+        const SketchEntId ctr = point(c.pts.at(0), false);
+        curve.geom = sketch::Circle{ctr, c.radius};
+        break;
+    }
+    default:
+        return failed(ErrorCode::InvalidArgument,
+                      "The edge does not project to a line, arc or circle; RayCAD projects only those");
+    }
+    out.entities.push_back(curve);
+    out.fix.refs = {curve.id};
+    return out;
+}
+
+Status applyProjections(sketch::Sketch& model, const std::vector<SketchProjection>& projections,
+                        const kernel::Plane& plane, const naming::IResolver& resolver,
+                        const std::function<Result<kernel::Shape>(BodyId)>& shapeOf, const CancelToken& cancel,
+                        const std::string& where, std::vector<std::string>* warnings)
+{
+    std::map<SketchEntId, sketch::Entity*> byId;
+    for (sketch::Entity& e : model.entities) {
+        byId[e.id] = &e;
+    }
+    for (std::size_t i = 0; i < projections.size(); ++i) {
+        const SketchProjection& p = projections[i];
+        std::vector<sketch::Entity*> stored;
+        for (const SketchEntId& id : p.entities) {
+            const auto it = byId.find(id);
+            if (it != byId.end()) {
+                stored.push_back(it->second);
+            }
+        }
+        if (stored.size() != p.entities.size()) {
+            continue; // deleted from the sketch: nothing to follow
+        }
+        const std::string what = where + ": projected " + kindWord(p.ref.kind) + " " + std::to_string(i + 1);
+        auto resolved = resolver.resolve(p.ref, cancel);
+        if (!resolved) {
+            return tl::unexpected(resolved.error());
+        }
+        if (!resolved->usable() || resolved->elements.empty()) {
+            return failed(ErrorCode::ReferenceBroken,
+                          what + " is not found in the model" +
+                              (resolved->reason.empty() ? std::string() : " (" + resolved->reason + ")") +
+                              "; review the references, or delete the projected geometry and project again.");
+        }
+        if (resolved->state != naming::ResolveState::Exact && warnings != nullptr) {
+            warnings->push_back(what + " was " +
+                                (resolved->state == naming::ResolveState::Split    ? "split"
+                                 : resolved->state == naming::ResolveState::Merged ? "merged"
+                                                                                   : "repaired") +
+                                " by a change upstream; it follows the first piece. Check it in the reference review.");
+        }
+        auto shape = shapeOf(p.ref.body);
+        if (!shape) {
+            return tl::unexpected(shape.error());
+        }
+        auto fresh = projectElement(*shape, resolved->elements.front(), plane);
+        if (!fresh) {
+            return failed(ErrorCode::ReferenceBroken, what + ": " + fresh.error().message);
+        }
+        bool same = fresh->entities.size() == stored.size();
+        for (std::size_t k = 0; same && k < stored.size(); ++k) {
+            same = fresh->entities[k].geom.index() == stored[k]->geom.index();
+        }
+        if (!same) {
+            return failed(ErrorCode::ReferenceBroken,
+                          what + " changed kind (a line became an arc, or the like); delete it and project it again.");
+        }
+        for (std::size_t k = 0; k < stored.size(); ++k) {
+            std::visit(
+                [&](auto& g) {
+                    using T = std::decay_t<decltype(g)>;
+                    const auto& f = std::get<T>(fresh->entities[k].geom);
+                    if constexpr (std::is_same_v<T, sketch::Point>) {
+                        g.p = f.p;
+                    } else if constexpr (std::is_same_v<T, sketch::Circle>) {
+                        g.radius = f.radius;
+                    } else if constexpr (std::is_same_v<T, sketch::Arc>) {
+                        g.ccw = f.ccw;
+                    }
+                },
+                stored[k]->geom);
+        }
+    }
+    return {};
 }
 
 } // namespace ray::doc::features

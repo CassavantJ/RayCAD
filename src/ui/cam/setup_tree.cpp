@@ -10,9 +10,11 @@
 #include "setup_logic.h"
 #include "setup_tool.h"
 
+#include <ray_api/cam_clipboard.h>
 #include <ray_api/cam_setup.h>
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
 #include <QtCore/QStringList>
 
@@ -48,7 +50,27 @@ constexpr UiCommand kCamTreeCommands[] = {
     {"cam.tree.generate", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Generate Toolpaths"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "CAM"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Generates the toolpath of the selected operation, or of every stale operation of the selected setup"), "G", CommandContext::Cam, ""},
+    // Gap 5: no keys of their own here (Ctrl+D, C, X, V are the CAM tree's while it has the keyboard focus).
+    {"cam.tree.duplicate", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Duplicate"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "CAM"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Adds a copy of the selected operations after them, or of the selected setup with its operations (Ctrl+D in the CAM tree)"), "", CommandContext::Cam, "cam.operation.paste cam.setup.paste"},
+    {"cam.tree.copy", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copy Operations or Setup"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "CAM"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copies the selected operations, or the selected setup with its operations (Ctrl+C in the CAM tree)"), "", CommandContext::Cam, ""},
+    {"cam.tree.cut", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Cut Operations or Setup"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "CAM"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copies the selected operations or setup and deletes them (Ctrl+X in the CAM tree)"), "", CommandContext::Cam, ""},
+    {"cam.tree.paste", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Paste Operations or Setup"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "CAM"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Pastes copied operations after the selected operation or into the selected setup, or a copied setup after the selected one (Ctrl+V in the CAM tree)"), "", CommandContext::Cam, ""},
 };
+
+// Gap 5: the application's clipboard of operations and setups (every open document shares it).
+api::cam_clipboard::Clip& clipboard()
+{
+    static api::cam_clipboard::Clip clip;
+    return clip;
+}
 // clang-format on
 
 QString trt(const char* text)
@@ -266,8 +288,11 @@ void SetupTreeModel::sync()
             QString machine;
             if (const auto m = cam.machines.find(s.machine); m != cam.machines.end())
                 machine = qs(m->second.item.name);
-            r.detail = machine.isEmpty() ? workOffsetText(s.wcs.workOffset)
-                                         : trt("%1 on %2").arg(workOffsetText(s.wcs.workOffset), machine);
+            // Gap 6: a setup of several parts says how many and where the first is.
+            const std::size_t parts = cam::partInstances(s).size();
+            const QString offset = parts > 1 ? trt("%1 parts from %2").arg(parts).arg(workOffsetText(s.wcs.workOffset))
+                                             : workOffsetText(s.wcs.workOffset);
+            r.detail = machine.isEmpty() ? offset : trt("%1 on %2").arg(offset, machine);
             r.operations = static_cast<int>(s.operations.size());
             r.index = static_cast<int>(i);
             r.siblings = static_cast<int>(cam.setups.size());
@@ -647,6 +672,8 @@ QVariant SetupTreeModel::data(const QModelIndex& index, int role) const
     }
     case ProgressRole:
         return progress;
+    case SelectedRole:
+        return index.row() == current_ || selected_.count(rowIdOf(*r)) != 0;
     case SuppressedRole:
         return r->suppressed;
     case DepthRole:
@@ -709,7 +736,8 @@ QHash<int, QByteArray> SetupTreeModel::roleNames() const
             {CanMoveDownRole, "canMoveDown"},
             {TemplateRole, "rowTemplate"},
             {CycleTimeRole, "cycleTime"},
-            {CycleTimeTipRole, "cycleTimeTip"}};
+            {CycleTimeTipRole, "cycleTimeTip"},
+            {SelectedRole, "selected"}};
 }
 
 QVariantMap SetupTreeModel::get(int row) const
@@ -737,9 +765,16 @@ void SetupTreeModel::setCurrentIndex(int index)
 {
     if (index < -1 || index >= count())
         index = -1;
-    if (index == current_)
+    const bool hadSelection = !selected_.empty();
+    selected_.clear(); // gap 5: a plain move of the current row selects it alone
+    if (index == current_) {
+        if (hadSelection && !rows_.empty())
+            emit dataChanged(this->index(0), this->index(count() - 1), {SelectedRole});
         return;
+    }
     current_ = index;
+    if (!rows_.empty())
+        emit dataChanged(this->index(0), this->index(count() - 1), {SelectedRole});
     emit currentChanged();
 }
 
@@ -925,8 +960,22 @@ QString SetupTreeModel::commandReason(const QString& id) const
     if (liveDoc() == nullptr)
         return trt("Open or import a part first");
     const Row* r = rowAt(current_);
+    // Gap 5: paste needs something copied and a setup to go in (or, for a setup, nothing more).
+    if (id == QLatin1String("cam.tree.paste")) {
+        if (!canPaste())
+            return trt("Copy operations or a setup in the CAM tree first");
+        if (clipboard().kind == api::cam_clipboard::Clip::Kind::Operations && r == nullptr)
+            return trt("Select the setup or operation to paste after");
+        return {};
+    }
     if (r == nullptr)
         return trt("Select a setup or an operation in the CAM tree first");
+    if (id == QLatin1String("cam.tree.copy") || id == QLatin1String("cam.tree.cut") ||
+        id == QLatin1String("cam.tree.duplicate")) {
+        if (!selectedSetup() && selectedOperations().empty())
+            return trt("Select operations, or one setup alone");
+        return {};
+    }
     if (id == QLatin1String("cam.tree.suppress") && r->setup)
         return trt("Select an operation: setups are not suppressed");
     if (id == QLatin1String("cam.tree.moveUp") && r->index == 0)
@@ -938,6 +987,15 @@ QString SetupTreeModel::commandReason(const QString& id) const
 
 bool SetupTreeModel::runCommand(const QString& id)
 {
+    // Gap 5.
+    if (id == QLatin1String("cam.tree.copy"))
+        return copy();
+    if (id == QLatin1String("cam.tree.cut"))
+        return cut();
+    if (id == QLatin1String("cam.tree.paste"))
+        return paste();
+    if (id == QLatin1String("cam.tree.duplicate"))
+        return duplicate();
     const int row = current_;
     const Row* r = rowAt(row);
     if (r == nullptr)
@@ -959,6 +1017,241 @@ bool SetupTreeModel::runCommand(const QString& id)
     if (id == QLatin1String("cam.tree.generate"))
         return generate(row);
     return false;
+}
+
+// ---------- gap 5: selection, duplicate, copy, cut and paste ----------
+QString SetupTreeModel::rowIdOf(const Row& r) const
+{
+    return r.setup ? idText(r.setupId.value) : idText(r.opId.value);
+}
+
+void SetupTreeModel::select(int row, int modifiers)
+{
+    const Row* r = rowAt(row);
+    if (r == nullptr)
+        return;
+    const auto mods = Qt::KeyboardModifiers(modifiers);
+    if (mods.testFlag(Qt::ControlModifier)) {
+        // The current row joins the set, so toggling another keeps it selected.
+        if (const Row* c = rowAt(current_); c != nullptr && row != current_)
+            selected_.insert(rowIdOf(*c));
+        const QString id = rowIdOf(*r);
+        if (row != current_ && selected_.count(id) != 0) {
+            selected_.erase(id);
+        } else {
+            selected_.insert(id);
+            current_ = row;
+            emit currentChanged();
+        }
+        emit dataChanged(index(0), index(count() - 1), {SelectedRole});
+        return;
+    }
+    if (mods.testFlag(Qt::ShiftModifier) && current_ >= 0) {
+        const int from = std::min(current_, row);
+        const int to = std::max(current_, row);
+        std::set<QString> range;
+        for (int i = from; i <= to; ++i)
+            range.insert(rowIdOf(rows_[static_cast<std::size_t>(i)]));
+        selected_ = std::move(range);
+        emit dataChanged(index(0), index(count() - 1), {SelectedRole});
+        return; // the current row stays where the range started
+    }
+    setCurrentIndex(row);
+}
+
+std::vector<OperationId> SetupTreeModel::selectedOperations() const
+{
+    std::vector<OperationId> out;
+    const Row* c = rowAt(current_);
+    if (selected_.empty()) {
+        if (c != nullptr && !c->setup)
+            out.push_back(c->opId);
+        return out;
+    }
+    for (const Row& r : rows_) {
+        if (r.setup) {
+            if (selected_.count(rowIdOf(r)) != 0)
+                return {}; // a setup among them: not an operation selection
+            continue;
+        }
+        if (selected_.count(rowIdOf(r)) != 0 || (c != nullptr && !c->setup && c->opId == r.opId))
+            out.push_back(r.opId);
+    }
+    return out;
+}
+
+std::optional<SetupId> SetupTreeModel::selectedSetup() const
+{
+    const Row* c = rowAt(current_);
+    if (c == nullptr || !c->setup)
+        return std::nullopt;
+    for (const QString& id : selected_) {
+        if (id != rowIdOf(*c))
+            return std::nullopt; // more than the setup alone
+    }
+    return c->setupId;
+}
+
+bool SetupTreeModel::canPaste() const
+{
+    return !clipboard().empty();
+}
+
+bool SetupTreeModel::copy()
+{
+    doc::Document* d = liveDoc();
+    const doc::DocStatePtr state = d ? d->state() : nullptr;
+    if (!state) {
+        setMessage(trt("Open or import a part first"));
+        return false;
+    }
+    Result<api::cam_clipboard::Clip> clip = tl::unexpected(Error{ErrorCode::InvalidArgument, {}, {}});
+    if (const auto setup = selectedSetup()) {
+        clip = api::cam_clipboard::copySetup(*state, *setup);
+    } else {
+        const std::vector<OperationId> ops = selectedOperations();
+        if (ops.empty()) {
+            setMessage(trt("Select operations, or one setup alone, to copy"));
+            return false;
+        }
+        clip = api::cam_clipboard::copyOperations(*state, ops);
+    }
+    if (!clip) {
+        setMessage(trt("Copy failed: %1").arg(qs(clip.error().message)));
+        return false;
+    }
+    clipboard() = std::move(*clip);
+    setMessage(QString());
+    emit clipboardChanged();
+    return true;
+}
+
+bool SetupTreeModel::cut()
+{
+    const std::optional<SetupId> setup = selectedSetup();
+    const std::vector<OperationId> ops = setup ? std::vector<OperationId>{} : selectedOperations();
+    if (setup && tool_ && tool_->active() && tool_->setupId() == *setup) {
+        setMessage(trt("Close the setup panel first"));
+        return false;
+    }
+    if (!copy())
+        return false;
+    if (setup) {
+        const QJsonObject args{{QStringLiteral("id"), idText(setup->value)}};
+        return run("cam.setup.remove", jsonText(args), trt("Cut"));
+    }
+    // The removes as one undo step.
+    QJsonArray commands;
+    for (const OperationId& op : ops) {
+        commands.append(QJsonObject{{QStringLiteral("name"), QStringLiteral("cam.operation.remove")},
+                                    {QStringLiteral("args"), QJsonObject{{QStringLiteral("id"), idText(op.value)}}}});
+    }
+    return run("cam.batch", jsonText(QJsonObject{{QStringLiteral("commands"), commands}}), trt("Cut"));
+}
+
+bool SetupTreeModel::pasteRun(const std::string& command, const std::string& argsJson,
+                              const std::vector<std::string>& newIds, const QString& label)
+{
+    if (!run(command.c_str(), argsJson, label))
+        return false;
+    if (!newIds.empty())
+        selectWhenListed(QString::fromStdString(newIds.front()));
+    return true;
+}
+
+bool SetupTreeModel::paste()
+{
+    doc::Document* d = liveDoc();
+    const doc::DocStatePtr state = d ? d->state() : nullptr;
+    const api::cam_clipboard::Clip& clip = clipboard();
+    if (!state || clip.empty()) {
+        setMessage(trt("Copy operations or a setup in the CAM tree first"));
+        return false;
+    }
+    const Row* r = rowAt(current_);
+    const auto newId = [] {
+        return Uuid::generate();
+    };
+    Result<api::cam_clipboard::Paste> p = tl::unexpected(Error{ErrorCode::InvalidArgument, {}, {}});
+    if (clip.kind == api::cam_clipboard::Clip::Kind::Setup) {
+        std::optional<std::size_t> at;
+        if (r != nullptr && state->cam) {
+            for (std::size_t i = 0; i < state->cam->setups.size(); ++i) {
+                if (state->cam->setups[i].id == r->setupId)
+                    at = i + 1;
+            }
+        }
+        p = api::cam_clipboard::pasteSetup(*state, clip, at, newId);
+    } else {
+        if (r == nullptr) {
+            setMessage(trt("Select the setup or operation to paste after"));
+            return false;
+        }
+        const std::optional<std::size_t> at =
+            r->setup ? std::nullopt : std::optional<std::size_t>(static_cast<std::size_t>(r->index) + 1);
+        p = api::cam_clipboard::pasteOperations(*state, clip, r->setupId, at, newId);
+    }
+    if (!p) {
+        setMessage(trt("Paste failed: %1").arg(qs(p.error().message)));
+        return false;
+    }
+    return pasteRun(p->command, p->argsJson, p->newIds, trt("Paste"));
+}
+
+bool SetupTreeModel::duplicate()
+{
+    doc::Document* d = liveDoc();
+    const doc::DocStatePtr state = d ? d->state() : nullptr;
+    if (!state || !state->cam) {
+        setMessage(trt("Select operations, or one setup alone, to duplicate"));
+        return false;
+    }
+    const auto newId = [] {
+        return Uuid::generate();
+    };
+    if (const auto setup = selectedSetup()) {
+        auto clip = api::cam_clipboard::copySetup(*state, *setup);
+        std::optional<std::size_t> at;
+        for (std::size_t i = 0; i < state->cam->setups.size(); ++i) {
+            if (state->cam->setups[i].id == *setup)
+                at = i + 1;
+        }
+        auto p = clip ? api::cam_clipboard::pasteSetup(*state, *clip, at, newId)
+                      : Result<api::cam_clipboard::Paste>(tl::unexpected(clip.error()));
+        if (!p) {
+            setMessage(trt("Duplicate failed: %1").arg(qs(p.error().message)));
+            return false;
+        }
+        return pasteRun(p->command, p->argsJson, p->newIds, trt("Duplicate"));
+    }
+    const std::vector<OperationId> ops = selectedOperations();
+    if (ops.empty()) {
+        setMessage(trt("Select operations, or one setup alone, to duplicate"));
+        return false;
+    }
+    // In place: after the last of them, in its setup (operations of several setups go there together).
+    const OperationId& last = ops.back();
+    std::optional<SetupId> into;
+    std::size_t at = 0;
+    for (const cam::Setup& s : state->cam->setups) {
+        const auto it = std::find(s.operations.begin(), s.operations.end(), last);
+        if (it != s.operations.end()) {
+            into = s.id;
+            at = static_cast<std::size_t>(it - s.operations.begin()) + 1;
+        }
+    }
+    auto clip = api::cam_clipboard::copyOperations(*state, ops);
+    if (!clip || !into) {
+        setMessage(
+            trt("Duplicate failed: %1").arg(clip ? trt("the operation is in no setup") : qs(clip.error().message)));
+        return false;
+    }
+    auto p = api::cam_clipboard::pasteOperations(*state, *clip, *into, at, newId);
+    if (!p) {
+        setMessage(trt("Duplicate failed: %1").arg(qs(p.error().message)));
+        return false;
+    }
+    return pasteRun(p->command, p->argsJson, p->newIds, trt("Duplicate"));
 }
 
 } // namespace ray::ui

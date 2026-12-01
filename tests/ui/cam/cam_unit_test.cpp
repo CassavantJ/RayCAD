@@ -208,6 +208,35 @@ TEST_CASE("the setup arguments: the defaults make a zero-offset box at corner 0"
     CHECK_FALSE(a.contains(QStringLiteral("library")));
 }
 
+TEST_CASE("the setup arguments: several parts at work offsets or on a grid (gap 6)", "[cam][ui][parts]")
+{
+    QString error;
+    CHECK(parseWorkOffsets(QStringLiteral("G55, g56 G54.1 P2 9"), &error) == std::vector<int>{2, 3, 8, 9});
+    CHECK_FALSE(parseWorkOffsets(QStringLiteral("G53"), &error));
+    CHECK_FALSE(parseWorkOffsets(QStringLiteral("G55 2"), &error)); // twice
+    CHECK(workOffsetsText({2, 7}) == QStringLiteral("G55 G54.1 P1"));
+    SetupInput in = blockInput();
+    CHECK_FALSE(setupArgs(in, length, true).args.contains(QStringLiteral("parts")));
+    in.partsMode = QStringLiteral("offsets");
+    in.partOffsets = QStringLiteral("G55 G56");
+    in.partsOrder = QStringLiteral("byTool");
+    ArgsResult r = setupArgs(in, length, true);
+    INFO(r.error.toStdString());
+    REQUIRE(r.error.isEmpty());
+    const QJsonObject parts = r.args.value(QStringLiteral("parts")).toObject();
+    CHECK(parts.value(QStringLiteral("mode")).toString() == QStringLiteral("offsets"));
+    CHECK(parts.value(QStringLiteral("copies")).toArray().size() == 2);
+    in.partOffsets = QStringLiteral("G54"); // the first part's own
+    CHECK(setupArgs(in, length, true).field == QStringLiteral("partOffsets"));
+    in.partsMode = QStringLiteral("pattern");
+    in.partCountX = 3;
+    CHECK(setupArgs(in, length, true).field == QStringLiteral("partPitchX"));
+    in.lengths[QStringLiteral("partPitchX")] = QStringLiteral("50");
+    r = setupArgs(in, length, true);
+    REQUIRE(r.error.isEmpty());
+    CHECK(r.args.value(QStringLiteral("parts")).toObject().value(QStringLiteral("countX")).toInt() == 3);
+}
+
 TEST_CASE("the setup arguments: picks, flips, stock kinds, units and the reasons a value is refused", "[cam][ui]")
 {
     SECTION("references and flips")

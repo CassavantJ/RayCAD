@@ -70,6 +70,9 @@
 // Amended by feature gap 10 (hole-making extras; also in docs/interfaces/cam.h; additions only): MoveKind::CycleFineBore
 // (G76) and MoveKind::CycleBackBore (G87, Haas G77), appended after CycleCancel so every stored value keeps its meaning;
 // their motion and levels in "Canned cycles". RCTP stays version 2: older readers refuse the new values as out of range.
+// Amended for several parts per setup (gap 6; also in docs/interfaces/cam.h; additions only): PartCopy, PartInstances
+// and Setup::parts (last member, single() by default); PartInstance, partInstances, programOrder and translatedToolpath
+// (inline, after Toolpath). No input hash reads them.
 #pragma once
 #include "core.h"
 #include "kernel.h"
@@ -107,6 +110,31 @@ struct Wcs {
     bool flipZ = false;
 };
 
+// Added for several parts per setup (gap 6; also in docs/interfaces/cam.h): the setup's program run on more than one
+// copy of the part. Operations keep one definition and one toolpath (generated for the first part, in the WCS); the
+// copies exist only where the program is laid out for posting, simulation, cycle time, the setup sheet and the view
+// (partInstances and programOrder below). Not read by generators and not in any input hash.
+//   Offsets  each copy has its own work offset (G55, G56 ...), set on the machine by the operator: the same program
+//            at each. x, y: where that offset's zero sits from the first part's, in the WCS, mm, for the view and the
+//            simulation only (never posted); 0, 0 when not known (the copies are then drawn on top of the first).
+//   Pattern  one work offset (Wcs::workOffset); the copies on a grid of countX by countY from the first part, pitchX
+//            apart along WCS X and pitchY along WCS Y (mm, either sign): the program is moved by each copy's place.
+// Order: ByPart runs the whole program on one part, then the next; ByTool runs each run of consecutive operations with
+// the same tool number on every part before the next tool, saving tool changes.
+struct PartCopy {
+    int workOffset = 2;          // 1 => G54, 2 => G55 ...
+    double x = 0, y = 0;         // mm, view and simulation only
+};
+struct PartInstances {
+    enum class Mode : std::uint8_t { Offsets, Pattern } mode = Mode::Offsets;
+    enum class Order : std::uint8_t { ByPart, ByTool } order = Order::ByPart;
+    std::vector<PartCopy> copies;      // Offsets: the parts after the first (the first is Wcs::workOffset at 0, 0)
+    int countX = 1, countY = 1;        // Pattern: >= 1 each
+    double pitchX = 0, pitchY = 0;     // Pattern: mm
+    // One part only: every document written before this member, and the default.
+    bool single() const { return mode == Mode::Offsets ? copies.empty() : countX * countY <= 1; }
+};
+
 struct Setup {
     SetupId id;
     std::string name;
@@ -123,6 +151,7 @@ struct Setup {
     std::string programComment;
     std::vector<OperationId> operations;       // ordered
     std::string extraJson;                     // unknown keys, kept and written back (document.h)
+    PartInstances parts = {};                  // gap 6: the copies of the part the program runs on; single() by default
 };
 
 // ---------- Operation ----------
@@ -344,6 +373,93 @@ struct Toolpath {
     static Result<Toolpath> deserialize(std::span<const std::byte>);
     Hash256 hash() const;
 };
+
+// ---------- Several parts per setup (gap 6; Setup::parts) ----------
+// One part a setup's program runs on: its work offset and where its zero sits from the first part's, in the WCS.
+// translated: the program is moved there in the G-code (Pattern); otherwise dx, dy place it for the view and the
+// simulation only (Offsets: the control's own offset moves it).
+struct PartInstance {
+    int workOffset = 1;
+    Nm dx = 0, dy = 0;
+    bool translated = false;
+};
+// The parts of `s` in their order: the first is {Wcs::workOffset, 0, 0}; Offsets then each copy; Pattern the grid row
+// by row (X fastest), countX and countY taken as at least 1. Always at least one.
+inline std::vector<PartInstance> partInstances(const Setup& s)
+{
+    std::vector<PartInstance> out;
+    out.push_back(PartInstance{s.wcs.workOffset, 0, 0, false});
+    const PartInstances& p = s.parts;
+    if (p.mode == PartInstances::Mode::Offsets) {
+        for (const PartCopy& c : p.copies) {
+            out.push_back(PartInstance{c.workOffset, toNm(c.x), toNm(c.y), false});
+        }
+        return out;
+    }
+    const int nx = p.countX < 1 ? 1 : p.countX;
+    const int ny = p.countY < 1 ? 1 : p.countY;
+    out.front().translated = nx * ny > 1;
+    for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+            if (i == 0 && j == 0) {
+                continue;
+            }
+            out.push_back(PartInstance{s.wcs.workOffset, toNm(p.pitchX * i), toNm(p.pitchY * j), true});
+        }
+    }
+    return out;
+}
+// The order a setup's program runs in, as pairs (index into the operations given, index into partInstances), for
+// operations with these tool numbers (ToolRef::toolNumber, in program order) and `parts` parts. ByPart: every operation
+// on part 0, then on part 1 ...; ByTool: each run of consecutive operations with the same tool number, in its order, on
+// part 0, then part 1 ..., before the next run. One part: (i, 0) for each operation, as before.
+inline std::vector<std::pair<std::size_t, std::size_t>> programOrder(PartInstances::Order order,
+                                                                    std::span<const int> toolNumbers, std::size_t parts)
+{
+    std::vector<std::pair<std::size_t, std::size_t>> out;
+    const std::size_t n = toolNumbers.size();
+    if (parts <= 1 || order == PartInstances::Order::ByPart) {
+        for (std::size_t k = 0; k < (parts < 1 ? 1 : parts); ++k) {
+            for (std::size_t i = 0; i < n; ++i) {
+                out.emplace_back(i, k);
+            }
+        }
+        return out;
+    }
+    for (std::size_t first = 0; first < n;) {
+        std::size_t end = first + 1;
+        while (end < n && toolNumbers[end] == toolNumbers[first]) {
+            ++end;
+        }
+        for (std::size_t k = 0; k < parts; ++k) {
+            for (std::size_t i = first; i < end; ++i) {
+                out.emplace_back(i, k);
+            }
+        }
+        first = end;
+    }
+    return out;
+}
+// `t` moved by (dx, dy) in the WCS: every move's end point and arc centre and the start point; cycle moves' holes too
+// (their heights are Z and stay). The input hash and operation stay (the toolpath is the same operation's).
+inline Toolpath translatedToolpath(const Toolpath& t, Nm dx, Nm dy)
+{
+    Toolpath out = t;
+    if (dx == 0 && dy == 0) {
+        return out;
+    }
+    out.startX += dx;
+    out.startY += dy;
+    for (Move& m : out.moves) {
+        m.x += dx;
+        m.y += dy;
+        if (m.kind == MoveKind::ArcCW || m.kind == MoveKind::ArcCCW) {
+            m.i += dx;
+            m.j += dy;
+        }
+    }
+    return out;
+}
 
 // ---------- Generation ----------
 // The thread of a tapped hole feature as CAM reads it (T-097b; defined here, before its first use; the hole

@@ -1,10 +1,13 @@
 // The `FeatureTool` QML singleton (task T-098): the feature tools of the model environment and their property panel
 // (qml/model/FeaturePanel.qml).
 //
-//   Tools        extrude, revolve, fillet, chamfer, hole and datum_plane. start(type) opens a tool for a new feature,
-//                pre-filled from what is selected (a sketch in the feature tree, edges or a planar face in the view);
-//                edit(featureId) opens it on an existing feature (the feature tree's double-click). Every tool is a
-//                command (model.tool.*, and the registry's feature.<type>.add), so it is in the palette with a key.
+//   Tools        extrude, revolve, fillet, chamfer, hole and datum_plane; feature gap 7: mirror, linear_pattern,
+//                circular_pattern, shell, draft and split_body (picks: replicate's plane face, pattern direction edge
+//                or axis, shell and draft faces, split plane face, all through the same model.reference path).
+//                start(type) opens a tool for a new feature, pre-filled from what is selected (a sketch in the feature
+//                tree, edges or a planar face in the view); edit(featureId) opens it on an existing feature (the
+//                feature tree's double-click). Every tool is a command (model.tool.*, and the registry's
+//                feature.<type>.add), so it is in the palette with a key.
 //   Fields       values() holds what the panel shows, as text: numeric fields take numbers (in the display unit),
 //                numbers with units, expressions and parameter names ("12 mm", "width / 2", "0.5 in"); a plain number
 //                gets the display unit (lengths) or degrees (angles). Choices and switches are strings and booleans.
@@ -106,6 +109,9 @@ class FeatureToolModel : public QObject {
     Q_PROPERTY(QVariantList screwSizes READ screwSizes NOTIFY optionsChanged)
     // A note on the chosen thread (an NPT pipe thread: how it is tapped), empty for none.
     Q_PROPERTY(QString threadNote READ threadNote NOTIFY valuesChanged)
+    // Feature gap 7: the earlier features a mirror or pattern can copy [{id, name}] (extrudes and revolves that join or
+    // cut, holes).
+    Q_PROPERTY(QVariantList seeds READ seeds NOTIFY optionsChanged)
     // What is picked: "2 of 3 regions", "All 4 points", "3 edges"; pickHint says what a click does.
     Q_PROPERTY(QString pickText READ pickText NOTIFY picksChanged)
     Q_PROPERTY(QString pickHint READ pickHint NOTIFY picksChanged)
@@ -149,6 +155,7 @@ public:
     QVariantList screwSeries() const;
     QVariantList screwSizes() const;
     QString threadNote() const;
+    QVariantList seeds() const;
     QString pickText() const;
     QString pickHint() const;
     int pickCount() const;
@@ -235,6 +242,7 @@ private:
     void loadBase();     // edit mode: builds and shows the model before the feature, finds the stored references
     void selectStored(); // edit mode: selects the stored references found in it, once its meshes are shown
     void applyEdges();
+    void updatePickFilter(); // the view's pick filter for what the open tool picks (feature gap 7)
     void finishEdges(std::uint64_t serial, bool face, const std::vector<QJsonObject>& refs,
                      const std::vector<Vec3>& points, const std::vector<bool>& keep, const QString& failed);
     void schedulePreview();
