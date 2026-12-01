@@ -108,6 +108,13 @@ struct Projection {
 // The picks projected onto `plane` (doc sketch_feature.h projectElement: lines, arcs and circles; other curves are
 // refused). Kernel queries: run it on a worker.
 Result<Projection> projectPicks(const std::vector<ProjectPick>& picks, const kernel::Plane& plane);
+// The same for sketch `sketch` of the document, which may be anywhere in the history: the picks (made in the model
+// shown, the latest build) are found again in the model just before the sketch through their references, projected
+// from there, and referenced there, so the rebuild resolves them where the sketch is. A pick that is not in that
+// model (made by a later feature) is refused. Builds: run it on a worker.
+Result<Projection> projectPicksInto(IApp& app, const std::string& documentId, const doc::DocStatePtr& state,
+                                    const FeatureId& sketch, const std::vector<ProjectPick>& picks,
+                                    const kernel::Plane& plane, JobContext& ctx);
 // sketch.entity.add / feature.sketch.add arguments with the projections too.
 std::string entityAddArgs(const FeatureId& sketch, const std::vector<sketch::Entity>& entities,
                           const std::vector<sketch::Constraint>& constraints, std::string_view projectionsJson);

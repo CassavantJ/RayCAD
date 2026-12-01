@@ -450,6 +450,9 @@ FocusScope {
                 NcProgramView {
                     view: viewport.view
                     topInset: viewportArea.rightTop
+                    // Clear of the Design workspace's tool column (sketch/SketchPanel.qml modelTools).
+                    leftReserve: viewportArea.designShown ? Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap
+                                                          : 0
                 }
             }
         }

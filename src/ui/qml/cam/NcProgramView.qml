@@ -14,6 +14,8 @@ Item {
 
     property var view: null
     property real topInset: 0
+    // Width kept free on the left (the Design workspace's tool column): the viewer never covers it.
+    property real leftReserve: 0
     // How much of the view the viewer covers from the right edge: the view frames the backplot beside it.
     readonly property real coverRight: panel.visible ? width - panel.x + Theme.panelGap : 0
     property bool loading: false
@@ -138,7 +140,8 @@ Item {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.topMargin: root.topInset
-        width: Math.max(0, Math.min(parent.width, Math.max(Theme.controlHeight * 17, parent.width * 0.48)))
+        width: Math.max(0, Math.min(parent.width - root.leftReserve,
+                                    Math.max(Theme.controlHeight * 17, parent.width * 0.48)))
         Accessible.role: Accessible.Pane
         Accessible.name: qsTr("NC program %1").arg(NcProgram.fileName)
 
@@ -178,6 +181,9 @@ Item {
                         elide: Text.ElideMiddle
                         text: NcProgram.path === "" ? "" : qsTr("%1 lines, %2, %3").arg(editor.lineCount)
                                                            .arg(NcProgram.formatText).arg(NcProgram.path)
+                        HoverToolTip {
+                            text: parent.text
+                        }
                     }
                 }
                 Row {
@@ -335,7 +341,12 @@ Item {
                 anchors.right: parent.right
                 anchors.top: optionsRow.bottom
                 anchors.topMargin: Theme.spacingXs
-                height: Math.max(Theme.controlHeight * 4, (content.height - optionsRow.y - optionsRow.height) * 0.5)
+                // Half of what is left under the options, at least four rows, but never more than leaves room for the
+                // line row and the timeline under it (a short panel: the summary below gets what remains, maybe none).
+                readonly property real below: Theme.spacingXs + optionsRow.y + optionsRow.height
+                readonly property real rest: lineRow.height + timeline.height + 3 * Theme.spacingXs
+                height: Math.max(0, Math.min(content.height - below - rest,
+                                             Math.max(Theme.controlHeight * 4, (content.height - below) * 0.5)))
                 radius: Theme.radiusSmall
                 color: Theme.fieldBg
                 border.width: Theme.borderWidth
@@ -416,6 +427,20 @@ Item {
                         wrapMode: TextEdit.NoWrap
                         selectByMouse: true
                         persistentSelection: true
+                        // Reached with Tab like any field; Tab and Shift+Tab move on (a program has no tabs to type).
+                        activeFocusOnTab: true
+                        Keys.onTabPressed: event => {
+                            const next = editor.nextItemInFocusChain(true)
+                            if (next)
+                                next.forceActiveFocus(Qt.TabFocusReason)
+                            event.accepted = true
+                        }
+                        Keys.onBacktabPressed: event => {
+                            const previous = editor.nextItemInFocusChain(false)
+                            if (previous)
+                                previous.forceActiveFocus(Qt.BacktabFocusReason)
+                            event.accepted = true
+                        }
                         Accessible.name: qsTr("Program text")
                         onTextChanged: if (!root.loading) editTimer.restart()
                         onCursorRectangleChanged: {
@@ -563,7 +588,9 @@ Item {
                 anchors.right: parent.right
                 anchors.top: timeline.bottom
                 anchors.topMargin: Theme.spacingXs
-                anchors.bottom: parent.bottom
+                // What is left under the timeline; none in a panel too short for it (then the list is not shown).
+                height: Math.max(0, content.height - y)
+                visible: height >= Theme.controlHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 model: NcProgram.issues
@@ -607,10 +634,18 @@ Item {
                     required property int index
                     width: issueList.width
                     height: issueText.implicitHeight + 4
+                    // A row is a link to its line: clicked, or Tab to it and Enter or Space.
+                    activeFocusOnTab: true
+                    Keys.onReturnPressed: root.goToLine(issueRow.modelData.line - 1)
+                    Keys.onEnterPressed: root.goToLine(issueRow.modelData.line - 1)
+                    Keys.onSpacePressed: root.goToLine(issueRow.modelData.line - 1)
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Line %1: %2").arg(issueRow.modelData.line).arg(issueText.text)
+                    Accessible.onPressAction: root.goToLine(issueRow.modelData.line - 1)
                     Rectangle {
                         anchors.fill: parent
                         color: Theme.selectionFill
-                        visible: rowMouse.containsMouse
+                        visible: rowMouse.containsMouse || issueRow.activeFocus
                     }
                     Label {
                         id: issueLine
