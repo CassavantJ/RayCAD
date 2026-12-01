@@ -170,6 +170,7 @@ constexpr const char* kStandardViews = QT_TRANSLATE_NOOP("ray::ui::CommandCatalo
 constexpr const char* kPatterns = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Mirror and Pattern");
 constexpr const char* kBodyTools = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shell, Draft and Split");
 constexpr const char* kReference = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Reference Geometry");
+constexpr const char* kSweeps = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Rib, Sweep and Loft");
 constexpr ContextEntry kContextMenu[] = {
     {"view.fitAll", kNothing, 0, nullptr, false},
     {"view.front", kNothing, 0, kStandardViews, false},
@@ -309,6 +310,9 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"model", "model.tool.datumPlane", 1, kReference},
     {"model", "model.tool.datumAxis", 1, kReference},
     {"model", "model.tool.datumPoint", 1, kReference},
+    {"model", "model.tool.rib", 1, kSweeps},
+    {"model", "model.tool.sweep", 1, kSweeps},
+    {"model", "model.tool.loft", 1, kSweeps},
     {"model", "directEdit.pushPull", 2}, // T-083
     {"model", "directEdit.resizeHole", 2},
     {"model", "model.feature.edit", 3},

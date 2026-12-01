@@ -20,6 +20,7 @@ add_executable(ray_doc_tests
     rebuild_reuse_test.cpp
     rebuild_test.cpp
     sketch_stability_test.cpp
+    sweep_features_test.cpp # rib, sweep and loft
     sketch_tool_commands_test.cpp
     sketch_dimension_commands_test.cpp
     sketch_origin_test.cpp

@@ -596,9 +596,10 @@ void walkFeatures(Window& w, const Check& check)
     check(w, "fillet tool");
     escape(w);
     // Feature gap 7: the mirror, pattern, shell, draft and split tools' panels.
-    for (const char* tool : {"model.tool.mirror", "model.tool.linearPattern", "model.tool.circularPattern",
-                             "model.tool.shell", "model.tool.draft", "model.tool.splitBody", "model.tool.datumAxis",
-                             "model.tool.datumPoint"}) { // feature gap B9
+    for (const char* tool :
+         {"model.tool.mirror", "model.tool.linearPattern", "model.tool.circularPattern", "model.tool.shell",
+          "model.tool.draft", "model.tool.splitBody", "model.tool.datumAxis", "model.tool.datumPoint", "model.tool.rib",
+          "model.tool.sweep", "model.tool.loft"}) { // feature gap B9; rib, sweep and loft
         show(w, tool, "featurePanel");
         check(w, tool);
         escape(w);

@@ -58,6 +58,9 @@ QString typeTitle(const QString& type)
         {"split_body", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Split body")},
         {"datum_axis", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Datum axis")}, // feature gap B9
         {"datum_point", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Datum point")},
+        {"rib", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Rib")},
+        {"sweep", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Sweep")},
+        {"loft", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Loft")},
     };
     for (const auto& [t, title] : titles) {
         if (type == QLatin1String(t))
@@ -101,6 +104,8 @@ QString iconOf(const QString& type)
         return QStringLiteral("datumAxis");
     if (type == QLatin1String("datum_point"))
         return QStringLiteral("datumPoint");
+    if (type == QLatin1String("rib") || type == QLatin1String("sweep") || type == QLatin1String("loft"))
+        return type;
     return QStringLiteral("document");
 }
 
@@ -130,7 +135,10 @@ std::vector<QString> bodiesRead(const doc::Feature& f)
     if ((type == QLatin1String("extrude") || type == QLatin1String("revolve")) &&
         p.value(QStringLiteral("operation")).toString() != QLatin1String("new"))
         out.push_back(p.value(QStringLiteral("target")).toString());
-    if (type == QLatin1String("hole"))
+    if (type == QLatin1String("hole") || type == QLatin1String("rib"))
+        out.push_back(p.value(QStringLiteral("target")).toString());
+    if ((type == QLatin1String("sweep") || type == QLatin1String("loft")) &&
+        p.value(QStringLiteral("operation")).toString() != QLatin1String("new"))
         out.push_back(p.value(QStringLiteral("target")).toString());
     if (type == QLatin1String("fillet") || type == QLatin1String("chamfer")) {
         for (const QJsonValue& e : p.value(QStringLiteral("edges")).toArray())
@@ -159,7 +167,8 @@ std::vector<QString> bodiesMade(const doc::Feature& f)
     std::vector<QString> out;
     const QJsonObject p = jsonObject(f.propsJson);
     const QString type = qs(f.type);
-    if ((type == QLatin1String("extrude") || type == QLatin1String("revolve")) &&
+    if ((type == QLatin1String("extrude") || type == QLatin1String("revolve") || type == QLatin1String("sweep") ||
+         type == QLatin1String("loft")) &&
         p.value(QStringLiteral("operation")).toString() == QLatin1String("new"))
         out.push_back(p.value(QStringLiteral("target")).toString());
     if (type == QLatin1String("import")) {

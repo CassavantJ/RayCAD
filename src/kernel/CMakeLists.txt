@@ -17,7 +17,7 @@ add_library(ray_kernel STATIC
     mesh.cpp mesh_testing.h include/ray_kernel/mesh_batch.h
     io_internal.h io_occt.h io_worker.cpp io_import.cpp io_export.cpp io_stl.cpp
     boolean_internal.h boolean_history.cpp boolean.cpp
-    sweep_internal.h sweep_profile.cpp sweep.cpp
+    sweep_internal.h sweep_profile.cpp sweep.cpp sweep_path.cpp
     blend.cpp solid_ops.cpp profile_edges.cpp
     directedit_internal.h directedit_analysis.cpp directedit.cpp directedit_fault.cpp
     directedit_testing.h directedit_testing.cpp

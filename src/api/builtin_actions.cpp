@@ -198,6 +198,13 @@ constexpr CommandText kCommandTexts[] = {
     {"feature.datum_point.add", "Datum Point",
      "Adds a point at a vertex, at coordinates, at the centre of a round edge or the middle of an edge", "Model"},
     {"feature.datum_point.edit", "Edit Datum Point", "Changes what a datum point is made from", "Model"},
+    // Rib, sweep and loft.
+    {"feature.rib.add", "Rib", "Grows sketch lines into walls of a thickness until they meet the body", "Model"},
+    {"feature.rib.edit", "Edit Rib", "Changes a rib's lines, thickness, sides or direction", "Model"},
+    {"feature.sweep.add", "Sweep", "Moves sketch regions along a path of sketch curves or model edges", "Model"},
+    {"feature.sweep.edit", "Edit Sweep", "Changes a sweep's profile, path or operation", "Model"},
+    {"feature.loft.add", "Loft", "A solid through two or more sketch regions in order", "Model"},
+    {"feature.loft.edit", "Edit Loft", "Changes a loft's sections or operation", "Model"},
     {"feature.resize_hole.add", "Resize Hole", "Gives a hole a new diameter, by any face of its bore", "Model"},
     {"feature.resize_hole.edit", "Edit Resize Hole", "Changes a hole resize's hole or diameter", "Model"},
     {"sketch.set", "Replace Sketch", "Replaces the whole model of a sketch (and optionally its plane)", "Sketch"},

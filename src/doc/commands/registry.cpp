@@ -21,6 +21,7 @@
 #include "../features/sketch_commands.h"
 #include "../features/sketch_feature.h"
 #include "../features/split_body_feature.h"
+#include "../features/sweep_features.h"
 #include "../features/transform_body_feature.h"
 
 #include <string_view>
@@ -119,6 +120,9 @@ Status registerBuiltinCommands(CommandRegistry& registry)
             {features::kSplitBodyType, features::splitBodyPropsSchema()},
             {features::kDatumAxisType, features::datumAxisPropsSchema()}, // feature gap B9
             {features::kDatumPointType, features::datumPointPropsSchema()},
+            {features::kRibType, features::ribPropsSchema()}, // rib, sweep and loft
+            {features::kSweepType, features::sweepPropsSchema()},
+            {features::kLoftType, features::loftPropsSchema()},
         };
         for (const auto& [type, schema] : typed) {
             for (auto& handler : features::makeTypedFeatureCommands(type, schema)) {

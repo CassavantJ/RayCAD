@@ -101,6 +101,12 @@ var paths = {
     // Three squares in a row along an arrow.
     "linearPattern": { d: "M 1.5 3.5 H 4.5 V 6.5 H 1.5 Z M 6.5 3.5 H 9.5 V 6.5 H 6.5 Z M 11.5 3.5 H 14.5 V 6.5 H 11.5 Z "
                           + "M 1.5 11 H 14 M 12 9 L 14 11 L 12 13" },
+    // An L bracket with a rib across its corner.
+    "rib": { d: "M 2 2 V 14 H 14 V 11 H 5 V 2 Z M 5 5 L 11 11" },
+    // A circle carried along a curved path.
+    "sweep": { d: "M 6 4 A 2 2 0 1 1 2 4 A 2 2 0 1 1 6 4 Z M 4 6 Q 4 13 13 13 M 11 11 L 13 13 L 11 15" },
+    // A wide section joined to a smaller one.
+    "loft": { d: "M 1.5 13.5 H 14.5 M 5 2.5 H 11 M 1.5 13.5 L 5 2.5 M 14.5 13.5 L 11 2.5" },
     // A block in two pieces either side of a cut.
     "splitBody": { d: "M 1.5 4 H 7 L 5.5 12 H 1.5 Z M 9 4 H 14.5 V 12 H 7.5 Z" },
     // A block whose sides taper, and the pull direction.

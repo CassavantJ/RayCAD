@@ -39,7 +39,10 @@ Column {
             { tool: "circularPattern", type: "circular_pattern", icon: "circularPattern", title: qsTr("Circular pattern") },
             { tool: "shell", type: "shell", icon: "shell", title: qsTr("Shell") },
             { tool: "draft", type: "draft", icon: "draft", title: qsTr("Draft") },
-            { tool: "splitBody", type: "split_body", icon: "splitBody", title: qsTr("Split body") }
+            { tool: "splitBody", type: "split_body", icon: "splitBody", title: qsTr("Split body") },
+            { tool: "rib", type: "rib", icon: "rib", title: qsTr("Rib") },
+            { tool: "sweep", type: "sweep", icon: "sweep", title: qsTr("Sweep") },
+            { tool: "loft", type: "loft", icon: "loft", title: qsTr("Loft") }
         ]
         delegate: ToolButton {
             required property var modelData

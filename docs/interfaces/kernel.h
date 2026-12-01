@@ -16,6 +16,7 @@
 // Amended by T-080 round 5: comments only: calls on the same Shape at once are safe; OCCT's pool is never resized.
 // Amended by feature gap 7 (mirror, pattern, shell, draft): mirrored() and fuse() added, the conventions of shell() and
 // draft() written down (both now implemented). Additive.
+// Amended for rib, sweep and loft: PathCurve, sweep(), loft() and selectSolids(). Additive.
 //
 // Contract:
 //  - Shape is an immutable value handle. Every operation returns a new Shape plus a ShapeHistory.
@@ -198,6 +199,16 @@ Result<OpResult> splitBody(const Shape&, Plane, JobContext&);                   
 //   solids of one compound (boolean(Union) refuses those).
 Result<OpResult> mirrored(const Shape&, Plane);
 Result<OpResult> fuse(std::span<const Shape>, JobContext&);
+// Rib, sweep and loft (additive): a path for sweep() is curves in the model end to end, in order (each may run
+// either way): Line pts = {start, end}; Arc pts = {start, end, a point on the arc between}; Bspline pts = control
+// points (clamped, uniform, degree min(3, n - 1)). sweep() moves the profile along it (corrected Frenet); loft() goes
+// through the sections' outer loops (no holes), smooth or ruled; both report SweepFaceOrigins as extrude() does (a
+// loft's sides from its first section's curves). selectSolids() keeps some solids of a shape (same sub-shapes; kept
+// elements Modified to themselves, the rest Deleted).
+struct PathCurve { enum class Kind { Line, Arc, Bspline } kind; std::vector<Vec3> pts; };
+Result<SweepResult> sweep(const Profile&, std::span<const PathCurve> path, JobContext&);
+Result<SweepResult> loft(std::span<const Profile> sections, bool ruled, JobContext&);
+Result<OpResult>    selectSolids(const Shape&, std::span<const std::uint32_t> solids);
 
 // ---------- Direct editing (works on history-free imported solids) ----------
 // Built as measured in spike S9 (spikes/s9-directedit/REPORT.md). BRepOffset_MakeOffset is NOT used.
