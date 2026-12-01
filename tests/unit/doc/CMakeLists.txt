@@ -6,6 +6,7 @@ add_executable(ray_doc_tests
     commands_random_test.cpp
     direct_edit_test.cpp # T-082
     expr_test.cpp
+    gap7_features_test.cpp # feature gap 7: mirror, patterns, shell, draft, split body
     hole_test.cpp
     json_test.cpp
     model_reference_test.cpp # T-081b: a reference as model.reference makes it, through a feature's schema

@@ -14,6 +14,8 @@
 // fillet out of a run and nothing to merge; which faces of the internal tool body are Generated; that direct edits run
 // on a kernel thread and are abandoned on cancel; what blendRun returns for a face that is not a blend.
 // Amended by T-080 round 5: comments only: calls on the same Shape at once are safe; OCCT's pool is never resized.
+// Amended by feature gap 7 (mirror, pattern, shell, draft): mirrored() and fuse() added, the conventions of shell() and
+// draft() written down (both now implemented). Additive.
 //
 // Contract:
 //  - Shape is an immutable value handle. Every operation returns a new Shape plus a ShapeHistory.
@@ -171,6 +173,14 @@ Result<OpResult> shell  (const Shape&, std::span<const SubId> openFaces, double 
 Result<OpResult> draft  (const Shape&, std::span<const SubId> faces, Plane neutral, double angle, JobContext&); // v1.x
 Result<OpResult> transformed(const Shape&, const Xform&);   // rigid moves only; the identity returns the input shape
 Result<OpResult> splitBody(const Shape&, Plane, JobContext&);                                              // v1.x
+// shell: `openFaces` are removed; thickness > 0 puts the walls inside the body (inward), < 0 outside it.
+// draft: each face turns by `angle` about its line on `neutral`; the pull direction is neutral.normal, and a positive
+//   angle takes matter from the side it points to. Planar, cylindrical and conical faces only.
+// mirrored: the body reflected in the plane; every sub-shape Modified to its image, in the same canonical order.
+// fuse: the shapes joined into one body (input i = shapes[i]): solids that overlap are fused, others stay separate
+//   solids of one compound (boolean(Union) refuses those).
+Result<OpResult> mirrored(const Shape&, Plane);
+Result<OpResult> fuse(std::span<const Shape>, JobContext&);
 
 // ---------- Direct editing (works on history-free imported solids) ----------
 // Built as measured in spike S9 (spikes/s9-directedit/REPORT.md). BRepOffset_MakeOffset is NOT used.

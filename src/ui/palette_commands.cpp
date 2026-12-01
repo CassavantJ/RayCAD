@@ -287,6 +287,12 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"model", "model.tool.chamfer", 1},
     {"model", "model.tool.hole", 1},
     {"model", "model.tool.datumPlane", 1},
+    {"model", "model.tool.mirror", 1}, // feature gap 7
+    {"model", "model.tool.linearPattern", 1},
+    {"model", "model.tool.circularPattern", 1},
+    {"model", "model.tool.shell", 1},
+    {"model", "model.tool.draft", 1},
+    {"model", "model.tool.splitBody", 1},
     {"model", "directEdit.pushPull", 2}, // T-083
     {"model", "directEdit.resizeHole", 2},
     {"model", "model.feature.edit", 3},

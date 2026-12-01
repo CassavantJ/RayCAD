@@ -27,6 +27,12 @@ Item {
     readonly property var values: FeatureTool.values
     readonly property bool sweep: type === "extrude" || type === "revolve"
     readonly property bool blend: type === "fillet" || type === "chamfer"
+    // Feature gap 7: mirror and the patterns copy features or a body; what the view picks for the gap 7 tools.
+    readonly property bool copy: type === "mirror" || type === "linear_pattern" || type === "circular_pattern"
+    readonly property bool picksView: ((type === "mirror" || type === "split_body") && values["plane"] === "face")
+                                      || (type === "linear_pattern" && values["direction"] === "edge")
+                                      || (type === "circular_pattern" && values["axis"] === "pick")
+                                      || type === "shell" || type === "draft"
     readonly property real labelWidth: Theme.controlHeight * 3.4
     readonly property real fieldWidth: Theme.controlHeight * 5.5
 
@@ -121,7 +127,10 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 secondary: true
                 text: root.sweep ? qsTr("Regions") : root.type === "hole" ? qsTr("Points")
-                      : root.type === "datum_plane" ? qsTr("Face") : qsTr("Edges")
+                      : root.type === "datum_plane" || root.type === "mirror" || root.type === "split_body" ? qsTr("Face")
+                      : root.type === "shell" || root.type === "draft" ? qsTr("Faces")
+                      : root.type === "linear_pattern" ? qsTr("Edge")
+                      : root.type === "circular_pattern" ? qsTr("Axis") : qsTr("Edges")
             }
             Label {
                 objectName: "featurePickText"
@@ -197,7 +206,10 @@ Item {
                     spacing: Theme.spacingS
                     Icon {
                         anchors.verticalCenter: parent.verticalCenter
-                        name: root.type === "datum_plane" ? "datum" : root.type === "fillet" ? "fillet3d" : root.type
+                        name: root.type === "datum_plane" ? "datum" : root.type === "fillet" ? "fillet3d"
+                              : root.type === "linear_pattern" ? "linearPattern"
+                              : root.type === "circular_pattern" ? "circularPattern"
+                              : root.type === "split_body" ? "splitBody" : root.type
                         color: Theme.accentText
                     }
                     Label {
@@ -217,7 +229,8 @@ Item {
                 }
                 PickRow {
                     visible: FeatureTool.active
-                             && (root.type !== "datum_plane" || root.values["base"] === "face")
+                             && (root.sweep || root.blend || root.type === "hole" || root.picksView
+                                 || (root.type === "datum_plane" && root.values["base"] === "face"))
                 }
 
                 // Extrude and revolve.
@@ -234,6 +247,7 @@ Item {
                 }
                 ChoiceRow {
                     visible: (root.sweep && root.values["operation"] !== "new") || root.type === "hole"
+                             || root.type === "split_body"
                     key: "target"
                     label: qsTr("Body")
                     choices: FeatureTool.active ? root.bodyChoices() : []
@@ -394,6 +408,142 @@ Item {
                     visible: root.type === "hole" && root.values["end"] === "blind" && root.values["bottom"] === "angle"
                     key: "tipAngle"
                     label: qsTr("Tip angle")
+                }
+
+                // Mirror and patterns (feature gap 7): what is copied.
+                ChoiceRow {
+                    visible: root.copy
+                    key: "mode"
+                    label: qsTr("Copy")
+                    choices: [
+                        { value: "features", text: qsTr("A feature") },
+                        { value: "bodies", text: qsTr("The whole body") }
+                    ]
+                }
+                ChoiceRow {
+                    visible: root.copy && root.values["mode"] === "features"
+                    key: "seed"
+                    label: qsTr("Feature")
+                    choices: root.copy ? root.listChoices(FeatureTool.seeds, "id", "name") : []
+                }
+                ChoiceRow {
+                    visible: root.copy && root.values["mode"] === "bodies"
+                    key: "source"
+                    label: qsTr("Body")
+                    choices: root.copy ? root.bodyChoices() : []
+                }
+                ChoiceRow {
+                    visible: root.type === "mirror" || root.type === "split_body"
+                    key: "plane"
+                    label: qsTr("Plane")
+                    choices: root.type === "mirror" || root.type === "split_body"
+                             ? root.listChoices(FeatureTool.planes, "key", "title") : []
+                }
+                // Linear pattern.
+                ChoiceRow {
+                    visible: root.type === "linear_pattern"
+                    key: "direction"
+                    label: qsTr("Direction")
+                    choices: [
+                        { value: "x", text: qsTr("X axis") },
+                        { value: "y", text: qsTr("Y axis") },
+                        { value: "z", text: qsTr("Z axis") },
+                        { value: "edge", text: qsTr("Selected edge") }
+                    ]
+                }
+                ChoiceRow {
+                    visible: root.type === "circular_pattern"
+                    key: "axis"
+                    label: qsTr("Axis")
+                    choices: [
+                        { value: "x", text: qsTr("X axis") },
+                        { value: "y", text: qsTr("Y axis") },
+                        { value: "z", text: qsTr("Z axis") },
+                        { value: "pick", text: qsTr("Selected edge or face") }
+                    ]
+                }
+                FieldRow {
+                    visible: root.type === "linear_pattern" || root.type === "circular_pattern"
+                    key: "count"
+                    label: qsTr("Count")
+                }
+                FieldRow {
+                    visible: root.type === "linear_pattern"
+                    key: "spacing"
+                    label: qsTr("Spacing")
+                }
+                FieldRow {
+                    visible: root.type === "circular_pattern"
+                    key: "angle"
+                    label: qsTr("Angle")
+                }
+                SwitchRow {
+                    visible: root.type === "linear_pattern" || root.type === "circular_pattern"
+                    key: "flip"
+                    text: qsTr("Reverse direction")
+                }
+                ChoiceRow {
+                    visible: root.type === "linear_pattern"
+                    key: "direction2"
+                    label: qsTr("Second direction")
+                    choices: [
+                        { value: "", text: qsTr("None") },
+                        { value: "x", text: qsTr("X axis") },
+                        { value: "y", text: qsTr("Y axis") },
+                        { value: "z", text: qsTr("Z axis") }
+                    ]
+                }
+                FieldRow {
+                    visible: root.type === "linear_pattern" && root.values["direction2"] !== ""
+                    key: "count2"
+                    label: qsTr("Count 2")
+                }
+                FieldRow {
+                    visible: root.type === "linear_pattern" && root.values["direction2"] !== ""
+                    key: "spacing2"
+                    label: qsTr("Spacing 2")
+                }
+                SwitchRow {
+                    visible: root.type === "linear_pattern" && root.values["direction2"] !== ""
+                    key: "flip2"
+                    text: qsTr("Reverse second direction")
+                }
+                // Draft: the neutral plane is a principal or datum plane (the view picks the faces to draft).
+                ChoiceRow {
+                    visible: root.type === "draft"
+                    key: "neutral"
+                    label: qsTr("Neutral plane")
+                    choices: root.type === "draft"
+                             ? root.listChoices(FeatureTool.planes, "key", "title").filter(c => c.value !== "face") : []
+                }
+                FieldRow {
+                    visible: root.type === "draft"
+                    key: "angle"
+                    label: qsTr("Angle")
+                }
+                SwitchRow {
+                    visible: root.type === "draft"
+                    key: "flip"
+                    text: qsTr("Reverse pull direction")
+                }
+
+                // Shell.
+                FieldRow {
+                    visible: root.type === "shell"
+                    key: "thickness"
+                    label: qsTr("Thickness")
+                }
+                SwitchRow {
+                    visible: root.type === "shell"
+                    key: "outward"
+                    text: qsTr("Walls outside")
+                    toolTipText: qsTr("The walls grow outside the body's surface instead of into it")
+                }
+                SwitchRow {
+                    visible: root.type === "mirror" && root.values["mode"] === "bodies"
+                    key: "merge"
+                    text: qsTr("Join to the body")
+                    toolTipText: qsTr("Off: the mirror image becomes a new body")
                 }
 
                 // Datum plane.

@@ -5,16 +5,21 @@
 #include "../document_impl.h"
 #include "../features/datum_plane_feature.h"
 #include "../features/delete_face_feature.h"
+#include "../features/draft_feature.h"
 #include "../features/extrude_feature.h"
 #include "../features/feature_props.h"
 #include "../features/fillet_feature.h"
 #include "../features/hole_feature.h"
 #include "../features/import_feature.h"
+#include "../features/mirror_feature.h"
 #include "../features/offset_face_feature.h"
+#include "../features/pattern_feature.h"
 #include "../features/resize_hole_feature.h"
 #include "../features/revolve_feature.h"
+#include "../features/shell_feature.h"
 #include "../features/sketch_commands.h"
 #include "../features/sketch_feature.h"
+#include "../features/split_body_feature.h"
 #include "../features/transform_body_feature.h"
 
 #include <string_view>
@@ -105,6 +110,12 @@ Status registerBuiltinCommands(CommandRegistry& registry)
             {features::kDeleteFaceType, features::deleteFacePropsSchema()},       // task T-082
             {features::kOffsetFaceType, features::offsetFacePropsSchema()},
             {features::kResizeHoleType, features::resizeHolePropsSchema()},
+            {features::kMirrorType, features::mirrorPropsSchema()}, // feature gap 7
+            {features::kLinearPatternType, features::linearPatternPropsSchema()},
+            {features::kCircularPatternType, features::circularPatternPropsSchema()},
+            {features::kShellType, features::shellPropsSchema()},
+            {features::kDraftType, features::draftPropsSchema()},
+            {features::kSplitBodyType, features::splitBodyPropsSchema()},
         };
         for (const auto& [type, schema] : typed) {
             for (auto& handler : features::makeTypedFeatureCommands(type, schema)) {

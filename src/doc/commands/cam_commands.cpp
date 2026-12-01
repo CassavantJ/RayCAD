@@ -104,6 +104,28 @@ std::map<FeatureId, cam::HoleThread> holeThreadsOf(const DocState& state)
             out[f.id] = cam::HoleThread{t.designation, t.pitch, t.nominalDiameter, t.depth.value_or(0.0)};
         }
     }
+    // Feature gap 7: the copies a mirror or pattern makes of a tapped hole are named by the mirror or pattern
+    // (replicate.h NAMING, role "hole.*"), so they get the thread of the first tapped hole among the features copied.
+    for (const Feature& f : state.features) {
+        if (f.suppressed || (f.type != "mirror" && f.type != "linear_pattern" && f.type != "circular_pattern")) {
+            continue;
+        }
+        auto props = json::parse(f.propsJson.empty() ? std::string_view("{}") : std::string_view(f.propsJson));
+        const json::Value* seeds = props && props->isObject() ? props->find("features") : nullptr;
+        if (seeds == nullptr || !seeds->isArray()) {
+            continue;
+        }
+        for (const json::Value& s : seeds->asArray()) {
+            if (!s.isString()) {
+                continue;
+            }
+            const auto it = out.find(FeatureId{Uuid::fromString(s.asString())});
+            if (it != out.end()) {
+                out[f.id] = it->second;
+                break;
+            }
+        }
+    }
     return out;
 }
 
