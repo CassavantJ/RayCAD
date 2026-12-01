@@ -1,7 +1,9 @@
-// The "datum_plane" feature type (datum_plane_feature.h).
+// The "datum_plane" feature type (datum_plane_feature.h). Its props and its plane are read and worked out by
+// reference_geometry.cpp (parseDatumPlane, evaluateDatumPlane), which the sketch tool's plane lookup shares.
 #include "datum_plane_feature.h"
 
 #include "feature_props.h"
+#include "reference_geometry.h"
 
 #include <exception>
 #include <new>
@@ -10,70 +12,37 @@
 namespace ray::doc::features {
 namespace {
 
-const std::string& schema()
-{
-    static const std::string text = objectSchema(
-        R"("base")",
-        R"("base":)" + planeSchema() + R"(,"offset":)" +
-            lengthSchema("Distance along the base plane's normal; default 0") +
-            R"j(,"flip":{"type":"boolean","default":false,"description":"Reverse the normal (and the x direction)"})j");
-    return text;
-}
-
-struct DatumProps {
-    PlaneRef base;
-    json::Value offset;
-    bool flip = false;
-};
-
-Result<DatumProps> parse(const Feature& f, bool strict)
-{
-    const std::string where = featureLabel(f);
-    auto root = PropsReader::parse(where, f.propsJson);
-    if (!root) {
-        return tl::unexpected(root.error());
-    }
-    const PropsReader r(where, *root);
-    if (strict) {
-        if (auto ok = r.onlyKeys({"base", "flip", "offset"}); !ok) {
-            return tl::unexpected(ok.error());
-        }
-    }
-    DatumProps out;
-    auto base = readPlaneRef(r, "base", "base");
-    if (!base) {
-        return tl::unexpected(base.error());
-    }
-    out.base = std::move(*base);
-    auto offset = r.numeric("offset", "offset", json::Value::number(0.0));
-    if (!offset) {
-        return tl::unexpected(offset.error());
-    }
-    out.offset = std::move(*offset);
-    auto flip = r.optBool("flip", "flip", false);
-    if (!flip) {
-        return tl::unexpected(flip.error());
-    }
-    out.flip = *flip;
-    return out;
-}
-
 class DatumPlaneType final : public IFeatureType,
                              public ParametricType,
                              public detail::BodyDeclaration,
                              public detail::ParametersFromProps {
 public:
     std::string_view typeName() const override { return kDatumPlaneType; }
-    std::string_view propsSchemaJson() const override { return schema(); }
+    std::string_view propsSchemaJson() const override { return datumPlanePropsSchema(); }
     std::string_view title() const override { return "Datum Plane"; }
 
     std::vector<naming::TopoRef> references(const Feature& f) const override
     {
-        auto props = parse(f, false);
-        if (props && props->base.face) {
-            return {*props->base.face};
+        auto props = parseDatumPlane(f, false);
+        std::vector<naming::TopoRef> out;
+        if (!props) {
+            return out;
         }
-        return {};
+        for (const auto* p : {&props->base, &props->base2}) {
+            if (*p && (*p)->face) {
+                out.push_back(*(*p)->face);
+            }
+        }
+        if (props->axis) {
+            appendRefs(*props->axis, out);
+        }
+        for (const PointRef& p : props->points) {
+            appendRefs(p, out);
+        }
+        if (props->face) {
+            out.push_back(*props->face);
+        }
+        return out;
     }
 
     std::vector<BodyId> bodiesWritten(const Feature&) const override { return {}; }
@@ -81,22 +50,35 @@ public:
 
     Status validate(const DocState& state, std::size_t, const Feature& f) const override
     {
-        auto props = parse(f, true);
+        auto props = parseDatumPlane(f, true);
         if (!props) {
             return tl::unexpected(props.error());
         }
-        if (auto ok =
-                checkNumeric(props->offset, documentParams(state), Parameter::Kind::Length, featureLabel(f), "offset");
-            !ok) {
+        const DocumentParams params = documentParams(state);
+        const std::string where = featureLabel(f);
+        if (auto ok = checkNumeric(props->offset, params, Parameter::Kind::Length, where, "offset"); !ok) {
             return ok;
         }
-        if (props->base.datum) {
-            if (*props->base.datum == f.id) {
-                return invalid(featureLabel(f) + ": a datum plane cannot be based on itself.");
+        if (props->mode == "angle") {
+            if (auto ok = checkNumeric(props->angle, params, Parameter::Kind::Angle, where, "angle"); !ok) {
+                return ok;
             }
-            auto datum = earlierFeature(state, f, *props->base.datum, kDatumPlaneType, "datum plane");
-            if (!datum) {
-                return tl::unexpected(datum.error());
+        }
+        for (const auto* p : {&props->base, &props->base2}) {
+            if (*p) {
+                if (auto ok = checkDatum(state, f, (*p)->datum, kDatumPlaneType, "datum plane"); !ok) {
+                    return ok;
+                }
+            }
+        }
+        if (props->axis) {
+            if (auto ok = checkDatum(state, f, props->axis->datum, kDatumAxisType, "datum axis"); !ok) {
+                return ok;
+            }
+        }
+        for (const PointRef& p : props->points) {
+            if (auto ok = checkDatum(state, f, p.datum, kDatumPointType, "datum point"); !ok) {
+                return ok;
             }
         }
         return {};
@@ -105,26 +87,12 @@ public:
     Result<FeatureOutput> rebuild(const Feature& f, RebuildContext& ctx) const override
     {
         try {
-            auto props = parse(f, false);
-            if (!props) {
-                return tl::unexpected(props.error());
-            }
-            const std::string where = featureLabel(f);
-            auto offset = evaluateNumeric(props->offset, ctx.paramValues, Parameter::Kind::Length, where, "offset");
-            if (!offset) {
-                return tl::unexpected(offset.error());
-            }
-            auto base = resolvePlaneRef(props->base, ctx, f, where + " (its base plane)");
-            if (!base) {
-                return tl::unexpected(base.error());
+            auto plane = evaluateDatumPlane(f, ctx, rebuildDatums(ctx, f));
+            if (!plane) {
+                return tl::unexpected(plane.error());
             }
             auto artifact = std::make_shared<PlaneArtifact>();
-            artifact->plane = *base;
-            artifact->plane.origin = vadd(base->origin, vmul(base->normal, *offset));
-            if (props->flip) {
-                artifact->plane.normal = vmul(base->normal, -1.0);
-                artifact->plane.xDir = vmul(base->xDir, -1.0);
-            }
+            artifact->plane = *plane;
             detail::publishArtifact(ctx, std::move(artifact));
             return FeatureOutput{};
         } catch (const std::bad_alloc&) {
@@ -144,7 +112,8 @@ std::unique_ptr<IFeatureType> makeDatumPlaneFeatureType()
 
 std::string_view datumPlanePropsSchema()
 {
-    return schema();
+    static const std::string text = datumPlaneSchema();
+    return text;
 }
 
 } // namespace ray::doc::features

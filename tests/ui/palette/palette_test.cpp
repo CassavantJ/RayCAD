@@ -1159,7 +1159,7 @@ TEST_CASE("the menu bar's menus list the catalog's commands, with its titles, ke
             if (v.toMap().value("id").toString() == QLatin1String(id))
                 return v.toMap();
         }
-        FAIL("no entry " << id << " in " << key);
+        FAIL_CHECK("no entry " << id << " in " << key); // (FAIL then return: unreachable code, C4702 in Debug)
         return QVariantMap();
     };
     for (const char* id : {"file.save", "file.saveAs", "file.exportStep", "file.close"}) {

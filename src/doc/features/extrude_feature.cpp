@@ -1,6 +1,7 @@
 // The "extrude" feature type and the sweep code it shares with "revolve" (extrude_feature.h).
 #include "extrude_feature.h"
 
+#include "reference_geometry.h"
 #include "sketch_json.h"
 
 #include <ray/naming.h>
@@ -27,11 +28,18 @@ const std::string& schema()
         std::string s = objectSchema(
             R"("sketch","operation","target")",
             R"("sketch":)" + uuidSchema() + R"(,"regions":)" + regionsSchema() +
-                R"(,"extent":{"enum":["distance",)"
-                R"("through_all"],"default":"distance","description":"distance: as long as 'distance'; through_all: )"
-                R"(through the whole target body, worked out again at every rebuild; cut, join and intersect only"},)"
-                R"("distance":)" +
-                lengthSchema("Extrusion length, for the extent distance") +
+                R"(,"extent":{"enum":["distance","through_all","up_to_face","up_to_next","up_to_vertex",)"
+                R"("offset_from_face"],"default":"distance","description":"distance: as long as 'distance'; )"
+                R"(through_all: through the whole target body, worked out again at every rebuild (cut, join and )"
+                R"(intersect only); up_to_face: to the planar face 'to'; up_to_next: to where the target's material )"
+                R"(next ends (cut) or begins (join); up_to_vertex: to the plane through the vertex 'to' square to )"
+                R"(the direction; offset_from_face: 'offset' short of the planar face 'to'"},"to":)" +
+                topoRefSchema() + R"(,"offset":)" +
+                lengthSchema("offset_from_face: how far short of the face the extrusion ends (negative: past it)") +
+                R"(,"distance2":)" +
+                lengthSchema("Distance on the other side of the sketch as well (two directions), for the extent "
+                             "distance") +
+                R"(,"distance":)" + lengthSchema("Extrusion length, for the extent distance") +
                 R"(,"direction":{"enum":["normal","reverse"],"default":"normal","description":"Along the sketch )"
                 R"(normal or against it"},"symmetric":{"type":"boolean","default":false,"description":"Half the )"
                 R"(distance to each side of the sketch; through_all: through the body on both sides"},"draft":)" +
@@ -40,7 +48,7 @@ const std::string& schema()
         // 'distance' is required unless the extent is through_all.
         s.pop_back();
         s += R"(,"anyOf":[{"required":["distance"]},{"required":["extent"],"properties":{"extent":)"
-             R"({"const":"through_all"}}}]})";
+             R"({"enum":["through_all","up_to_face","up_to_next","up_to_vertex","offset_from_face"]}}}]})";
         return s;
     }();
     return text;
@@ -48,8 +56,12 @@ const std::string& schema()
 
 struct ExtrudeProps {
     SweepCommon common;
-    bool throughAll = false; // "extent": "through_all"
-    Value distance;          // unused when throughAll
+    std::string extent = "distance";   // feature gap B9: and the "up to" extents
+    std::optional<naming::TopoRef> to; // up_to_face, offset_from_face (a face), up_to_vertex (a vertex)
+    Value offset;                      // offset_from_face
+    std::optional<Value> distance2;    // two directions
+    bool throughAll = false;           // "extent": "through_all"
+    Value distance;                    // unused when throughAll
     bool reverse = false;
     bool symmetric = false;
     Value draft;
@@ -64,8 +76,8 @@ Result<ExtrudeProps> parse(const Feature& f, bool strict)
     }
     const PropsReader r(where, *root);
     if (strict) {
-        if (auto ok = r.onlyKeys(
-                {"direction", "distance", "draft", "extent", "operation", "regions", "sketch", "symmetric", "target"});
+        if (auto ok = r.onlyKeys({"direction", "distance", "distance2", "draft", "extent", "offset", "operation",
+                                  "regions", "sketch", "symmetric", "target", "to"});
             !ok) {
             return tl::unexpected(ok.error());
         }
@@ -77,13 +89,46 @@ Result<ExtrudeProps> parse(const Feature& f, bool strict)
     }
     out.common = std::move(*common);
     // A feature without "extent" (every one made before it existed) is a distance extrude.
-    auto extent = r.choice("extent", "extent", {"distance", "through_all"}, "distance");
+    auto extent = r.choice("extent", "extent",
+                           {"distance", "through_all", "up_to_face", "up_to_next", "up_to_vertex", "offset_from_face"},
+                           "distance");
     if (!extent) {
         return tl::unexpected(extent.error());
     }
+    out.extent = *extent;
     out.throughAll = *extent == "through_all";
+    const bool byDistance = *extent == "distance";
+    if (*extent == "up_to_face" || *extent == "offset_from_face" || *extent == "up_to_vertex") {
+        const Value* to = r.find("to");
+        if (to == nullptr) {
+            return r.error("to", "is required: the " + std::string(*extent == "up_to_vertex" ? "vertex" : "face") +
+                                     " the extrusion ends at");
+        }
+        auto ref = topoRefFromJson(r, *to, "to");
+        if (!ref) {
+            return tl::unexpected(ref.error());
+        }
+        const kernel::SubKind want = *extent == "up_to_vertex" ? kernel::SubKind::Vertex : kernel::SubKind::Face;
+        if (ref->kind != want) {
+            return r.error("to", std::string("must be a reference to a ") +
+                                     (want == kernel::SubKind::Vertex ? "vertex" : "planar face"));
+        }
+        out.to = std::move(*ref);
+    }
+    auto offset = r.numeric("offset", "offset", Value::number(0.0));
+    if (!offset) {
+        return tl::unexpected(offset.error());
+    }
+    out.offset = std::move(*offset);
+    if (r.find("distance2") != nullptr) {
+        auto d2 = r.numeric("distance2", "distance2");
+        if (!d2) {
+            return tl::unexpected(d2.error());
+        }
+        out.distance2 = std::move(*d2);
+    }
     auto distance =
-        out.throughAll ? r.numeric("distance", "distance", Value::number(0.0)) : r.numeric("distance", "distance");
+        !byDistance ? r.numeric("distance", "distance", Value::number(0.0)) : r.numeric("distance", "distance");
     auto direction = r.choice("direction", "direction", {"normal", "reverse"}, "normal");
     auto symmetric = r.optBool("symmetric", "symmetric", false);
     auto draft = r.numeric("draft", "draft", Value::number(0.0));
@@ -97,6 +142,121 @@ Result<ExtrudeProps> parse(const Feature& f, bool strict)
     out.reverse = *direction == "reverse";
     out.symmetric = *symmetric;
     out.draft = std::move(*draft);
+    if (out.distance2 && (!byDistance || out.symmetric)) {
+        return r.error("distance2", "goes with the extent distance, not symmetric: the second direction's length");
+    }
+    return out;
+}
+
+// ---------- The "up to" extents (feature gap B9) ----------
+
+// Points of a profile in the world (curve points, a circle's extremes), to bound where it reaches.
+std::vector<Vec3> profilePoints(const kernel::Profile& profile)
+{
+    std::vector<Vec3> out;
+    for (const kernel::ProfileLoop& loop : profile.loops) {
+        for (const kernel::ProfileCurve& c : loop.curves) {
+            for (const Vec2& q : c.pts) {
+                out.push_back(planePoint(profile.plane, q));
+            }
+            if (c.kind == kernel::ProfileCurve::Kind::Circle && !c.pts.empty()) {
+                for (const Vec2 d : {Vec2{c.radius, 0}, Vec2{-c.radius, 0}, Vec2{0, c.radius}, Vec2{0, -c.radius}}) {
+                    out.push_back(planePoint(profile.plane, Vec2{c.pts[0].x + d.x, c.pts[0].y + d.y}));
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// How far along `d` (unit) from `o` a solid of `shape` reaches: [min, max] over its vertices and the extremes of its
+// round edges.
+std::pair<double, double> solidSpan(const kernel::Shape& shape, std::uint32_t solid, Vec3 o, Vec3 d)
+{
+    double lo = 1e300, hi = -1e300;
+    const auto take = [&](Vec3 p) {
+        const double t = vdot(vsub(p, o), d);
+        lo = std::min(lo, t);
+        hi = std::max(hi, t);
+    };
+    for (const kernel::SubId& e :
+         kernel::adjacent(shape, kernel::SubId{kernel::SubKind::Solid, solid}, kernel::SubKind::Edge)) {
+        auto c = kernel::curveInfo(shape, e);
+        if (!c) {
+            continue;
+        }
+        take(c->start);
+        take(c->end);
+        if (c->type == kernel::CurveType::Circle) {
+            const auto a = vunit(c->axis);
+            const double across = a ? std::sqrt(std::max(0.0, 1 - vdot(*a, d) * vdot(*a, d))) : 1.0;
+            const double mid = vdot(vsub(c->center, o), d);
+            lo = std::min(lo, mid - c->radius * across);
+            hi = std::max(hi, mid + c->radius * across);
+        }
+    }
+    return {lo, hi};
+}
+
+// The swept tool cut down to the side of `keep` its normal points to (a box of `size` on that plane): the end of an
+// extrusion up to a face that is not parallel to the sketch. The faces keep their sweep origins through the cut, and
+// the face it leaves on the plane is the region's end cap.
+Result<kernel::SweepResult> trimToPlane(const kernel::SweepResult& tool, const kernel::Plane& keep, double size,
+                                        JobContext& job)
+{
+    const double h = 2 * size;
+    kernel::ProfileLoop square;
+    const std::array<Vec2, 4> c{Vec2{-h, -h}, Vec2{h, -h}, Vec2{h, h}, Vec2{-h, h}};
+    for (std::size_t i = 0; i < 4; ++i) {
+        square.curves.push_back(kernel::ProfileCurve{
+            kernel::ProfileCurve::Kind::Line, {c[i], c[(i + 1) % 4]}, 0.0, false, static_cast<std::uint64_t>(i + 1)});
+    }
+    auto box = kernel::extrude(kernel::Profile{keep, {square}}, h, 0.0, job);
+    if (!box) {
+        return tl::unexpected(box.error());
+    }
+    auto cut = kernel::boolean(kernel::BoolOp::Intersect, tool.op.shape, box->op.shape, job);
+    if (!cut) {
+        return tl::unexpected(cut.error());
+    }
+    std::uint64_t loopTag = 0;
+    for (const kernel::SweepFaceOrigin& o : tool.origins) {
+        if (o.role == kernel::SweepFaceOrigin::Role::StartCap) {
+            loopTag = o.loopTag;
+        }
+    }
+    kernel::SweepResult out;
+    out.op = *cut;
+    std::set<kernel::SubId> named;
+    for (const kernel::HistoryEntry& e : cut->history.entries) {
+        if (e.relation != kernel::HistoryEntry::Relation::Modified || e.source.kind != kernel::SubKind::Face) {
+            continue;
+        }
+        if (e.inputIndex == 0) {
+            for (const kernel::SweepFaceOrigin& o : tool.origins) {
+                if (o.face == e.source) {
+                    for (const kernel::SubId& r : e.results) {
+                        if (named.insert(r).second) {
+                            out.origins.push_back(kernel::SweepFaceOrigin{r, o.curveTag, o.loopTag, o.role});
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (const kernel::HistoryEntry& e : cut->history.entries) {
+        if (e.inputIndex == 1 && e.relation == kernel::HistoryEntry::Relation::Modified &&
+            e.source.kind == kernel::SubKind::Face) {
+            for (const kernel::SubId& r : e.results) {
+                if (named.insert(r).second) {
+                    out.origins.push_back(
+                        kernel::SweepFaceOrigin{r, 0, loopTag, kernel::SweepFaceOrigin::Role::EndCap});
+                }
+            }
+        }
+    }
+    std::sort(out.origins.begin(), out.origins.end(),
+              [](const kernel::SweepFaceOrigin& a, const kernel::SweepFaceOrigin& b) { return a.face < b.face; });
     return out;
 }
 
@@ -156,6 +316,11 @@ Result<std::pair<double, double>> throughAllSpan(const Feature& f, RebuildContex
     return std::pair<double, double>(0.0, lo - margin);
 }
 
+Result<FeatureOutput> buildUpTo(const Feature& f, RebuildContext& ctx, const ExtrudeProps& props,
+                                const kernel::Plane& plane,
+                                const std::vector<std::vector<kernel::ProfileLoop>>& regions, double draftAngle,
+                                const std::optional<Xform>& placement);
+
 class ExtrudeType final : public IFeatureType,
                           public ParametricType,
                           public detail::BodyDeclaration,
@@ -164,7 +329,11 @@ public:
     std::string_view typeName() const override { return kExtrudeType; }
     std::string_view propsSchemaJson() const override { return schema(); }
     std::string_view title() const override { return "Extrude"; }
-    std::vector<naming::TopoRef> references(const Feature&) const override { return {}; }
+    std::vector<naming::TopoRef> references(const Feature& f) const override
+    {
+        auto props = parse(f, false);
+        return props && props->to ? std::vector<naming::TopoRef>{*props->to} : std::vector<naming::TopoRef>{};
+    }
 
     std::vector<BodyId> bodiesWritten(const Feature& f) const override
     {
@@ -188,11 +357,25 @@ public:
         }
         const DocumentParams params = documentParams(state);
         const std::string where = featureLabel(f);
+        if (props->extent == "up_to_next" && props->common.operation == "new") {
+            return invalid(where + ": 'extent' up_to_next ends where the target body's material next ends or begins: "
+                                   "cut, join or intersect one (a new body needs another extent).");
+        }
+        if (props->extent == "offset_from_face") {
+            if (auto ok = checkNumeric(props->offset, params, Parameter::Kind::Length, where, "offset"); !ok) {
+                return ok;
+            }
+        }
+        if (props->distance2) {
+            if (auto ok = checkNumeric(*props->distance2, params, Parameter::Kind::Length, where, "distance2"); !ok) {
+                return ok;
+            }
+        }
         if (props->throughAll && props->common.operation == "new") {
             return invalid(where + ": 'extent' through_all goes through a body: cut, join or intersect one (a new "
                                    "body needs a distance).");
         }
-        if (!props->throughAll) {
+        if (props->extent == "distance") {
             if (auto ok = checkNumeric(props->distance, params, Parameter::Kind::Length, where, "distance"); !ok) {
                 return ok;
             }
@@ -211,9 +394,10 @@ public:
             if (!props) {
                 return tl::unexpected(props.error());
             }
-            auto distance = props->throughAll ? Result<double>(0.0)
-                                              : evaluateNumeric(props->distance, ctx.paramValues,
-                                                                Parameter::Kind::Length, where, "distance");
+            const bool byDistance = props->extent == "distance";
+            auto distance = !byDistance ? Result<double>(0.0)
+                                        : evaluateNumeric(props->distance, ctx.paramValues, Parameter::Kind::Length,
+                                                          where, "distance");
             // (through_all: the length comes from the body below)
             if (!distance) {
                 return tl::unexpected(distance.error());
@@ -222,7 +406,7 @@ public:
             if (!draft) {
                 return tl::unexpected(draft.error());
             }
-            if (!props->throughAll && !(std::abs(*distance) > 1e-7)) {
+            if (byDistance && !(std::abs(*distance) > 1e-7)) {
                 return invalid(where + ": the distance must not be zero.");
             }
             const Feature* sketchFeature = nullptr;
@@ -253,18 +437,31 @@ public:
                 }
                 plane.origin = vadd(plane.origin, vmul(plane.normal, span->first));
                 signedDistance = span->second;
-            } else if (props->symmetric) {
+            } else if (props->symmetric && byDistance) {
                 const double full = std::abs(*distance);
                 plane.origin = vsub(plane.origin, vmul(plane.normal, full / 2));
                 signedDistance = full;
+            } else if (props->distance2) {
+                // Two directions: `distance2` on the other side of the sketch as well.
+                auto d2 =
+                    evaluateNumeric(*props->distance2, ctx.paramValues, Parameter::Kind::Length, where, "distance2");
+                if (!d2) {
+                    return tl::unexpected(d2.error());
+                }
+                const double back = std::abs(*d2) * (props->reverse ? -1.0 : 1.0);
+                plane.origin = vsub(plane.origin, vmul(plane.normal, back));
+                signedDistance += back;
             }
             const double draftAngle = *draft;
-            return buildSweep(
-                f, ctx, props->common, plane, *regions, "extrude",
-                [&](const kernel::Profile& profile, JobContext& job) {
-                    return kernel::extrude(profile, signedDistance, draftAngle, job);
-                },
-                placement);
+            if (byDistance || props->throughAll) {
+                return buildSweep(
+                    f, ctx, props->common, plane, *regions, "extrude",
+                    [&](const kernel::Profile& profile, JobContext& job) {
+                        return kernel::extrude(profile, signedDistance, draftAngle, job);
+                    },
+                    placement);
+            }
+            return buildUpTo(f, ctx, *props, plane, *regions, draftAngle, placement);
         } catch (const std::bad_alloc&) {
             return failed(ErrorCode::Internal, featureLabel(f) + ": out of memory");
         } catch (...) {
@@ -289,6 +486,164 @@ Result<std::vector<SketchEntId>> readIds(const PropsReader& r, const Value& list
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
+}
+
+// Extrudes up to a face, the next material, a vertex or short of a face (feature gap B9). The length is worked out
+// for each region from where it stands: square to a parallel face, or through a vertex, it is a distance; a planar
+// face at an angle trims a longer sweep on its plane (trimToPlane); "next" sweeps through the target, takes the run of
+// material (cut) or of air (join) that starts at the sketch, and ends where it ends (on a plane square to the
+// direction, through its farthest vertex or round-edge extreme).
+Result<FeatureOutput> buildUpTo(const Feature& f, RebuildContext& ctx, const ExtrudeProps& props,
+                                const kernel::Plane& plane,
+                                const std::vector<std::vector<kernel::ProfileLoop>>& regions, double draftAngle,
+                                const std::optional<Xform>& placement)
+{
+    const std::string where = featureLabel(f);
+    const auto n = vunit(plane.normal);
+    if (!n) {
+        return failed(ErrorCode::Internal, where + ": the sketch plane has no normal.");
+    }
+    const double sign = props.reverse ? -1.0 : 1.0;
+    const Vec3 d = vmul(*n, sign);
+    constexpr double kTiny = 1e-7;
+    const DatumSource datums = rebuildDatums(ctx, f);
+    std::optional<kernel::Plane> face; // up_to_face, offset_from_face: the face's plane moved by the offset
+    std::optional<double> fixed;       // a length that does not depend on the region
+    if (props.extent == "up_to_vertex") {
+        PointRef ref;
+        ref.vertex = *props.to;
+        auto p = pointOf(ref, ctx, datums, where + ": the vertex it ends at");
+        if (!p) {
+            return tl::unexpected(p.error());
+        }
+        fixed = vdot(vsub(*p, plane.origin), d);
+        if (!(*fixed > kTiny)) {
+            return invalid(where + ": the vertex lies behind the sketch on that side; reverse the direction.");
+        }
+    } else if (props.extent == "up_to_face" || props.extent == "offset_from_face") {
+        auto fp = facePlane(ctx, *props.to, where + ": the face it ends at");
+        if (!fp) {
+            return tl::unexpected(fp.error());
+        }
+        double offset = 0;
+        if (props.extent == "offset_from_face") {
+            auto o = evaluateNumeric(props.offset, ctx.paramValues, Parameter::Kind::Length, where, "offset");
+            if (!o) {
+                return tl::unexpected(o.error());
+            }
+            offset = *o;
+        }
+        const double along = vdot(fp->normal, d);
+        if (std::abs(along) < 1e-9) {
+            return invalid(where + ": the face runs along the extrusion's direction, so it cannot end it; pick a face "
+                                   "across it.");
+        }
+        // The end plane: the face's, moved `offset` back toward the sketch.
+        kernel::Plane end = *fp;
+        end.origin = vsub(fp->origin, vmul(fp->normal, offset * (along > 0 ? 1.0 : -1.0)));
+        if (std::abs(std::abs(along) - 1) < 1e-9) {
+            fixed = vdot(vsub(fp->origin, plane.origin), d) - offset;
+            if (!(*fixed > kTiny)) {
+                return invalid(where + ": the face (with the offset) lies behind the sketch on that side; reverse the "
+                                       "direction or pick another face.");
+            }
+        } else {
+            face = end;
+        }
+    }
+    std::optional<kernel::Shape> target;
+    if (props.extent == "up_to_next") {
+        auto t = ctx.shapeOf(props.common.target);
+        if (!t) {
+            return failed(t.error().code, where + ": the body it ends in is not available: " + t.error().message);
+        }
+        target = *t;
+    }
+    return buildSweep(
+        f, ctx, props.common, plane, regions, "extrude",
+        [&](const kernel::Profile& profile, JobContext& job) -> Result<kernel::SweepResult> {
+            if (fixed) {
+                return kernel::extrude(profile, sign * *fixed, draftAngle, job);
+            }
+            const std::vector<Vec3> points = profilePoints(profile);
+            if (face) {
+                // To the plane of a face at an angle: sweep past its farthest point over the profile, then trim.
+                const double along = vdot(face->normal, d);
+                double lo = 1e300, hi = -1e300;
+                for (const Vec3& q : points) {
+                    const double t = vdot(vsub(face->origin, q), face->normal) / along;
+                    lo = std::min(lo, t);
+                    hi = std::max(hi, t);
+                }
+                if (!(lo > kTiny)) {
+                    return invalid(where + ": the face's plane crosses the profile or lies behind it; pick a face "
+                                           "ahead of the whole profile.");
+                }
+                auto longer = kernel::extrude(profile, sign * (hi + 1.0), draftAngle, job);
+                if (!longer) {
+                    return longer;
+                }
+                // Keep the side of the face's plane the sketch is on.
+                kernel::Plane keep = *face;
+                if (along > 0) {
+                    keep.normal = vmul(face->normal, -1.0);
+                    keep.xDir = vmul(face->xDir, -1.0);
+                }
+                return trimToPlane(*longer, keep, hi + 10.0, job);
+            }
+            // Up to next: sweep through the target on that side, and find the run that starts at the sketch.
+            const Box3 box = kernel::bounds(*target);
+            double reach = 0;
+            for (int corner = 0; corner < 8; ++corner) {
+                const Vec3 c{(corner & 1) ? box.max.x : box.min.x, (corner & 2) ? box.max.y : box.min.y,
+                             (corner & 4) ? box.max.z : box.min.z};
+                reach = std::max(reach, vdot(vsub(c, plane.origin), d));
+            }
+            const bool cut = props.common.operation != "join";
+            if (!(reach > kTiny)) {
+                return invalid(where + (cut ? ": no part of the body lies on that side of the sketch; reverse the "
+                                              "direction."
+                                            : ": up to next found nothing in the way to stop at on that side of the "
+                                              "sketch."));
+            }
+            auto longer = kernel::extrude(profile, sign * (reach + 1.0), draftAngle, job);
+            if (!longer) {
+                return longer;
+            }
+            auto run = kernel::boolean(cut ? kernel::BoolOp::Intersect : kernel::BoolOp::Cut,
+                                       cut ? *target : longer->op.shape, cut ? longer->op.shape : *target, job);
+            if (!run) {
+                if (run.error().code == ErrorCode::Cancelled) {
+                    return tl::unexpected(run.error());
+                }
+                return invalid(where + ": up to next found " +
+                               std::string(cut ? "no material in the way" : "nothing in the way to stop at") +
+                               " on that side of the sketch.");
+            }
+            // Cut: the first run of material along the direction (it may start past the sketch); join: the free space
+            // that starts at the sketch.
+            std::vector<std::pair<double, double>> spans;
+            double first = 1e300;
+            for (std::uint32_t s = 0; s < run->shape.count(kernel::SubKind::Solid); ++s) {
+                spans.push_back(solidSpan(run->shape, s, plane.origin, d));
+                first = std::min(first, spans.back().first);
+            }
+            double end = -1;
+            for (const auto& [lo, hi] : spans) {
+                if (cut ? lo <= first + 1e-4 : std::abs(lo) <= 1e-4) {
+                    end = std::max(end, hi);
+                }
+            }
+            if (!(end > kTiny)) {
+                return invalid(where + ": up to next found no " + std::string(cut ? "material" : "free space") +
+                               " starting at the sketch on that side.");
+            }
+            if (!cut && end >= reach + 0.5) {
+                return invalid(where + ": up to next found nothing in the way to stop at on that side of the sketch.");
+            }
+            return kernel::extrude(profile, sign * end, draftAngle, job);
+        },
+        placement);
 }
 
 std::size_t shared(const std::vector<SketchEntId>& a, const std::vector<SketchEntId>& b)

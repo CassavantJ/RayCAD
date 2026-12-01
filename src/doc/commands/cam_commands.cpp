@@ -466,6 +466,17 @@ Status checkOperation(const Args& args, const DocState& doc, const cam::CamState
         return args.error("tool.holder", "names holder " + op.tool.holder.value.toString() +
                                              ", which is not embedded: give it in 'library'");
     }
+    // Gap B7: sketch curves name sketches of the document (their curves are checked when they resolve: a sketch edit
+    // may take one away later anyway).
+    for (std::size_t i = 0; i < op.sketchGeometry.size(); ++i) {
+        const FeatureId& sketch = op.sketchGeometry[i].sketch;
+        const bool known = std::any_of(doc.features.begin(), doc.features.end(),
+                                       [&](const Feature& f) { return f.id == sketch && f.type == "sketch"; });
+        if (!known) {
+            return args.error("sketchGeometry[" + std::to_string(i) + "].sketch",
+                              "names " + sketch.value.toString() + ", which is not a sketch of the document");
+        }
+    }
     for (std::size_t i = 0; i < op.geometry.size(); ++i) {
         // T-077: a fixture is never machining geometry (the setup's fixture bodies and the document's fixtures).
         const Body* body = bodyOf(doc, op.geometry[i].body);
@@ -690,6 +701,11 @@ Status readOperationMembers(const Args& args, cam::Operation& op, bool adding, c
         RAY_CAM_TRY(refs, camjson::readGeometry(**geometry, source, "geometry"));
         op.geometry = std::move(*refs);
     }
+    RAY_CAM_TRY(sketches, args.optValue("sketchGeometry")); // gap B7: replaced whole, like geometry
+    if (*sketches != nullptr) {
+        RAY_CAM_TRY(read, camjson::readSketchGeometry(**sketches, source, "sketchGeometry"));
+        op.sketchGeometry = std::move(*read);
+    }
     RAY_CAM_TRY(params, args.optObject("params"));
     if (*params) {
         op.paramsJson = std::move(**params);
@@ -715,9 +731,10 @@ Status readOperationMembers(const Args& args, cam::Operation& op, bool adding, c
 
 Result<DocStatePtr> operationAdd(const DocState& before, std::string_view argsJson)
 {
-    RAY_CAM_TRY(args, Args::parse(kOpAdd, argsJson,
-                                  {"calculatedFeeds", "cutting", "geometry", "heights", "id", "index", "library",
-                                   "name", "params", "setup", "suppressed", "template", "tool", "type"}));
+    RAY_CAM_TRY(args,
+                Args::parse(kOpAdd, argsJson,
+                            {"calculatedFeeds", "cutting", "geometry", "heights", "id", "index", "library", "name",
+                             "params", "setup", "sketchGeometry", "suppressed", "template", "tool", "type"}));
     RAY_CAM_TRY(id, args->id("id"));
     Edit e = edit(before);
     if (e.cam->operations.count(OperationId{*id}) != 0) {
@@ -743,12 +760,12 @@ Result<DocStatePtr> operationEdit(const DocState& before, std::string_view argsJ
 {
     RAY_CAM_TRY(args, Args::parse(kOpEdit, argsJson,
                                   {"calculatedFeeds", "cutting", "geometry", "heights", "id", "library", "name",
-                                   "params", "template", "tool", "type"}));
+                                   "params", "sketchGeometry", "template", "tool", "type"}));
     Edit e = edit(before);
     RAY_CAM_TRY(id, existingOperation(*args, *e.cam));
     if (!args->has("calculatedFeeds") && !args->has("cutting") && !args->has("geometry") && !args->has("heights") &&
         !args->has("library") && !args->has("name") && !args->has("params") && !args->has("template") &&
-        !args->has("tool") && !args->has("type")) {
+        !args->has("tool") && !args->has("type") && !args->has("sketchGeometry")) {
         return args->error("nothing to change: give at least one member of the operation");
     }
     RAY_CAM_CHECK(embedFromArgs(*args, *e.cam));
@@ -969,6 +986,15 @@ std::string refs()
            R"(,"description":"Faces, edges or hole cylinders the operation machines; model.reference makes them"})";
 }
 
+// Gap B7: Operation::sketchGeometry.
+std::string sketchRefs()
+{
+    return R"({"type":"array","description":"Sketch curves machined like picked edges: each a sketch and the ids of )"
+           R"(its curve entities, in order","items":{"type":"object","additionalProperties":false,"required":[)"
+           R"("sketch","entities"],"properties":{"sketch":)" +
+           uuid() + R"(,"entities":{"type":"array","minItems":1,"items":)" + uuid() + "}}}}";
+}
+
 std::string stockSchema()
 {
     return R"({"type":"object","required":["type"],"description":"Stock: a box grown from the part's bounding box )"
@@ -1073,7 +1099,7 @@ std::string operationProperties()
 {
     return R"("id":)" + uuid() + R"(,"type":{"type":"string","pattern":"^[A-Za-z0-9_.-]{1,64}$"},)" +
            R"("name":{"type":"string","minLength":1},"tool":)" + toolRefSchema() + R"(,"cutting":)" + cuttingSchema() +
-           R"(,"heights":)" + heightsSchema() + R"(,"geometry":)" + refs() +
+           R"(,"heights":)" + heightsSchema() + R"(,"geometry":)" + refs() + R"(,"sketchGeometry":)" + sketchRefs() +
            R"(,"params":{"type":"object","description":"Type-specific; the operation type's schema"},)" +
            R"("template":{"type":"string"},"library":)" + librarySchema() + R"(,"calculatedFeeds":)" +
            calculatedFeedsSchema();

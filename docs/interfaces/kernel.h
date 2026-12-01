@@ -40,6 +40,7 @@
 //    inside one blend build (longest whole call on the corpus 0.5 s).
 //  - OCCT internal parallelism is OFF for anything that produces geometry (determinism); meshing is the
 //    one exception above, and CI compares its hashes against a single-threaded run.
+// Amended for gap B7 (machining sketch curves): profileEdges. Additive.
 #pragma once
 #include "core.h"
 
@@ -153,6 +154,14 @@ struct Plane { Vec3 origin, normal, xDir; };
 struct ProfileCurve { enum class Kind { Line, Arc, Circle, Bspline } kind; std::vector<Vec2> pts; double radius{}; bool ccw{}; std::uint64_t tag{}; };
 struct ProfileLoop { std::vector<ProfileCurve> curves; std::uint64_t tag{}; };   // tag echoed as SweepFaceOrigin::loopTag
 struct Profile { Plane plane; std::vector<ProfileLoop> loops; };
+
+// Added for gap B7 (machining sketch curves): every curve of every loop of `profile` as a free edge in its plane, in
+// order (loops need not be closed: an open chain is a loop of its curves), as one compound. Edge k of the compound
+// (SubId{Edge, k}) is the k-th curve counted through the loops. Curves keep their own vertices: where they meet is for
+// the caller to find (within its tolerance). An arc runs from its start to its end, counter-clockwise about the plane
+// normal when `ccw`. InvalidArgument for an empty profile or a curve that cannot be an edge (a zero-length line, a
+// zero radius); KernelFailure when OCCT fails.
+Result<Shape> profileEdges(const Profile& profile);
 
 Result<Shape> makeBox(Vec3 min, Vec3 max);
 Result<Shape> makeCylinder(Vec3 base, Vec3 axis, double radius, double height);

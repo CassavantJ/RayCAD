@@ -149,6 +149,8 @@ public:
     Q_INVOKABLE bool cut();
     Q_INVOKABLE bool paste();
     Q_INVOKABLE bool duplicate();
+    // Gap B6: the current setup's operations (or the setup of the current operation) sorted by tool, one undo step.
+    Q_INVOKABLE bool sortByTool();
     bool canPaste() const;
     // The selected operations in program order (the current row's when it is one alone), and whether a setup is
     // selected (then that setup, the current row's, is what copy and duplicate act on).
