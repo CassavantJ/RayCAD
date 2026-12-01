@@ -2565,12 +2565,16 @@ void OperationToolModel::loadSketchItems()
         };
         const QString sketchId = idText(s.id.value);
         const auto curves = api::cam_sketch::curvesOf(*model);
-        // An ellipse's pieces are one item (picked together).
+        // An ellipse's or elliptical arc's pieces are one item (picked together); an arc chains by its ends.
         std::map<Uuid, Uuid> pieceOf;
+        std::set<Uuid> arcs;
         for (const sketch::Entity& en : model->entities) {
-            if (std::holds_alternative<sketch::Ellipse>(en.geom)) {
+            const bool arc = std::holds_alternative<sketch::EllipseArc>(en.geom);
+            if (arc || std::holds_alternative<sketch::Ellipse>(en.geom)) {
                 for (int k = 0; k < api::cam_sketch::kEllipsePieces; ++k)
                     pieceOf[api::cam_sketch::ellipseCurveId(en.id.value, k)] = en.id.value;
+                if (arc)
+                    arcs.insert(en.id.value);
             }
         }
         std::map<Uuid, std::size_t> ellipseItem;
@@ -2584,18 +2588,25 @@ void OperationToolModel::loadSketchItems()
                 std::vector<Vec3> poly;
                 for (const Vec2& p : sampleSpline(c.pts))
                     poly.push_back(at(p));
+                const bool arc = arcs.count(piece->second) != 0;
                 if (const auto known = ellipseItem.find(piece->second); known != ellipseItem.end()) {
                     SketchItem& whole = sketchItems_[known->second];
                     whole.more << idText(e);
                     whole.poly.insert(whole.poly.end(), poly.begin() + 1, poly.end());
+                    if (arc)
+                        whole.b = c.pts.back();
                     continue;
                 }
                 SketchItem item;
                 item.sketch = sketchId;
                 item.entity = idText(e);
-                item.text = trs("%1: an ellipse").arg(qs(s.name));
+                item.text = arc ? trs("%1: an elliptical arc").arg(qs(s.name)) : trs("%1: an ellipse").arg(qs(s.name));
                 item.poly = std::move(poly);
-                item.mark = item.poly.front(); // the end of its major axis
+                item.mark = item.poly.front(); // the end of its major axis, or the arc's start
+                if (arc) {
+                    item.a = c.pts.front();
+                    item.b = c.pts.back();
+                }
                 ellipseItem[piece->second] = sketchItems_.size();
                 sketchItems_.push_back(std::move(item));
                 continue;

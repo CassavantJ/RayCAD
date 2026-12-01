@@ -395,7 +395,8 @@ its pick button, draws the sketches in the view: a click on a drawn curve adds o
 pointer is drawn stronger and named in the panel), Shift+click every curve joined to it end to end. Markers are the
 fallback where a click on the drawing cannot reach: every standalone point, and curves under 16 px long on screen.
 Curves are lines, arcs, circles, splines, ellipses and slots (a slot entity is its two sides and two end half circles;
-an ellipse is 16 cubic pieces within a few nanometres of it, picked together); construction geometry is left out. The
+an ellipse is 16 cubic pieces within a few nanometres of it, an elliptical arc as many as its angle needs, each
+picked together); construction geometry is left out. The
 curves are machined where the sketch is now, on its plane: a sketch edit makes the operation out of date, and a curve
 deleted from the sketch makes its reference broken.
 - With only sketch curves, the operation does not check the part bodies for gouges (the sketch says what is cut);

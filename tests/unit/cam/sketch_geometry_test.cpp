@@ -539,3 +539,47 @@ TEST_CASE("a chamfer along sketch curves: the material side from its parameter",
         CHECK_THAT(tp.error().message, ContainsSubstring("do not close"));
     }
 }
+
+TEST_CASE("a sketch elliptical arc gives cubic pieces from its start to its end, either way", "[cam][sketch][ellipse]")
+{
+    const auto model = [](bool ccw) {
+        sketch::Sketch s;
+        const auto pt = [&](int k, double x, double y) {
+            SketchEntId id{Uuid::fromString("a5000000-0000-4000-8000-00000000003" + std::to_string(k))};
+            s.entities.push_back(sketch::Entity{id, sketch::Point{Vec2{x, y}}, false});
+            return id;
+        };
+        const SketchEntId c = pt(1, 50, 30), m = pt(2, 70, 30), a = pt(3, 70, 30), b = pt(4, 50, 42);
+        s.entities.push_back(sketch::Entity{SketchEntId{curve(2)}, sketch::EllipseArc{c, m, a, b, 12.0, ccw}, false});
+        return s;
+    };
+    for (const bool ccw : {true, false}) {
+        INFO((ccw ? "counter-clockwise" : "clockwise"));
+        const sketch::Sketch s = model(ccw);
+        const auto curves = api::cam_sketch::curvesOf(s);
+        // A quarter of the ellipse counter-clockwise (4 pieces), three quarters clockwise (12).
+        REQUIRE(curves.size() == (ccw ? 4u : 12u));
+        std::optional<Vec2> last;
+        for (int k = 0; k < static_cast<int>(curves.size()); ++k) {
+            const kernel::ProfileCurve& c = curves.at(api::cam_sketch::ellipseCurveId(curve(2), k));
+            if (k == 0) {
+                CHECK(c.pts[0].x == 70.0);
+                CHECK(c.pts[0].y == 30.0);
+            } else {
+                CHECK(c.pts[0].x == last->x);
+                CHECK(c.pts[0].y == last->y);
+            }
+            last = c.pts[3];
+            const Vec2 mid{(c.pts[0].x + 3 * c.pts[1].x + 3 * c.pts[2].x + c.pts[3].x) / 8,
+                           (c.pts[0].y + 3 * c.pts[1].y + 3 * c.pts[2].y + c.pts[3].y) / 8};
+            const double u = (mid.x - 50) / 20, v = (mid.y - 30) / 12;
+            CHECK(std::abs(u * u + v * v - 1) < 1e-6);
+            // Counter-clockwise it stays in the first quadrant; clockwise it goes through the others.
+            if (ccw)
+                CHECK((mid.x >= 50 && mid.y >= 30));
+        }
+        CHECK(last->x == 50.0);
+        CHECK(last->y == 42.0);
+        CHECK(api::cam_sketch::pointsOf(s).empty()); // its own points are no places to drill
+    }
+}
