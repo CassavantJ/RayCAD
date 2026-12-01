@@ -94,12 +94,20 @@ std::string duration(double seconds)
     return out;
 }
 
-std::string workOffsetCode(int workOffset)
+std::string workOffsetCode(int workOffset, std::string_view dialect)
 {
     if (workOffset >= 1 && workOffset <= 6)
         return "G" + std::to_string(53 + workOffset);
-    if (workOffset > 6)
+    if (workOffset > 6) {
+        // As the shipped posts write them (resources/library/posts, wcsCode): Haas G110-G129 then G154 P, RS274
+        // G59.1-G59.3, FANUC and Mazak (and an unknown post) G54.1 P.
+        if (dialect == "haas-ngc" || dialect == "haas-classic")
+            return workOffset <= 26 ? "G" + std::to_string(103 + workOffset)
+                                    : "G154 P" + std::to_string(workOffset - 6);
+        if (dialect == "generic-iso" && workOffset <= 9)
+            return "G59." + std::to_string(workOffset - 6);
         return "G54.1 P" + std::to_string(workOffset - 6);
+    }
     return "G54";
 }
 
@@ -487,6 +495,11 @@ struct ToolUse {
 void writeSheet(Html& h, const SetupSheetInput& in, bool newPage, const std::vector<std::string>& jobNotices)
 {
     const PostJob& job = *in.job;
+    // The work offsets in the words of the post that writes the program (FANUC's when none is chosen).
+    const std::string dialect = in.post != nullptr ? in.post->dialect : std::string();
+    const auto offsetCode = [&dialect](int n) {
+        return sheet::workOffsetCode(n, dialect);
+    };
     const cam::Setup& setup = *job.setup;
     const UnitSystem units = job.outputUnits;
     const lib::MachineDef* machine = job.machine;
@@ -504,7 +517,7 @@ void writeSheet(Html& h, const SetupSheetInput& in, bool newPage, const std::vec
         h.text(setup.programComment);
     }
     h.raw(", work offset <b>");
-    h.raw(sheet::workOffsetCode(setup.wcs.workOffset));
+    h.raw(offsetCode(setup.wcs.workOffset));
     h.raw("</b>, ");
     h.raw(units == UnitSystem::Metric ? "millimetres (G21)" : "inches (G20)");
     h.line("</p>");
@@ -627,7 +640,7 @@ void writeSheet(Html& h, const SetupSheetInput& in, bool newPage, const std::vec
         h.raw(value.empty() ? std::string(kDash) : value);
         h.line("</td></tr>");
     };
-    fact("Work offset", sheet::workOffsetCode(setup.wcs.workOffset));
+    fact("Work offset", offsetCode(setup.wcs.workOffset));
     // Gap 6: several parts (only when there are; a setup of one part has the sheet it had).
     if (!setup.parts.single()) {
         const cam::PartInstances& pi = setup.parts;
@@ -637,15 +650,15 @@ void writeSheet(Html& h, const SetupSheetInput& in, bool newPage, const std::vec
         std::string text;
         if (pi.mode == cam::PartInstances::Mode::Offsets) {
             text = std::to_string(pi.copies.size() + 1) +
-                   " parts, each at its own work offset: " + sheet::workOffsetCode(setup.wcs.workOffset);
+                   " parts, each at its own work offset: " + offsetCode(setup.wcs.workOffset);
             for (const cam::PartCopy& c : pi.copies)
-                text += ", " + sheet::workOffsetCode(c.workOffset);
+                text += ", " + offsetCode(c.workOffset);
             text += ". Set every offset on the machine.";
         } else {
             text = std::to_string(pi.countX * pi.countY) + " parts, " + std::to_string(pi.countX) + " along X by " +
                    std::to_string(pi.countY) + " along Y from the first part, all at " +
-                   sheet::workOffsetCode(setup.wcs.workOffset) + "; " + lengthNumberMm(pi.pitchX, units) +
-                   " apart along X, " + lengthNumberMm(pi.pitchY, units) + " along Y" + unitName(units) + ".";
+                   offsetCode(setup.wcs.workOffset) + "; " + lengthNumberMm(pi.pitchX, units) + " apart along X, " +
+                   lengthNumberMm(pi.pitchY, units) + " along Y" + unitName(units) + ".";
         }
         fact("Parts", text + "<br>Order: " + order + ".");
     }
