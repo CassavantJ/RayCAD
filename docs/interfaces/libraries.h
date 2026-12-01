@@ -141,6 +141,9 @@ struct MachineDef {
     // known. Optional (JSON control.peckClearance). Read only when a cycle is expanded into plain moves (cam.h,
     // peckClearanceNm); a native cycle leaves it to the control.
     double peckClearance = 0;
+    // How the control moves on G0 (feature B14): "dogleg" (each axis at its own rapid rate) or "straight" (interpolated);
+    // "" = not known. Optional (JSON control.rapidMode). Read by the posted-program check and its simulation only.
+    std::string rapidMode;
     // Machine-specific defaults for post properties. Each value is the property's JSON text ("true", "8", "\"x\"").
     std::map<std::string, std::string> postPropertyOverrides;
     bool verified = false;             // checked against the real machine; shipped definitions are false

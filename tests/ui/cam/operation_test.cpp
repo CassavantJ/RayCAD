@@ -2098,6 +2098,77 @@ TEST_CASE("a face operation by the UI: no geometry, a flat end mill, two passes,
     w.checkNoWarnings();
 }
 
+// Gap row 2.10: a pattern of an operation from the panel: a grid of two copies 120 mm apart previewed (twice the cuts),
+// added with the operation, shown again when the operation is edited, and taken away.
+TEST_CASE("a pattern of an operation from the panel: previewed, added, edited away", "[cam][e2e][pattern]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.open(kPlate);
+    w.toWorkspace(ui::kCamWorkspace);
+    const std::string args = R"({"id":")" + ct::id('a', 1) + R"(","name":"Setup 1","partBodies":[")" +
+                             w.bodyId().toStdString() + R"("],"machine":")" + ct::id('9', 1) + R"(","material":")" +
+                             kAl6061 +
+                             R"(","stock":{"type":"box","xNeg":3,"xPos":3,"yNeg":3,"yPos":3,"zNeg":0,"zPos":1},)"
+                             R"("library":{"machines":[)" +
+                             ct::machineJson(1) + "],\"materials\":[" + libraryMaterial(w, kAl6061) + "]}}";
+    REQUIRE(w.invoke("cam.setup.add", args));
+    REQUIRE(QTest::qWaitFor([&] { return w.tree()->setupCount() >= 1; }, kTimeoutMs));
+    newOperation(w);
+    w.op()->setType(QStringLiteral("face"));
+    REQUIRE(QTest::qWaitFor([&] { return pickerList(w)->count() > 0; }, 10000));
+    chooseTool(w, QStringLiteral("3f550375-46eb-47d0-9b8c-4fedbcb8466d"), QStringLiteral("10 mm 4FL"));
+    w.click(QStringLiteral("operationUseCalculated"));
+    REQUIRE(QTest::qWaitFor([&] { return w.op()->feedsState() == QStringLiteral("calculated"); }, 5000));
+    w.previewed("ok");
+    const auto one = w.op()->previewToolpath();
+    REQUIRE(one != nullptr);
+    std::size_t cuts = 0;
+    for (const cam::Move& m : one->moves)
+        cuts += m.role == cam::MoveRole::Cut ? 1 : 0;
+    // The pattern section: none by default; a grid shows its fields.
+    CHECK(w.shown(QStringLiteral("operationSection.pattern"))->isVisible());
+    auto* pattern = w.op()->patternForm();
+    CHECK(pattern->valueOf(QStringLiteral("mode")).toString() == QStringLiteral("none"));
+    CHECK_FALSE(pattern->isRelevant(QStringLiteral("countX")));
+    pattern->setValue(QStringLiteral("mode"), QStringLiteral("linear"));
+    pattern->setValue(QStringLiteral("countX"), 2);
+    pattern->setValue(QStringLiteral("pitchX"), 120);
+    CHECK(pattern->isRelevant(QStringLiteral("countX")));
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            const auto tp = w.op()->previewToolpath();
+            if (!tp || tp == one)
+                return false;
+            std::size_t n = 0;
+            for (const cam::Move& m : tp->moves)
+                n += m.role == cam::MoveRole::Cut ? 1 : 0;
+            return n == 2 * cuts;
+        },
+        kTimeoutMs));
+    REQUIRE(QTest::qWaitFor([&] { return w.op()->canCommit(); }, 10000));
+    const std::size_t undoBefore = w.undoCount();
+    w.click(QStringLiteral("operationOk"));
+    REQUIRE(QTest::qWaitFor([&] { return !w.op()->active() && w.undoCount() == undoBefore + 1; }, kTimeoutMs));
+    {
+        const cam::Operation& op = w.document()->state()->cam->operations.begin()->second;
+        REQUIRE(op.pattern.has_value());
+        CHECK(op.pattern->countX == 2);
+        CHECK(op.pattern->pitchX == 120);
+    }
+    // Edited: the form shows the pattern; set to none and applied, it is gone.
+    const QString id = QString::fromStdString(w.document()->state()->cam->operations.begin()->first.value.toString());
+    REQUIRE(w.op()->edit(id));
+    REQUIRE(QTest::qWaitFor([&] { return w.op()->active(); }, kTimeoutMs));
+    CHECK(pattern->valueOf(QStringLiteral("mode")).toString() == QStringLiteral("linear"));
+    CHECK(pattern->valueOf(QStringLiteral("countX")).toInt() == 2);
+    pattern->setValue(QStringLiteral("mode"), QStringLiteral("none"));
+    REQUIRE(QTest::qWaitFor([&] { return w.op()->canCommit(); }, kTimeoutMs));
+    REQUIRE(w.op()->commit());
+    REQUIRE(QTest::qWaitFor([&] { return !w.op()->active(); }, kTimeoutMs));
+    CHECK_FALSE(w.document()->state()->cam->operations.begin()->second.pattern.has_value());
+}
+
 // After M3: the panel opens on drill, then on the type last added; the type list in its fixed order; each height says
 // what it is measured from (x-heightsUsed); a facing bottom above the top (it is measured from the part top) is the
 // type's to judge, so 0.2 mm above the part with the top at 0 previews and is added, and a bottom that leaves nothing

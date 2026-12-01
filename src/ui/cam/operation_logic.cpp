@@ -454,6 +454,8 @@ QJsonObject operationArgs(const OperationInput& in, bool adding)
     if (!in.sketchGeometry.isEmpty() || (!adding && in.clearSketch)) // gap B7
         args.insert(QStringLiteral("sketchGeometry"), in.sketchGeometry);
     args.insert(QStringLiteral("params"), in.params);
+    if (!in.pattern.isUndefined()) // gap row 2.10
+        args.insert(QStringLiteral("pattern"), in.pattern);
     if (!in.calculated.isUndefined())
         args.insert(QStringLiteral("calculatedFeeds"), in.calculated);
     QJsonObject library;

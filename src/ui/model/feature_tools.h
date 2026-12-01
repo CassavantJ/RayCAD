@@ -174,6 +174,10 @@ public:
 
     // ---- QML ----
     Q_INVOKABLE bool start(const QString& type);
+    // B10: Copy Feature (the tree's current feature with the earlier features it is made from) and Paste Feature (at
+    // the end of the active document's history, new ids), shared by every open document.
+    Q_INVOKABLE bool copyFeature();
+    Q_INVOKABLE bool pasteFeatures();
     Q_INVOKABLE bool edit(const QString& featureId);
     Q_INVOKABLE void setValue(const QString& key, const QVariant& value);
     Q_INVOKABLE bool commit();

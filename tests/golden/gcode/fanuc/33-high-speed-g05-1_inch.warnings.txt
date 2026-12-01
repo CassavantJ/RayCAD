@@ -1,0 +1,1 @@
+post property highSpeedMode = G05.1Q1: the code and the option are [F1, unverified] for this control; check them in the machine's manual before running the program

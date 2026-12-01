@@ -154,6 +154,12 @@ public:
     double filletRadius() const { return filletRadius_; }
     // The chamfer distances carry over too; distance2 is nullopt for an equal-distance chamfer.
     double chamferDistance() const { return chamferDistance_; }
+    // The distance a chamfer starts with in this document's unit (until one is typed): 0.5 mm or 0.03 in.
+    void setChamferDefault(double mm)
+    {
+        if (!chamferTyped_)
+            chamferDistance_ = mm;
+    }
     std::optional<double> chamferDistance2() const { return chamferDistance2_; }
 
     // Text: where the text goes (the last click), and the outline shown there (relative to that point, mm).
@@ -198,7 +204,8 @@ private:
     std::vector<SketchEntId> offsetChain_;
     double offsetDistance_ = 0;
     double filletRadius_ = 2;
-    double chamferDistance_ = 1;
+    double chamferDistance_ = 0.5;
+    bool chamferTyped_ = false;
     std::optional<double> chamferDistance2_;
     std::vector<std::vector<Vec2>> textPreview_;
     int polygonSides_ = 6;

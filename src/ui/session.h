@@ -120,7 +120,8 @@ class Session : public QObject {
     Q_PROPERTY(QString redoText READ redoText NOTIFY documentChanged)
     // "<name>* - RayCAD" while dirty, "<name> (read-only) - RayCAD", or "RayCAD" with no document.
     Q_PROPERTY(QString windowTitle READ windowTitle NOTIFY documentChanged)
-
+    // B10: every open document, in the order opened: [{id, title, path, dirty, readOnly, active}] (the tab strip).
+    Q_PROPERTY(QVariantList documents READ documents NOTIFY documentsChanged)
     // ---- recent files ----
     Q_PROPERTY(QAbstractItemModel* recentFiles READ recentFiles CONSTANT)
     Q_PROPERTY(int recentCount READ recentCount NOTIFY recentChanged)
@@ -183,7 +184,11 @@ public:
     QString undoText() const { return undoText_; }
     QString redoText() const { return redoText_; }
     QString windowTitle() const;
-
+    QVariantList documents() const;
+    // B10: makes the open document `id` the active one (a tab clicked). False for an unknown id.
+    Q_INVOKABLE bool activate(const QString& id);
+    // The next (step 1) or previous (-1) open document becomes active, wrapping round.
+    Q_INVOKABLE void activateNext(int step = 1);
     QAbstractItemModel* recentFiles() const { return recent_; }
     RecentFilesModel* recentModel() const { return recent_; }
     int recentCount() const { return recent_->rowCount(); }
@@ -227,6 +232,7 @@ public:
 signals:
     void sessionChanged();
     void documentChanged();
+    void documentsChanged(); // a document opened, closed, renamed, saved, became dirty or clean, or became active
     void recentChanged();
     void jobsChanged();
     void recoveriesChanged();
@@ -267,6 +273,8 @@ private:
     doc::DocStatePtr modelState_;
     doc::BuildResultPtr modelBuild_;
 
+    std::string shownId_;         // the document id documentChanged last announced (two documents can look alike)
+    QVariantList shownDocuments_; // what documentsChanged last announced
     QString title_, path_, lockHolder_, lockSince_, undoText_, redoText_;
     bool dirty_ = false, readOnly_ = false, lockStale_ = false, canUndo_ = false, canRedo_ = false;
 

@@ -64,6 +64,8 @@ std::vector<SketchEntId> refsOf(const sketch::Entity& e)
                 out = {g.center};
             } else if constexpr (std::is_same_v<T, sketch::Ellipse>) {
                 out = {g.center, g.majorEnd};
+            } else if constexpr (std::is_same_v<T, sketch::EllipseArc>) {
+                out = {g.center, g.majorEnd, g.start, g.end};
             } else if constexpr (std::is_same_v<T, sketch::Spline>) {
                 out = g.controlPoints;
             }
@@ -179,6 +181,14 @@ void copyCurves(Builder& B, const Source& s, const std::map<SketchEntId, SketchE
                     g.center = m(g.center);
                     g.majorEnd = m(g.majorEnd);
                     circle = true; // its minor radius: Equal to the source's
+                } else if constexpr (std::is_same_v<T, sketch::EllipseArc>) {
+                    g.center = m(g.center);
+                    g.majorEnd = m(g.majorEnd);
+                    g.start = m(g.start);
+                    g.end = m(g.end);
+                    if (mirrored)
+                        g.ccw = !g.ccw;
+                    circle = true;
                 } else if constexpr (std::is_same_v<T, sketch::Spline>) {
                     for (SketchEntId& p : g.controlPoints)
                         p = m(p);

@@ -65,6 +65,7 @@ Each file exists as `_mm.nc` and `_inch.nc`.
 | 30-arcs-r | R format | |
 | 31-dwell-ms-g28 | dwell in milliseconds, G28 retracts | `G89 ... P200`; `G91 G28 Z0.` then `G90` |
 | 32-helical-dwell-ms | `G4 P500` | |
+| 33-path-g64-p | pathMode = G64, pathTolerance = 0.02 mm | `G64 P0.02` (mm) or `G64 P0.0008` (inch) after the safe start, not cancelled; the warning that P on G64 is not in RS274/NGC (N 3.5.14 has G61, G61.1 and G64 without P) |
 
 ## Feature matrix
 
@@ -118,7 +119,7 @@ Each file exists as `_mm.nc` and `_inch.nc`.
 ## G and M words this post can write (for T-043)
 
 G0 G1 G2 G3 G4 G17 G18 G19 G20 G21 G28 G40 G41 G42 G43 G49 G53 G54 G55 G56 G57 G58 G59 G59.1 G59.2 G59.3 G80 G81 G82
-G83 G84 G85 G89 G90 G91 G94 G98 G99; M1 M3 M4 M5 M6 M30 and the codes of coolantCodes (default M7 M8 M9). Other
+G83 G84 G85 G89 G90 G91 G94 G98 G99, and with pathMode G61 or G64 (G64 P with pathTolerance); M1 M3 M4 M5 M6 M30 and the codes of coolantCodes (default M7 M8 M9). Other
 words: N O T S F H D X Y Z I J K R Q P, comments, `%`. Forms: `G0 G53 Z0.` (machine coordinates), `G91 G28 Z0.`
 (home through the current point), `G4 P<seconds>` or `P<integer ms>`, G82/G89 P in the same unit.
 

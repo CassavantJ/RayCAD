@@ -185,7 +185,14 @@ var paths = {
                         + "M 10.5 10.75 A 2.75 2.75 0 1 1 5 10.75 A 2.75 2.75 0 1 1 10.5 10.75 Z M 7.75 8 V 2" },
     // Flat area: a stepped block seen from the side, rings drawn above its two flat tops.
     "op-flatarea3d": { d: "M 1.75 13.5 H 14.25 V 9.5 H 8.5 V 6.5 H 1.75 Z "
-                          + "M 2.5 4.5 H 7.75 M 9.25 7.5 H 13.5 M 3.5 2.5 H 6.75" }
+                          + "M 2.5 4.5 H 7.75 M 9.25 7.5 H 13.5 M 3.5 2.5 H 6.75" },
+    // 2D drawings: a sheet (its border, a view on it, the title block in the corner); a view and the view projected
+    // from it, on one line; an arrow up out of a tray (export); a printer with its sheet; four corners (fit).
+    "drawing": { d: "M 1.75 3 H 14.25 V 13 H 1.75 Z M 8.75 13 V 10.25 H 14.25 M 3.75 5 H 7.25 V 8.5 H 3.75 Z" },
+    "view-projected": { d: "M 1.75 5 H 6.25 V 11 H 1.75 Z M 10.25 5 H 14.25 V 11 H 10.25 Z M 7.5 8 H 9" },
+    "export": { d: "M 8 10.25 V 2 M 5.25 4.75 L 8 2 L 10.75 4.75 M 2.75 8.5 V 13.75 H 13.25 V 8.5" },
+    "print": { d: "M 4.5 6 V 2 H 11.5 V 6 M 4.5 11.5 H 2.25 V 6 H 13.75 V 11.5 H 11.5 M 4.5 9.25 H 11.5 V 14 H 4.5 Z" },
+    "fit": { d: "M 2.25 6 V 2.25 H 6 M 10 2.25 H 13.75 V 6 M 13.75 10 V 13.75 H 10 M 6 13.75 H 2.25 V 10" }
 };
 
 function path(name) {

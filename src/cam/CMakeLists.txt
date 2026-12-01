@@ -23,6 +23,8 @@ add_library(ray_cam STATIC
     json_number.h
     state.cpp    # OperationRegistry, operationInputHash (task T-032)
     state.h
+    pattern.cpp # gap row 2.10: the copies of a patterned operation's toolpath
+    pattern.h
     stock.cpp    # in-process stock: carried into a later setup's frame and sliced (task T-075)
     stock.h
     toolpath.cpp # Toolpath::serialize, deserialize, hash: the RCTP format

@@ -620,6 +620,32 @@ private:
         addEntity(Entity{newId(), Ellipse{pc, pm, minor}, c}, layer);
         return true;
     }
+    bool ellipseArc(Vec2 centre, Vec2 majorEnd, double minor, Vec2 start, Vec2 end, bool ccw, const std::string& layer)
+    {
+        if (!inRange(centre) || !inRange(majorEnd) || !inRange(start) || !inRange(end)) {
+            warn("entities beyond " + std::to_string(static_cast<long long>(lim_.maxCoordinate)) +
+                 " mm from the origin were left out");
+            return false;
+        }
+        if (!(minor > kDxfMergeTolerance) || dist(start, end) <= kDxfMergeTolerance) {
+            warn("elliptical arcs of zero size were left out");
+            return false;
+        }
+        if (!room()) {
+            return false;
+        }
+        const bool c = isConstruction(layer);
+        const SketchEntId pc = pointAt(centre, c, layer);
+        const SketchEntId pm = pointAt(majorEnd, true, layer);
+        const SketchEntId ps = pointAt(start, c, layer);
+        const SketchEntId pe = pointAt(end, c, layer);
+        if (pc == pm || ps == pe || pc == ps || pc == pe) {
+            warn("elliptical arcs of zero size were left out");
+            return false;
+        }
+        addEntity(Entity{newId(), EllipseArc{pc, pm, ps, pe, minor, ccw}, c}, layer);
+        return true;
+    }
     bool spline(const std::vector<Vec2>& poles, int degree, bool closed, const std::string& layer)
     {
         for (const Vec2& p : poles) {
@@ -1228,6 +1254,23 @@ void Importer::ellipse(const Record& r, const Xf& xf, const std::string& layer, 
         // A whole ellipse becomes an ellipse; a part of one (an elliptical arc) has no sketch entity yet.
         const double whole = *t1 - *t0;
         const auto sim = xf.similarityScale();
+        if (!(whole >= 2 * kPi - 1e-12 || whole == 0) && sim && *ratio > 0 && *ratio < 1) {
+            // A part of an ellipse: an elliptical arc from parameter 41 to 42, counter-clockwise for +Z.
+            const Vec2 c{*cx, *cy};
+            const Vec2 major{*mx, *my};
+            const double rad = norm(major);
+            if (!(rad > 0)) {
+                warn("damaged ELLIPSE entities were left out");
+                return;
+            }
+            const Vec2 minorDir = *nz > 0 ? perpLeft(major) : -1.0 * perpLeft(major);
+            const auto at = [&](double t) {
+                return c + dmath::cos(t) * major + (dmath::sin(t) * *ratio) * minorDir;
+            };
+            ok = ellipseArc(xf.apply(c), xf.apply(c + major), rad * *ratio * *sim, xf.apply(at(*t0)), xf.apply(at(*t1)),
+                            (*nz > 0) == (xf.det() > 0), layer);
+            return;
+        }
         if ((whole >= 2 * kPi - 1e-12 || whole == 0) && sim && *ratio > 0 && *ratio < 1) {
             const Vec2 c{*cx, *cy};
             const Vec2 major{*mx, *my};
@@ -1239,8 +1282,7 @@ void Importer::ellipse(const Record& r, const Xf& xf, const std::string& layer, 
             ok = ellipse(xf.apply(c), xf.apply(c + major), rad * *ratio * *sim, layer);
             return;
         }
-        warn(sim ? "elliptical arcs were left out (the sketch has whole ellipses only)"
-                 : "ellipses in blocks inserted with unequal X and Y scales were left out");
+        warn("ellipses in blocks inserted with unequal X and Y scales were left out");
         ignore("ELLIPSE");
         return;
     }

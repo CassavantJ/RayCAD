@@ -303,11 +303,16 @@ int gGroup(int g)
         return 10;
     case 1870:
         return 20; // Haas G187 smoothing: a group of its own
+    case 610:
     case 611:
     case 640:
         return 13; // path control [N table 4]
     case 50:
         return 21; // Mazak G05 high-speed mode: a group of its own
+    case 51:
+        return 22; // FANUC G05.1 AI contour control: a group of its own
+    case 80:
+        return 23; // FANUC G08 AI advanced preview control: a group of its own
     default:
         return 12; // work offsets
     }
@@ -329,9 +334,11 @@ bool gKnown(int g, const Dialect& d)
     }
     switch (d.family) {
     case Family::Ngc:
-        return g == 591 || g == 592 || g == 593; // [N 3.5.13]
+        // [N 3.5.13] G59.1-G59.3; [N 3.5.14] G61, G61.1, G64 path control (no motion)
+        return g == 591 || g == 592 || g == 593 || g == 610 || g == 611 || g == 640;
     case Family::Fanuc:
-        return g == 541 || g == 730 || g == 740; // [F1, ASSUMPTION]
+        // [F1, ASSUMPTION] G54.1, G73, G74; G05.1 (Q1 / Q0) and G08 (P1 / P0), no motion
+        return g == 541 || g == 730 || g == 740 || g == 51 || g == 80;
     case Family::Haas:
         // G110-G129 and G154 P1-P99 extra work offsets, G73, G74, G187 [H1 per haas-ngc.md word list]
         return (g >= 1100 && g <= 1290 && g % 10 == 0) || g == 1540 || g == 730 || g == 740 || g == 1870;
@@ -809,11 +816,13 @@ private:
         if (hasW('R') && !arcBlock && !cycleBlock) {
             error(line_, "word-context", "R outside an arc or a canned cycle");
         }
-        if (hasW('Q') && !(cycleBlock && (effMotion == 830 || (effMotion == 730 && d_.family != Family::Ngc)))) {
+        if (hasW('Q') && !hasG(51) &&
+            !(cycleBlock && (effMotion == 830 || (effMotion == 730 && d_.family != Family::Ngc)))) {
             error(line_, "word-context", "Q outside G83 / G73 [N 3.5.16.4]");
         }
         if (hasW('P')) {
-            bool ok = hasG(40) || hasG(541) || hasG(1540) || (hasG(1870) && !d_.haasClassic) || hasG(50);
+            bool ok = hasG(40) || hasG(541) || hasG(1540) || (hasG(1870) && !d_.haasClassic) || hasG(50) || hasG(80) ||
+                      (hasG(640) && d_.family == Family::Ngc); // G64 P: a tolerance some RS274 controls read
             if (cycleBlock) {
                 switch (effMotion) {
                 case 820:
@@ -1068,6 +1077,16 @@ private:
         // Mazak G05 P2 (high-speed mode on) / G05 P0 (off), G61.1 / G64: no motion [ASSUMPTION, M not read].
         if (hasG(50) && (!hasW('P') || w['P'].point || (w['P'].value != 0 && w['P'].value != 2))) {
             error(line_, "bad-g05", "G05 needs P2 or P0");
+        }
+        // FANUC G05.1 Q1 / Q0 and G08 P1 / P0: no motion [F1, ASSUMPTION].
+        if (hasG(51) && (!hasW('Q') || w['Q'].point || (w['Q'].value != 0 && w['Q'].value != 1))) {
+            error(line_, "bad-g05-1", "G05.1 needs Q1 or Q0");
+        }
+        if (hasG(80) && (!hasW('P') || w['P'].point || (w['P'].value != 0 && w['P'].value != 1))) {
+            error(line_, "bad-g08", "G08 needs P1 or P0");
+        }
+        if (hasG(640) && hasW('P') && (w['P'].value <= 0)) {
+            error(line_, "bad-g64", "G64 P must be positive");
         }
         const bool axisWords = hasW('X') || hasW('Y') || hasW('Z');
         // 19. home [N 3.5.8]

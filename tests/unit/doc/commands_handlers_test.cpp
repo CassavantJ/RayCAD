@@ -72,6 +72,12 @@ TEST_CASE("the built-in registry has the seven model commands and document.impor
                                                         "cam.setup.remove",
                                                         "cam.setup.reorder",
                                                         "document.import",
+                                                        "drawing.add", // 2D drawings
+                                                        "drawing.remove",
+                                                        "drawing.set",
+                                                        "drawing.view.add",
+                                                        "drawing.view.move",
+                                                        "drawing.view.remove",
                                                         "feature.add",
                                                         "feature.chamfer.add",
                                                         "feature.chamfer.edit",

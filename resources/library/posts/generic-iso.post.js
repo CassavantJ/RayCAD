@@ -30,7 +30,7 @@
 //
 // G AND M WORDS THIS POST CAN WRITE (for the independent G-code reader, T-043)
 //  G0 G1 G2 G3 G4 G17 G18 G19 G20 G21 G28 G40 G41 G42 G43 G49 G53 G54..G59 G59.1 G59.2 G59.3 G80 G81 G82 G83 G84 G85
-//  G89 G90 G91 G94 G98 G99; M1 M3 M4 M5 M6 M30 and the coolant codes of property coolantCodes (default M7 M8 M9).
+//  G89 G90 G91 G94 G98 G99, and with pathMode G61 or G64 (with pathTolerance: G64 P..); M1 M3 M4 M5 M6 M30 and the coolant codes of property coolantCodes (default M7 M8 M9).
 //  Other words: N O T S F H D X Y Z I J K R Q P, comments in ( ), "%" at start and end.
 
 "use strict";
@@ -162,6 +162,14 @@ definePost({
     arcFormat: { type: "enum", title: "Arc centre format", default: "IJK", values: ["IJK", "R"], group: "Motion",
       description: "IJK (centre offsets) or R (radius; arcs split at 90 degrees, as radius arcs near 180 degrees are " +
         "ill-conditioned [N 3.5.3.1])." },
+    pathMode: { type: "enum", title: "Path control mode", default: "off", values: ["off", "G64", "G61"],
+      group: "Motion", description: "Written once after the safe start: G64 continuous (the control may round corners " +
+        "to keep the feed up) or G61 exact path [N 3.5.14]. off: write neither and leave the control in its own mode. " +
+        "The mode stays in effect after the program." },
+    pathTolerance: { type: "number", title: "G64 path tolerance (mm)", default: 0, min: 0, max: 1, group: "Motion",
+      description: "With pathMode G64: the largest distance from the programmed path the control may round by, in mm " +
+        "(written as G64 P.. in the program's units). 0: G64 alone. P on G64 is not in RS274/NGC [N 3.5.14]: some controls (for " +
+        "example LinuxCNC) read it, others raise an alarm; a warning is given when it is used." },
   },
 
   onProgramStart(ctx, out) {
@@ -171,6 +179,8 @@ definePost({
     this.coolantCodes = parseCoolantCodes(p.coolantCodes, out);
     this.arcFormat = p.arcFormat;
     this.dwellUnits = p.dwellUnits;
+    this.pathMode = p.pathMode;
+    this.pathTolerance = p.pathTolerance;
     this.wcs = this.wcsCode(ctx.workOffset, out);
     // toolChangeRetract none is accepted only when the user asserts that M6 leaves Z retracted: otherwise the first X/Y
     // move after a tool change would run at an unknown height (RS274/NGC's M6 leaves the axes where they are [N 3.6.3]).
@@ -226,6 +236,14 @@ definePost({
     }
     out.block(out.modal("units", this.units));
     out.block(out.modal("plane", "G17"), "G40", "G49", "G80", out.modal("distance", "G90"), "G94");
+    // Path control mode [N 3.5.14], once for the whole program.
+    if (this.pathMode === "G64" && this.pathTolerance > 0) {
+      out.warn("post property pathTolerance: G64 P is not in RS274/NGC; check that the control reads it");
+      out.block("G64", out.word("P", this.inch ? this.pathTolerance / 25.4 : this.pathTolerance,
+        { decimals: this.inch ? 4 : 3 }));
+    } else if (this.pathMode !== "off") {
+      out.block(this.pathMode);
+    }
   },
 
   wcsCode(offset, out) {

@@ -1,0 +1,321 @@
+// The drawing data model's helpers (model.h).
+#include <ray_drawing/model.h>
+
+#include <cmath>
+#include <set>
+
+namespace ray::drawing {
+namespace {
+
+Vec3 add(Vec3 a, Vec3 b)
+{
+    return {a.x + b.x, a.y + b.y, a.z + b.z};
+}
+Vec3 mul(double k, Vec3 a)
+{
+    return {k * a.x, k * a.y, k * a.z};
+}
+double dot(Vec3 a, Vec3 b)
+{
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+Vec3 cross(Vec3 a, Vec3 b)
+{
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+std::optional<Vec3> unit(Vec3 a)
+{
+    const double n = std::sqrt(dot(a, a));
+    if (!(n > 1e-12) || !std::isfinite(n)) {
+        return std::nullopt;
+    }
+    return mul(1 / n, a);
+}
+
+// dir and up made orthonormal (up keeps its side of dir).
+Result<ViewFrame> orthonormal(Vec3 dir, Vec3 up)
+{
+    auto d = unit(dir);
+    if (!d) {
+        return tl::unexpected(Error{ErrorCode::InvalidArgument, "A view direction must not be zero", {}});
+    }
+    auto u = unit(add(up, mul(-dot(up, *d), *d)));
+    if (!u) {
+        return tl::unexpected(
+            Error{ErrorCode::InvalidArgument, "A view's up direction must not be along its view direction", {}});
+    }
+    return ViewFrame{*d, *u};
+}
+
+Vec3 neg(Vec3 a)
+{
+    return {-a.x, -a.y, -a.z};
+}
+
+} // namespace
+
+Vec3 ViewFrame::right() const
+{
+    return cross(dir, up);
+}
+
+const Drawing* DrawingSet::find(const DrawingId& id) const
+{
+    for (const Drawing& d : drawings) {
+        if (d.id == id) {
+            return &d;
+        }
+    }
+    return nullptr;
+}
+
+Vec2 sheetSizeMm(const Sheet& sheet)
+{
+    Vec2 s{};
+    switch (sheet.size) {
+    case SheetSize::A4:
+        s = {297, 210};
+        break;
+    case SheetSize::A3:
+        s = {420, 297};
+        break;
+    case SheetSize::A2:
+        s = {594, 420};
+        break;
+    case SheetSize::A1:
+        s = {841, 594};
+        break;
+    case SheetSize::A0:
+        s = {1189, 841};
+        break;
+    case SheetSize::AnsiA:
+        s = {279.4, 215.9};
+        break;
+    case SheetSize::AnsiB:
+        s = {431.8, 279.4};
+        break;
+    case SheetSize::AnsiC:
+        s = {558.8, 431.8};
+        break;
+    case SheetSize::AnsiD:
+        s = {863.6, 558.8};
+        break;
+    case SheetSize::AnsiE:
+        s = {1117.6, 863.6};
+        break;
+    case SheetSize::Custom:
+        return {sheet.width, sheet.height};
+    }
+    if (sheet.orientation == Orientation::Portrait) {
+        std::swap(s.x, s.y);
+    }
+    return s;
+}
+
+const char* sheetSizeName(SheetSize size)
+{
+    switch (size) {
+    case SheetSize::A4:
+        return "A4";
+    case SheetSize::A3:
+        return "A3";
+    case SheetSize::A2:
+        return "A2";
+    case SheetSize::A1:
+        return "A1";
+    case SheetSize::A0:
+        return "A0";
+    case SheetSize::AnsiA:
+        return "ANSI A";
+    case SheetSize::AnsiB:
+        return "ANSI B";
+    case SheetSize::AnsiC:
+        return "ANSI C";
+    case SheetSize::AnsiD:
+        return "ANSI D";
+    case SheetSize::AnsiE:
+        return "ANSI E";
+    case SheetSize::Custom:
+        return "Custom";
+    }
+    return "Custom";
+}
+
+Result<ViewFrame> baseFrame(const View& view)
+{
+    const double s = 1 / std::sqrt(3.0);
+    switch (view.orient) {
+    case Orient::Front:
+        return ViewFrame{{0, 1, 0}, {0, 0, 1}};
+    case Orient::Back:
+        return ViewFrame{{0, -1, 0}, {0, 0, 1}};
+    case Orient::Right:
+        return ViewFrame{{-1, 0, 0}, {0, 0, 1}};
+    case Orient::Left:
+        return ViewFrame{{1, 0, 0}, {0, 0, 1}};
+    case Orient::Top:
+        return ViewFrame{{0, 0, -1}, {0, 1, 0}};
+    case Orient::Bottom:
+        return ViewFrame{{0, 0, 1}, {0, -1, 0}};
+    case Orient::Iso:
+        return orthonormal({-s, s, -s}, {0, 0, 1});
+    case Orient::Custom:
+        return orthonormal(view.dir, view.up);
+    }
+    return ViewFrame{};
+}
+
+ViewFrame projectedFrame(const ViewFrame& p, Side side)
+{
+    const Vec3 r = p.right();
+    switch (side) {
+    case Side::Right:
+        return {neg(r), p.up};
+    case Side::Left:
+        return {r, p.up};
+    case Side::Top:
+        return {neg(p.up), p.dir};
+    case Side::Bottom:
+        return {p.up, neg(p.dir)};
+    }
+    return p;
+}
+
+Side placementSide(Side side, ProjectionAngle angle)
+{
+    if (angle == ProjectionAngle::Third) {
+        return side;
+    }
+    switch (side) {
+    case Side::Right:
+        return Side::Left;
+    case Side::Left:
+        return Side::Right;
+    case Side::Top:
+        return Side::Bottom;
+    case Side::Bottom:
+        return Side::Top;
+    }
+    return side;
+}
+
+const View* findView(const Sheet& sheet, const ViewId& id)
+{
+    for (const View& v : sheet.views) {
+        if (v.id == id) {
+            return &v;
+        }
+    }
+    return nullptr;
+}
+
+namespace {
+
+Result<ViewFrame> frameOf(const Sheet& sheet, const View& view, std::map<ViewId, ViewFrame>& done,
+                          std::set<ViewId>& busy)
+{
+    if (auto it = done.find(view.id); it != done.end()) {
+        return it->second;
+    }
+    if (view.kind == ViewKind::Base) {
+        auto f = baseFrame(view);
+        if (f) {
+            done[view.id] = *f;
+        }
+        return f;
+    }
+    const View* parent = view.parent ? findView(sheet, *view.parent) : nullptr;
+    if (parent == nullptr) {
+        return tl::unexpected(
+            Error{ErrorCode::InvalidArgument, "The view '" + view.name + "' has no parent view on its sheet", {}});
+    }
+    if (!busy.insert(view.id).second) {
+        return tl::unexpected(Error{ErrorCode::InvalidArgument, "The view '" + view.name + "' is its own parent", {}});
+    }
+    auto pf = frameOf(sheet, *parent, done, busy);
+    if (!pf) {
+        return pf;
+    }
+    ViewFrame f = *pf;
+    if (view.kind == ViewKind::Projected) {
+        f = projectedFrame(*pf, view.side);
+    } else if (view.kind == ViewKind::Section) {
+        const Vec3 r = pf->right();
+        const Vec3 u = pf->up;
+        auto t = unit(add(mul(view.cutB.x - view.cutA.x, r), mul(view.cutB.y - view.cutA.y, u)));
+        if (!t) {
+            return tl::unexpected(
+                Error{ErrorCode::InvalidArgument, "The section line of '" + view.name + "' has no length", {}});
+        }
+        // Looking along a->b turned a quarter turn counter-clockwise on the parent ((d x u) x d = u), or the other way.
+        Vec3 w = cross(*t, pf->dir);
+        if (view.flip) {
+            w = neg(w);
+        }
+        // Up: of t, -t, d, -d, the one nearest the up of the projected view looking the same way.
+        const double wr = dot(w, r);
+        const double wu = dot(w, u);
+        const Side from =
+            std::abs(wr) >= std::abs(wu) ? (wr < 0 ? Side::Right : Side::Left) : (wu < 0 ? Side::Top : Side::Bottom);
+        const Vec3 want = projectedFrame(*pf, from).up;
+        const Vec3 candidates[] = {*t, neg(*t), pf->dir, neg(pf->dir)};
+        Vec3 best = candidates[0];
+        double bestDot = -2;
+        for (const Vec3& c : candidates) {
+            if (dot(c, want) > bestDot) {
+                bestDot = dot(c, want);
+                best = c;
+            }
+        }
+        f = ViewFrame{w, best};
+    }
+    busy.erase(view.id);
+    done[view.id] = f;
+    return f;
+}
+
+} // namespace
+
+Result<std::map<ViewId, ViewFrame>> viewFrames(const Sheet& sheet)
+{
+    std::map<ViewId, ViewFrame> done;
+    for (const View& v : sheet.views) {
+        std::set<ViewId> busy;
+        auto f = frameOf(sheet, v, done, busy);
+        if (!f) {
+            return tl::unexpected(f.error());
+        }
+    }
+    return done;
+}
+
+Scale viewScale(const Sheet& sheet, const View& view)
+{
+    const View* at = &view;
+    for (int guard = 0; at != nullptr && guard < 64; ++guard) {
+        if (at->scale) {
+            return *at->scale;
+        }
+        if (at->kind == ViewKind::Base || at->kind == ViewKind::Detail || !at->parent) {
+            break;
+        }
+        at = findView(sheet, *at->parent);
+    }
+    if (view.kind == ViewKind::Detail && at == &view) {
+        // A detail view without a scale of its own: twice its parent's.
+        if (view.parent) {
+            if (const View* p = findView(sheet, *view.parent)) {
+                const Scale ps = viewScale(sheet, *p);
+                return ps.den % 2 == 0 ? Scale{ps.num, ps.den / 2} : Scale{ps.num * 2, ps.den};
+            }
+        }
+    }
+    return sheet.scale;
+}
+
+std::string scaleText(Scale s)
+{
+    return std::to_string(s.num) + ":" + std::to_string(s.den);
+}
+
+} // namespace ray::drawing

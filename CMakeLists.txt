@@ -123,6 +123,7 @@ add_subdirectory(src/core)
 add_subdirectory(src/kernel)
 add_subdirectory(src/naming)
 add_subdirectory(src/sketch)
+add_subdirectory(src/drawing) # 2D drawings: views, sheets, DXF
 add_subdirectory(src/lib)
 add_subdirectory(src/cam)
 add_subdirectory(src/doc)

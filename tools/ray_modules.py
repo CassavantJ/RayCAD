@@ -15,13 +15,14 @@ MODULE_DEPS = {
     "naming": ["core", "kernel"],
     "sketch": ["core", "kernel"],
     "lib": ["core"],
-    "doc": ["core", "kernel", "naming", "sketch", "cam"],
+    "drawing": ["core", "kernel", "naming", "sketch"],  # 2D drawings: views, sheets, DXF
+    "doc": ["core", "kernel", "naming", "sketch", "cam", "drawing"],
     "store": ["core", "doc"],
     "cam": ["core", "kernel", "naming", "lib"],
     "sim": ["core", "kernel", "cam", "lib"],
     "post": ["core", "cam", "lib"],
     "gcode": ["core"],  # feature gap 9: the product's G-code reader
-    "api": ["core", "kernel", "naming", "sketch", "lib", "doc", "store", "cam", "sim", "post", "gcode"],
+    "api": ["core", "kernel", "naming", "sketch", "lib", "doc", "store", "cam", "sim", "post", "gcode", "drawing"],
     "render": ["core", "kernel", "sim"],
     "ui": ["api", "render"],
 }
@@ -46,7 +47,7 @@ HEADER_OWNER = {
 OCCT_MODULES = {"kernel"}
 QT_MODULES = {"ui", "render"}
 # PLAN.md section 0.4 rule 2: these never link render or ui, directly or through another module.
-NO_UI_MODULES = ["cam", "post", "sim", "kernel", "naming", "doc", "store", "gcode"]
+NO_UI_MODULES = ["cam", "post", "sim", "kernel", "naming", "doc", "store", "gcode", "drawing"]
 UI_SIDE_MODULES = {"render", "ui"}
 # PLAN.md section 0.4 rule 4 and section 8: code that must not call the platform math library.
 DETERMINISTIC_DIRS = ["src/cam", "src/post", "src/naming", "src/sketch", "src/sim", "src/gcode"]

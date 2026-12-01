@@ -331,8 +331,23 @@ void ViewportItem::setScene(SceneController* scene)
     scene_ = scene;
     if (scene_) {
         scene_->attachViewport(front_.get());
+        sceneConnections_ << connect(
+            scene_, &SceneController::documentKeyChanged, this, [this](const QString& previous, const QString& next) {
+                if (!previous.isEmpty())
+                    documentCameras_[previous] = camera();
+                const auto it = documentCameras_.find(next);
+                cameraToRestore_ =
+                    it != documentCameras_.end() ? std::optional<render::Camera>(it->second) : std::nullopt;
+            });
         sceneConnections_ << connect(scene_, &SceneController::firstMeshesShown, this, [this] {
-            // A new model: frame it at once (no transition from wherever the last one was).
+            // A document shown again: where its view was. A new model: frame it at once (no transition from
+            // wherever the last one was).
+            if (cameraToRestore_) {
+                setCamera(*cameraToRestore_);
+                cameraToRestore_.reset();
+                emit contentChanged();
+                return;
+            }
             const Box3 box = contentBounds();
             const render::Camera cam =
                 render::standardViewCamera(render::StandardView::Iso, box, aspect(), perspective(), camera().fovDeg);

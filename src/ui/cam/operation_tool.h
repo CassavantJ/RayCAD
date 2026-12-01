@@ -85,6 +85,9 @@ class OperationToolModel : public QObject {
     Q_PROPERTY(QString type READ type NOTIFY typeChanged)
     Q_PROPERTY(QString typeTitle READ typeTitle NOTIFY typeChanged)
     Q_PROPERTY(SchemaFormModel* form READ form CONSTANT)
+    // Gap row 2.10: the pattern of copies of the toolpath (cam.h OpPattern) as a form of its own: mode none, linear
+    // (copies and spacing along X and Y) or circular (copies, angle, centre).
+    Q_PROPERTY(SchemaFormModel* patternForm READ patternForm CONSTANT)
     // Field text by key: name, clearance, retract, feedPlane, top, bottom, rpm, feedCut, feedPlunge, feedRamp,
     // feedLeadIn, feedLeadOut (text), coolant (string), clockwise (bool), stickOut, toolNumber (text).
     Q_PROPERTY(QVariantMap values READ values NOTIFY valuesChanged)
@@ -190,6 +193,7 @@ public:
     QString type() const { return type_; }
     QString typeTitle() const;
     SchemaFormModel* form() const { return form_; }
+    SchemaFormModel* patternForm() const { return patternForm_; }
     QVariantMap values() const { return values_; }
     QVariantMap fullValues() const;
     QVariantMap fieldMessages() const;
@@ -367,6 +371,7 @@ private:
     QPointer<ToolpathDisplay> display_;
     QPointer<ToolLibraryModel> tools_;
     SchemaFormModel* form_ = nullptr;
+    SchemaFormModel* patternForm_ = nullptr;
     // The library stack listened to (the app's; a new session's stack is listened to anew).
     lib::LibraryStack* stackSubscribed_ = nullptr;
     int stackListener_ = 0;
