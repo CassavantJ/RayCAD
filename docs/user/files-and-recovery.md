@@ -174,7 +174,8 @@ The mesh becomes one body made of flat triangles (flat areas of a small mesh are
 reference, not editable geometry: you can move it into place (Move Body), measure it and snap to its corners, and use
 it as the stock of a CAM setup, but a fillet, hole, extrude or direct edit on it is refused. Only a closed mesh is a
 solid and can be stock; an open one is kept as surfaces, with a warning. Meshes of more than 100,000 triangles import
-with a warning (they are slow to show and to machine); more than 2,000,000 are refused.
+with a warning (they are slow to show and to machine); more than 2,000,000 are refused. More in
+[STL meshes](stl-import.md).
 
 ## Exporting
 
