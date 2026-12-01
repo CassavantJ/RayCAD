@@ -813,20 +813,21 @@ Status addStandardsActions(AppImpl& app)
 {
     Value series =
         Value::object({{"enum", Value::array({Value::string("iso_metric_coarse"), Value::string("iso_metric_fine"),
-                                              Value::string("unc"), Value::string("unf")})},
+                                              Value::string("unc"), Value::string("unf"),
+                                              Value::string("npt")})}, // npt: feature gap 10
                        {"description", Value::string("One series; all when omitted")}});
     ActionInfo info{"standards.threads.list",
                     "Thread Sizes",
                     "Model",
-                    "Lists the thread series (ISO metric coarse and fine, UNC, UNF) with major diameter, pitch or "
-                    "threads per inch and tap drill of each size, for the hole feature's thread",
+                    "Lists the thread series (ISO metric coarse and fine, UNC, UNF, NPT pipe) with major diameter, "
+                    "pitch or threads per inch and tap drill of each size, for the hole feature's thread",
                     schemaOf(Value::object({{"series", std::move(series)}})),
                     "",
                     false,
                     false,
                     false};
-    return app.actions().add(
-        std::move(info), [](std::string_view argsJson, Caller, JobContext&) -> Result<ActionResult> {
+    Status added =
+        app.actions().add(std::move(info), [](std::string_view argsJson, Caller, JobContext&) -> Result<ActionResult> {
             auto args = parseArgs(argsJson);
             if (!args) {
                 return tl::unexpected<Error>(args.error());
@@ -841,6 +842,33 @@ Status addStandardsActions(AppImpl& app)
             }
             return result(std::move(*parsed));
         });
+    if (!added) {
+        return added;
+    }
+    // Feature gap 10: screw clearance holes, counterbores and countersinks by screw size (resources/standards/
+    // screws.json), for the hole feature.
+    ActionInfo screws{
+        "standards.screws.list",
+        "Screw Clearance Sizes",
+        "Model",
+        "Lists clearance holes (close, normal, loose), socket head counterbores and flat head countersinks "
+        "by screw size, metric and inch, with the public sources and rules they come from",
+        schemaOf(Value::object({})),
+        "",
+        false,
+        false,
+        false};
+    return app.actions().add(std::move(screws), [](std::string_view, Caller, JobContext&) -> Result<ActionResult> {
+        auto list = doc::features::screwListJson();
+        if (!list) {
+            return tl::unexpected<Error>(list.error());
+        }
+        auto parsed = json::parse(*list);
+        if (!parsed) {
+            return fail(ErrorCode::Internal, "The screw table could not be read: " + parsed.error().message);
+        }
+        return result(std::move(*parsed));
+    });
 }
 
 } // namespace

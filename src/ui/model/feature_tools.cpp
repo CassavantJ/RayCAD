@@ -631,8 +631,10 @@ void FeatureToolModel::open(const QString& type, std::optional<FeatureId> editId
     } else {
         prefillFromSelection();
     }
-    if (type_ == QLatin1String("hole"))
+    if (type_ == QLatin1String("hole")) {
         loadThreads();
+        loadScrews(); // feature gap 10
+    }
     if (blendType(type_)) {
         if (selection_) {
             savedFilter_ = selection_->filterMask();
@@ -784,6 +786,11 @@ void FeatureToolModel::defaults()
         values_[QStringLiteral("size")] = inch ? QStringLiteral("1/4-20 UNC") : QStringLiteral("M6x1");
         values_[QStringLiteral("threadClass")] = QString();
         values_[QStringLiteral("threadDepth")] = QString();
+        // Feature gap 10: no screw chosen; the series offered first follows the document's units.
+        values_[QStringLiteral("screwSeries")] =
+            inch ? QStringLiteral("inch_socket_head") : QStringLiteral("iso_metric_socket_head");
+        values_[QStringLiteral("screwSize")] = QString();
+        values_[QStringLiteral("screwFit")] = QStringLiteral("normal");
     } else if (type_ == QLatin1String("datum_plane")) {
         values_[QStringLiteral("base")] = QStringLiteral("xy");
         values_[QStringLiteral("offset")] = len;
@@ -906,6 +913,16 @@ void FeatureToolModel::loadFeature(const doc::Feature& f)
             values_[QStringLiteral("threadDepth")] =
                 th.contains(QStringLiteral("depth")) ? storedText(th.value(QStringLiteral("depth")), false) : QString();
         }
+        // Feature gap 10: the screw the sizes came from (a record only).
+        const QJsonObject screw = p.value(QStringLiteral("screw")).toObject();
+        if (!screw.isEmpty()) {
+            values_[QStringLiteral("screwSeries")] = screw.value(QStringLiteral("series")).toString();
+            values_[QStringLiteral("screwSize")] = screw.value(QStringLiteral("size")).toString();
+            values_[QStringLiteral("screwFit")] = screw.value(QStringLiteral("fit")).toString(QStringLiteral("normal"));
+        } else {
+            values_[QStringLiteral("screwSize")] = QString();
+            values_[QStringLiteral("screwFit")] = QStringLiteral("normal");
+        }
     } else if (type_ == QLatin1String("datum_plane")) {
         const QJsonObject base = p.value(QStringLiteral("base")).toObject();
         if (base.contains(QStringLiteral("principal")))
@@ -1022,6 +1039,122 @@ void FeatureToolModel::loadThreads()
         emit self->optionsChanged();
         self->schedulePreview();
     });
+}
+
+// Feature gap 10: the screw table (standards.screws.list), read once like the thread table.
+void FeatureToolModel::loadScrews()
+{
+    if (!screwTable_.isEmpty() || screwsLoading_)
+        return;
+    api::IApp* a = app();
+    if (a == nullptr)
+        return;
+    screwsLoading_ = true;
+    JobHandle<api::ActionResult> job = a->actions().invoke("standards.screws.list", "{}", api::Caller::User);
+    QPointer<FeatureToolModel> self(this);
+    job.then([self](Result<api::ActionResult> r) {
+        if (!self)
+            return;
+        self->screwsLoading_ = false;
+        if (!r)
+            return;
+        self->screwTable_ = jsonObject(r->resultJson).value(QStringLiteral("series")).toArray();
+        emit self->optionsChanged();
+    });
+}
+
+void FeatureToolModel::applyScrew()
+{
+    const QString seriesId = values_.value(QStringLiteral("screwSeries")).toString();
+    const QString sizeName = values_.value(QStringLiteral("screwSize")).toString();
+    const QString fit = values_.value(QStringLiteral("screwFit")).toString();
+    if (sizeName.isEmpty())
+        return;
+    for (const QJsonValue& s : screwTable_) {
+        const QJsonObject series = s.toObject();
+        if (series.value(QStringLiteral("id")).toString() != seriesId)
+            continue;
+        const bool inch = series.value(QStringLiteral("system")).toString() == QLatin1String("inch");
+        const QString head = series.value(QStringLiteral("head")).toString();
+        auto length = [inch](const QJsonObject& mm, const QJsonObject& in, const char* key) -> QString {
+            const QJsonValue v = inch ? in.value(QLatin1String(key)) : mm.value(QLatin1String(key));
+            if (!v.isDouble())
+                return {};
+            return QString::number(v.toDouble(), 'g', 6) + (inch ? QStringLiteral(" in") : QStringLiteral(" mm"));
+        };
+        for (const QJsonValue& z : series.value(QStringLiteral("sizes")).toArray()) {
+            const QJsonObject size = z.toObject();
+            if (size.value(QStringLiteral("designation")).toString() != sizeName)
+                continue;
+            const QString clearance =
+                length(size.value(QStringLiteral("clearance")).toObject(),
+                       size.value(QStringLiteral("clearanceIn")).toObject(), fit.toLatin1().constData());
+            if (!clearance.isEmpty())
+                values_[QStringLiteral("diameter")] = clearance;
+            const QJsonObject cb = size.value(QStringLiteral("counterbore")).toObject();
+            const QJsonObject cbIn = size.value(QStringLiteral("counterboreIn")).toObject();
+            const QJsonObject cs = size.value(QStringLiteral("countersink")).toObject();
+            const QJsonObject csIn = size.value(QStringLiteral("countersinkIn")).toObject();
+            if (head == QLatin1String("socket") && !cb.isEmpty()) {
+                values_[QStringLiteral("kind")] = QStringLiteral("counterbore");
+                const QString d = length(cb, cbIn, "diameter"), h = length(cb, cbIn, "depth");
+                if (!d.isEmpty())
+                    values_[QStringLiteral("cboreDiameter")] = d;
+                if (!h.isEmpty())
+                    values_[QStringLiteral("cboreDepth")] = h;
+            } else if (head == QLatin1String("flat") && !cs.isEmpty()) {
+                values_[QStringLiteral("kind")] = QStringLiteral("countersink");
+                if (cs.value(QStringLiteral("angle")).isDouble())
+                    values_[QStringLiteral("csinkAngle")] =
+                        QString::number(cs.value(QStringLiteral("angle")).toDouble(), 'g', 6) + QStringLiteral(" deg");
+                const QString d = length(cs, csIn, "diameter");
+                if (!d.isEmpty())
+                    values_[QStringLiteral("csinkDiameter")] = d;
+            }
+            return;
+        }
+    }
+}
+
+QString FeatureToolModel::threadNote() const
+{
+    if (type_ != QLatin1String("hole") || !values_.value(QStringLiteral("tapped")).toBool() ||
+        values_.value(QStringLiteral("series")).toString() != QLatin1String("npt"))
+        return {};
+    return trf("A tapered pipe thread is tapped with the ordinary tapping cycle (rigid or floating) to a depth, like a "
+               "straight tap; that depth decides how far the fitting goes in and how tight it seats. Set the thread "
+               "depth from the fitting or a thread gauge (hand-tight engagement, plus wrench make-up, plus the tap's "
+               "chamfer) and gauge the first part. The tap drill listed is for tapping without a taper reamer; the "
+               "model shows the hole straight at that drill.");
+}
+
+QVariantList FeatureToolModel::screwSeries() const
+{
+    QVariantList out;
+    for (const QJsonValue& s : screwTable_) {
+        const QJsonObject o = s.toObject();
+        out.append(QVariantMap{{QStringLiteral("id"), o.value(QStringLiteral("id")).toString()},
+                               {QStringLiteral("name"), o.value(QStringLiteral("name")).toString()}});
+    }
+    return out;
+}
+
+QVariantList FeatureToolModel::screwSizes() const
+{
+    QVariantList out;
+    out.append(
+        QVariantMap{{QStringLiteral("designation"), QString()}, {QStringLiteral("text"), trf("None (enter sizes)")}});
+    const QString series = values_.value(QStringLiteral("screwSeries")).toString();
+    for (const QJsonValue& s : screwTable_) {
+        const QJsonObject o = s.toObject();
+        if (o.value(QStringLiteral("id")).toString() != series)
+            continue;
+        for (const QJsonValue& z : o.value(QStringLiteral("sizes")).toArray()) {
+            const QString name = z.toObject().value(QStringLiteral("designation")).toString();
+            out.append(QVariantMap{{QStringLiteral("designation"), name}, {QStringLiteral("text"), name}});
+        }
+    }
+    return out;
 }
 
 // Fillet and chamfer edges, or the datum plane's face, from the view's selection: references through model.reference,
@@ -1311,6 +1444,18 @@ void FeatureToolModel::setValue(const QString& key, const QVariant& value)
         }
         emit optionsChanged();
     }
+    // Feature gap 10: a screw fills the sizes; a size typed by hand means no screw of the table any more.
+    if (key == QLatin1String("screwSeries")) {
+        values_[QStringLiteral("screwSize")] = QString();
+        emit optionsChanged();
+    } else if (key == QLatin1String("screwSize") || key == QLatin1String("screwFit")) {
+        applyScrew();
+    } else if (type_ == QLatin1String("hole") &&
+               (key == QLatin1String("diameter") || key == QLatin1String("cboreDiameter") ||
+                key == QLatin1String("cboreDepth") || key == QLatin1String("csinkDiameter") ||
+                key == QLatin1String("csinkAngle"))) {
+        values_[QStringLiteral("screwSize")] = QString();
+    }
     emit valuesChanged();
     if (key == QLatin1String("sketch")) {
         regionPicks_.clear();
@@ -1520,6 +1665,12 @@ Result<std::string> FeatureToolModel::propsJson() const
                 th.insert(QStringLiteral("class"), cls);
             setExpr(th, "depth", QStringLiteral("threadDepth"), false);
             p.insert(QStringLiteral("thread"), th);
+        } else if (!values_.value(QStringLiteral("screwSize")).toString().isEmpty()) {
+            // Feature gap 10: the screw the sizes were taken from, kept for the panel.
+            p.insert(QStringLiteral("screw"),
+                     QJsonObject{{QStringLiteral("series"), values_.value(QStringLiteral("screwSeries")).toString()},
+                                 {QStringLiteral("size"), values_.value(QStringLiteral("screwSize")).toString()},
+                                 {QStringLiteral("fit"), values_.value(QStringLiteral("screwFit")).toString()}});
         }
     } else if (type_ == QLatin1String("datum_plane")) {
         const QString base = values_.value(QStringLiteral("base")).toString();

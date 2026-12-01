@@ -621,9 +621,21 @@ private:
                            " is not smaller than the " + mmText(t.diameter) +
                            " mm tap: drill it at the tap drill size");
         }
-        // The basic minor diameter of a 60 degree thread, D - 1.082532 P (ISO 68-1, ASME B1.1: D - 5/4 H).
+        // Feature gap 10: a tapered pipe thread (NPT) taps in the same cycle, to a depth; its depth is what matters.
+        const bool taperPipe =
+            h.threadSpec.find("NPT") != std::string::npos || h.threadSpec.find("npt") != std::string::npos;
+        if (taperPipe) {
+            plan_.warnings.push_back(
+                "At " + at + " the " + h.threadSpec +
+                " thread is a tapered pipe thread: it is tapped with the ordinary tapping cycle (rigid or floating, "
+                "the same as a straight tap) to the programmed depth. That depth decides how far the fitting goes in "
+                "and how tight it seats: take it from the fitting or a thread gauge (hand-tight engagement, plus "
+                "wrench make-up, plus the tap's chamfer), not from the model, and gauge the first part");
+        }
+        // The basic minor diameter of a 60 degree thread, D - 1.082532 P (ISO 68-1, ASME B1.1: D - 5/4 H). Not for a
+        // tapered pipe thread, whose tap drill is below it on purpose (the taper cuts the rest).
         const double minor = t.diameter - 1.0825317547305483 * t.threadPitch;
-        if (bore.diameter + kDiameterTolMm < minor) {
+        if (!taperPipe && bore.diameter + kDiameterTolMm < minor) {
             plan_.warnings.push_back("The " + mmText(bore.diameter) + " mm hole at X" + mmText(h.x) + " Y" +
                                      mmText(h.y) + " is smaller than the thread's minor diameter (" + mmText(minor) +
                                      " mm): the tap would cut the full thread form");

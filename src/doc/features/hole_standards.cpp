@@ -14,6 +14,9 @@ namespace detail {
 // Written by src/doc/CMakeLists.txt from resources/standards/threads.json (thread_table_data.cpp in the build tree).
 extern const unsigned char kThreadTableJson[];
 extern const std::size_t kThreadTableJsonSize;
+// Likewise from resources/standards/screws.json (screw_table_data.cpp; feature gap 10).
+extern const unsigned char kScrewTableJson[];
+extern const std::size_t kScrewTableJsonSize;
 } // namespace detail
 
 namespace {
@@ -181,7 +184,7 @@ std::string normalised(std::string_view s)
             out += c;
         }
     }
-    for (const std::string_view suffix : {"unc", "unf"}) {
+    for (const std::string_view suffix : {"unc", "unf", "npt"}) {
         if (out.size() > suffix.size() && out.compare(out.size() - suffix.size(), suffix.size(), suffix) == 0) {
             out.resize(out.size() - suffix.size());
         }
@@ -194,6 +197,28 @@ std::string normalised(std::string_view s)
 std::string_view threadTableText()
 {
     return std::string_view(reinterpret_cast<const char*>(detail::kThreadTableJson), detail::kThreadTableJsonSize);
+}
+
+std::string_view screwTableText()
+{
+    return std::string_view(reinterpret_cast<const char*>(detail::kScrewTableJson), detail::kScrewTableJsonSize);
+}
+
+Result<std::string> screwListJson()
+{
+    try {
+        auto root = json::parse(screwTableText());
+        if (!root) {
+            return tl::unexpected(Error{ErrorCode::FormatError, "Screw table: " + root.error().message, {}});
+        }
+        const Value* series = root->find("series");
+        if (series == nullptr || !series->isArray() || series->asArray().empty()) {
+            return tl::unexpected(Error{ErrorCode::FormatError, "Screw table: 'series' must be a non-empty array", {}});
+        }
+        return json::write(*root);
+    } catch (const std::bad_alloc&) {
+        return tl::unexpected(Error{ErrorCode::Internal, "Out of memory while reading the screw table", {}});
+    }
 }
 
 Result<ThreadTable> parseThreadTable(std::string_view text)
