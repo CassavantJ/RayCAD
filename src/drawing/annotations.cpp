@@ -41,6 +41,41 @@ std::string signedAngle(double rad, const DimStyle& s)
     return (rad < 0 ? "-" : "+") + t;
 }
 
+bool asciiSpace(char c)
+{
+    return c == ' ' || c == '\t' || c == '\n';
+}
+bool asciiAlnum(char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+}
+
+// A prefix that is a word ("2X", "4x", "TYP"; not a symbol such as "R", "M", "SR" or "Ø") gets a space before what
+// follows it, unless either side has one already.
+std::string withPrefix(const std::string& prefix, const std::string& rest)
+{
+    if (prefix.empty() || rest.empty() || asciiSpace(prefix.back()) || asciiSpace(rest.front())) {
+        return prefix + rest;
+    }
+    std::size_t run = 0;
+    while (run < prefix.size() && asciiAlnum(prefix[prefix.size() - 1 - run])) {
+        ++run;
+    }
+    const std::string word = prefix.substr(prefix.size() - run);
+    const bool symbol = word == "SR";
+    return run >= 2 && !symbol ? prefix + " " + rest : prefix + rest;
+}
+// A suffix that starts with a letter or digit ("TYP", "REF", "MAX") gets a space after what it follows, unless either
+// side has one already.
+std::string withSuffix(const std::string& rest, const std::string& suffix)
+{
+    if (suffix.empty() || rest.empty() || asciiSpace(rest.back()) || asciiSpace(suffix.front()) ||
+        !asciiAlnum(suffix.front())) {
+        return rest + suffix;
+    }
+    return rest + " " + suffix;
+}
+
 std::string replaceValue(const std::string& text, const std::string& value)
 {
     std::string out = text;
@@ -200,8 +235,24 @@ std::string ValueText::plain() const
     return text;
 }
 
-ValueText valueText(const Annotation& a, std::optional<double> value, bool angle, const DimStyle& s, UnitSystem u)
+DimStyle valueStyle(const Annotation& a, const DimStyle& style, bool tolerance)
 {
+    DimStyle s = style;
+    std::optional<int> d = a.decimals;
+    if (tolerance && a.tolerance.decimals) {
+        d = a.tolerance.decimals;
+    }
+    if (d) {
+        s.decimals = std::clamp(*d, 0, 8);
+        s.angleDecimals = std::clamp(*d, 0, 8);
+    }
+    return s;
+}
+
+ValueText valueText(const Annotation& a, std::optional<double> value, bool angle, const DimStyle& style, UnitSystem u)
+{
+    const DimStyle s = valueStyle(a, style);
+    const DimStyle ts = valueStyle(a, style, true);
     auto fmt = [&](double v) {
         return angle ? formatAngle(v, s) : formatLength(v, s, u);
     };
@@ -212,19 +263,24 @@ ValueText valueText(const Annotation& a, std::optional<double> value, bool angle
         symbol = "R";
     }
     ValueText out;
-    const std::string number = value ? fmt(*value) : "?";
+    std::string number = value ? fmt(*value) : "?";
+    // An ordinate's zero (its origin, and any point level with it) is written "0" in every standard and unit, never
+    // ".000" or "0.00".
+    if (value && a.kind == AnnotationKind::Ordinate && number.find_first_not_of("-0.") == std::string::npos) {
+        number = "0";
+    }
     std::string body = a.text.empty() ? symbol + number : replaceValue(a.text, symbol + number);
     const Tolerance& t = a.tolerance;
     if (value && t.kind == Tolerance::Kind::Limits && a.text.empty()) {
         out.limits = true;
-        out.upper = a.prefix + symbol + fmt(*value + t.upper) + a.suffix;
-        out.lower = a.prefix + symbol + fmt(*value + t.lower) + a.suffix;
+        out.upper = withSuffix(withPrefix(a.prefix, symbol + fmt(*value + t.upper)), a.suffix);
+        out.lower = withSuffix(withPrefix(a.prefix, symbol + fmt(*value + t.lower)), a.suffix);
         return out;
     }
     if (value) {
         switch (t.kind) {
         case Tolerance::Kind::Symmetric:
-            body += " ±" + (angle ? formatAngle(std::abs(t.upper), s) : formatLength(std::abs(t.upper), s, u));
+            body += " ±" + (angle ? formatAngle(std::abs(t.upper), ts) : formatLength(std::abs(t.upper), ts, u));
             break;
         case Tolerance::Kind::Fit:
             if (!t.fit.empty()) {
@@ -232,15 +288,67 @@ ValueText valueText(const Annotation& a, std::optional<double> value, bool angle
             }
             break;
         case Tolerance::Kind::Deviation:
-            out.upper = angle ? signedAngle(t.upper, s) : signedLength(t.upper, s, u);
-            out.lower = angle ? signedAngle(t.lower, s) : signedLength(t.lower, s, u);
+            out.upper = angle ? signedAngle(t.upper, ts) : signedLength(t.upper, ts, u);
+            out.lower = angle ? signedAngle(t.lower, ts) : signedLength(t.lower, ts, u);
             break;
         default:
             break;
         }
     }
-    out.text = a.prefix + body + a.suffix;
+    out.text = withSuffix(withPrefix(a.prefix, body), a.suffix);
     return out;
+}
+
+std::string dimensionTextOverride(const Annotation& a, double value, bool angle, bool symbolIsAutomatic,
+                                  bool toleranceByStyle, const DimStyle& style, UnitSystem u)
+{
+    const DimStyle s = valueStyle(a, style);
+    const DimStyle ts = valueStyle(a, style, true);
+    auto fmt = [&](double v) {
+        return angle ? formatAngle(v, s) : formatLength(v, s, u);
+    };
+    std::string symbol;
+    if (a.kind == AnnotationKind::Diameter) {
+        symbol = "Ø";
+    } else if (a.kind == AnnotationKind::Radius) {
+        symbol = "R";
+    }
+    // The value as a reader writes it ("<>", with the symbol a diameter or radius dimension adds itself), or as written
+    // here where a reader would write it otherwise (an ordinate's zero).
+    std::string valuePart = (symbolIsAutomatic ? "" : symbol) + "<>";
+    if (a.kind == AnnotationKind::Ordinate && fmt(value).find_first_not_of("-0.") == std::string::npos &&
+        fmt(value) != "0") {
+        valuePart = symbol + "0";
+    }
+    const Tolerance& t = a.tolerance;
+    std::string body = a.text.empty() ? valuePart : replaceValue(a.text, valuePart);
+    if (t.kind == Tolerance::Kind::Limits && a.text.empty() && !toleranceByStyle) {
+        const std::string up = withSuffix(withPrefix(a.prefix, symbol + fmt(value + t.upper)), a.suffix);
+        const std::string down = withSuffix(withPrefix(a.prefix, symbol + fmt(value + t.lower)), a.suffix);
+        return up + "/" + down;
+    }
+    switch (t.kind) {
+    case Tolerance::Kind::Symmetric:
+        if (!toleranceByStyle) {
+            body += " ±" + (angle ? formatAngle(std::abs(t.upper), ts) : formatLength(std::abs(t.upper), ts, u));
+        }
+        break;
+    case Tolerance::Kind::Fit:
+        if (!t.fit.empty()) {
+            body += " " + t.fit;
+        }
+        break;
+    case Tolerance::Kind::Deviation:
+        if (!toleranceByStyle) {
+            body += " " + (angle ? signedAngle(t.upper, ts) : signedLength(t.upper, ts, u)) + "/" +
+                    (angle ? signedAngle(t.lower, ts) : signedLength(t.lower, ts, u));
+        }
+        break;
+    default:
+        break;
+    }
+    const std::string out = withSuffix(withPrefix(a.prefix, body), a.suffix);
+    return out == "<>" ? std::string() : out;
 }
 
 std::vector<std::string> holeCalloutLines(const HoleSpec& h, const DimStyle& s, UnitSystem u)
@@ -347,18 +455,18 @@ std::vector<std::string> annotationText(const Annotation& a, const ResolvedAnnot
         break;
     case AnnotationKind::HoleCallout:
         if (ok && r.hole) {
-            out = holeCalloutLines(*r.hole, s, u);
+            out = holeCalloutLines(*r.hole, valueStyle(a, s), u);
             if (!a.prefix.empty() && !out.empty()) {
-                out.front() = a.prefix + out.front();
+                out.front() = withPrefix(a.prefix, out.front());
             }
             if (!a.suffix.empty() && !out.empty()) {
-                out.back() += a.suffix;
+                out.back() = withSuffix(out.back(), a.suffix);
             }
             if (!a.text.empty()) {
                 out = {replaceValue(a.text, out.empty() ? std::string() : out.front())};
             }
         } else {
-            out.push_back(a.prefix + "Ø?" + a.suffix);
+            out.push_back(withSuffix(withPrefix(a.prefix, "Ø?"), a.suffix));
         }
         break;
     case AnnotationKind::Note: {
@@ -386,7 +494,7 @@ std::vector<std::string> annotationText(const Annotation& a, const ResolvedAnnot
         std::string t = gdtName(a.characteristic);
         t += "|";
         t += a.diameterZone ? "Ø" : "";
-        t += formatLength(a.tolValue, s, u);
+        t += formatLength(a.tolValue, valueStyle(a, s), u);
         t += a.modifier == MaterialModifier::Mmc ? " (M)" : a.modifier == MaterialModifier::Lmc ? " (L)" : "";
         for (const std::string& d : a.datums) {
             t += "|" + d;

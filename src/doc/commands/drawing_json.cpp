@@ -332,6 +332,22 @@ Result<double> ranged(const Reader& r, std::string_view key, double fallback, do
     return *x;
 }
 
+// Lines of text as written (an annotation's last good value): at most 64 strings of at most 2000 bytes each.
+Result<std::vector<std::string>> readTextLines(const Reader& r, std::string_view key, const Value& x)
+{
+    if (!x.isArray() || x.asArray().size() > 64) {
+        return r.error(key, "must be an array of at most 64 strings");
+    }
+    std::vector<std::string> out;
+    for (const Value& e : x.asArray()) {
+        if (!e.isString() || e.asString().size() > 2000) {
+            return r.error(key, "must be an array of strings of at most 2000 bytes");
+        }
+        out.push_back(e.asString());
+    }
+    return out;
+}
+
 Result<DimStyle> readDimStyle(const Value& v, const std::string& where, bool args)
 {
     Reader r(v, where, args);
@@ -383,6 +399,79 @@ Value dimStyleJson(const DimStyle& s)
                       s.extraJson);
 }
 
+constexpr std::pair<const char*, kernel::SubKind> kCutKinds[] = {{"edge", kernel::SubKind::Edge},
+                                                                 {"vertex", kernel::SubKind::Vertex}};
+
+// A section cut element (model.h SectionRef): {"faces": [TopoRef of a face, ...], "kind": "edge" | "vertex",
+// "name": "<64 hex>", "ordinal": n, "siblings": n}.
+Result<SectionRef> readSection(const Value& v, const std::string& where, bool args)
+{
+    Reader r(v, where, args);
+    if (auto ok = r.object(); !ok) {
+        return tl::unexpected(ok.error());
+    }
+    SectionRef out;
+    RAY_DJ_TRY(kind, r.choice("kind", kCutKinds));
+    RAY_DJ_TRY(siblings, ranged(r, "siblings", 1, 1, 1e6, true));
+    RAY_DJ_TRY(ordinal, ranged(r, "ordinal", 0, 0, *siblings, true));
+    if ((*siblings == 1) != (*ordinal == 0)) {
+        return r.error("ordinal", "must be 0 for an element alone, else from 1 to 'siblings'");
+    }
+    RAY_DJ_TRY(name, r.text("name"));
+    if (name->size() != 64) {
+        return r.error("name", "must be 64 lower-case hex digits");
+    }
+    for (std::size_t i = 0; i < 32; ++i) {
+        const auto digit = [](char c) {
+            return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        };
+        const int hi = digit((*name)[2 * i]), lo = digit((*name)[2 * i + 1]);
+        if (hi < 0 || lo < 0) {
+            return r.error("name", "must be 64 lower-case hex digits");
+        }
+        out.name.bytes[i] = static_cast<std::uint8_t>(hi * 16 + lo);
+    }
+    const Value* faces = r.find("faces");
+    if (faces == nullptr || !faces->isArray() || faces->asArray().empty() || faces->asArray().size() > 16) {
+        return r.error("faces", "must be an array of one to 16 face references");
+    }
+    for (const Value& f : faces->asArray()) {
+        auto topo = naming::topoRefFromJson(json::write(f));
+        if (!topo) {
+            const std::string at = topo.error().context.empty() ? std::string() : " (" + topo.error().context[0] + ")";
+            return r.error("faces", "holds a reference that is not valid: " + topo.error().message + at);
+        }
+        if (topo->kind != kernel::SubKind::Face) {
+            return r.error("faces", "must name faces");
+        }
+        if (!out.faces.empty() && topo->body != out.faces.front().body) {
+            return r.error("faces", "must name faces of one body");
+        }
+        out.faces.push_back(std::move(*topo));
+    }
+    if ((*kind == kernel::SubKind::Edge) != (out.faces.size() == 1)) {
+        return r.error("faces", "must name one face for an edge, two or more for a vertex");
+    }
+    out.kind = *kind;
+    out.ordinal = static_cast<std::uint32_t>(*ordinal);
+    out.siblings = static_cast<std::uint32_t>(*siblings);
+    return out;
+}
+
+Value sectionJson(const SectionRef& s)
+{
+    Value::Array faces;
+    for (const naming::TopoRef& f : s.faces) {
+        auto t = json::parse(naming::toJson(f));
+        faces.push_back(t ? *t : Value::object({}));
+    }
+    return Value::object({{"faces", Value::array(std::move(faces))},
+                          {"kind", str(nameOf(s.kind, kCutKinds))},
+                          {"name", str(s.name.hex())},
+                          {"ordinal", num(s.ordinal)},
+                          {"siblings", num(s.siblings)}});
+}
+
 Result<GeomRef> readRef(const Value& v, const std::string& where, bool args)
 {
     Reader r(v, where, args);
@@ -398,9 +487,23 @@ Result<GeomRef> readRef(const Value& v, const std::string& where, bool args)
         }
         return out;
     }
+    if (const Value* sec = r.find("section")) {
+        if (r.find("ref") != nullptr) {
+            return r.error("section", "and 'ref' cannot both be given");
+        }
+        RAY_DJ_TRY(section, readSection(*sec, where + " section", args));
+        RAY_DJ_TRY(point, r.choice("point", kRefPoints, RefPoint::Edge));
+        if (section->kind == kernel::SubKind::Vertex && *point != RefPoint::Edge) {
+            return r.error("point", "must be \"edge\" for a vertex");
+        }
+        out.section = std::move(*section);
+        out.point = *point;
+        return out;
+    }
     const Value* t = r.find("ref");
     if (t == nullptr) {
-        return r.error("ref", "is missing (a reference is {\"point\", \"ref\": TopoRef} or {\"free\": [x, y]})");
+        return r.error("ref", "is missing (a reference is {\"point\", \"ref\": TopoRef}, {\"point\", \"section\": "
+                              "SectionRef} or {\"free\": [x, y]})");
     }
     auto topo = naming::topoRefFromJson(json::write(*t));
     if (!topo) {
@@ -421,6 +524,9 @@ Result<GeomRef> readRef(const Value& v, const std::string& where, bool args)
 
 Value refJson(const GeomRef& g)
 {
+    if (g.section) {
+        return Value::object({{"point", str(nameOf(g.point, kRefPoints))}, {"section", sectionJson(*g.section)}});
+    }
     if (!g.topo) {
         return Value::object({{"free", vec2(g.free)}});
     }
@@ -443,6 +549,10 @@ Result<Tolerance> readTolerance(const Value& v, const std::string& where, bool a
     t.upper = *upper;
     t.lower = *lower;
     t.fit = std::move(*fit);
+    if (r.find("decimals") != nullptr) {
+        RAY_DJ_TRY(decimals, ranged(r, "decimals", 0, 0, 8, true));
+        t.decimals = static_cast<int>(*decimals);
+    }
     if (t.kind == Tolerance::Kind::Fit && t.fit.empty()) {
         return r.error("fit", "must be given for a fit tolerance (\"H7\")");
     }
@@ -748,9 +858,9 @@ Status checkAnnotation(const Annotation& a, const std::string& where, bool args)
     std::size_t topo = 0, free = 0;
     bool wholeEdges = true;
     for (const GeomRef& g : a.refs) {
-        topo += g.topo ? 1 : 0;
-        free += g.topo ? 0 : 1;
-        wholeEdges = wholeEdges && g.topo && g.topo->kind == kernel::SubKind::Edge && g.point == RefPoint::Edge;
+        topo += g.isFree() ? 0 : 1;
+        free += g.isFree() ? 1 : 0;
+        wholeEdges = wholeEdges && g.kind() == kernel::SubKind::Edge && g.point == RefPoint::Edge;
     }
     const std::size_t n = a.refs.size();
     const char* kind = nameOf(a.kind, kAnnotationKinds);
@@ -816,6 +926,11 @@ Status checkAnnotation(const Annotation& a, const std::string& where, bool args)
 
 } // namespace
 
+Result<std::vector<std::string>> readLastGood(const Value& v, const std::string& where, bool args)
+{
+    return readTextLines(Reader(v, where, args), "lastGood", v);
+}
+
 Result<Annotation> readAnnotation(const Value& v, const std::string& where, bool args)
 {
     Reader r(v, where, args);
@@ -879,9 +994,22 @@ Result<Annotation> readAnnotation(const Value& v, const std::string& where, bool
             a.refs.push_back(std::move(*g));
         }
     }
-    a.extraJson = extras(v, {"arrangement", "characteristic", "datums", "diameterZone", "dir", "id", "kind", "label",
-                             "modifier", "prefix", "process", "refs", "roughness", "suffix", "text", "textPos",
-                             "tolValue", "tolerance", "view"});
+    if (const Value* last = r.find("lastGood")) {
+        RAY_DJ_TRY(lines, readTextLines(r, "lastGood", *last));
+        a.lastGood = std::move(*lines);
+    }
+    if (r.find("decimals") != nullptr) {
+        RAY_DJ_TRY(decimals, ranged(r, "decimals", 0, 0, 8, true));
+        a.decimals = static_cast<int>(*decimals);
+    }
+    if (r.find("lineOffset") != nullptr) {
+        RAY_DJ_TRY(offset, ranged(r, "lineOffset", 0, -1e6, 1e6));
+        a.lineOffset = *offset;
+    }
+    a.extraJson = extras(v, {"arrangement", "characteristic", "datums",    "decimals",  "diameterZone", "dir",
+                             "id",          "kind",           "label",     "lastGood",  "lineOffset",   "modifier",
+                             "prefix",      "process",        "refs",      "roughness", "suffix",       "text",
+                             "textPos",     "tolValue",       "tolerance", "view"});
     if (auto ok = checkAnnotation(a, where, args); !ok) {
         return tl::unexpected(ok.error());
     }
@@ -915,6 +1043,9 @@ Value toJson(const Annotation& a)
                               {"upper", num(a.tolerance.upper)}};
         if (!a.tolerance.fit.empty()) {
             t.push_back({"fit", str(a.tolerance.fit)});
+        }
+        if (a.tolerance.decimals) {
+            t.push_back({"decimals", num(*a.tolerance.decimals)});
         }
         m.push_back({"tolerance", Value::object(std::move(t))});
     }
@@ -951,6 +1082,19 @@ Value toJson(const Annotation& a)
             list.push_back(str(x));
         }
         m.push_back({"datums", Value::array(std::move(list))});
+    }
+    if (a.decimals) {
+        m.push_back({"decimals", num(*a.decimals)});
+    }
+    if (a.lineOffset) {
+        m.push_back({"lineOffset", num(*a.lineOffset)});
+    }
+    if (!a.lastGood.empty()) {
+        Value::Array list;
+        for (const std::string& x : a.lastGood) {
+            list.push_back(str(x));
+        }
+        m.push_back({"lastGood", Value::array(std::move(list))});
     }
     return withExtras(std::move(m), a.extraJson);
 }

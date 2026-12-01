@@ -593,9 +593,71 @@ TitleTemplate ansiTitleTemplate()
     return t;
 }
 
+TitleTemplate metricNotesTitleTemplate()
+{
+    TitleTemplate t;
+    t.id = "raycad-metric-notes";
+    t.name = "RayCAD metric with notes and zones (ISO style)";
+    t.comment = "RayCAD's metric title block, drawn for RayCAD: a filing margin, zones, general notes above the block.";
+    t.margins = Margins{20, 10, 10, 10};
+    ZoneMarkers z;
+    z.size = 50;
+    z.textHeight = 3.5;
+    z.from = ZoneMarkers::From::TopLeft;
+    t.zones = z;
+    t.width = 180;
+    t.height = 44;
+    TitleCell title = cell(0, 32, 120, 12, "Title", "title", 5);
+    title.lineWeight = LineWeight::Thick;
+    TitleCell projection = cell(130, 0, 50, 20, "Projection", "", 3.5);
+    projection.projectionSymbol = true;
+    t.cells = {
+        title,
+        cell(120, 32, 60, 12, "Drawing number", "partNumber", 4),
+        cell(0, 20, 70, 12, "Company", "company", 3.5),
+        cell(70, 20, 60, 12, "Material", "material", 3),
+        cell(130, 20, 20, 12, "Rev.", "revision", 3.5, TextAlign::Centre),
+        cell(150, 20, 30, 12, "Size", "size", 3.5, TextAlign::Centre),
+        cell(0, 10, 35, 10, "Drawn", "drawnBy", 2.5),
+        cell(35, 10, 35, 10, "Checked", "checkedBy", 2.5),
+        cell(70, 10, 35, 10, "Approved", "approvedBy", 2.5),
+        cell(105, 10, 25, 10, "Date", "date", 2.5),
+        cell(0, 0, 30, 10, "Units", "units", 3, TextAlign::Centre),
+        cell(30, 0, 45, 10, "Scale", "scale", 3, TextAlign::Centre),
+        cell(75, 0, 55, 10, "Sheet", "sheet", 3, TextAlign::Centre),
+        projection,
+    };
+    RevisionTable r;
+    r.anchor = RevisionTable::Anchor::TopRight;
+    r.title = "Revisions";
+    r.columns = {column(RevisionColumn::Rev, "Rev.", 15), column(RevisionColumn::Description, "Description", 95),
+                 column(RevisionColumn::Date, "Date", 30), column(RevisionColumn::Approved, "Approved", 40)};
+    r.rowHeight = 6;
+    r.textHeight = 2.5;
+    r.maxRows = 8;
+    r.showEmpty = false;
+    t.revisions = r;
+    NotesBlock n;
+    n.x = 0;
+    n.y = 46;
+    n.width = 180;
+    n.textHeight = 2.5;
+    n.lineSpacing = 1.6;
+    n.frame = true;
+    n.lines = {noteText("GENERAL NOTES:"), noteField("unitsNote"),  noteField("toleranceNote"),
+               noteField("edgeNote"),      noteField("finishNote"), noteField("standardNote")};
+    t.notes = n;
+    return t;
+}
+
 std::vector<TitleTemplate> builtinTitleTemplates()
 {
-    return {defaultTitleTemplate(), ansiTitleTemplate()};
+    return {defaultTitleTemplate(), metricNotesTitleTemplate(), ansiTitleTemplate()};
+}
+
+TitleTemplate newDrawingTitleTemplate(UnitSystem units)
+{
+    return units == UnitSystem::Inch ? ansiTitleTemplate() : metricNotesTitleTemplate();
 }
 
 std::string titleTemplateToJson(const TitleTemplate& t)

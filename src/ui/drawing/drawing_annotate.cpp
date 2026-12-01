@@ -320,6 +320,23 @@ Result<Composed> composeOne(const doc::DocState& state, const doc::BuildResult& 
     return out;
 }
 
+// `a` with its text placed clear of the sheet (api::drawing::placeText) when `clear`; as it is otherwise or when that
+// cannot be done.
+Annotation placedClear(const doc::DocState& state, const doc::BuildResult& build, const DrawingId& drawingId,
+                       std::size_t sheetIndex, const SheetGraphics& graphics, const SheetState& sheetState,
+                       const Annotation& a, bool clear, const CancelToken& cancel)
+{
+    if (!clear)
+        return a;
+    const Drawing* d = state.drawings ? state.drawings->find(drawingId) : nullptr;
+    if (d == nullptr)
+        return a;
+    Annotation out = a;
+    if (auto at = api::drawing::placeText(state, build, *d, sheetIndex, graphics, sheetState, a, &cancel))
+        out.textPos = *at;
+    return out;
+}
+
 } // namespace
 
 // ---------- properties ----------
@@ -467,6 +484,10 @@ QVariantMap DrawingModel::annotation() const
     m[QStringLiteral("upper")] = a->tolerance.upper * k;
     m[QStringLiteral("lower")] = a->tolerance.lower * k;
     m[QStringLiteral("fit")] = qs(a->tolerance.fit);
+    // Its own decimal places, -1 for the style's (styleDecimals) and the tolerance's, -1 for the value's.
+    m[QStringLiteral("decimals")] = a->decimals ? *a->decimals : -1;
+    m[QStringLiteral("tolDecimals")] = a->tolerance.decimals ? *a->tolerance.decimals : -1;
+    m[QStringLiteral("styleDecimals")] = angle ? d->style.angleDecimals : d->style.decimals;
     m[QStringLiteral("roughness")] = a->roughness;
     m[QStringLiteral("process")] = QString::fromLatin1(processName(a->process));
     m[QStringLiteral("label")] = qs(a->label);
@@ -478,6 +499,10 @@ QVariantMap DrawingModel::annotation() const
     for (std::size_t i = 0; i < 3; ++i)
         datums << (i < a->datums.size() ? qs(a->datums[i]) : QString());
     m[QStringLiteral("datums")] = datums;
+    QStringList last;
+    for (const std::string& line : a->lastGood)
+        last << qs(line);
+    m[QStringLiteral("lastGood")] = last.join(QLatin1Char(' ')); // kept while broken ("" none)
     m[QStringLiteral("isValue")] = isDimension(a->kind);
     m[QStringLiteral("angle")] = angle;
     m[QStringLiteral("unit")] = angle                          ? QStringLiteral("°")
@@ -532,6 +557,52 @@ void DrawingModel::updateAnnotationState()
             }
         }
     }
+}
+
+void DrawingModel::keepLastValues(const Refreshed& r)
+{
+    doc::Document* d = liveDoc();
+    const Drawing* dr = r.state && r.state->drawings ? r.state->drawings->find(r.drawingId) : nullptr;
+    // Only a sheet made from the document's state and its own build says what measures now.
+    if (d == nullptr || dr == nullptr || r.sheetIndex >= dr->sheets.size() || !r.build || r.state != d->state() ||
+        d->builtState() != r.state)
+        return;
+    // A new step (not an undo or redo, nor a document just opened) may keep or clear values; any other only notes them.
+    const bool fresh = d->undoCount() > 0 && d->redoCount() == 0 && keptFor_ != r.state;
+    std::vector<std::pair<AnnotationId, std::vector<std::string>>> changes;
+    int kept = 0;
+    for (const Annotation& a : dr->sheets[r.sheetIndex].annotations) {
+        const auto res = r.sheetState.annotations.find(a.id);
+        if (res == r.sheetState.annotations.end())
+            continue;
+        if (res->second.status == AnnotationStatus::Ok) {
+            lastOk_[a.id] = res->second.text;
+            if (!a.lastGood.empty())
+                changes.emplace_back(a.id, std::vector<std::string>{}); // it measures again: the old one goes
+        } else if (res->second.status == AnnotationStatus::Broken) {
+            const auto was = lastOk_.find(a.id);
+            if (was != lastOk_.end()) {
+                if (!was->second.empty() && was->second != a.lastGood) {
+                    changes.emplace_back(a.id, was->second);
+                    ++kept;
+                }
+                lastOk_.erase(was); // kept once: an undo of the keep step is not done again
+            }
+        }
+    }
+    api::IApp* a = app();
+    const api::OpenDocument* od = a != nullptr ? a->findDocument(docId_) : nullptr;
+    if (!fresh || changes.empty() || od == nullptr || od->readOnly)
+        return;
+    keptFor_ = r.state;
+    const int n = static_cast<int>(changes.size());
+    QString label;
+    if (kept == 0)
+        label = n == 1 ? tr("Clear Last Value of Dimension") : tr("Clear Last Values of %1 Dimensions").arg(n);
+    else
+        label = n == 1 ? tr("Keep Last Value of Broken Dimension") : tr("Keep Last Values of %1 Dimensions").arg(n);
+    const doc::Command cmd = api::drawing::annotationRememberCommand(r.drawingId, changes);
+    runEdit(cmd.name, cmd.argsJson, label);
 }
 
 // ---------- selection ----------
@@ -595,19 +666,105 @@ bool DrawingModel::selectNextBroken()
     return true;
 }
 
+// ---------- the dimension line's grip ----------
+namespace {
+const PlacedAnnotation* placedIn(const SheetGraphics* g, const AnnotationId& id)
+{
+    if (g == nullptr)
+        return nullptr;
+    for (const PlacedAnnotation& p : g->annotations) {
+        if (p.id == id)
+            return &p;
+    }
+    return nullptr;
+}
+} // namespace
+
+std::optional<DrawingModel::Grip> DrawingModel::dimLineGrip() const
+{
+    if (!graphics_ || selectedAnnotations_.size() != 1 || !tool_.name.isEmpty())
+        return std::nullopt;
+    const AnnotationId id{Uuid::fromString(selectedAnnotations_.front().toStdString())};
+    const PlacedAnnotation* p = placedIn(graphics_.get(), id);
+    if (p == nullptr || !p->line || p->status != AnnotationStatus::Ok)
+        return std::nullopt;
+    // A quarter of the line in from the end farther from the text, so the grip is clear of it.
+    const Vec2 a = p->line->a, b = p->line->b;
+    const Vec2 ab{b.x - a.x, b.y - a.y};
+    const double l2 = ab.x * ab.x + ab.y * ab.y;
+    const double t = l2 > 1e-12 ? ((p->textAt.x - a.x) * ab.x + (p->textAt.y - a.y) * ab.y) / l2 : 0.5;
+    const double k = t >= 0.5 ? 0.25 : 0.75;
+    Grip g;
+    g.kind = Grip::Kind::DimLine;
+    g.view = p->view;
+    g.at = Vec2{a.x + ab.x * k, a.y + ab.y * k};
+    g.annotation = p->id;
+    return g;
+}
+
+std::optional<DrawingModel::GripShape> DrawingModel::dimLinePreview(const Grip& grip, Vec2 at) const
+{
+    const PlacedAnnotation* p = grip.annotation ? placedIn(graphics_.get(), *grip.annotation) : nullptr;
+    if (p == nullptr || !p->line)
+        return std::nullopt;
+    const Vec2 n = p->line->normal;
+    const double delta = (at.x - grip.at.x) * n.x + (at.y - grip.at.y) * n.y;
+    GripShape out;
+    out.a = Vec2{p->line->a.x + n.x * delta, p->line->a.y + n.y * delta};
+    out.b = Vec2{p->line->b.x + n.x * delta, p->line->b.y + n.y * delta};
+    return out;
+}
+
+bool DrawingModel::dropDimLine(const Grip& grip, Vec2 at)
+{
+    const PlacedAnnotation* p = grip.annotation ? placedIn(graphics_.get(), *grip.annotation) : nullptr;
+    const Annotation* cur = grip.annotation ? findAnnotationById(idText(grip.annotation->value)) : nullptr;
+    if (p == nullptr || !p->line || cur == nullptr || !drawing_)
+        return false;
+    const Vec2 n = p->line->normal;
+    const double delta = (at.x - grip.at.x) * n.x + (at.y - grip.at.y) * n.y;
+    if (!std::isfinite(delta) || std::abs(delta) < 1e-6)
+        return false;
+    Annotation a = *cur;
+    a.lineOffset = p->line->offset + delta; // the text rides on the line, where it is along it
+    std::string text;
+    if (shown_) {
+        if (auto r = shown_->sheetState.annotations.find(a.id); r != shown_->sheetState.annotations.end())
+            text = r->second.text.empty() ? std::string() : r->second.text.front();
+    }
+    const doc::Command cmd = api::drawing::annotationEditCommand(*drawing_, a);
+    return runEdit(cmd.name, cmd.argsJson, tr("Move Line of %1").arg(annotationTitle(*cur, text)));
+}
+
+Annotation DrawingModel::textMoved(const Annotation& a, double dx, double dy) const
+{
+    Annotation moved = a;
+    moved.textPos = Vec2{a.textPos.x + dx, a.textPos.y + dy};
+    // A dimension whose line has its own place: the text moves along the line, and across it takes the line along
+    // (a text drag still moves the whole dimension; the line's grip moves the line alone).
+    if (a.lineOffset) {
+        if (const PlacedAnnotation* p = placedIn(graphics_.get(), a.id); p != nullptr && p->line)
+            moved.lineOffset = *a.lineOffset + dx * p->line->normal.x + dy * p->line->normal.y;
+    }
+    return moved;
+}
+
 // ---------- edits ----------
 bool DrawingModel::moveAnnotation(const QString& id, double dx, double dy)
 {
     const Annotation* a = findAnnotationById(id);
     if (a == nullptr || !std::isfinite(dx) || !std::isfinite(dy) || (dx == 0 && dy == 0))
         return false;
-    const Vec2 to{a->textPos.x + dx, a->textPos.y + dy};
+    const Annotation shifted = textMoved(*a, dx, dy);
+    const Vec2 to = shifted.textPos;
     std::string text;
     if (shown_) {
         if (auto r = shown_->sheetState.annotations.find(a->id); r != shown_->sheetState.annotations.end())
             text = r->second.text.empty() ? std::string() : r->second.text.front();
     }
-    const doc::Command cmd = api::drawing::annotationMoveCommand(*drawing_, a->id, to);
+    const doc::Command cmd = shifted.lineOffset != a->lineOffset
+                                 ? api::drawing::annotationEditCommand(*drawing_, shifted)
+                                 : api::drawing::annotationMoveCommand(*drawing_, a->id, to);
     pendingMove_ = std::make_pair(a->id, to);
     const AnnotationId moved = a->id;
     QPointer<DrawingModel> self(this);
@@ -691,6 +848,9 @@ bool DrawingModel::editAnnotation(const QString& id, const QString& field, const
         if (!kind)
             return false;
         a.tolerance.kind = *kind;
+        // A fit tolerance needs its class (a stored one without is refused): it starts as H7, to be typed over.
+        if (*kind == Tolerance::Kind::Fit && a.tolerance.fit.empty())
+            a.tolerance.fit = "H7";
     } else if (field == QLatin1String("upper")) {
         if (!number(&a.tolerance.upper, k))
             return false;
@@ -699,6 +859,12 @@ bool DrawingModel::editAnnotation(const QString& id, const QString& field, const
             return false;
     } else if (field == QLatin1String("fit")) {
         a.tolerance.fit = value.toString().trimmed().toStdString();
+    } else if (field == QLatin1String("decimals") || field == QLatin1String("tolDecimals")) {
+        // 0 to 8 places; anything else (-1, "") goes back to the style's (the value's for the tolerance).
+        bool ok = false;
+        const int n = value.toInt(&ok);
+        std::optional<int>& slot = field == QLatin1String("decimals") ? a.decimals : a.tolerance.decimals;
+        slot = ok && n >= 0 && n <= 8 ? std::optional<int>(n) : std::nullopt;
     } else if (field == QLatin1String("roughness")) {
         if (!number(&a.roughness, 1.0) || a.roughness < 0)
             return false;
@@ -731,6 +897,12 @@ bool DrawingModel::editAnnotation(const QString& id, const QString& field, const
             a.datums.pop_back();
     } else {
         return false;
+    }
+    // One that measures keeps no old value: an edit of it takes the old one away.
+    if (shown_) {
+        if (auto r = shown_->sheetState.annotations.find(a.id);
+            r != shown_->sheetState.annotations.end() && r->second.status == AnnotationStatus::Ok)
+            a.lastGood.clear();
     }
     // Nothing changed: no undo step.
     const std::string before = api::drawing::annotationEditCommand(*drawing_, *cur).argsJson;
@@ -1080,6 +1252,7 @@ std::optional<Annotation> DrawingModel::buildAnnotation(Vec2 textAt, QString* wh
         if (picks.size() < static_cast<std::size_t>(std::max(1, t->minRefs)))
             return say(toolPrompt());
         a.view = picks.front().view;
+        a.lastGood.clear(); // its new references measure afresh
         a.refs = isDimension(a.kind) ? dimensionRefs(a.kind) : std::vector<GeomRef>{};
         if (!isDimension(a.kind)) {
             for (const ToolPick& p : picks)
@@ -1249,6 +1422,7 @@ void DrawingModel::toolClick(double x, double y, double tol)
         return;
     auto click = std::make_unique<PendingClick>();
     click->at = Vec2{x, y};
+    click->free = toolFree_;
     tool_.cursor = click->at;
     PendingClick* raw = click.get();
     clicks_.push_back(std::move(click));
@@ -1382,7 +1556,7 @@ void DrawingModel::applyClick(const PendingClick& click)
     }
     QString why;
     if (auto a = buildAnnotation(click.at, &why)) {
-        commitAnnotation(*a, false, tr("Add"));
+        commitAnnotation(*a, false, tr("Add"), placesClear(*a, click.at));
         tool_.picks.clear();
         tool_.leadersDone = false;
         toolUpdated();
@@ -1436,7 +1610,7 @@ bool DrawingModel::applyFinish()
         return false;
     QString why;
     if (auto a = buildAnnotation(*tool_.cursor, &why)) {
-        commitAnnotation(*a, false, tr("Add"));
+        commitAnnotation(*a, false, tr("Add"), placesClear(*a, *tool_.cursor));
         tool_.picks.clear();
         toolUpdated();
         return true;
@@ -1529,6 +1703,7 @@ void DrawingModel::requestPreview()
     }
     const ToolSpec* t = findTool(tool_.name);
     std::optional<Annotation> a;
+    bool clear = false;
     if (t != nullptr && (tool_.typing || tool_.cursor)) {
         const Vec2 at = tool_.typing ? tool_.textAt : *tool_.cursor;
         // The preview shows once the tool has what it needs (a note: once placed or its leaders done).
@@ -1538,6 +1713,7 @@ void DrawingModel::requestPreview()
             a = buildAnnotation(at, nullptr);
             if (a && a->kind == AnnotationKind::Note && a->text.empty())
                 a->text = tr("Note").toStdString(); // the placeholder until something is typed
+            clear = a && placesClear(*a, at);
         }
     }
     if (!a) {
@@ -1551,10 +1727,10 @@ void DrawingModel::requestPreview()
         }
         return;
     }
-    runPreview(*a, std::nullopt);
+    runPreview(*a, std::nullopt, clear);
 }
 
-void DrawingModel::runPreview(const Annotation& ann, std::optional<AnnotationId> standsFor)
+void DrawingModel::runPreview(const Annotation& ann, std::optional<AnnotationId> standsFor, bool clear)
 {
     api::IApp* ap = app();
     const std::shared_ptr<const Refreshed> snapshot = shown_;
@@ -1565,9 +1741,12 @@ void DrawingModel::runPreview(const Annotation& ann, std::optional<AnnotationId>
     previewBusy_ = true;
     previewJob_ = ap->jobs().submit<std::shared_ptr<const SheetGraphics>>(
         JobInfo{"Previewing a dimension", JobPriority::Interactive, false},
-        [snapshot, ann](JobContext& ctx) -> Result<std::shared_ptr<const SheetGraphics>> {
+        [snapshot, ann, clear](JobContext& ctx) -> Result<std::shared_ptr<const SheetGraphics>> {
+            const Annotation placed =
+                placedClear(*snapshot->state, *snapshot->build, snapshot->drawingId, snapshot->sheetIndex,
+                            snapshot->graphics, snapshot->sheetState, ann, clear, ctx.cancel);
             auto made = composeOne(*snapshot->state, *snapshot->build, snapshot->drawingId, snapshot->sheetIndex,
-                                   snapshot->sheetState, ann, ctx.cancel, true);
+                                   snapshot->sheetState, placed, ctx.cancel, true);
             if (!made)
                 return tl::unexpected(made.error());
             return std::make_shared<const SheetGraphics>(std::move(made->graphics));
@@ -1590,9 +1769,7 @@ void DrawingModel::dragPreview(const QString& id, double dx, double dy)
     const Annotation* a = findAnnotationById(id);
     if (a == nullptr || !tool_.name.isEmpty())
         return;
-    Annotation moved = *a;
-    moved.textPos = Vec2{a->textPos.x + dx, a->textPos.y + dy};
-    runPreview(moved, a->id);
+    runPreview(textMoved(*a, dx, dy), a->id);
 }
 
 void DrawingModel::endDragPreview()
@@ -1609,34 +1786,55 @@ void DrawingModel::endDragPreview()
     }
 }
 
-void DrawingModel::commitAnnotation(const Annotation& ann, bool edit, const QString& verb)
+bool DrawingModel::placesClear(const Annotation& a, Vec2 at) const
+{
+    // Text a click put on the part (inside its view's box): RayCAD finds it a place clear of the part instead.
+    if (a.kind == AnnotationKind::Note || a.kind == AnnotationKind::CentreMark ||
+        a.kind == AnnotationKind::CentreLine || tool_.reattach || !graphics_)
+        return false;
+    const double margin = 1;
+    for (const PlacedView& p : graphics_->views) {
+        if (p.id == a.view && !boxEmpty(p.box))
+            return at.x >= p.box.min.x - margin && at.x <= p.box.max.x + margin && at.y >= p.box.min.y - margin &&
+                   at.y <= p.box.max.y + margin;
+    }
+    return false;
+}
+
+void DrawingModel::commitAnnotation(const Annotation& ann, bool edit, const QString& verb, bool clear)
 {
     api::IApp* a = app();
     const std::shared_ptr<const Refreshed> snapshot = shown_;
     const Sheet* s = sheet();
     if (a == nullptr || !snapshot || !snapshot->build || s == nullptr || !drawing_)
         return;
-    // The label needs the value as written: the annotation alone is resolved on a worker first.
+    // The label needs the value as written: the annotation alone is resolved on a worker first (its text placed
+    // clear of the sheet first, when asked).
     ++commitsPending_;
     const SheetId sheetId = s->id;
     const DrawingId drawingId = *drawing_;
-    JobHandle<std::string> job = a->jobs().submit<std::string>(
+    using Made = std::pair<std::string, Annotation>;
+    JobHandle<Made> job = a->jobs().submit<Made>(
         JobInfo{"Measuring a dimension", JobPriority::Interactive, false},
-        [snapshot, ann](JobContext& ctx) -> Result<std::string> {
+        [snapshot, ann, clear](JobContext& ctx) -> Result<Made> {
+            const Annotation placed =
+                placedClear(*snapshot->state, *snapshot->build, snapshot->drawingId, snapshot->sheetIndex,
+                            snapshot->graphics, snapshot->sheetState, ann, clear, ctx.cancel);
             auto made = composeOne(*snapshot->state, *snapshot->build, snapshot->drawingId, snapshot->sheetIndex,
-                                   snapshot->sheetState, ann, ctx.cancel, false);
+                                   snapshot->sheetState, placed, ctx.cancel, false);
             if (!made)
                 return tl::unexpected(made.error());
-            return made->status == AnnotationStatus::Broken ? std::string("?") : made->text;
+            return Made{made->status == AnnotationStatus::Broken ? std::string("?") : made->text, placed};
         });
     QPointer<DrawingModel> self(this);
-    job.then([self, ann, edit, verb, sheetId, drawingId](Result<std::string> r) {
+    job.then([self, original = ann, edit, verb, sheetId, drawingId](Result<Made> r) {
         if (!self)
             return;
         --self->commitsPending_;
         if (!self->drawing_ || *self->drawing_ != drawingId)
             return;
-        const QString label = verb + QLatin1Char(' ') + self->annotationTitle(ann, r ? *r : std::string());
+        const Annotation ann = r ? r->second : original;
+        const QString label = verb + QLatin1Char(' ') + self->annotationTitle(ann, r ? r->first : std::string());
         const doc::Command cmd = edit ? api::drawing::annotationEditCommand(drawingId, ann)
                                       : api::drawing::annotationAddCommand(drawingId, sheetId, ann);
         self->runEdit(cmd.name, cmd.argsJson, label);

@@ -82,7 +82,8 @@ double snapLength(double mm, bool inch, bool fine);
 QString lengthText(double mm, bool inch, bool fine);
 
 // ---------- the review list ----------
-enum class OwnerKind : std::uint8_t { Feature, Operation, Setup };
+// Annotation: a dimension or annotation of a 2D drawing (its setupName: "<drawing>, <sheet>").
+enum class OwnerKind : std::uint8_t { Feature, Operation, Setup, Annotation };
 enum class RefState : std::uint8_t { Exact, Split, Merged, Repaired, Broken };
 enum class ElementKind : std::uint8_t { Face, Edge, Vertex };
 

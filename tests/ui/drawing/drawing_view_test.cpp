@@ -8,38 +8,19 @@
 //   - Export PDF and DXF write their files; Undo of the drawing's creation closes the view; undo steps name the view
 //   - dimensions and annotations with the mouse (the part with an 8 mm hole): Smart Dimension on two snapped vertices
 //     (the value is the model's 40 mm), Vertical, Diameter and Hole Callout on the hole, a Note with a leader typed in
-//     its field; a dimension's text dragged and undone; one re-attached; the model changed (the height follows); PDF
+//     its field; a dimension's text dragged and undone; its dimension line dragged by its grip apart from the text
+//     (one step, the text riding on it) and undone; one re-attached; the model changed (the height follows); PDF
 //     (more text than without) and DXF (the values on the DIMENSION layer); the hole deleted (its dimensions broken,
-//     drawn in Pen::Broken, counted in the status line, their reason in the panel); undo steps named after them
+//     drawn in Pen::Broken, counted in the status line, their reason in the panel; the value each last measured kept
+//     with it in one undo step and drawn struck through in parentheses, on the BROKEN layer in a DXF, and named in
+//     the panel as out of date); undo steps named after them
 //   - the title block: a double-click on a cell opens its panel at that field; fields and a revision row typed in the
 //     panel, on the sheet and in the PDF (more text) and DXF (TEXT layer), undone and redone; RayCAD's ANSI style
 //     template chosen; the template saved to a library folder in a temporary directory, edited there by hand and used;
 //     a bad template file refused with what is wrong while the drawing keeps its copy; undo steps named after them
 // Windows go on RAY_TEST_SCREEN (tests/ui/screen); run with it set to keep the primary screen free. Screenshots:
 // build/shots/drawing_view*.png, drawing_annotate*.png.
-#include "../window_focus.h"
-#include "app_context.h"
-#include "app_host.h"
-#include "app_options.h"
-#include "drawing/drawing_model.h"
-#include "drawing/sheet_item.h"
-#include "files.h"
-#include "palette_commands.h"
-#include "scene_controller.h"
-#include "session.h"
-#include "viewport_item.h"
-
-#include <QtCore/QDir>
-#include <QtCore/QFile>
-#include <QtCore/QFileInfo>
-#include <QtCore/QRegularExpression>
-#include <QtCore/QTemporaryDir>
-#include <QtGui/QGuiApplication>
-#include <QtQml/QQmlApplicationEngine>
-#include <QtQuick/QQuickItem>
-#include <QtQuick/QQuickWindow>
-#include <QtTest/QSignalSpy>
-#include <QtTest/QTest>
+#include "drawing_window.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_session.hpp>
@@ -49,128 +30,9 @@
 #include <memory>
 
 using namespace ray;
+using namespace ray::drawtest;
 using Catch::Approx;
-using ray::ui::AppHost;
-using ray::ui::AppOptions;
 using ray::ui::DrawingModel;
-
-namespace {
-
-constexpr int kTimeoutMs = 120000;
-
-struct Window {
-    QTemporaryDir cache;
-    QTemporaryDir userData;
-    std::unique_ptr<AppHost> host;
-
-    Window()
-    {
-        AppOptions options;
-        options.theme = QStringLiteral("dark");
-        options.glass = false;
-        options.size = QSize(1440, 900);
-        host = std::make_unique<AppHost>(options, cache.path());
-        REQUIRE(host->optionError().isEmpty());
-        REQUIRE(host->load());
-        host->show();
-        REQUIRE(QTest::qWaitForWindowExposed(host->window()));
-        REQUIRE(ray::test::focusWindow(host->window()));
-        REQUIRE(host->startSession(userData.path().toStdString()));
-        host->files()->setUseNativeDialogs(false);
-        host->viewport()->setAnimationsEnabled(false);
-    }
-    QQuickWindow* window() const { return host->window(); }
-    template <class T>
-    T* singleton(const char* name) const
-    {
-        auto* s = host->engine()->singletonInstance<T*>(QStringLiteral("RayCad.Ui"), QString::fromLatin1(name));
-        REQUIRE(s != nullptr);
-        return s;
-    }
-    QQuickItem* find(const QString& objectName) const { return findItem(window()->contentItem(), objectName); }
-    static QQuickItem* findItem(QQuickItem* item, const QString& objectName)
-    {
-        if (item->objectName() == objectName)
-            return item;
-        for (QQuickItem* child : item->childItems())
-            if (QQuickItem* found = findItem(child, objectName))
-                return found;
-        return nullptr;
-    }
-    bool settled() const
-    {
-        api::OpenDocument* od = host->app()->active();
-        return od != nullptr && !od->document->rebuildPending() && !host->scene()->meshing();
-    }
-    void invoke(const std::string& action, const std::string& args) const
-    {
-        JobHandle<api::ActionResult> job = host->app()->actions().invoke(action, args, api::Caller::User);
-        REQUIRE(QTest::qWaitFor([&] { return job.done(); }, kTimeoutMs));
-        auto r = job.wait();
-        if (!r)
-            FAIL(action << " failed: " << r.error().message);
-    }
-};
-
-const std::string kSketch = "f0000000-0000-4000-8000-000000000001";
-const std::string kExtrude = "f0000000-0000-4000-8000-000000000002";
-
-// A 40 x 25 rectangle on XY extruded 10 mm (as the accessibility test makes its part).
-void makePart(const Window& w)
-{
-    w.host->files()->newPart();
-    REQUIRE(QTest::qWaitFor([&] { return w.host->session()->hasDocument(); }, kTimeoutMs));
-    w.invoke(
-        "feature.sketch.add",
-        R"({"id":")" + kSketch +
-            R"(","props":{"plane":{"principal":"xy"},"sketch":{"schema":1,"entities":[)"
-            R"({"id":"e0000000-0000-4000-8000-000000000001","type":"point","x":0,"y":0},)"
-            R"({"id":"e0000000-0000-4000-8000-000000000002","type":"point","x":40,"y":0},)"
-            R"({"id":"e0000000-0000-4000-8000-000000000003","type":"point","x":40,"y":25},)"
-            R"({"id":"e0000000-0000-4000-8000-000000000004","type":"point","x":0,"y":25},)"
-            R"({"id":"e0000000-0000-4000-8000-000000000005","type":"line","a":"e0000000-0000-4000-8000-000000000001","b":"e0000000-0000-4000-8000-000000000002"},)"
-            R"({"id":"e0000000-0000-4000-8000-000000000006","type":"line","a":"e0000000-0000-4000-8000-000000000002","b":"e0000000-0000-4000-8000-000000000003"},)"
-            R"({"id":"e0000000-0000-4000-8000-000000000007","type":"line","a":"e0000000-0000-4000-8000-000000000003","b":"e0000000-0000-4000-8000-000000000004"},)"
-            R"({"id":"e0000000-0000-4000-8000-000000000008","type":"line","a":"e0000000-0000-4000-8000-000000000004","b":"e0000000-0000-4000-8000-000000000001"})"
-            R"(],"constraints":[]}}})");
-    w.invoke("feature.extrude.add",
-             R"({"id":")" + kExtrude + R"(","props":{"sketch":")" + kSketch +
-                 R"(","distance":"10 mm","operation":"new","target":"b0000000-0000-4000-8000-000000000001"}})");
-    REQUIRE(QTest::qWaitFor([&] { return w.settled() && w.host->scene()->bodyCount() == 1; }, kTimeoutMs));
-}
-
-// Every view made from the model as it is now.
-bool viewsReady(const DrawingModel* m, int count)
-{
-    const auto g = m->graphics();
-    if (!m->isOpen() || m->busy() || !g || static_cast<int>(g->views.size()) != count || m->staleCount() != 0)
-        return false;
-    for (const drawing::PlacedView& v : g->views) {
-        if (v.stale || v.missing || !v.error.empty())
-            return false;
-    }
-    return true;
-}
-
-const drawing::PlacedView* placed(const DrawingModel* m, const std::string& name)
-{
-    const auto g = m->graphics();
-    if (!g)
-        return nullptr;
-    for (const drawing::PlacedView& v : g->views) {
-        if (v.name == name)
-            return &v;
-    }
-    return nullptr;
-}
-
-QByteArray readFile(const QString& path)
-{
-    QFile f(path);
-    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
-}
-
-} // namespace
 
 TEST_CASE("a drawing of the part: made, moved, undone, made again after a model change, exported, closed", "[drawing]")
 {
@@ -304,158 +166,6 @@ TEST_CASE("a drawing of the part: made, moved, undone, made again after a model 
         UNSCOPED_INFO(warning.toStdString());
     CHECK(w.host->warnings().isEmpty());
 }
-
-namespace {
-
-const std::string kHoleSketch = "f0000000-0000-4000-8000-000000000004";
-const std::string kHole = "f0000000-0000-4000-8000-000000000005";
-
-// The part with an 8 mm hole through it at the middle (20, 12.5), drilled up from the bottom face's plane so it stays
-// through whatever the part's height.
-void addHole(const Window& w)
-{
-    w.invoke("feature.sketch.add",
-             R"({"id":")" + kHoleSketch +
-                 R"(","props":{"plane":{"principal":"xy"},"sketch":{"schema":1,"entities":[{"id":)"
-                 R"("e0000000-0000-4000-8000-000000000011","type":"point","x":20,"y":12.5}],"constraints":[]}}})");
-    w.invoke("feature.hole.add", R"({"id":")" + kHole + R"(","props":{"sketch":")" + kHoleSketch +
-                                     R"(","target":"b0000000-0000-4000-8000-000000000001","kind":"simple",)"
-                                     R"("flip":true,"diameter":"8 mm","end":"through"}})");
-    REQUIRE(QTest::qWaitFor([&] { return w.settled(); }, kTimeoutMs));
-}
-
-// A point of a view (view coordinates, model mm in its frame) on the sheet.
-Vec2 onSheet(const drawing::PlacedView& v, Vec2 p)
-{
-    return {v.position.x + v.scale * (p.x - v.anchor.x), v.position.y + v.scale * (p.y - v.anchor.y)};
-}
-
-QPoint screen(ui::SheetItem* sheet, Vec2 s)
-{
-    return sheet->mapToScene(sheet->toItem(QPointF(s.x, s.y))).toPoint();
-}
-
-const drawing::PlacedAnnotation* placedAnnotation(const DrawingModel* m, const drawing::AnnotationId& id)
-{
-    const auto g = m->graphics();
-    if (!g)
-        return nullptr;
-    for (const drawing::PlacedAnnotation& a : g->annotations) {
-        if (a.id == id)
-            return &a;
-    }
-    return nullptr;
-}
-
-// The texts an annotation draws on the sheet.
-QStringList texts(const DrawingModel* m, const drawing::AnnotationId& id, drawing::Pen* pen = nullptr)
-{
-    QStringList out;
-    const auto g = m->graphics();
-    if (!g)
-        return out;
-    for (const drawing::Prim& p : g->prims) {
-        if (p.annotation && *p.annotation == id) {
-            if (pen != nullptr)
-                *pen = p.pen;
-            if (p.kind == drawing::Prim::Kind::Text)
-                out << QString::fromStdString(p.text);
-        }
-    }
-    return out;
-}
-
-// The annotations of the open sheet, in order.
-std::vector<drawing::Annotation> sheetAnnotations(const DrawingModel* m)
-{
-    const drawing::Sheet* s = m->sheet();
-    return s != nullptr ? s->annotations : std::vector<drawing::Annotation>{};
-}
-
-// The PDF's page content, decompressed (drawing_pdf_test.cpp has the why): its text objects counted.
-QByteArray streamOf(const QByteArray& pdf, int number)
-{
-    const QRegularExpression head(QStringLiteral("(?:^|[\\r\\n])%1 0 obj").arg(number));
-    const QRegularExpressionMatch m = head.match(QString::fromLatin1(pdf));
-    if (!m.hasMatch())
-        return {};
-    qsizetype at = pdf.indexOf("stream", m.capturedEnd());
-    if (at < 0)
-        return {};
-    at += 6;
-    if (pdf.mid(at, 2) == "\r\n")
-        at += 2;
-    else if (pdf.mid(at, 1) == "\n")
-        ++at;
-    // The stream's /Length (direct, or an object of its own): the data may itself end in '\n' or '\r'.
-    const QString dict = QString::fromLatin1(pdf.mid(m.capturedEnd(), at - m.capturedEnd()));
-    const QRegularExpressionMatch len =
-        QRegularExpression(QStringLiteral("/Length\\s+(\\d+)(\\s+0\\s+R)?")).match(dict);
-    if (!len.hasMatch())
-        return {};
-    qsizetype length = len.captured(1).toLongLong();
-    if (!len.captured(2).isEmpty()) {
-        const QRegularExpressionMatch obj =
-            QRegularExpression(QStringLiteral("(?:^|[\\r\\n])%1 0 obj\\s*(\\d+)").arg(len.captured(1)))
-                .match(QString::fromLatin1(pdf));
-        if (!obj.hasMatch())
-            return {};
-        length = obj.captured(1).toLongLong();
-    }
-    return pdf.mid(at, length);
-}
-
-QByteArray inflate(const QByteArray& z)
-{
-    for (quint32 size = static_cast<quint32>(z.size()) * 8 + 4096; size < (1u << 30); size *= 4) {
-        QByteArray framed(4, '\0');
-        framed[0] = static_cast<char>((size >> 24) & 0xFF);
-        framed[1] = static_cast<char>((size >> 16) & 0xFF);
-        framed[2] = static_cast<char>((size >> 8) & 0xFF);
-        framed[3] = static_cast<char>(size & 0xFF);
-        framed += z;
-        const QByteArray out = qUncompress(framed);
-        if (!out.isEmpty())
-            return out;
-    }
-    return {};
-}
-
-int pdfTextObjects(const QString& path)
-{
-    const QByteArray pdf = readFile(path);
-    const QRegularExpressionMatch contents =
-        QRegularExpression(QStringLiteral("/Contents\\s+(\\d+)\\s+0\\s+R")).match(QString::fromLatin1(pdf));
-    if (!contents.hasMatch())
-        return -1;
-    const QString content = QString::fromLatin1(inflate(streamOf(pdf, contents.captured(1).toInt())));
-    return static_cast<int>(content.count(QRegularExpression(QStringLiteral("(^|\\s)BT\\s"))));
-}
-
-// The DXF's TEXT entities on a layer: their text.
-QStringList dxfTexts(const QByteArray& dxf, const QString& layer)
-{
-    QStringList lines = QString::fromLatin1(dxf).split(QLatin1Char('\n'));
-    for (QString& l : lines)
-        l = l.trimmed();
-    QStringList out;
-    for (qsizetype i = 0; i + 1 < lines.size(); i += 2) {
-        if (lines[i] != QLatin1String("0") || lines[i + 1] != QLatin1String("TEXT"))
-            continue;
-        QString onLayer, text;
-        for (qsizetype j = i + 2; j + 1 < lines.size() && lines[j] != QLatin1String("0"); j += 2) {
-            if (lines[j] == QLatin1String("8"))
-                onLayer = lines[j + 1];
-            else if (lines[j] == QLatin1String("1"))
-                text = lines[j + 1];
-        }
-        if (onLayer == layer)
-            out << text;
-    }
-    return out;
-}
-
-} // namespace
 
 TEST_CASE("dimensions and annotations placed with the mouse: snapped, previewed, moved, undone, following the model, "
           "broken, exported",
@@ -670,6 +380,63 @@ TEST_CASE("dimensions and annotations placed with the mouse: snapped, previewed,
         },
         kTimeoutMs));
 
+    // ---- The width's dimension line dragged 10 mm up by its grip, apart from its text: one step; undone ----
+    {
+        const drawing::PlacedAnnotation* before = placedAnnotation(drawings, width.id);
+        REQUIRE(before != nullptr);
+        REQUIRE(before->line.has_value());
+        const drawing::PlacedAnnotation was = *before;
+        QTest::mouseClick(w.window(), Qt::LeftButton, Qt::NoModifier,
+                          screen(sheet, {(was.box.min.x + was.box.max.x) / 2, (was.box.min.y + was.box.max.y) / 2}));
+        std::optional<DrawingModel::Grip> lineGrip;
+        REQUIRE(QTest::qWaitFor(
+            [&] {
+                for (const DrawingModel::Grip& g : drawings->grips()) {
+                    if (g.kind == DrawingModel::Grip::Kind::DimLine && g.annotation == width.id)
+                        lineGrip = g;
+                }
+                return lineGrip.has_value();
+            },
+            5000));
+        // On the line, clear of the text.
+        CHECK(std::abs(lineGrip->at.y - was.line->a.y) < 1e-6);
+        CHECK((lineGrip->at.x < was.box.min.x || lineGrip->at.x > was.box.max.x));
+        const QPoint at = screen(sheet, lineGrip->at);
+        const int up = static_cast<int>(std::lround(10 * sheet->zoom()));
+        QTest::mousePress(w.window(), Qt::LeftButton, Qt::NoModifier, at);
+        for (int i = 1; i <= 10; ++i)
+            QTest::mouseMove(w.window(), at - QPoint(0, up * i / 10), 10);
+        QTest::mouseRelease(w.window(), Qt::LeftButton, Qt::NoModifier, at - QPoint(0, up), 10);
+        const double lifted = up / sheet->zoom();
+        REQUIRE(QTest::qWaitFor(
+            [&] {
+                const drawing::Annotation* a = drawing::findAnnotation(*drawings->sheet(), width.id);
+                const drawing::PlacedAnnotation* p = placedAnnotation(drawings, width.id);
+                return a != nullptr && a->lineOffset && std::abs(*a->lineOffset - (was.line->offset + lifted)) < 0.05 &&
+                       p != nullptr && p->line && std::abs(p->line->offset - *a->lineOffset) < 1e-6 && idle();
+            },
+            kTimeoutMs));
+        CHECK(undoIs(w, QStringLiteral("Move Line of Dimension ") + len(40)));
+        const drawing::PlacedAnnotation* now = placedAnnotation(drawings, width.id);
+        // The text rode up with the line, where it was along it; its own position is as it was; the value the same.
+        CHECK(now->textAt.y == Approx(was.textAt.y).margin(1e-9));
+        CHECK(now->box.min.y == Approx(was.box.min.y + lifted).margin(0.05));
+        CHECK((now->box.min.x + now->box.max.x) / 2 == Approx((was.box.min.x + was.box.max.x) / 2).margin(0.05));
+        CHECK(texts(drawings, width.id).contains(len(40)));
+        QTest::qWait(200);
+        w.window()->grabWindow().save(QStringLiteral(RAY_SHOTS_DIR "/drawing_annotate_line.png"));
+        // Undo: the line through the text again.
+        REQUIRE(w.host->commands()->trigger(QStringLiteral("edit.undo")));
+        REQUIRE(QTest::qWaitFor(
+            [&] {
+                const drawing::Annotation* a = drawing::findAnnotation(*drawings->sheet(), width.id);
+                const drawing::PlacedAnnotation* p = placedAnnotation(drawings, width.id);
+                return a != nullptr && !a->lineOffset && p != nullptr &&
+                       std::abs(p->box.min.y - was.box.min.y) < 1e-6 && idle();
+            },
+            kTimeoutMs));
+    }
+
     // ---- Re-attach: the width's references picked again (the bottom corners); the rest of it kept ----
     REQUIRE(drawings->reattach(QString::fromStdString(width.id.value.toString())));
     CHECK(drawings->tool() == QStringLiteral("horizontal"));
@@ -730,8 +497,45 @@ TEST_CASE("dimensions and annotations placed with the mouse: snapped, previewed,
     drawing::Pen pen = drawing::Pen::Visible;
     const QStringList brokenTexts = texts(drawings, diameter.id, &pen);
     CHECK(pen == drawing::Pen::Broken);
+    // Never a number as its value: the only text with one is the value it last measured, in parentheses (stale).
+    const QString live = QChar(0xD8) + len(8);
     for (const QString& t : brokenTexts)
-        CHECK_FALSE(t.contains(len(8))); // never a number for a broken one
+        CHECK((!t.contains(len(8)) || t == QLatin1Char('(') + live + QLatin1Char(')')));
+    // The view saw it break: what it showed is kept with it (one undo step), drawn under its "?" in parentheses and
+    // struck through, in Pen::Broken.
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            const drawing::Annotation* a = drawing::findAnnotation(*drawings->sheet(), diameter.id);
+            return a != nullptr && a->lastGood == std::vector<std::string>{live.toStdString()} && idle() &&
+                   texts(drawings, diameter.id).contains(QLatin1Char('(') + live + QLatin1Char(')'));
+        },
+        kTimeoutMs));
+    CHECK(session->undoText().startsWith(QStringLiteral("Keep Last Value")));
+    {
+        drawing::Pen stalePen = drawing::Pen::Visible;
+        const QStringList shown = texts(drawings, diameter.id, &stalePen);
+        INFO(shown.join(QStringLiteral(" | ")).toStdString());
+        CHECK(stalePen == drawing::Pen::Broken);
+        CHECK(shown.contains(QChar(0xD8) + QStringLiteral("?")));
+        CHECK_FALSE(shown.contains(live));
+        int lines = 0;
+        for (const drawing::Prim& p : drawings->graphics()->prims) {
+            if (p.annotation == diameter.id) {
+                CHECK(p.pen == drawing::Pen::Broken);
+                lines += p.kind == drawing::Prim::Kind::Line ? 1 : 0;
+            }
+        }
+        CHECK(lines >= 1); // the line through the stale value
+        // A DXF marks it so too: the stale text on the BROKEN layer, never on DIMENSION.
+        const QString brokenDxf = dir.filePath(QStringLiteral("broken.dxf"));
+        const int before = static_cast<int>(finished.count());
+        REQUIRE(drawings->exportDxf(brokenDxf));
+        REQUIRE(QTest::qWaitFor([&] { return finished.count() == before + 1; }, kTimeoutMs));
+        const QByteArray bytes = readFile(brokenDxf);
+        CHECK(dxfTexts(bytes, QStringLiteral("BROKEN")).contains(QStringLiteral("(%%c") + len(8) + QLatin1Char(')')));
+        for (const QString& t : dxfTexts(bytes, QStringLiteral("DIMENSION")))
+            CHECK_FALSE(t.contains(QStringLiteral("%%c") + len(8)));
+    }
     QQuickItem* brokenLabel = w.find(QStringLiteral("drawingBroken"));
     REQUIRE(brokenLabel != nullptr);
     CHECK(brokenLabel->isVisible());
@@ -741,6 +545,9 @@ TEST_CASE("dimensions and annotations placed with the mouse: snapped, previewed,
     QQuickItem* reason = w.find(QStringLiteral("drawingAnnotationReason"));
     CHECK(reason->isVisible());
     CHECK_FALSE(reason->property("text").toString().isEmpty());
+    // ... and what it last measured, said to be out of date.
+    QQuickItem* lastGood = shownItem(w, QStringLiteral("drawingAnnotationLastGood"));
+    CHECK(lastGood->property("text").toString().contains(live));
     QTest::qWait(200);
     w.window()->grabWindow().save(QStringLiteral(RAY_SHOTS_DIR "/drawing_annotate_broken.png"));
     // Delete removes the selected one (the sheet has the keys), in one step named after it.
@@ -755,28 +562,6 @@ TEST_CASE("dimensions and annotations placed with the mouse: snapped, previewed,
         UNSCOPED_INFO(warning.toStdString());
     CHECK(w.host->warnings().isEmpty());
 }
-
-namespace {
-
-const drawing::View* viewNamed(const DrawingModel* m, const std::string& name)
-{
-    const drawing::Sheet* s = m->sheet();
-    if (s == nullptr)
-        return nullptr;
-    for (const drawing::View& v : s->views) {
-        if (v.name == name)
-            return &v;
-    }
-    return nullptr;
-}
-
-int pdfPages(const QByteArray& pdf)
-{
-    return static_cast<int>(
-        QString::fromLatin1(pdf).count(QRegularExpression(QStringLiteral("/Type\\s*/Page(?![s\\w])"))));
-}
-
-} // namespace
 
 TEST_CASE("section and detail views with the tools and their grips; sheets, a custom size, multi-sheet exports",
           "[drawing][views]")
@@ -1078,42 +863,6 @@ TEST_CASE("section and detail views with the tools and their grips; sheets, a cu
         UNSCOPED_INFO(warning.toStdString());
     CHECK(w.host->warnings().isEmpty());
 }
-
-namespace {
-
-bool sheetShows(const DrawingModel* m, const std::string& text)
-{
-    const auto g = m->graphics();
-    if (!g)
-        return false;
-    return std::any_of(g->prims.begin(), g->prims.end(),
-                       [&](const drawing::Prim& p) { return p.kind == drawing::Prim::Kind::Text && p.text == text; });
-}
-
-QString templateKey(const DrawingModel* m, const QString& id)
-{
-    for (const QVariant& v : m->titleTemplates()) {
-        const QVariantMap e = v.toMap();
-        if (e.value(QStringLiteral("id")).toString() == id && e.value(QStringLiteral("error")).toString().isEmpty())
-            return e.value(QStringLiteral("key")).toString();
-    }
-    return {};
-}
-
-void typeInto(const Window& w, const QString& objectName, const QString& text, Qt::Key finish)
-{
-    QQuickItem* field = nullptr;
-    REQUIRE(QTest::qWaitFor([&] { return (field = w.find(objectName)) != nullptr; }, 5000));
-    REQUIRE(ray::test::focusWindow(w.window()));
-    field->forceActiveFocus(Qt::TabFocusReason);
-    REQUIRE(QTest::qWaitFor([&] { return field->hasActiveFocus(); }, 5000));
-    QMetaObject::invokeMethod(field, "selectAll");
-    for (const QChar c : text)
-        QTest::keyClick(w.window(), c.toLatin1());
-    QTest::keyClick(w.window(), finish);
-}
-
-} // namespace
 
 TEST_CASE("the title block: fields and revisions edited in its panel, on the sheet and in the PDF and DXF; another "
           "template; a template saved to a library folder, edited by hand and used; a bad file refused",

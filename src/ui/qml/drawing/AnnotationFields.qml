@@ -1,8 +1,10 @@
 // The selected annotation's panel (drawing/DrawingView.qml; Drawings.annotation): what it is and says, its fields by
 // kind, and Delete. A dimension: the value written instead of the measured one ("<>" stands for it), prefix, suffix,
-// the tolerance (symmetric, deviation, limits or a fit class). A hole callout: value, prefix and suffix. A note: its
+// its decimal places (or the style's), the tolerance (symmetric, deviation, limits or a fit class) and the
+// tolerance's decimal places (or the value's). A hole callout: value, prefix, suffix and decimals. A note: its
 // text. A datum: its letter. A surface finish: roughness and process. A feature control frame: FcfFields. A broken one
-// says why, and offers Re-attach (pick its references again) and Delete. Each change is one undo step
+// says why and what it last measured (when it kept that), and offers Re-attach (pick its references again) and
+// Delete. Each change is one undo step
 // (Drawings.editAnnotation), made when a field is left or Enter is pressed.
 import QtQuick
 import QtQuick.Templates as T
@@ -26,6 +28,23 @@ Column {
     function edit(field, value) {
         Drawings.editAnnotation(root.ann.id, field, value)
     }
+    // The text fields show the annotation as it is, except one being typed in: an edit landing meanwhile (the field
+    // left just before, a rebuild) does not take what is being typed.
+    function showValues() {
+        const a = root.ann
+        const set = (field, value) => {
+            if (!field.activeFocus && field.text !== value)
+                field.text = value
+        }
+        set(valueField, a.text !== undefined && a.kind !== "note" ? a.text : "")
+        set(prefixField, a.prefix !== undefined ? a.prefix : "")
+        set(suffixField, a.suffix !== undefined ? a.suffix : "")
+        set(fitField, a.fit !== undefined ? a.fit : "")
+        set(noteArea, a.kind === "note" && a.text !== undefined ? a.text : "")
+        set(datumField, a.label !== undefined ? a.label : "")
+    }
+    onAnnChanged: showValues()
+    Component.onCompleted: showValues()
     function iconOf(kind) {
         const icons = { linear: "dim-horizontal", diameter: "dim-diameter", radius: "dim-radius",
             angular: "dim-angular", ordinate: "dim-ordinate", holeCallout: "dim-hole", note: "dim-note",
@@ -51,6 +70,15 @@ Column {
         wrapMode: Text.Wrap
         color: Theme.error
         text: qsTr("Needs attention: %1").arg(root.ann.reason !== undefined ? root.ann.reason : "")
+    }
+    // What it said when it last measured: stale, shown struck through on the sheet.
+    Label {
+        objectName: "drawingAnnotationLastGood"
+        visible: root.broken && root.ann.lastGood !== undefined && root.ann.lastGood !== ""
+        width: root.width
+        wrapMode: Text.Wrap
+        secondary: true
+        text: qsTr("Last measured value (out of date): %1").arg(root.ann.lastGood !== undefined ? root.ann.lastGood : "")
     }
     Flow {
         visible: root.broken
@@ -79,7 +107,6 @@ Column {
         objectName: "drawingAnnotationValue"
         visible: root.valued || root.hole
         width: root.width
-        text: root.ann.text !== undefined ? root.ann.text : ""
         placeholderText: qsTr("Value override")
         Accessible.name: qsTr("Value written")
         Accessible.description: qsTr("Written instead of the measured value; blank writes the measured one, and <> "
@@ -87,22 +114,38 @@ Column {
         onEditingFinished: root.edit("text", text)
     }
     TextField {
+        id: prefixField
         objectName: "drawingAnnotationPrefix"
         visible: root.valued || root.hole
         width: root.width
-        text: root.ann.prefix !== undefined ? root.ann.prefix : ""
         placeholderText: qsTr("Prefix (such as 2X)")
         Accessible.name: qsTr("Prefix")
         onEditingFinished: root.edit("prefix", text)
     }
     TextField {
+        id: suffixField
         objectName: "drawingAnnotationSuffix"
         visible: root.valued || root.hole
         width: root.width
-        text: root.ann.suffix !== undefined ? root.ann.suffix : ""
         placeholderText: qsTr("Suffix (such as TYP)")
         Accessible.name: qsTr("Suffix")
         onEditingFinished: root.edit("suffix", text)
+    }
+    // Its own decimal places, or the dimension style's.
+    ComboBox {
+        objectName: "drawingAnnotationDecimals"
+        visible: root.valued || root.hole || root.ann.kind === "featureControl"
+        width: root.width
+        model: {
+            const out = [qsTr("Decimals as the style (%1)").arg(root.ann.styleDecimals !== undefined
+                                                                   ? root.ann.styleDecimals : 2)]
+            for (let n = 0; n <= 8; ++n)
+                out.push(qsTr("%n decimal place(s)", "", n))
+            return out
+        }
+        currentIndex: root.ann.decimals !== undefined && root.ann.decimals >= 0 ? root.ann.decimals + 1 : 0
+        accessibleLabel: qsTr("Decimal places")
+        onActivated: index => root.edit("decimals", index - 1)
     }
     ComboBox {
         id: toleranceBox
@@ -138,11 +181,26 @@ Column {
         value: root.ann.lower !== undefined ? root.ann.lower : 0
         onValueModified: v => root.edit("lower", v)
     }
+    // The tolerance's own decimal places, or the value's.
+    ComboBox {
+        objectName: "drawingAnnotationTolDecimals"
+        visible: root.valued && ["symmetric", "deviation"].indexOf(root.ann.tolerance) >= 0
+        width: root.width
+        model: {
+            const out = [qsTr("Tolerance decimals as the value's")]
+            for (let n = 0; n <= 8; ++n)
+                out.push(qsTr("Tolerance: %n decimal place(s)", "", n))
+            return out
+        }
+        currentIndex: root.ann.tolDecimals !== undefined && root.ann.tolDecimals >= 0 ? root.ann.tolDecimals + 1 : 0
+        accessibleLabel: qsTr("Tolerance decimal places")
+        onActivated: index => root.edit("tolDecimals", index - 1)
+    }
     TextField {
+        id: fitField
         objectName: "drawingAnnotationFit"
         visible: root.valued && root.ann.tolerance === "fit"
         width: root.width
-        text: root.ann.fit !== undefined ? root.ann.fit : ""
         placeholderText: qsTr("Fit class (such as H7 or H7/g6)")
         Accessible.name: qsTr("Fit class")
         onEditingFinished: root.edit("fit", text)
@@ -155,7 +213,6 @@ Column {
         visible: root.ann.kind === "note"
         width: root.width
         height: Math.max(Theme.controlHeight * 2.5, Math.min(implicitHeight, Theme.controlHeight * 6))
-        text: root.ann.kind === "note" && root.ann.text !== undefined ? root.ann.text : ""
         wrapMode: TextEdit.Wrap
         font: Theme.uiFont
         color: Theme.textPrimary
@@ -198,7 +255,6 @@ Column {
         objectName: "drawingAnnotationDatum"
         visible: root.ann.kind === "datum"
         width: root.width
-        text: root.ann.label !== undefined ? root.ann.label : ""
         placeholderText: qsTr("Datum letter")
         Accessible.name: qsTr("Datum letter")
         onEditingFinished: root.edit("label", text)

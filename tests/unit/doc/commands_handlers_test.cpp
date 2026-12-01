@@ -77,6 +77,7 @@ TEST_CASE("the built-in registry has the seven model commands and document.impor
                                                         "drawing.annotation.add",
                                                         "drawing.annotation.edit",
                                                         "drawing.annotation.move",
+                                                        "drawing.annotation.remember",
                                                         "drawing.annotation.remove",
                                                         "drawing.remove",
                                                         "drawing.revision.add", // title block templates

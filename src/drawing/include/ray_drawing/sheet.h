@@ -8,7 +8,10 @@
 // and the symbols as lines (counterbore, countersink and depth signs inside text, the surface texture tick, the datum
 // triangle, feature control frames and their characteristic symbols), so no output needs a font that has them. Each
 // prim of an annotation carries its id (Prim::annotation) and its view (it moves with the view);
-// SheetGraphics::annotations says where each one's text and attachment points are, for picking and dragging.
+// SheetGraphics::annotations says where each one's text and attachment points are, for picking and dragging. A broken
+// annotation is its text with "?" for each value in a box at its text position; the value it last measured, when it
+// kept one (Annotation::lastGood), is under it in parentheses with a line through it, all in Pen::Broken, so every
+// output marks it stale the same way.
 //
 // Line conventions follow ISO 128 from general knowledge: visible edges 0.5 mm wide, thin lines 0.25 mm (hidden edges
 // dashed, centre lines long-dash-dot, tangent edges, hatching, dimensions), the border 0.7 mm.
@@ -66,6 +69,30 @@ struct Prim {
     VAlign valign = VAlign::Bottom;
     std::optional<ViewId> view;             // the view it belongs to, if any
     std::optional<AnnotationId> annotation; // the annotation it draws, if any
+    std::int32_t dimension = -1;            // which of its annotation's PlacedAnnotation::dimensions it draws; -1: none
+};
+
+// A dimension as a DXF DIMENSION entity (output.h), one per value: a baseline or chain set and an ordinate list give
+// one per value. Its definition points are sheet mm, as the public DXF reference places them for its type:
+//   Rotated, Aligned  p13 and p14 the extension lines' origins, p10 on the dimension line where the second extension
+//                     line meets it; Rotated measures along `rotation`, Aligned from p13 to p14;
+//   Angular (2-line)  the first line p13 to p14, the second p15 to p10, p16 on the dimension arc (the sector measured);
+//   Diameter          p15 and p10 the ends of the diameter measured (p15 where the leader or text side is);
+//   Radius            p10 the centre, p15 the point on the curve;
+//   Ordinate          p10 the origin, p13 the point measured, p14 the leader's end; it measures x (ordinateX) or y;
+//   p11 the text's middle. A length is the distance between them times `lengthFactor` (DIMLFAC: 1 / the view's scale).
+struct DimEntity {
+    enum class Type : std::uint8_t { Rotated, Aligned, Angular, Diameter, Radius, Ordinate };
+    Type type = Type::Rotated;
+    bool ordinateX = true;
+    Vec2 p10{}, p11{}, p13{}, p14{}, p15{}, p16{};
+    double rotation = 0;         // Rotated: the direction measured, radians from +x
+    double leader = 0;           // Diameter, Radius: the leader's length (sheet mm)
+    double value = 0;            // what it measures, as the drawing does: model mm, or radians for Angular
+    double lengthFactor = 1;     // model mm per sheet mm
+    std::string text;            // the text override (annotations.h dimensionTextOverride): "" the value as measured
+    std::optional<int> decimals; // its own decimal places (Annotation::decimals)
+    Tolerance tolerance;         // Symmetric, Deviation and Limits are given to readers as style overrides
 };
 
 // A placed view: where it is on the sheet, for picking, dragging and the out-of-date mark.
@@ -91,6 +118,19 @@ struct PlacedAnnotation {
     Box3 box{};              // around its text and symbols (x, y); empty (min > max) when nothing is drawn
     Vec2 textAt{};           // the text position (Annotation::textPos placed): the grip that moves it
     std::vector<Vec2> grips; // the points it is attached to (extension line origins, arrow tips, leader ends)
+    // A linear dimension's line (a set's first), for the grip that moves it apart from its text: from the first
+    // extension line's foot `a` to the second's `b`, its unit `normal` (square to the measuring direction, the side a
+    // positive Annotation::lineOffset is on) and its `offset` from the first extension line's origin along it (what
+    // lineOffset is, or would be: the line through the text).
+    struct DimLine {
+        Vec2 a{}, b{};
+        Vec2 normal{0, 1};
+        double offset = 0;
+    };
+    std::optional<DimLine> line;
+    // A measuring dimension that resolved (Linear, Diameter, Radius, Angular, Ordinate): what DXF writes as DIMENSION
+    // entities, each drawn by the prims whose Prim::dimension is its index. Empty for the others and a broken one.
+    std::vector<DimEntity> dimensions;
 };
 
 // A part of the title block on the sheet, for a double-click that edits it: a cell showing `field`, a line of the
@@ -103,6 +143,7 @@ struct PlacedTitleCell {
 
 struct SheetGraphics {
     Vec2 size{};
+    DimStyle style; // the drawing's dimension style (DXF writes it as a DIMSTYLE)
     std::vector<Prim> prims;
     std::vector<PlacedView> views;
     std::vector<PlacedAnnotation> annotations; // in the sheet's order

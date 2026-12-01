@@ -23,6 +23,8 @@
 //              each is picked on a worker (api::drawing::pickGeometry within the snap tolerance, nearest point first;
 //              the hover shows the candidate: snap()), then the text is placed with a live preview composed on a
 //              worker (preview()). Enter finishes a set or the note's leaders, Esc drops the picks, then the tool.
+//              Text clicked on the part (inside its view's box) is placed clear of the views, other annotations and
+//              the title block instead (api::drawing::placeText, on the worker that previews or commits it).
 //              Selected annotations are edited (editAnnotation), moved (moveAnnotation), re-attached (reattach: their
 //              references picked again) and deleted, one undo step each, named "Add Dimension 40", "Edit Note", ...
 //              The drawing's dimension style (dimStyle) is edited through drawing.set.
@@ -39,8 +41,9 @@
 //              title block asks the view for the field (titleEditRequested).
 //   Close      the view closes with the drawing (an undo of its creation, a deleted drawing) and with the document.
 //   Exports    PDF (every sheet, one page each, sheet_painter.h) and DXF (the sheet shown, or every sheet to its own
-//              file "<name>-Sheet1.dxf", ..., drawing::exportSheetDxf, in
-//              the drawing's units), written on a worker by api::drawing::makeSheet, which makes any view that is out
+//              file "<name>-Sheet1.dxf", ..., drawing::exportSheetDxf, in the drawing's units, its dimensions as
+//              DIMENSION entities or exploded: dxfDimensionEntities), written on a worker by
+//              api::drawing::makeSheet, which makes any view that is out
 //              of date first: an export never holds older lines than the model. While the model is still rebuilding
 //              an export is refused and says so. The result shows in the shell's message banner.
 //   Print      the sheets written to a PDF in the temporary folder and opened in the system's PDF viewer, which
@@ -116,6 +119,10 @@ class DrawingModel : public QObject {
     Q_PROPERTY(int staleCount READ staleCount NOTIFY progressChanged) // views shown from older lines or none yet
     Q_PROPERTY(QString statusText READ statusText NOTIFY progressChanged)
     Q_PROPERTY(bool exporting READ exporting NOTIFY exportingChanged)
+    // DXF exports write dimensions as DXF DIMENSION entities (true, the default) or exploded into lines, arrowheads and
+    // text (false): drawing::DxfOptions. Kept for the session; the DXF button's menu sets it.
+    Q_PROPERTY(
+        bool dxfDimensionEntities READ dxfDimensionEntities WRITE setDxfDimensionEntities NOTIFY dxfOptionsChanged)
     // The view lists the drawings to open (drawings.open with more than one); cancelChoose() or openDrawing() ends it.
     Q_PROPERTY(bool choosing READ choosing NOTIFY choosingChanged)
     Q_PROPERTY(int revision READ revision NOTIFY sheetChanged)
@@ -133,7 +140,9 @@ class DrawingModel : public QObject {
     // prefix, suffix, tolerance ("none" | "symmetric" | "deviation" | "limits" | "fit"), upper, lower (in the
     // drawing's units, or degrees for an angle), fit, roughness, process ("any" | "required" | "prohibited"), label,
     // characteristic (gdtNames' index), tolValue, diameterZone, modifier ("none" | "mmc" | "lmc"), datums [3], isValue
-    // (a measured dimension), angle, unit ("mm" | "in" | "°").
+    // (a measured dimension), angle, unit ("mm" | "in" | "°"), decimals (its own, -1: the style's), tolDecimals (the
+    // tolerance's own, -1: the value's), styleDecimals (the style's for its kind), lastGood (the value it last
+    // measured, kept while broken, one line; "" none).
     Q_PROPERTY(QVariantMap annotation READ annotation NOTIFY selectionChanged)
     // The annotation tool in use ("" none), its title, what it asks for now, whether Enter finishes it now, whether it
     // waits for the note's text (toolTyping), and its options (the note's text, the finish, the datum letter and the
@@ -255,13 +264,19 @@ public:
     // Exports (on a worker; the result in the banner and exportFinished).
     Q_INVOKABLE bool exportPdf(const QVariant& pathOrUrl);
     // The sheet shown; `allSheets`: every sheet, one file each, named after the path given with "-Sheet1",
-    // "-Sheet2", ... before ".dxf".
+    // "-Sheet2", ... before ".dxf". Dimensions as dxfDimensionEntities says.
     Q_INVOKABLE bool exportDxf(const QVariant& pathOrUrl, bool allSheets = false);
+    bool dxfDimensionEntities() const { return dxfDimensionEntities_; }
+    void setDxfDimensionEntities(bool entities);
     Q_INVOKABLE void chooseExportPdf(); // exportDialogRequested
     Q_INVOKABLE void chooseExportDxf(bool allSheets = false);
     Q_INVOKABLE bool print();
     // The files exportDxf(path, true) writes for this drawing.
     QStringList dxfSheetPaths(const QString& path) const;
+    // What print() hands the PDF it wrote to: the system's PDF viewer (QDesktopServices::openUrl) unless replaced (a
+    // test puts its own here, so no viewer opens). True when it was opened.
+    using PdfOpener = std::function<bool(const QUrl& file)>;
+    void setPdfOpener(PdfOpener opener) { pdfOpener_ = std::move(opener); }
 
     // ---- dimensions and annotations (drawing_annotate.cpp) ----
     QVariantList annotations() const;
@@ -356,12 +371,15 @@ public:
     // Shift+F: the section being placed, or the selected section view, looks the other way.
     bool canFlip() const;
     Q_INVOKABLE void flip();
-    // The grips of the selected section or detail view, on its parent, in sheet mm; what dragging one to a sheet
-    // point makes (the sheet item draws it while dragging), and the edit on release (one undo step).
+    // The grips of the selected section or detail view, on its parent, and of the one selected linear dimension (its
+    // dimension line: DimLine, on the line a quarter of its length from the end farther from the text), in sheet mm;
+    // what dragging one to a sheet point makes (the sheet item draws it while dragging), and the edit on release (one
+    // undo step: a dimension line's new Annotation::lineOffset, its text riding on it).
     struct Grip {
-        enum class Kind : std::uint8_t { CutA, CutB, DetailCentre, DetailRim } kind = Kind::CutA;
+        enum class Kind : std::uint8_t { CutA, CutB, DetailCentre, DetailRim, DimLine } kind = Kind::CutA;
         drawing::ViewId view;
         Vec2 at{};
+        std::optional<drawing::AnnotationId> annotation; // DimLine
     };
     struct GripShape {
         bool circle = false;
@@ -381,6 +399,7 @@ signals:
     void selectionChanged();
     void progressChanged();
     void exportingChanged();
+    void dxfOptionsChanged();
     void choosingChanged();
     // kind "pdf" | "dxf": the view opens a save dialog in `folder` with `name`.
     void exportDialogRequested(const QString& kind, const QUrl& folder, const QString& name);
@@ -447,6 +466,7 @@ private:
     struct PendingClick {
         Vec2 at{};
         bool finish = false; // Enter, queued after the clicks before it
+        bool free = false;   // Ctrl was held at the click (a cut line at any angle), whatever it is when it is applied
         std::shared_ptr<const Picked> picked;
     };
     api::IApp* app() const;
@@ -470,13 +490,29 @@ private:
     void applyClick(const PendingClick& click);
     bool applyFinish();
     void requestPreview();
-    void runPreview(const drawing::Annotation& a, std::optional<drawing::AnnotationId> standsFor);
+    // `clear`: its text placed clear of the views, other annotations and the title block first
+    // (api::drawing::placeText), on a worker.
+    void runPreview(const drawing::Annotation& a, std::optional<drawing::AnnotationId> standsFor, bool clear = false);
     std::optional<drawing::Annotation> buildAnnotation(Vec2 textAt, QString* why) const;
-    void commitAnnotation(const drawing::Annotation& a, bool edit, const QString& verb);
+    void commitAnnotation(const drawing::Annotation& a, bool edit, const QString& verb, bool clear = false);
+    // Whether a new annotation whose text a click put at `at` has it placed clear instead: the click is on its view's
+    // box (on the part); not a note, centre mark or line, nor a re-attach.
+    bool placesClear(const drawing::Annotation& a, Vec2 at) const;
     std::optional<drawing::ViewId> viewFor(Vec2 sheetPoint) const;
     const drawing::Annotation* findAnnotationById(const QString& id) const;
     QString annotationTitle(const drawing::Annotation& a, const std::string& text) const;
     void updateAnnotationState();
+    // After a refresh: the text of every annotation that measured is noted; one that measured in the last sheet and
+    // is broken now keeps that text in the document (drawing.annotation.remember, one undo step), and one that
+    // measures while it keeps an old one has it cleared, when the change came from a new step (not undo or redo)
+    // and the build is of the state shown.
+    void keepLastValues(const Refreshed& r);
+    // The selected linear dimension's line grip (drawing_annotate.cpp), what dragging it shows, and the edit.
+    std::optional<Grip> dimLineGrip() const;
+    std::optional<GripShape> dimLinePreview(const Grip& grip, Vec2 at) const;
+    bool dropDimLine(const Grip& grip, Vec2 at);
+    // The annotation with its text moved by (dx, dy) sheet mm; one with a line offset takes its line along across.
+    drawing::Annotation textMoved(const drawing::Annotation& a, double dx, double dy) const;
     drawing::View* findViewIn(drawing::Drawing& d, const QString& id) const;
     QVariantMap viewEntry(const drawing::PlacedView& placed) const;
     // drawing_views.cpp
@@ -532,9 +568,11 @@ private:
     std::uint64_t viewSerial_ = 0;
 
     bool exporting_ = false;
+    bool dxfDimensionEntities_ = true;
     bool choosing_ = false;
     JobHandle<QString> exportJob_;
     QString lastExportFolder_;
+    PdfOpener pdfOpener_; // empty: QDesktopServices::openUrl
 
     // Dimensions and annotations.
     std::shared_ptr<const Refreshed> shown_; // what graphics_ was made from (the snapshot picks are made on)
@@ -555,6 +593,10 @@ private:
     // A dragged annotation's preview stays until the sheet shows it moved there (or a moment passes).
     std::optional<std::pair<drawing::AnnotationId, Vec2>> pendingMove_;
     int commitsPending_ = 0;
+    // The text each annotation showed when it last measured (keepLastValues), and the state a keep step was asked
+    // for (not asked twice).
+    std::map<drawing::AnnotationId, std::vector<std::string>> lastOk_;
+    doc::DocStatePtr keptFor_;
 
     // The title block's templates (drawing_titleblock.cpp).
     struct TemplateEntry {

@@ -676,6 +676,7 @@ SheetGraphics composeSheet(const Drawing& drawing, std::size_t sheetIndex, const
                            const TitleTemplate* titlePtr)
 {
     SheetGraphics g;
+    g.style = drawing.style;
     if (sheetIndex >= drawing.sheets.size()) {
         return g;
     }

@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <numbers>
 
 namespace ray::drawing {
@@ -117,7 +118,97 @@ std::string dxfText(const std::string& s)
     return out;
 }
 
-std::string sheetDxf(const SheetGraphics& g, UnitSystem units)
+std::string dxfDimStyleName(const DimStyle& s)
+{
+    return s.standard == DimStandard::Asme ? "RAYCAD-ASME" : "RAYCAD-ISO";
+}
+
+namespace {
+
+sketch::DxfDimStyle dimStyleOf(const DimStyle& s, UnitSystem units)
+{
+    sketch::DxfDimStyle d;
+    d.name = dxfDimStyleName(s);
+    d.textHeight = s.textHeight;
+    d.arrowSize = s.arrowLength;
+    d.extension = s.extensionOvershoot;
+    d.offset = s.extensionGap;
+    d.gap = s.placement == TextPlacement::Above ? 0.3 * s.textHeight : 1.0; // as annotate.cpp's dimLine
+    d.baselineSpacing = s.baselineSpacing;
+    d.tickSize = s.arrow == ArrowStyle::Oblique ? s.arrowLength / 2 : 0;
+    d.toleranceScale = 0.7; // annotate.cpp's valueBlock: tolerances 0.7 of the text height
+    d.decimals = s.decimals;
+    d.angleDecimals = s.angleDecimals;
+    const bool inchZeros = s.standard == DimStandard::Asme && units == UnitSystem::Inch; // annotations.cpp's rule
+    d.zeros = inchZeros ? 4 : 8;
+    d.angleZeros = 2;
+    d.textAbove = s.placement == TextPlacement::Above ? 1 : 0;
+    d.horizontalInside = d.horizontalOutside = s.unidirectional;
+    d.linearUnits = 2;
+    return d;
+}
+
+sketch::DxfDimension dimensionOf(const DimEntity& e, const std::string& style)
+{
+    using T = sketch::DxfDimension::Type;
+    using O = sketch::DxfDimOverride;
+    sketch::DxfDimension d;
+    switch (e.type) {
+    case DimEntity::Type::Rotated:
+        d.type = T::Rotated;
+        break;
+    case DimEntity::Type::Aligned:
+        d.type = T::Aligned;
+        break;
+    case DimEntity::Type::Angular:
+        d.type = T::Angular;
+        break;
+    case DimEntity::Type::Diameter:
+        d.type = T::Diameter;
+        break;
+    case DimEntity::Type::Radius:
+        d.type = T::Radius;
+        break;
+    case DimEntity::Type::Ordinate:
+        d.type = T::Ordinate;
+        break;
+    }
+    d.ordinateX = e.ordinateX;
+    d.p10 = e.p10;
+    d.p11 = e.p11;
+    d.p13 = e.p13;
+    d.p14 = e.p14;
+    d.p15 = e.p15;
+    d.p16 = e.p16;
+    d.rotationDeg = degrees(e.rotation);
+    d.leader = e.leader;
+    d.angular = e.type == DimEntity::Type::Angular;
+    d.measurement = e.value;
+    d.text = dxfText(e.text);
+    d.style = style;
+    if (!d.angular && std::abs(e.lengthFactor - 1) > 1e-12) {
+        d.overrides.push_back({O::Kind::Real, 144, e.lengthFactor}); // DIMLFAC
+    }
+    if (e.decimals) {
+        d.overrides.push_back({O::Kind::Integer, d.angular ? 179 : 271, static_cast<double>(*e.decimals)});
+    }
+    const Tolerance& t = e.tolerance;
+    if (t.kind == Tolerance::Kind::Symmetric || t.kind == Tolerance::Kind::Deviation ||
+        t.kind == Tolerance::Kind::Limits) {
+        const bool symmetric = t.kind == Tolerance::Kind::Symmetric;
+        d.overrides.push_back({O::Kind::Integer, t.kind == Tolerance::Kind::Limits ? 72 : 71, 1}); // DIMLIM, DIMTOL
+        d.overrides.push_back({O::Kind::Length, 47, symmetric ? std::abs(t.upper) : t.upper});     // DIMTP
+        d.overrides.push_back({O::Kind::Length, 48, symmetric ? std::abs(t.upper) : -t.lower});    // DIMTM
+        if (const std::optional<int> td = t.decimals ? t.decimals : e.decimals) {
+            d.overrides.push_back({O::Kind::Integer, 272, static_cast<double>(*td)}); // DIMTDEC
+        }
+    }
+    return d;
+}
+
+} // namespace
+
+std::string sheetDxf(const SheetGraphics& g, UnitSystem units, const DxfOptions& options)
 {
     sketch::DxfWriter w(units == UnitSystem::Inch ? 1 / 25.4 : 1.0);
     w.addLineType({"HIDDEN", "Hidden __ __ __", dashPatternMm(Dash::Dashed)});
@@ -126,7 +217,31 @@ std::string sheetDxf(const SheetGraphics& g, UnitSystem units)
         w.addLayer({penLayer(pen), aciColour(pen), lineTypeOf(penDash(pen)),
                     static_cast<int>(std::lround(penWidthMm(pen) * 100))});
     }
-    for (const Prim& p : g.prims) {
+    // The dimensions as DIMENSION entities: each one's prims, in the order they come.
+    std::map<std::pair<AnnotationId, std::int32_t>, std::vector<std::size_t>> groups;
+    std::map<AnnotationId, const PlacedAnnotation*> placed;
+    if (options.dimensions == DxfDimensionForm::Entities) {
+        for (const PlacedAnnotation& a : g.annotations) {
+            if (!a.dimensions.empty()) {
+                placed.emplace(a.id, &a);
+            }
+        }
+        for (std::size_t i = 0; i < g.prims.size(); ++i) {
+            const Prim& p = g.prims[i];
+            if (!p.annotation || p.dimension < 0) {
+                continue;
+            }
+            const auto a = placed.find(*p.annotation);
+            if (a != placed.end() && static_cast<std::size_t>(p.dimension) < a->second->dimensions.size()) {
+                groups[{*p.annotation, p.dimension}].push_back(i);
+            }
+        }
+        if (!placed.empty()) {
+            w.addDimStyle(dimStyleOf(g.style, units));
+        }
+    }
+    const std::string style = dxfDimStyleName(g.style);
+    const auto write = [&](const Prim& p) {
         const char* layer = penLayer(p.pen);
         switch (p.kind) {
         case Prim::Kind::Line:
@@ -161,13 +276,34 @@ std::string sheetDxf(const SheetGraphics& g, UnitSystem units)
             break;
         }
         }
+    };
+    for (std::size_t i = 0; i < g.prims.size(); ++i) {
+        const Prim& p = g.prims[i];
+        if (groups.empty() || !p.annotation || p.dimension < 0) {
+            write(p);
+            continue;
+        }
+        const auto group = groups.find({*p.annotation, p.dimension});
+        if (group == groups.end()) {
+            write(p);
+            continue;
+        }
+        if (group->second.front() != i) {
+            continue; // written with the dimension's first prim
+        }
+        w.beginDimension();
+        for (const std::size_t k : group->second) {
+            write(g.prims[k]);
+        }
+        const DimEntity& e = placed.at(*p.annotation)->dimensions[static_cast<std::size_t>(p.dimension)];
+        w.dimension(dimensionOf(e, style), penLayer(Pen::Dimension));
     }
     return w.document(units, "RayCAD drawing sheet");
 }
 
-Status exportSheetDxf(const std::string& path, const SheetGraphics& g, UnitSystem units)
+Status exportSheetDxf(const std::string& path, const SheetGraphics& g, UnitSystem units, const DxfOptions& options)
 {
-    return sketch::writeTextFile(path, sheetDxf(g, units), "DXF");
+    return sketch::writeTextFile(path, sheetDxf(g, units, options), "DXF");
 }
 
 } // namespace ray::drawing

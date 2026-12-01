@@ -367,6 +367,8 @@ void DrawingModel::detach()
     docId_.clear();
     ++docGeneration_;
     failed_.clear();
+    lastOk_.clear();
+    keptFor_.reset();
     if (cache_)
         cache_->clear();
 }
@@ -972,6 +974,7 @@ void DrawingModel::applyRefresh(std::shared_ptr<const Refreshed> r)
     if (!selectedThere)
         selected_.clear();
     updateAnnotationState();
+    keepLastValues(*r);
     ++revision_;
     emit sheetChanged();
     emit selectionChanged();
@@ -1304,6 +1307,14 @@ bool DrawingModel::exportDxf(const QVariant& pathOrUrl, bool allSheets)
     return startExport(allSheets ? QStringLiteral("dxfAll") : QStringLiteral("dxf"), localPath(pathOrUrl), false);
 }
 
+void DrawingModel::setDxfDimensionEntities(bool entities)
+{
+    if (dxfDimensionEntities_ == entities)
+        return;
+    dxfDimensionEntities_ = entities;
+    emit dxfOptionsChanged();
+}
+
 QStringList DrawingModel::dxfSheetPaths(const QString& path) const
 {
     QStringList out;
@@ -1356,9 +1367,13 @@ bool DrawingModel::startExport(const QString& kind, const QString& path, bool op
     const bool dxf = kind != QLatin1String("pdf");
     // DXF holds one sheet: every sheet goes to its own file (dxfSheetPaths).
     const QStringList dxfPaths = oneSheet ? QStringList{path} : dxfSheetPaths(path);
+    drawing::DxfOptions dxfOptions;
+    dxfOptions.dimensions =
+        dxfDimensionEntities_ ? drawing::DxfDimensionForm::Entities : drawing::DxfDimensionForm::Exploded;
     exportJob_ = a->jobs().submit<QString>(
         JobInfo{dxf ? "Writing the drawing sheet as DXF" : "Writing the drawing as PDF", JobPriority::Normal, true},
-        [state, build, id, first, last, units, title, cache, dxf, path, dxfPaths](JobContext& ctx) -> Result<QString> {
+        [state, build, id, first, last, units, title, cache, dxf, path, dxfPaths,
+         dxfOptions](JobContext& ctx) -> Result<QString> {
             std::vector<SheetGraphics> sheets;
             int failedViews = 0;
             for (std::size_t i = first; i < last; ++i) {
@@ -1373,7 +1388,7 @@ bool DrawingModel::startExport(const QString& kind, const QString& path, bool op
             if (dxf) {
                 for (std::size_t i = 0; i < sheets.size() && i < static_cast<std::size_t>(dxfPaths.size()); ++i) {
                     const QString file = dxfPaths[static_cast<qsizetype>(i)];
-                    if (Status st = exportSheetDxf(file.toUtf8().toStdString(), sheets[i], units); !st)
+                    if (Status st = exportSheetDxf(file.toUtf8().toStdString(), sheets[i], units, dxfOptions); !st)
                         return tl::unexpected(st.error());
                 }
             } else {
@@ -1414,7 +1429,8 @@ bool DrawingModel::startExport(const QString& kind, const QString& path, bool op
             msg += failed == 1 ? tr(" (1 view could not be made and shows its error)")
                                : tr(" (%1 views could not be made and show their errors)").arg(failed);
         bool ok = true;
-        if (openAfter && !QDesktopServices::openUrl(QUrl::fromLocalFile(path))) {
+        const QUrl file = QUrl::fromLocalFile(path);
+        if (openAfter && !(self->pdfOpener_ ? self->pdfOpener_(file) : QDesktopServices::openUrl(file))) {
             msg = tr("No PDF viewer opened %1: open it to print").arg(QDir::toNativeSeparators(path));
             ok = false;
         }

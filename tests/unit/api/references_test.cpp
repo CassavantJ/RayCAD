@@ -1,11 +1,13 @@
-// The references of a document for the reference review (ray_api/references.h, task T-083): every reference a feature
-// or a CAM operation holds, resolved where its owner resolves it; the commands that put new picks in its place and
-// confirm a likely match, each one undo step through the owner's own edit action.
+// The references of a document for the reference review (ray_api/references.h, task T-083): every reference a feature,
+// a CAM operation or a drawing's dimension holds, resolved where its owner resolves it; the commands that put new picks
+// in its place and confirm a likely match, each one undo step through the owner's own edit action.
 #include "api_test_util.h"
 
 #include "json.h"
 
+#include <ray_api/drawing.h>
 #include <ray_api/references.h>
+#include <ray_drawing/model.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -324,6 +326,195 @@ TEST_CASE("the references of features and CAM operations, resolved where their o
     invoke(*p.app, "edit.undo", "{}");
     invoke(*p.app, "edit.undo", "{}");
     CHECK(p.list().references.size() == 2);
+}
+
+TEST_CASE("a drawing dimension's references are reviewed: a likely match confirmed through drawing.annotation.edit",
+          "[api][references][drawing]")
+{
+    Plate p;
+    // The plate's top front edge (0, 0, 10) to (40, 0, 10), and its end vertices.
+    const ray::kernel::Shape& shape = p.shape();
+    std::optional<std::uint32_t> edge;
+    for (std::uint32_t i = 0; i < shape.count(ray::kernel::SubKind::Edge) && !edge; ++i) {
+        auto c = ray::kernel::curveInfo(shape, ray::kernel::SubId{ray::kernel::SubKind::Edge, i});
+        const auto at = [](ray::Vec3 a, ray::Vec3 b) {
+            return std::abs(a.x - b.x) < 1e-9 && std::abs(a.y - b.y) < 1e-9 && std::abs(a.z - b.z) < 1e-9;
+        };
+        if (c && c->type == ray::kernel::CurveType::Line &&
+            ((at(c->start, {0, 0, 10}) && at(c->end, {40, 0, 10})) ||
+             (at(c->start, {40, 0, 10}) && at(c->end, {0, 0, 10}))))
+            edge = i;
+    }
+    REQUIRE(edge.has_value());
+    auto made =
+        json::parse(invoke(*p.app, "model.reference",
+                           R"({"body":")" + p.body + R"(","kind":"edge","index":)" + std::to_string(*edge) + "}"));
+    REQUIRE(made);
+    const std::string edgeRef = json::write(*made->find("ref"));
+    // Stored with names this build never issued: found again only by its evidence, a likely match (Repaired).
+    auto changed = json::parse(edgeRef);
+    REQUIRE(changed);
+    json::Value names = json::Value::array();
+    for (std::size_t i = 0; i < changed->find("names")->asArray().size(); ++i)
+        names.push(json::Value::string("0102030405060708091011121314151617181920212223242526272829303132"));
+    changed->set("names", names);
+    changed->set("families", names);
+    auto stale = ray::naming::topoRefFromJson(json::write(*changed));
+    REQUIRE(stale);
+
+    // A drawing with the edge's length dimensioned by that reference.
+    ray::api::drawing::NewDrawingOptions o;
+    o.name = "Plate drawing";
+    o.seed = ray::Uuid::fromString(id('9', 7));
+    auto d = ray::api::drawing::newDrawing(*p.od->document->state(), *p.od->document->build(), o);
+    REQUIRE(d);
+    p.run(ray::api::drawing::addCommand(*d, "New Drawing"));
+    ray::drawing::Annotation a;
+    a.id = ray::drawing::AnnotationId{ray::Uuid::fromString(id('7', 1))};
+    a.view = d->sheets[0].views[0].id;
+    a.kind = ray::drawing::AnnotationKind::Linear;
+    ray::drawing::GeomRef g;
+    g.topo = *stale;
+    a.refs = {g};
+    a.textPos = {0, 30};
+    p.run(ray::api::drawing::annotationAddCommand(d->id, d->sheets[0].id, a));
+    const auto resolved = [&] {
+        REQUIRE(p.app->waitForBuild(*p.od, kWait));
+        auto r = ray::api::drawing::resolveAnnotations(*p.od->document->state(), *p.od->document->build(),
+                                                       p.od->document->state()->drawings->drawings[0], 0);
+        REQUIRE(r);
+        return r->at(a.id);
+    };
+    REQUIRE(resolved().status == ray::drawing::AnnotationStatus::Broken);
+
+    // Listed for review, after the model and CAM: the dimension, its reference, a likely match.
+    const refs::Listing listed = p.list();
+    REQUIRE(listed.references.size() == 1);
+    const refs::Reference r = listed.references.front();
+    CHECK(r.owner == refs::Owner::Annotation);
+    CHECK(r.ownerId == a.id.value.toString());
+    CHECK(r.ownerName == "Dimension");
+    CHECK(r.ownerType == "linear");
+    CHECK(r.drawingId == d->id.value.toString());
+    CHECK(r.drawingName == "Plate drawing");
+    CHECK(r.sheetName == d->sheets[0].name);
+    CHECK(r.path == "refs/0");
+    CHECK(r.kind == ray::kernel::SubKind::Edge);
+    CHECK_FALSE(r.before.has_value()); // in the document's build
+    INFO("state " << static_cast<int>(r.state) << ": " << r.reason);
+    REQUIRE(r.state == ray::naming::ResolveState::Repaired);
+    CHECK(r.confirmable());
+    CHECK(r.elements.size() == 1);
+
+    // Confirmed: drawing.annotation.edit with the reference's repairConfirmed set, one undo step; the dimension
+    // measures the edge, and nothing is left to review.
+    const std::size_t undo0 = p.od->document->undoCount();
+    auto cmd = refs::confirmCommand(*p.od->document->state(), r);
+    REQUIRE(cmd);
+    CHECK(cmd->name == "drawing.annotation.edit");
+    CHECK_THAT(cmd->argsJson, ContainsSubstring(R"("repairConfirmed":true)"));
+    p.run(*cmd);
+    CHECK(p.od->document->undoCount() == undo0 + 1);
+    const ray::drawing::ResolvedAnnotation now = resolved();
+    INFO(now.reason);
+    CHECK(now.status == ray::drawing::AnnotationStatus::Ok);
+    REQUIRE(now.values.size() == 1);
+    CHECK(std::abs(now.values[0] - 40) < 1e-9);
+    CHECK(p.list().references.empty());
+    {
+        const refs::Listing all = p.list(true);
+        REQUIRE(all.references.size() == 1);
+        CHECK(all.references[0].repairConfirmed);
+        CHECK_FALSE(all.references[0].needsReview());
+    }
+    // A stale listing's reference: refused, nothing changes.
+    auto again = refs::confirmCommand(*p.od->document->state(), r);
+    REQUIRE_FALSE(again);
+    CHECK(again.error().code == ErrorCode::NotFound);
+
+    // Re-picked instead (after an undo of the confirmation): the exact edge in its place, the rest of the dimension
+    // kept; a face is refused (an annotation references edges and vertices).
+    invoke(*p.app, "edit.undo", "{}");
+    const refs::Reference repick = p.list().references.at(0);
+    auto face = refs::replaceCommand(*p.od->document->state(), repick,
+                                     std::vector<std::string>{p.ref(p.face(ray::kernel::SurfaceType::Plane, 10))});
+    REQUIRE_FALSE(face);
+    auto picked = refs::replaceCommand(*p.od->document->state(), repick, std::vector<std::string>{edgeRef});
+    REQUIRE(picked);
+    CHECK(picked->name == "drawing.annotation.edit");
+    p.run(*picked);
+    CHECK(resolved().status == ray::drawing::AnnotationStatus::Ok);
+    const ray::drawing::Annotation* stored =
+        ray::drawing::findAnnotation(p.od->document->state()->drawings->drawings[0].sheets[0], a.id);
+    REQUIRE(stored != nullptr);
+    CHECK(stored->textPos.y == 30);
+    CHECK(p.list().references.empty());
+}
+
+TEST_CASE("a section dimension's faces are reviewed: each face a cut line was cut from, confirmed in place",
+          "[api][references][drawing]")
+{
+    Plate p;
+    // The plate's top face, stored with names this build never issued: a likely match (Repaired).
+    auto changed = json::parse(p.ref(p.face(ray::kernel::SurfaceType::Plane, 10)));
+    REQUIRE(changed);
+    json::Value names = json::Value::array();
+    for (std::size_t i = 0; i < changed->find("names")->asArray().size(); ++i)
+        names.push(json::Value::string("0102030405060708091011121314151617181920212223242526272829303132"));
+    changed->set("names", names);
+    changed->set("families", names);
+    auto stale = ray::naming::topoRefFromJson(json::write(*changed));
+    REQUIRE(stale);
+    ray::api::drawing::NewDrawingOptions o;
+    o.name = "Plate drawing";
+    o.seed = ray::Uuid::fromString(id('9', 8));
+    auto d = ray::api::drawing::newDrawing(*p.od->document->state(), *p.od->document->build(), o);
+    REQUIRE(d);
+    p.run(ray::api::drawing::addCommand(*d, "New Drawing"));
+    // A dimension of a section's cut line, cut from that face (as a pick in a section view makes it).
+    ray::drawing::Annotation a;
+    a.id = ray::drawing::AnnotationId{ray::Uuid::fromString(id('7', 2))};
+    a.view = d->sheets[0].views[0].id;
+    a.kind = ray::drawing::AnnotationKind::Linear;
+    ray::drawing::GeomRef g;
+    g.section = ray::drawing::SectionRef{ray::kernel::SubKind::Edge, {*stale}, 0, 1, {}};
+    a.refs = {g};
+    a.textPos = {0, 30};
+    p.run(ray::api::drawing::annotationAddCommand(d->id, d->sheets[0].id, a));
+
+    // Listed as the face, under the dimension: "refs/0/section/0".
+    const refs::Listing listed = p.list();
+    REQUIRE(listed.references.size() == 1);
+    const refs::Reference r = listed.references.front();
+    CHECK(r.owner == refs::Owner::Annotation);
+    CHECK(r.path == "refs/0/section/0");
+    CHECK(r.kind == ray::kernel::SubKind::Face);
+    REQUIRE(r.state == ray::naming::ResolveState::Repaired);
+    // Confirmed: the face in the dimension's cut reference has repairConfirmed set; nothing is left to review.
+    auto cmd = refs::confirmCommand(*p.od->document->state(), r);
+    REQUIRE(cmd);
+    CHECK(cmd->name == "drawing.annotation.edit");
+    p.run(*cmd);
+    const ray::drawing::Annotation* stored =
+        ray::drawing::findAnnotation(p.od->document->state()->drawings->drawings[0].sheets[0], a.id);
+    REQUIRE(stored != nullptr);
+    REQUIRE(stored->refs[0].section);
+    CHECK(stored->refs[0].section->faces[0].repairConfirmed);
+    CHECK(p.list().references.empty());
+    // Undone, then re-picked: an edge is refused (the line was cut from a face); the face itself is taken.
+    invoke(*p.app, "edit.undo", "{}");
+    const refs::Reference repick = p.list().references.at(0);
+    CHECK(repick.path == "refs/0/section/0");
+    auto edge =
+        json::parse(invoke(*p.app, "model.reference", R"({"body":")" + p.body + R"(","kind":"edge","index":0})"));
+    REQUIRE(edge);
+    CHECK_FALSE(refs::replaceCommand(*p.od->document->state(), repick,
+                                     std::vector<std::string>{json::write(*edge->find("ref"))}));
+    auto picked = refs::replaceCommand(*p.od->document->state(), repick,
+                                       std::vector<std::string>{p.ref(p.face(ray::kernel::SurfaceType::Plane, 10))});
+    REQUIRE(picked);
+    p.run(*picked);
+    CHECK(p.list().references.empty());
 }
 
 TEST_CASE("a likely match is confirmed through its owner's edit, and a setup's WCS face is re-picked",

@@ -16,6 +16,8 @@
 //   drawing.annotation.remove  {"drawing", "ids": ["<annotation>"...]}  one or more, from any sheet
 //   drawing.annotation.move    {"drawing", "id", "position": [x, y]}  its text position, sheet mm from its view's
 //                                                                     position
+//   drawing.annotation.remember {"drawing", "values": [{"id", "text": ["..."]}...]}  the last good values kept with
+//                                                                     annotations (Annotation::lastGood; [] clears)
 // The title block, each a change of the drawing as it is when the command runs (so quick edits of several fields one
 // after another all land):
 //   drawing.titleblock.field     {"drawing", "key", "text"}          a field's text; "" removes it (automatic again)
@@ -88,6 +90,7 @@ constexpr std::string_view kAnnAdd = "drawing.annotation.add";
 constexpr std::string_view kAnnEdit = "drawing.annotation.edit";
 constexpr std::string_view kAnnRemove = "drawing.annotation.remove";
 constexpr std::string_view kAnnMove = "drawing.annotation.move";
+constexpr std::string_view kAnnRemember = "drawing.annotation.remember";
 constexpr std::string_view kTitleField = "drawing.titleblock.field";
 constexpr std::string_view kTitleTemplate = "drawing.titleblock.template";
 constexpr std::string_view kRevAdd = "drawing.revision.add";
@@ -385,6 +388,35 @@ Result<DocStatePtr> annotationMove(const DocState& before, std::string_view args
     return e.finish();
 }
 
+Result<DocStatePtr> annotationRemember(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kAnnRemember, argsJson, {"drawing", "values"}));
+    Edit e = edit(before);
+    RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
+    RAY_DRW_TRY(v, args->optValue("values"));
+    const Value* values = *v;
+    if (values == nullptr || !values->isArray() || values->asArray().empty()) {
+        return args->error("values", "must be an array of at least one {\"id\", \"text\"}");
+    }
+    for (const Value& x : values->asArray()) {
+        const Value* id = x.isObject() ? x.find("id") : nullptr;
+        const Value* text = x.isObject() ? x.find("text") : nullptr;
+        const Uuid u = id != nullptr && id->isString() ? Uuid::fromString(id->asString()) : Uuid{};
+        if (id == nullptr || text == nullptr || !id->isString() || u.toString() != id->asString() || u == Uuid{} ||
+            x.asObject().size() != 2) {
+            return args->error("values", "must be an array of {\"id\": \"<annotation>\", \"text\": [\"...\"]}");
+        }
+        std::size_t index = 0;
+        Sheet* sheet = sheetOfAnnotation(**d, AnnotationId{u}, &index);
+        if (sheet == nullptr) {
+            return args->error("values", "names no annotation of the drawing (" + u.toString() + ")");
+        }
+        RAY_DRW_TRY(lines, drawingjson::readLastGood(*text, args->command() + " text", true));
+        sheet->annotations[index].lastGood = std::move(*lines);
+    }
+    return e.finish();
+}
+
 // ---------- The title block ----------
 bool fieldKeyOk(const std::string& s)
 {
@@ -567,6 +599,14 @@ std::vector<std::unique_ptr<ICommandHandler>> makeDrawingCommandHandlers()
         kAnnMove,
         schema(R"("drawing","id","position")", R"("drawing":)" + uuid + R"(,"id":)" + uuid + R"(,"position":)" + point),
         &annotationMove));
+    out.push_back(std::make_unique<DrawingCommand>(
+        kAnnRemember,
+        schema(R"("drawing","values")",
+               R"("drawing":)" + uuid +
+                   R"(,"values":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,)"
+                   R"("required":["id","text"],"properties":{"id":)" +
+                   uuid + R"(,"text":{"type":"array","maxItems":64,"items":{"type":"string"}}}}})"),
+        &annotationRemember));
     const std::string text = R"({"type":"string"})";
     const std::string index = R"({"type":"integer","minimum":0})";
     out.push_back(std::make_unique<DrawingCommand>(

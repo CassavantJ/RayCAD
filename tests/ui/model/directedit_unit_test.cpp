@@ -211,3 +211,40 @@ TEST_CASE("the review list: grouped by owner, features first, in shop words", "[
     // An empty list has no groups.
     CHECK(de::groupItems({}).empty());
 }
+
+TEST_CASE("the review list: a drawing's dimensions after the model and CAM, in shop words", "[directedit][unit]")
+{
+    std::vector<de::ReviewItem> items(3);
+    for (std::size_t k = 0; k < items.size(); ++k) {
+        items[k].owner = de::OwnerKind::Annotation;
+        items[k].ownerId = QStringLiteral("dim1");
+        items[k].ownerName = QStringLiteral("Dimension");
+        items[k].setupName = QStringLiteral("Drawing 1, Sheet 1");
+        items[k].ownerOrder = 20;
+        items[k].index = k;
+        items[k].of = 2;
+        items[k].kind = de::ElementKind::Edge;
+        items[k].path = QStringLiteral("refs/%1").arg(k);
+    }
+    items[0].state = de::RefState::Repaired;
+    items[0].confirmable = true;
+    items[1].state = de::RefState::Broken;
+    // A feature listed after it, of a lower order: first.
+    items[2].owner = de::OwnerKind::Feature;
+    items[2].ownerId = QStringLiteral("f1");
+    items[2].ownerName = QStringLiteral("Fillet 1");
+    items[2].ownerOrder = 3;
+    items[2].index = 0;
+    items[2].state = de::RefState::Broken;
+    const std::vector<de::ReviewGroup> groups = de::groupItems(items);
+    REQUIRE(groups.size() == 2);
+    CHECK(groups[0].owner == de::OwnerKind::Feature);
+    CHECK(groups[1].owner == de::OwnerKind::Annotation);
+    CHECK(groups[1].title == QStringLiteral("Dimension on Drawing 1, Sheet 1"));
+    CHECK(groups[1].items == std::vector<std::size_t>{0, 1});
+    CHECK(de::consequence(items[0]) ==
+          QStringLiteral("The drawing shows ? for it until you confirm the match or pick again."));
+    CHECK(de::consequence(items[1]) == QStringLiteral("The drawing shows ? for it until the edge is picked again."));
+    CHECK(de::placeWords(items[0]) == QStringLiteral("Edge 1 of 2"));
+    CHECK(de::stateWords(items[0]) == QStringLiteral("This edge changed; a likely match was found"));
+}

@@ -2,7 +2,9 @@
 // (a block with a chamfered corner and a hole made by the hole feature), the hole callout from the feature's data,
 // tolerances and units written per ISO and ASME, associativity (a model edit moves the value; a deleted edge breaks the
 // dimension, which then shows "?" and never another edge's value), picking projected geometry, the commands with undo,
-// the JSON form of every kind, every dimension style option, and the DXF golden of a dimensioned sheet.
+// the JSON form of every kind, every dimension style option, and the DXF goldens of a dimensioned sheet: exploded, and
+// with DIMENSION entities read back with RayCAD's DXF reader (dxf_dimension_check.h).
+#include "dxf_dimension_check.h"
 #include "test_dispatcher.h"
 
 #include <ray/document.h>
@@ -22,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -333,6 +336,60 @@ void addDimensions(Fixture& f)
                  {refTo(f.m, vertexAt(s, {0, 0, h})), refTo(f.m, hole, RefPoint::Centre)}, {10, 36}));
 }
 
+// Every other kind: a note, surface finish, datum, feature control frame, centre mark and line, a chain, limits and a
+// vertical ordinate set, on the front, top and right views.
+void addOtherKinds(Fixture& f)
+{
+    const kernel::Shape& s = f.m.shape();
+    const double h = 20;
+    const ViewId right = f.d.sheets[0].views[2].id;
+    const kernel::SubId holeEdge = circleEdge(s, {15, 12, h}, 5);
+    const GeomRef hole = refTo(f.m, holeEdge);
+    Annotation note =
+        f.make(40, AnnotationKind::Note, f.top(), {refTo(f.m, lineEdge(s, {0, 0, h}, {0, 30, h}))}, {-22, 22});
+    note.text = "BREAK SHARP EDGES\nDEBURR";
+    f.add(note);
+    Annotation finish =
+        f.make(41, AnnotationKind::SurfaceFinish, right, {refTo(f.m, lineEdge(s, {0, 0, h}, {0, 30, h}))}, {12, h + 5});
+    finish.roughness = 1.6;
+    finish.process = FinishProcess::RemovalRequired;
+    f.add(finish);
+    Annotation datum =
+        f.make(42, AnnotationKind::Datum, f.front(), {refTo(f.m, lineEdge(s, {0, 0, 0}, {40, 0, 0}))}, {8, -14});
+    datum.label = "A";
+    f.add(datum);
+    Annotation fcf = f.make(43, AnnotationKind::FeatureControl, f.top(), {hole}, {-45, 8});
+    fcf.characteristic = Gdt::Position;
+    fcf.tolValue = 0.05;
+    fcf.diameterZone = true;
+    fcf.modifier = MaterialModifier::Mmc;
+    fcf.datums = {"A", "B"};
+    f.add(fcf);
+    f.add(f.make(44, AnnotationKind::CentreMark, f.top(), {hole}, {15, 12}));
+    f.add(f.make(45, AnnotationKind::CentreLine, f.front(),
+                 {refTo(f.m, lineEdge(s, {0, 0, 0}, {0, 0, h})), refTo(f.m, lineEdge(s, {40, 0, 0}, {40, 0, h}))},
+                 {20, 10}));
+    Annotation chain = f.make(46, AnnotationKind::Linear, f.front(),
+                              {refTo(f.m, vertexAt(s, {0, 0, h})), refTo(f.m, holeEdge, RefPoint::Centre),
+                               refTo(f.m, vertexAt(s, {40, 0, h}))},
+                              {20, h + 7});
+    chain.arrangement = Arrangement::Chain;
+    f.add(chain);
+    Annotation limits = f.make(47, AnnotationKind::Linear, right,
+                               {refTo(f.m, vertexAt(s, {0, 0, 0})), refTo(f.m, vertexAt(s, {0, 30, 0}))}, {15, -9});
+    limits.tolerance = {Tolerance::Kind::Limits, 0.1, -0.05, {}};
+    f.add(limits);
+    Annotation ordinate = f.make(48, AnnotationKind::Ordinate, right,
+                                 {refTo(f.m, vertexAt(s, {0, 0, 0})), refTo(f.m, vertexAt(s, {40, 20, h}))}, {38, 0});
+    ordinate.dir = LinearDir::Vertical;
+    f.add(ordinate);
+    Annotation deviation =
+        f.make(49, AnnotationKind::Linear, right, {refTo(f.m, lineEdge(s, {0, 30, 0}, {0, 30, h}))}, {-9, h / 2});
+    deviation.dir = LinearDir::Vertical;
+    deviation.tolerance = {Tolerance::Kind::Deviation, 0.1, -0.2, {}};
+    f.add(deviation);
+}
+
 } // namespace
 
 TEST_CASE("Dimensions measure the model exactly and keep up with it", "[drawing][annotations]")
@@ -439,56 +496,7 @@ TEST_CASE("A dimensioned sheet: DXF on the DIMENSION layer, exploded, matching t
 {
     Fixture f;
     addDimensions(f);
-    // Every other kind: a note, surface finish, datum, feature control frame, centre mark and line, a chain, limits and
-    // a vertical ordinate set, on the front, top and right views.
-    const kernel::Shape& s = f.m.shape();
-    const double h = 20;
-    const ViewId right = f.d.sheets[0].views[2].id;
-    const kernel::SubId holeEdge = circleEdge(s, {15, 12, h}, 5);
-    const GeomRef hole = refTo(f.m, holeEdge);
-    Annotation note =
-        f.make(40, AnnotationKind::Note, f.top(), {refTo(f.m, lineEdge(s, {0, 0, h}, {0, 30, h}))}, {-22, 22});
-    note.text = "BREAK SHARP EDGES\nDEBURR";
-    f.add(note);
-    Annotation finish =
-        f.make(41, AnnotationKind::SurfaceFinish, right, {refTo(f.m, lineEdge(s, {0, 0, h}, {0, 30, h}))}, {12, h + 5});
-    finish.roughness = 1.6;
-    finish.process = FinishProcess::RemovalRequired;
-    f.add(finish);
-    Annotation datum =
-        f.make(42, AnnotationKind::Datum, f.front(), {refTo(f.m, lineEdge(s, {0, 0, 0}, {40, 0, 0}))}, {8, -14});
-    datum.label = "A";
-    f.add(datum);
-    Annotation fcf = f.make(43, AnnotationKind::FeatureControl, f.top(), {hole}, {-45, 8});
-    fcf.characteristic = Gdt::Position;
-    fcf.tolValue = 0.05;
-    fcf.diameterZone = true;
-    fcf.modifier = MaterialModifier::Mmc;
-    fcf.datums = {"A", "B"};
-    f.add(fcf);
-    f.add(f.make(44, AnnotationKind::CentreMark, f.top(), {hole}, {15, 12}));
-    f.add(f.make(45, AnnotationKind::CentreLine, f.front(),
-                 {refTo(f.m, lineEdge(s, {0, 0, 0}, {0, 0, h})), refTo(f.m, lineEdge(s, {40, 0, 0}, {40, 0, h}))},
-                 {20, 10}));
-    Annotation chain = f.make(46, AnnotationKind::Linear, f.front(),
-                              {refTo(f.m, vertexAt(s, {0, 0, h})), refTo(f.m, holeEdge, RefPoint::Centre),
-                               refTo(f.m, vertexAt(s, {40, 0, h}))},
-                              {20, h + 7});
-    chain.arrangement = Arrangement::Chain;
-    f.add(chain);
-    Annotation limits = f.make(47, AnnotationKind::Linear, right,
-                               {refTo(f.m, vertexAt(s, {0, 0, 0})), refTo(f.m, vertexAt(s, {0, 30, 0}))}, {15, -9});
-    limits.tolerance = {Tolerance::Kind::Limits, 0.1, -0.05, {}};
-    f.add(limits);
-    Annotation ordinate = f.make(48, AnnotationKind::Ordinate, right,
-                                 {refTo(f.m, vertexAt(s, {0, 0, 0})), refTo(f.m, vertexAt(s, {40, 20, h}))}, {38, 0});
-    ordinate.dir = LinearDir::Vertical;
-    f.add(ordinate);
-    Annotation deviation =
-        f.make(49, AnnotationKind::Linear, right, {refTo(f.m, lineEdge(s, {0, 30, 0}, {0, 30, h}))}, {-9, h / 2});
-    deviation.dir = LinearDir::Vertical;
-    deviation.tolerance = {Tolerance::Kind::Deviation, 0.1, -0.2, {}};
-    f.add(deviation);
+    addOtherKinds(f);
 
     const SheetGraphics g = f.sheetNow();
     for (const PlacedAnnotation& p : g.annotations) {
@@ -497,18 +505,105 @@ TEST_CASE("A dimensioned sheet: DXF on the DIMENSION layer, exploded, matching t
     }
     CHECK(textsOf(g, 40) == std::vector<std::string>{"BREAK SHARP EDGES", "DEBURR"});
     CHECK(textsOf(g, 47) == std::vector<std::string>{"30.1", "29.95"});
-    const std::string dxf = sheetDxf(g, UnitSystem::Metric);
+    const DxfOptions exploded{DxfDimensionForm::Exploded};
+    const std::string dxf = sheetDxf(g, UnitSystem::Metric, exploded);
     CHECK(dxf.find("\nDIMENSION\n") != std::string::npos);
     CHECK(dxf.find("%%c10") != std::string::npos);
     CHECK(dxf.find("30%%d") != std::string::npos);
     CHECK(dxf.find("  0\nDIMENSION\n") == std::string::npos); // exploded: lines, solids and text only
-    CHECK(sheetDxf(f.sheetNow(), UnitSystem::Metric) == dxf);
+    CHECK(sheetDxf(f.sheetNow(), UnitSystem::Metric, exploded) == dxf);
     if (const char* dir = std::getenv("RAYCAD_GOLDEN_PRODUCED")) {
         std::filesystem::create_directories(dir);
         std::ofstream(std::filesystem::path(dir) / "block_dims_a3.dxf", std::ios::binary) << dxf;
     }
     const std::string golden = readFile(std::filesystem::path(RAY_GOLDEN_DRAWING_DIR) / "block_dims_a3.dxf");
     INFO("golden tests/golden/drawing/block_dims_a3.dxf (tools/update_golden.py --suite drawing)");
+    CHECK(golden == dxf);
+}
+
+TEST_CASE("A dimensioned sheet as DXF DIMENSION entities, read back by RayCAD's DXF reader, matching the golden",
+          "[drawing][annotations][dxf]")
+{
+    // The same sheet as the exploded golden, at 2:1 (so every length has its DIMLFAC), with more kinds: an aligned
+    // dimension of the chamfer, a diameter of the hole seen edge on (a rotated DIMENSION writing its "Ø"), prefix and
+    // suffix, a symmetric tolerance, a fit class, a value of the dimension's own decimals and a text override.
+    Fixture f;
+    f.d.sheets[0].scale = {2, 1};
+    f.m.run("drawing.set", api::drawing::setCommand(f.d, "Scale").argsJson);
+    {
+        JobContext ctx;
+        auto s = api::drawing::makeSheet(*f.m.state, *f.m.built, f.d.id, 0, ctx, f.cache.get());
+        REQUIRE(s);
+        f.plain = *s;
+    }
+    addDimensions(f);
+    addOtherKinds(f);
+    const kernel::Shape& s = f.m.shape();
+    const double h = 20;
+    Annotation aligned = f.make(50, AnnotationKind::Linear, f.top(),
+                                {refTo(f.m, lineEdge(s, {40, 20, h}, {kChamferX, 30, h}))}, {40, 32});
+    aligned.dir = LinearDir::Aligned;
+    f.add(aligned);
+    Annotation edgeOn =
+        f.make(51, AnnotationKind::Diameter, f.front(), {refTo(f.m, circleEdge(s, {15, 12, h}, 5))}, {15, h + 12});
+    f.add(edgeOn);
+    Annotation typ = f.make(52, AnnotationKind::Linear, f.front(),
+                            {refTo(f.m, vertexAt(s, {0, 0, h})), refTo(f.m, vertexAt(s, {40, 0, h}))}, {20, h + 20});
+    typ.prefix = "2X";
+    typ.suffix = "TYP";
+    typ.tolerance = {Tolerance::Kind::Symmetric, 0.05, 0, {}};
+    f.add(typ);
+    Annotation fit =
+        f.make(53, AnnotationKind::Diameter, f.top(), {refTo(f.m, circleEdge(s, {15, 12, h}, 5))}, {-12, 20});
+    fit.tolerance = {Tolerance::Kind::Fit, 0, 0, "H7"};
+    fit.decimals = 3;
+    f.add(fit);
+    Annotation ref =
+        f.make(54, AnnotationKind::Linear, f.front(), {refTo(f.m, lineEdge(s, {40, 0, 0}, {40, 0, h}))}, {50, h / 2});
+    ref.dir = LinearDir::Vertical;
+    ref.text = "(<>)";
+    f.add(ref);
+
+    const SheetGraphics g = f.sheetNow();
+    for (const PlacedAnnotation& p : g.annotations) {
+        INFO(p.reason);
+        CHECK(p.status == AnnotationStatus::Ok);
+    }
+    const std::string dxf = sheetDxf(g, UnitSystem::Metric);
+    CHECK(sheetDxf(f.sheetNow(), UnitSystem::Metric) == dxf); // deterministic
+    // Read back: every dimension, its measurement from its definition points, its block, the handles and the style.
+    const std::size_t n = drawtest::checkDimensionDxf(dxf, g, UnitSystem::Metric);
+    // 1, 2: linear; 3 diameter; 4 radius; 5 angle; 7: two (baseline); 8: two ordinates; 46: two (chain); 47 limits;
+    // 48: two ordinates; 49 deviation; 50 to 54 one each.
+    CHECK(n == 2 + 1 + 1 + 1 + 2 + 2 + 2 + 1 + 2 + 1 + 5);
+    auto read = sketch::readDxfContents(dxf);
+    REQUIRE(read);
+    std::map<int, int> types;
+    std::set<std::string> texts;
+    for (const sketch::DxfDimensionEntity& d : read->dimensions) {
+        ++types[d.type()];
+        texts.insert(d.text);
+    }
+    CHECK(types[0] > 0);  // rotated
+    CHECK(types[1] == 1); // aligned: the chamfer
+    CHECK(types[2] == 1); // angular
+    CHECK(types[3] == 2); // diameter (the edge-on one is rotated)
+    CHECK(types[4] == 1); // radius
+    CHECK(types[6] == 4); // ordinate
+    CHECK(texts.count("2X <> TYP") == 1);
+    CHECK(texts.count("<> H7") == 1);
+    CHECK(texts.count("(<>)") == 1);
+    CHECK(texts.count("%%c<>") == 1); // the diameter seen edge on, a rotated dimension: its symbol written
+    // The exploded form of the same sheet has no DIMENSION entity and no anonymous block.
+    const std::string exploded = sheetDxf(g, UnitSystem::Metric, DxfOptions{DxfDimensionForm::Exploded});
+    CHECK(exploded.find("  0\nDIMENSION\n") == std::string::npos);
+    CHECK(exploded.find("*D1") == std::string::npos);
+    if (const char* dir = std::getenv("RAYCAD_GOLDEN_PRODUCED")) {
+        std::filesystem::create_directories(dir);
+        std::ofstream(std::filesystem::path(dir) / "block_dims_a3_dimension.dxf", std::ios::binary) << dxf;
+    }
+    const std::string golden = readFile(std::filesystem::path(RAY_GOLDEN_DRAWING_DIR) / "block_dims_a3_dimension.dxf");
+    INFO("golden tests/golden/drawing/block_dims_a3_dimension.dxf (tools/update_golden.py --suite drawing)");
     CHECK(golden == dxf);
 }
 

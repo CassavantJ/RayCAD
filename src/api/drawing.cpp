@@ -116,13 +116,13 @@ Result<Drawing> newDrawing(const doc::DocState& state, const doc::BuildResult& b
         }
     }
     // The material is not stored: it comes from the document (documentFields) until the drawing is given its own.
-    if (options.titleBlock) {
-        d.titleBlock = *options.titleBlock;
-    } else if (options.units == UnitSystem::Inch) {
-        d.titleBlock = ansiTitleTemplate();
-    }
-    if (d.titleBlock && *d.titleBlock == defaultTitleTemplate()) {
+    d.titleBlock = options.titleBlock ? *options.titleBlock : newDrawingTitleTemplate(options.units);
+    if (*d.titleBlock == defaultTitleTemplate()) {
         d.titleBlock.reset(); // the default is not stored
+    }
+    // An inch drawing is dimensioned per ASME (its notes follow); a metric one keeps the ISO default (not stored).
+    if (options.units == UnitSystem::Inch) {
+        d.style = defaultDimStyle(DimStandard::Asme, UnitSystem::Inch);
     }
     if (!options.date.empty()) {
         d.fields["date"] = options.date;

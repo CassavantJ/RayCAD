@@ -31,7 +31,7 @@ struct HlrCurve {
     double radius = 0;         // Arc
     bool ccw = true;           // Arc: from start to end counter-clockwise
     std::uint32_t body = 0;    // index into the shapes given
-    std::optional<SubId> edge; // the model edge it shows; none for an outline
+    std::optional<SubId> edge; // the model edge it shows (also an Outline drawn on one); none for a silhouette
 };
 
 // Where a hole or a round boss is: a circle seen end on (a centre mark) or a cylinder seen from the side (a centre

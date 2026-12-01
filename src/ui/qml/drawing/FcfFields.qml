@@ -54,13 +54,26 @@ Column {
     Repeater {
         model: 3
         TextField {
+            id: datumField
             required property int index
+            // The value as it is, except while being typed in (another field's change landing does not take it).
+            function showValue() {
+                const v = root.values["datum" + index] !== undefined ? root.values["datum" + index] : ""
+                if (!activeFocus && text !== v)
+                    text = v
+            }
             objectName: root.prefix + "Datum" + index
             width: root.width
-            text: root.values["datum" + index] !== undefined ? root.values["datum" + index] : ""
             placeholderText: [qsTr("Primary datum"), qsTr("Secondary datum"), qsTr("Tertiary datum")][index]
             Accessible.name: placeholderText
             onEditingFinished: root.changed("datum" + index, text)
+            Component.onCompleted: showValue()
+            Connections {
+                target: root
+                function onValuesChanged() {
+                    datumField.showValue()
+                }
+            }
         }
     }
 }

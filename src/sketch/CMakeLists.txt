@@ -10,9 +10,11 @@ add_library(ray_sketch STATIC
     loops.h loops.cpp loops_curves.h loops_curves.cpp
     infer.cpp
     dxf.h dxf_read.cpp dxf_write.cpp
-    include/ray_sketch/dxf_writer.h)
+    include/ray_sketch/dxf_writer.h include/ray_sketch/dxf_reader.h)
 ray_module(ray_sketch DETERMINISTIC)
-# Seam header for other modules of src/: ray_sketch/dxf_writer.h, the DXF writer 2D drawings write their sheets with.
+# Seam headers for other modules of src/: ray_sketch/dxf_writer.h, the DXF writer 2D drawings write their sheets with;
+# ray_sketch/dxf_reader.h, what the DXF reader finds besides geometry (DIMENSION entities, handles, blocks, styles),
+# which the drawing tests read the drawings' DXF back with.
 target_include_directories(ray_sketch PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(ray_sketch PRIVATE ray_core ray_kernel)
 

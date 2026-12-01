@@ -227,6 +227,10 @@ std::vector<ReviewGroup> groupItems(const std::vector<ReviewItem>& items)
             case OwnerKind::Setup:
                 g.title = tr("%1: work offset").arg(item.ownerName);
                 break;
+            case OwnerKind::Annotation:
+                g.title =
+                    item.setupName.isEmpty() ? item.ownerName : tr("%1 on %2").arg(item.ownerName, item.setupName);
+                break;
             }
             groups.push_back(std::move(g));
         }
@@ -345,6 +349,20 @@ QString consequence(const ReviewItem& item)
             return tr("The feature does not build until you confirm the match or pick the %1 again.").arg(one);
         case RefState::Broken:
             return tr("The feature does not build until the %1 is picked again.").arg(one);
+        }
+        return {};
+    }
+    if (item.owner == OwnerKind::Annotation) {
+        // A drawing never measures something else: it shows "?" until the reference is the user's again.
+        switch (item.state) {
+        case RefState::Exact:
+            return {};
+        case RefState::Repaired:
+            return tr("The drawing shows ? for it until you confirm the match or pick again.");
+        case RefState::Split:
+        case RefState::Merged:
+        case RefState::Broken:
+            return tr("The drawing shows ? for it until the %1 is picked again.").arg(one);
         }
         return {};
     }
