@@ -609,7 +609,8 @@ TEST_CASE("the screw table: spot values from its sources, and its rules", "[doc]
                 if (z.find("designation")->asString() == designation)
                     return z;
         }
-        FAIL("no " << series << " " << designation);
+        // FAIL_CHECK, not FAIL: after FAIL the return is unreachable code, an error in an MSVC Debug build (C4702).
+        FAIL_CHECK("no " << series << " " << designation);
         return *root;
     };
     const auto num = [](const json::Value& v, const char* a, const char* b) {
