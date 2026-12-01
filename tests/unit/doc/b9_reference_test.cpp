@@ -292,6 +292,25 @@ TEST_CASE("extrude up to next, and two directions", "[doc][b9][extent]")
         INFO(reports(*b));
         REQUIRE(report(*b, 11).status == FeatureStatus::Ok);
         CHECK(volumeOf(*b, 'b') == Catch::Approx(40 * 20 * 10 - kBoss * 10).epsilon(1e-6));
+        // COMPATIBILITY: the run ends on a plane square to the cut, so the cut is built as before the exact end: the
+        // same shape, and the same names, as the cut 20 mm down.
+        Model same;
+        blockAndPlate(same);
+        same.run(addFeature("sketch", 10, sketchProps(datum(5), SketchJson().circleAt(1, 20, 10, 3))));
+        same.run(addFeature("extrude", 11,
+                            R"({"sketch":")" + uuid('f', 10) + R"(","operation":"cut","target":")" + uuid('b', 1) +
+                                R"(","direction":"reverse","distance":20})"));
+        const BuildResultPtr d = same.build();
+        REQUIRE(report(*d, 11).status == FeatureStatus::Ok);
+        const BuiltBody& got = bodyOf(*b, 'b');
+        const BuiltBody& want = bodyOf(*d, 'b');
+        CHECK(got.shape.contentHash() == want.shape.contentHash());
+        for (std::uint32_t i = 0; i < got.shape.count(kernel::SubKind::Face); ++i) {
+            const kernel::SubId f{kernel::SubKind::Face, i};
+            const auto a = got.map.namesOf(f);
+            const auto w = want.map.namesOf(f);
+            CHECK(std::vector<Hash256>(a.begin(), a.end()) == std::vector<Hash256>(w.begin(), w.end()));
+        }
     }
     SECTION("a join with nothing of its body in the way says so")
     {

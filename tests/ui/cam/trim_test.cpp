@@ -402,6 +402,17 @@ TEST_CASE("the trim mode: a pass picked in the view, applied, regenerated; a reg
     REQUIRE(row >= 0);
     CHECK(w.tree()->data(w.tree()->index(row), SetupTreeModel::TrimmedRole).toInt() == 1);
     w.shown(QStringLiteral("camRowTrimmed.%1").arg(row));
+    // What the edits did is a note under the row in the neutral colour, not one of its warnings.
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            return w.tree()
+                ->data(w.tree()->index(row), SetupTreeModel::NotesRole)
+                .toString()
+                .contains("1 pass removed");
+        },
+        kTimeoutMs));
+    CHECK_FALSE(w.tree()->data(w.tree()->index(row), SetupTreeModel::WarningsRole).toString().contains("Trimmed:"));
+    CHECK(w.shown(QStringLiteral("camRowNotes.%1").arg(row))->property("text").toString().startsWith("Trimmed: "));
     w.shown(QStringLiteral("camTreeTrimMessage")); // what Apply did, under the tree
     w.shot(QStringLiteral("b16_applied"));
     CHECK(w.host->selection()->filterMask() != std::uint8_t(render::PickFilter::Toolpath)); // the filter given back
@@ -448,6 +459,77 @@ TEST_CASE("the trim mode: a pass picked in the view, applied, regenerated; a reg
               ->data(w.tree()->index(w.tree()->rowOf(QString::fromStdString(ct::id('c', 1)))),
                      SetupTreeModel::TrimmedRole)
               .toInt() == 0);
+}
+
+TEST_CASE("the trim mode's list follows the document: undo and redo while it is open", "[cam][trim][e2e]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    contourSetup(w);
+    std::vector<ToolpathDisplay::Shown> keep;
+    const ToolpathDisplay::Shown* s = w.shownOf(1, keep);
+    REQUIRE(s != nullptr);
+    const auto passes = api::cam_trim::passesOf(*s->toolpath);
+    REQUIRE(passes.size() >= 3);
+    // One edit stored (one undo step).
+    const std::string stored = api::cam_trim::passEditJson(*s->toolpath, 1, passes[1].first);
+    (void)w.invoke("cam.operation.trim", api::cam_trim::trimArgsJson(ct::opId(1), {stored}));
+    REQUIRE(w.document()->undoCommand()->name == "cam.operation.trim");
+    const auto listed = [&] {
+        std::vector<std::pair<bool, bool>> out; // (pending, region) of each row of the list
+        for (const QVariant& e : w.trim()->edits()) {
+            const QVariantMap m = e.toMap();
+            out.emplace_back(m.value(QStringLiteral("pending")).toBool(), m.value(QStringLiteral("region")).toBool());
+        }
+        return out;
+    };
+    using Rows = std::vector<std::pair<bool, bool>>;
+
+    // Opened: the stored edit; a new region added.
+    REQUIRE(w.trim()->open());
+    w.shown(QStringLiteral("trimPanel"));
+    CHECK(listed() == Rows{{false, false}});
+    REQUIRE(w.trim()->addRegion({Vec2{-20, -20}, Vec2{10, -20}, Vec2{10, 10}, Vec2{-20, 10}}));
+    CHECK(listed() == (Rows{{false, false}, {true, true}}));
+
+    // Undo (the stored edit goes): the list shows the operation's edits as they are now, the new region kept.
+    REQUIRE(w.document()->undo());
+    REQUIRE(QTest::qWaitFor([&] { return listed() == Rows{{true, true}}; }, kTimeoutMs));
+    CHECK(w.trim()->active());
+    w.shown(QStringLiteral("trimEdit.0"));
+    QQuickItem* second = w.find(QStringLiteral("trimEdit.1"));
+    CHECK_FALSE((second != nullptr && second->isVisible()));
+    // Redo: it is back, before the new one.
+    REQUIRE(w.document()->redo());
+    REQUIRE(QTest::qWaitFor([&] { return listed() == (Rows{{false, false}, {true, true}}); }, kTimeoutMs));
+    w.shown(QStringLiteral("trimEdit.1"));
+
+    // The stored edit dropped in the list stays dropped across an undo and a redo of the document.
+    w.trim()->remove(0);
+    CHECK(listed() == Rows{{true, true}});
+    REQUIRE(w.document()->undo());
+    QTest::qWait(200);
+    CHECK(listed() == Rows{{true, true}});
+    REQUIRE(w.document()->redo());
+    QTest::qWait(200);
+    CHECK(listed() == Rows{{true, true}});
+    // Applied: the region alone is stored.
+    w.click(w.shown(QStringLiteral("trimApply")));
+    REQUIRE(QTest::qWaitFor([&] { return !w.trim()->active(); }, 5000));
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            const auto edits = api::cam_trim::storedEdits(w.document()->state()->cam->operations.at(ct::opId(1)));
+            return edits.size() == 1 && edits.front().region;
+        },
+        kTimeoutMs));
+
+    // Undo past the operation's adding while the mode is open: it closes.
+    REQUIRE(QTest::qWaitFor([&] { return w.status(1) == cam::OpStatus::UpToDate; }, kTimeoutMs * 3));
+    REQUIRE(QTest::qWaitFor([&] { return w.trim()->open(); }, kTimeoutMs));
+    while (w.document()->state()->cam && w.document()->state()->cam->operations.count(ct::opId(1)) != 0) {
+        REQUIRE(w.document()->undo());
+    }
+    REQUIRE(QTest::qWaitFor([&] { return !w.trim()->active(); }, kTimeoutMs));
 }
 
 int main(int argc, char** argv)

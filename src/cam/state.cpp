@@ -509,8 +509,9 @@ std::string hashedParams(const Operation& op)
     }
     return dropped ? json::write(json::Value::object(std::move(kept))) : op.paramsJson;
 }
+// `withEdits` false: as if the operation had no toolpath edits (detail::untrimmedInputHash).
 Result<Hash256> operationHash(const CamSnapshot& snapshot, const naming::IResolver& resolver, const OperationId& id,
-                              int depth, HashMemo* memo = nullptr);
+                              int depth, HashMemo* memo = nullptr, bool withEdits = true);
 Status putSetup(Hasher& h, const CamSnapshot& snapshot, const naming::IResolver& resolver, const Setup& setup,
                 std::size_t setupIndex, int depth);
 
@@ -647,7 +648,7 @@ Status putRest(Hasher& h, const CamSnapshot& snapshot, const naming::IResolver& 
 }
 
 Result<Hash256> operationHash(const CamSnapshot& snapshot, const naming::IResolver& resolver, const OperationId& id,
-                              int depth, HashMemo* memo)
+                              int depth, HashMemo* memo, bool withEdits)
 {
     if (!snapshot.cam) {
         return failure(ErrorCode::NotFound, "The document has no CAM state");
@@ -747,7 +748,7 @@ Result<Hash256> operationHash(const CamSnapshot& snapshot, const naming::IResolv
     }
     // Feature gap B16: the toolpath edits (Operation::extraJson "toolpathEdits", toolpath_edit.h), only when there are
     // any, so every other operation keeps its hash.
-    if (const std::string edits = trim::editsHashText(op); !edits.empty()) {
+    if (const std::string edits = withEdits ? trim::editsHashText(op) : std::string(); !edits.empty()) {
         h.str("toolpath-edits");
         h.str(edits);
     }
@@ -798,6 +799,18 @@ Result<Hash256> carriedStockKey(const CamSnapshot& snapshot, const naming::IReso
         return h.finish();
     } catch (const std::bad_alloc&) {
         return failure(ErrorCode::Internal, "Out of memory while hashing a setup's stock");
+    }
+}
+
+Result<Hash256> untrimmedInputHash(const CamSnapshot& snapshot, const naming::IResolver& resolver,
+                                   const OperationId& op)
+{
+    try {
+        return operationHash(snapshot, resolver, op, 0, nullptr, false);
+    } catch (const std::bad_alloc&) {
+        return failure(ErrorCode::Internal, "Out of memory while hashing an operation");
+    } catch (...) {
+        return failure(ErrorCode::Internal, "Unexpected failure while hashing an operation");
     }
 }
 

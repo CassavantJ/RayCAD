@@ -52,6 +52,13 @@ Result<GeneratorItems> generatorItemsOf(const CamState& state, const Setup& setu
 // carrying from the same one share it. Errors as operationInputHash; InvalidArgument for a setup of another stock.
 Result<Hash256> carriedStockKey(const CamSnapshot& snapshot, const naming::IResolver& resolver, const Setup& setup);
 
+// Feature gap B16 (toolpath edits, toolpath_edit.h): the input hash operation `op` would have without its toolpath
+// edits, which is its operationInputHash with "toolpathEdits" left out (the same hash for an operation without edits).
+// The engine files the toolpath before the edits under it (engine.cpp, UNTRIMMED), so a change of the edits alone
+// applies them to that toolpath instead of generating it again. Errors as operationInputHash.
+Result<Hash256> untrimmedInputHash(const CamSnapshot& snapshot, const naming::IResolver& resolver,
+                                   const OperationId& op);
+
 // Rest machining within a setup (gap A2, docs/reports/feature-gaps.md; src/cam/stock.h REST STOCK says the rule):
 // whether an operation's params ask for the material the operations before it leave ("restMachining": "previous",
 // read generically: the engine knows no operation type), the operations before `op` in its setup that are not

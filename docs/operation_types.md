@@ -486,7 +486,20 @@ so they apply again after any regeneration. A type does nothing for this, but wh
   any toolpath with cycles as it is, with a warning.
 - Not checked again: the load of a cut after a removed one (it may meet material the removed cut would have taken; a
   warning says so) and the engagement statistics.
+- Patterns (a linear or circular pattern's copies, a mirrored copy): the edits apply to the whole toolpath after the
+  pattern, in the setup's WCS. A pass edit holds a point of the pass picked, so it removes that pass of the copy the
+  user picked and the same pass of every other copy stays; a region removes what lies inside it, whichever copy that
+  is (one drawn over one copy trims that copy only; to trim every copy alike, draw one over each). Several parts in a
+  setup (the setup's parts, by work offsets or moved in the program) run the one toolpath, so they all get its edits.
+- What the edits did ("Trimmed: 1 pass removed: ... of the ... mm of cut taken out ...") is a note, not a warning:
+  it is the one entry of the toolpath's warnings that begins with "Trimmed: " (the toolpath has no list of notes), and
+  the CAM tree shows it in the neutral colour under the row, the operation panel not at all. The warnings that call for
+  attention stay warnings (an edit that no longer matches, a piece left out, the load not checked again).
+- The engine keeps the toolpath before the edits too, under the input hash the operation would have without them (the
+  hash it has when they are cleared): a change of the edits alone (Apply in the trim mode, its undo, clearing them)
+  applies them to that toolpath and does not generate it again, to the same bytes as a generation from scratch.
 
-Tests: tests/unit/cam/toolpath_edit_test.cpp (pocket2d, contour2d and parallel3d through the invariant checker),
-tests/unit/cam/trim_document_test.cpp (the command, undo, save, the hash, the engine, the post), and the trim mode in
-tests/ui/cam/trim_test.cpp.
+Tests: tests/unit/cam/toolpath_edit_test.cpp (pocket2d, contour2d and parallel3d through the invariant checker; a
+pass and a region on a linear pattern's and a mirror's copy), tests/unit/cam/trim_document_test.cpp (the command,
+undo, save, the hash, the engine, the post; a change of the edits alone not generating again), and the trim mode in
+tests/ui/cam/trim_test.cpp (the note under the row; the list following undo and redo while the mode is open).

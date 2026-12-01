@@ -13,6 +13,12 @@ cut, single block through the first tool, soft material, then metal (`getting-st
 | `library-sharing.md` | Tools, holders, materials, machines, posts and templates in a shared network folder |
 | `files-and-recovery.md` | The `.raycad` file, locking, exports, and getting work back after a crash |
 | `drawings.md` | 2D drawings of a part: views on a sheet, the title block, PDF and DXF output |
+| `reference-geometry.md` | Datum planes, axes and points: their modes, picking them in the view |
+| `end-conditions.md` | Where an extrude or a revolve stops: up to a face, the next material, a vertex, two directions |
+| `patterns-and-body-tools.md` | Mirror, linear and circular patterns, shell, draft and split body |
+| `rib-sweep-loft.md` | Ribs, sweeps (with a twist or a guide) and lofts (with holes) |
+| `fillets.md` | Fillets (constant, variable, between faces) and chamfers |
+| `stl-import.md` | STL meshes as reference bodies: importing, moving, using as stock |
 | `sketch-tools.md` | The sketch toolbar: every drawing and editing tool, the selection tools, copy and paste in a sketch |
 | `document-tabs.md` | Several documents open at once: the tabs, moving between them, what each one remembers |
 | `copy-and-paste.md` | Copying sketch geometry, features and CAM operations within a document and between documents |

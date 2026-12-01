@@ -67,6 +67,14 @@
 // one warning says so), and the engagement statistics (left as the type computed them). Cut and rapid lengths and the Z
 // range are computed again.
 //
+// THE NOTE. What the edits did ("Trimmed: 1 pass removed: 12.5 of the 480 mm of cut taken out. The links after ...")
+// is a note, not a warning: the edits did what the user asked. Toolpath has no list of notes (its warnings are what a
+// generator warns of, and include/ray is not changed for this), so it is the one entry of Toolpath::warnings that
+// begins with kNotePrefix, and isNote tells it apart. What does call for attention stays a warning: an edit that no
+// longer matches or removes nothing, a piece left out, the load not checked again, an empty toolpath, edits not
+// applied. The CAM tree shows the note in the neutral colour under the row, never as the warning mark
+// (src/ui/cam/setup_tree.h NotesRole; ray_api/cam_trim.h isNote); the operation panel leaves it out.
+//
 // REFUSED. A toolpath with canned cycles or dwells (drilling) is returned unchanged with a warning that its edits are
 // ignored (the command refuses edits on a "drill" operation). Edits that cannot be read are reported and skipped.
 //
@@ -93,6 +101,13 @@ inline constexpr Nm kTravelMarginNm = 1'000'000; // travel at least 1 mm above t
 inline constexpr std::size_t kMaxEdits = 1000;
 inline constexpr std::size_t kMaxRegionPoints = 1000;
 inline constexpr std::size_t kMaxDropped = 200; // more pieces left out than this: the edits are not applied at all
+inline constexpr std::string_view kNotePrefix = "Trimmed: "; // THE NOTE: the summary of what the edits did
+
+// Whether an entry of Toolpath::warnings is THE NOTE (the summary of what the edits did), not a warning.
+inline bool isNote(std::string_view warning)
+{
+    return warning.substr(0, kNotePrefix.size()) == kNotePrefix;
+}
 
 struct RemovePass {
     Vec3 at;       // WCS mm
