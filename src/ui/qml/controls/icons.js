@@ -70,6 +70,13 @@ var paths = {
     "fillet": { d: "M 2.5 13.5 V 9 A 6 6 0 0 1 8.5 3 H 13.5" },
     "project": { d: "M 4 2.5 H 13 L 11 6 H 2 Z M 7.5 7.5 V 11.5 M 6 10 L 7.5 11.5 L 9 10 M 2 13.5 H 14" },
     "polygon": { d: "M 14 8 L 11 13.2 L 5 13.2 L 2 8 L 5 2.8 L 11 2.8 Z" },
+    // A corner cut straight across, the sharp corner it replaces dotted; a slot with its centre marked; a slot bent
+    // along an arc; a capital T.
+    "sketchChamfer": { d: "M 2.5 13.5 V 8 L 8 2.5 H 13.5 M 2.5 5.25 V 5.26 M 2.5 2.5 V 2.51 M 5.25 2.5 H 5.26" },
+    "slotCenter": { d: "M 5 4.5 H 11 A 3.5 3.5 0 0 1 11 11.5 H 5 A 3.5 3.5 0 0 1 5 4.5 Z M 7.25 8 H 8.75 M 8 7.25 V 8.75" },
+    "slotArc": { d: "M 1.24 9.27 A 8.25 8.25 0 0 1 14.76 9.27 A 1.75 1.75 0 0 1 11.89 11.28 "
+                    + "A 4.75 4.75 0 0 0 4.11 11.28 A 1.75 1.75 0 0 1 1.24 9.27 Z" },
+    "text": { d: "M 3 4.5 V 3 H 13 V 4.5 M 8 3 V 13 M 6 13 H 10" },
     "mirror": { d: "M 8 1.5 V 3.5 M 8 6 V 10 M 8 12.5 V 14.5 M 6 4 L 2 12 H 6 Z M 10 4 L 14 12 H 10 Z" },
     "linearPattern": { d: "M 1.5 6.5 H 4.5 V 9.5 H 1.5 Z M 6.5 6.5 H 9.5 V 9.5 H 6.5 Z M 11.5 6.5 H 14.5 V 9.5 H 11.5 Z" },
     "circularPattern": { d: "M 9.5 3 A 1.5 1.5 0 1 1 6.5 3 A 1.5 1.5 0 1 1 9.5 3 Z M 9.5 13 A 1.5 1.5 0 1 1 6.5 13 A 1.5 1.5 0 1 1 9.5 13 Z M 4.5 8 A 1.5 1.5 0 1 1 1.5 8 A 1.5 1.5 0 1 1 4.5 8 Z M 14.5 8 A 1.5 1.5 0 1 1 11.5 8 A 1.5 1.5 0 1 1 14.5 8 Z M 8 7.25 V 8.75 M 7.25 8 H 8.75" },

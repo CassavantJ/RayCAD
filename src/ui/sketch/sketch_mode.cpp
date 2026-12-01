@@ -1,6 +1,7 @@
 #include "sketch_mode.h"
 
 #include "sketch_pattern.h"
+#include "sketch_text.h"
 
 #include "../app_context.h"
 #include "../files.h"
@@ -109,6 +110,18 @@ constexpr UiCommand kSketchCommands[] = {
     {"sketch.tool.fillet", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Fillet"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Rounds the corner of two lines"), "Shift+C", CommandContext::Sketch, "sketch.fillet"},
+    {"sketch.tool.chamfer", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Chamfer"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Cuts the corner of two lines with a straight line, at one distance or two"), "", CommandContext::Sketch, "sketch.chamfer"},
+    {"sketch.tool.slotCenter", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Centre-Point Slot"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Draws a straight slot from its centre, one end centre and width"), "", CommandContext::Sketch, ""},
+    {"sketch.tool.slotArc", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Arc Slot"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Draws a curved slot along an arc from its centre, start and end, then the width"), "", CommandContext::Sketch, ""},
+    {"sketch.tool.text", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Text"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Writes text in a system font as sketch lines and curves (fixed geometry, for engraving or cutting)"), "", CommandContext::Sketch, ""},
 };
 // clang-format on
 
@@ -1464,6 +1477,97 @@ void SketchModel::setPolygonInscribed(bool on)
     updateOverlay();
 }
 
+// ---------- text (sketch_text.h) ----------
+void SketchModel::setTextString(const QString& text)
+{
+    if (text == textString_)
+        return;
+    textString_ = text;
+    emit textOptionsChanged();
+    refreshTextPreview();
+}
+
+QString SketchModel::textFamily() const
+{
+    return textFamily_.isEmpty() ? su::defaultTextFamily() : textFamily_;
+}
+
+void SketchModel::setTextFamily(const QString& family)
+{
+    if (family == textFamily())
+        return;
+    textFamily_ = family;
+    emit textOptionsChanged();
+    refreshTextPreview();
+}
+
+QString SketchModel::textHeight() const
+{
+    if (!textHeight_.isEmpty())
+        return textHeight_;
+    return units_ && units_->system() == UnitSystem::Inch ? QStringLiteral("0.2 in") : QStringLiteral("5 mm");
+}
+
+void SketchModel::setTextHeight(const QString& height)
+{
+    if (height == textHeight())
+        return;
+    textHeight_ = height;
+    emit textOptionsChanged();
+    refreshTextPreview();
+}
+
+std::optional<double> SketchModel::textHeightMm() const
+{
+    QString t = textHeight().trimmed();
+    t.replace(QLatin1Char(','), QLatin1Char('.'));
+    const double mm = units_ ? units_->parseLength(t) : t.toDouble();
+    if (!std::isfinite(mm) || !(mm > 0))
+        return std::nullopt;
+    return mm;
+}
+
+void SketchModel::refreshTextPreview()
+{
+    if (engine_.kind() != su::ToolKind::Text)
+        return;
+    const auto h = textHeightMm();
+    engine_.setTextPreview(h ? su::outlinePolylines(su::textOutline(textString_, textFamily(), *h))
+                             : std::vector<std::vector<Vec2>>{});
+    if (pointerIn_) {
+        if (const auto uv = toPlane(pointer_))
+            hoverTool(*uv, snapTolerance(pointer_), true);
+    }
+    updateOverlay();
+}
+
+QString SketchModel::applyText()
+{
+    if (!active_ || engine_.kind() != su::ToolKind::Text)
+        return trs("Pick the text tool first");
+    const auto at = engine_.textAnchor();
+    if (!at)
+        return trs("Click where the text goes first");
+    const auto h = textHeightMm();
+    if (!h)
+        return trs("The height '%1' is not a length").arg(textHeight());
+    const su::TextOutline outline = su::textOutline(textString_, textFamily(), *h);
+    if (outline.contours.empty())
+        return trs("The text has no outline in this font");
+    su::Action add;
+    add.kind = su::Action::Kind::Add;
+    add.batch = su::textBatch(outline, *at, engine_.construction());
+    add.label = "Text";
+    apply(add);
+    engine_.cancel(); // the next click places another text
+    if (pointerIn_) {
+        if (const auto uv = toPlane(pointer_))
+            hoverTool(*uv, snapTolerance(pointer_), true);
+    }
+    afterToolInput();
+    return {};
+}
+
 QString SketchModel::tool() const
 {
     return qs(su::toolName(engine_.kind()));
@@ -1480,6 +1584,8 @@ void SketchModel::setTool(const QString& name)
     typedText_.clear();
     activeField_ = -1;
     hover_ = {};
+    if (kind == su::ToolKind::Text)
+        refreshTextPreview();
     if (pointerIn_) {
         if (const auto uv = toPlane(pointer_))
             hoverTool(*uv, snapTolerance(pointer_), true);
@@ -1544,6 +1650,17 @@ QString SketchModel::hint() const
         return started
                    ? trs("Click a corner (inscribed) or the middle of a side (circumscribed), or type the diameter")
                    : trs("Click the polygon's centre; the side count and inscribed or circumscribed are in the panel");
+    case su::ToolKind::Chamfer:
+        return trs("Click the corner of two lines; type the distance first to change it (Tab: a second distance)");
+    case su::ToolKind::SlotCenter:
+        return trs("Click the slot's centre, then the centre of one end, then the width");
+    case su::ToolKind::SlotArc:
+        return trs("Click the arc's centre, its start, then its end (move round the way it should go), then the "
+                   "width");
+    case su::ToolKind::Text:
+        return started ? trs("Set the text, font and height in the panel, then Apply; or click elsewhere to move it. "
+                             "The text becomes fixed lines and curves, not editable text")
+                       : trs("Click where the text starts (the left end of its baseline)");
     }
     return {};
 }
@@ -2111,9 +2228,18 @@ void SketchModel::updateOverlay()
         axis(qx, S::OriginX);
         axis(qy, S::OriginY);
     }
-    for (const su::ViewCurve& c : display_.curves())
+    // Construction control points inside a spline (sketch text's Bezier handles) are not drawn unless picked: a word
+    // would be covered in dots.
+    std::set<SketchEntId> handles;
+    for (const su::ViewCurve& c : display_.curves()) {
         polyline(c.poly, styleOf(c.id, c.construction), c.construction);
+        if (c.kind == su::ViewCurve::Kind::Spline && c.points.size() > 2)
+            handles.insert(c.points.begin() + 1, c.points.end() - 1);
+    }
     for (const su::ViewPoint& p : display_.points()) {
+        if (p.construction && handles.count(p.id) && !selected_.count(p.id) &&
+            !(hover_.kind != su::SketchView::Hit::Kind::None && hover_.id == p.id))
+            continue;
         if (const auto q = project(p.p)) {
             S s = styleOf(p.id, p.construction);
             if (s == S::Construction)

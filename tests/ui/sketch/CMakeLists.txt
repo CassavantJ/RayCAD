@@ -3,6 +3,7 @@
 find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Qml Quick Test)
 
 add_executable(ray_ui_sketch_tests sketch_test.cpp sketch_tools_test.cpp sketch_dxf_test.cpp sketch_pattern_test.cpp
+    sketch_tools_more_test.cpp
     # T-093: constraints and dimensions.
     constraints_test.cpp constraints_unit_test.cpp)
 target_link_libraries(ray_ui_sketch_tests PRIVATE ray_ui ray_render ray_api Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick

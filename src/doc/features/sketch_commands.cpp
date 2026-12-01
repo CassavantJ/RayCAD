@@ -568,6 +568,7 @@ constexpr std::string_view kConstruction = "sketch.construction";
 constexpr std::string_view kExtend = "sketch.extend";
 constexpr std::string_view kOffset = "sketch.offset";
 constexpr std::string_view kFillet = "sketch.fillet";
+constexpr std::string_view kChamfer = "sketch.chamfer";
 constexpr std::string_view kDimensionPlace = "sketch.dimension.place";
 
 Result<DocStatePtr> sketchSet(const DocState& before, std::string_view argsJson, JobContext* job)
@@ -1490,6 +1491,103 @@ Result<DocStatePtr> fillet(const DocState& before, std::string_view argsJson, Jo
     return commit(*e, model, std::string(kFillet));
 }
 
+// The corner of two lines cut off by a straight line: each line is shortened by its distance from the corner and the
+// new line joins the new ends (shared points). The corner stays as a construction point (the virtual sharp) held on
+// both lines' carriers, with a Distance to each new end, so the chamfer is dimensioned and editable.
+Result<DocStatePtr> chamfer(const DocState& before, std::string_view argsJson, JobContext* job)
+{
+    RAY_TRY(args, Args::parse(kChamfer, argsJson, {"distance", "distance2", "id", "newEntity", "point"}));
+    RAY_TRY(e, open(*args, before, job));
+    RAY_TRY(pointId, args->id("point"));
+    const auto positive = [&](const char* key) -> Result<std::optional<double>> {
+        RAY_TRY(v, args->optValue(key));
+        if (*v == nullptr) {
+            return std::optional<double>{};
+        }
+        if (!(*v)->isNumber() || !((*v)->asNumber() > 0) || !std::isfinite((*v)->asNumber())) {
+            return args->error(key, "must be a positive number of mm");
+        }
+        return std::optional<double>((*v)->asNumber());
+    };
+    RAY_TRY(d1, positive("distance"));
+    RAY_TRY(d2opt, positive("distance2"));
+    if (!*d1) {
+        return args->error("distance", "must be a positive number of mm");
+    }
+    const double dist[2] = {**d1, d2opt->value_or(**d1)};
+    Sketch model = e->model;
+    const SketchEntId corner{*pointId};
+    const auto p = pointOf(model, corner);
+    if (!p) {
+        return args->error("point", "names no point of the sketch");
+    }
+    std::vector<SketchEntId> lines;
+    for (const Entity& x : model.entities) {
+        for (const SketchEntId& q : pointsUsed(x)) {
+            if (q == corner) {
+                if (!std::holds_alternative<Line>(x.geom)) {
+                    return args->error("point", "is the end of a curve that is not a line; a chamfer joins two lines");
+                }
+                lines.push_back(x.id);
+                break;
+            }
+        }
+    }
+    if (lines.size() != 2) {
+        return args->error("point",
+                           "must be the corner of exactly two lines (it joins " + std::to_string(lines.size()) + ")");
+    }
+    Vec2 u[2];
+    for (std::size_t i = 0; i < 2; ++i) {
+        const auto& l = std::get<Line>(findEntity(model, lines[i])->geom);
+        const Vec2 v = sub2(*pointOf(model, l.a == corner ? l.b : l.a), *p);
+        const double len = len2(v);
+        if (!(len > 0)) {
+            return args->error("point", "joins a line of zero length");
+        }
+        if (dist[i] >= len) {
+            return args->error(i == 0 ? "distance" : "distance2",
+                               "is too large for these lines (the chamfer would reach past an end)");
+        }
+        u[i] = {v.x / len, v.y / len};
+    }
+    const double angle = dmath::acos(std::clamp(dot2(u[0], u[1]), -1.0, 1.0));
+    if (angle < 1e-6 || angle > kTwoPi / 2 - 1e-6) {
+        return args->error("point", "joins two lines that are in line; there is no corner to cut");
+    }
+    RAY_TRY(lineId, newIdArg(*args, "newEntity", model, e->feature, corner, "chamfer.line"));
+    SketchEntId ends[2];
+    for (std::size_t i = 0; i < 2; ++i) {
+        ends[i] = SketchEntId{derivedId(model, e->feature, corner, "chamfer.end." + std::to_string(i))};
+        model.entities.push_back(Entity{ends[i], Point{Vec2{p->x + u[i].x * dist[i], p->y + u[i].y * dist[i]}}, false});
+    }
+    model.entities.push_back(Entity{*lineId, Line{ends[0], ends[1]}, false});
+    for (std::size_t i = 0; i < 2; ++i) {
+        auto& l = std::get<Line>(findEntity(model, lines[i])->geom);
+        (l.a == corner ? l.a : l.b) = ends[i];
+    }
+    // The virtual sharp: on both lines (their carriers), a dimension to each new end.
+    findEntity(model, corner)->construction = true;
+    for (std::size_t i = 0; i < 2; ++i) {
+        const std::string n = std::to_string(i);
+        model.constraints.push_back(Constraint{derivedId(model, e->feature, corner, "chamfer.on." + n),
+                                               ConstraintType::PointOnCurve,
+                                               {corner, lines[i]},
+                                               {},
+                                               0,
+                                               false});
+        model.constraints.push_back(Constraint{derivedId(model, e->feature, corner, "chamfer.distance." + n),
+                                               ConstraintType::Distance,
+                                               {corner, ends[i]},
+                                               {},
+                                               dist[i],
+                                               false});
+    }
+    std::sort(model.entities.begin(), model.entities.end(),
+              [](const Entity& x, const Entity& y) { return x.id < y.id; });
+    return commit(*e, model, std::string(kChamfer));
+}
+
 #undef RAY_TRY
 
 using ApplyFn = Result<DocStatePtr> (*)(const DocState&, std::string_view, JobContext*);
@@ -1605,6 +1703,12 @@ std::vector<std::unique_ptr<ICommandHandler>> makeSketchCommands()
         schemaOf(R"("point":)" + uuid + R"(,"radius":{"type":"number","exclusiveMinimum":0},"newEntity":)" + uuid,
                  R"("id","point","radius")"),
         &fillet));
+    out.push_back(std::make_unique<SketchCommand>(
+        kChamfer,
+        schemaOf(R"("point":)" + uuid + R"(,"distance":{"type":"number","exclusiveMinimum":0},)" +
+                     R"("distance2":{"type":"number","exclusiveMinimum":0},"newEntity":)" + uuid,
+                 R"("id","point","distance")"),
+        &chamfer));
     // T-093
     out.push_back(std::make_unique<SketchCommand>(
         kDimensionPlace,

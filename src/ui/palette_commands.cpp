@@ -282,6 +282,10 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"model", "sketch.tool.linearPattern", 0},
     {"model", "sketch.tool.circularPattern", 0},
     {"model", "sketch.tool.project", 0}, // feature gap A4
+    {"model", "sketch.tool.chamfer", 0},
+    {"model", "sketch.tool.slotCenter", 0},
+    {"model", "sketch.tool.slotArc", 0},
+    {"model", "sketch.tool.text", 0},
     {"model", "model.tool.extrude", 1},
     {"model", "model.tool.revolve", 1},
     {"model", "model.tool.fillet", 1},
