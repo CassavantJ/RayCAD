@@ -80,6 +80,7 @@ target_link_libraries(ray_ui PRIVATE ray_api ray_render Qt6::Core Qt6::Gui Qt6::
 set(RAY_UI_QML_FILES
     qml/Main.qml
     qml/Shell.qml
+    qml/DocumentTabs.qml
     qml/StartScreen.qml
     qml/Gallery.qml
     qml/Viewport.qml

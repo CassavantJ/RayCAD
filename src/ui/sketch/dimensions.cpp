@@ -25,6 +25,7 @@ Kind kindOf(const SketchView& view, const SketchEntId& id)
     case ViewCurve::Kind::Circle:
         return Kind::Circular;
     case ViewCurve::Kind::Ellipse:
+    case ViewCurve::Kind::EllipseArc:
         return Kind::Ellipse;
     default:
         return Kind::Other;
@@ -332,7 +333,7 @@ std::optional<DimensionShape> layoutDimension(const SketchView& view, const sket
             return std::nullopt;
         const ViewCurve* cc = view.curve(r.ids[0]);
         // An ellipse's minor radius is measured along its minor axis.
-        const Vec2 minorDir = ellipse ? perpLeft(unit(sub(cc->a, cc->c))) : Vec2{};
+        const Vec2 minorDir = ellipse ? perpLeft(unit(sub(cc->majorEnd, cc->c))) : Vec2{};
         Vec2 offset = labelOffset.value_or(Vec2{});
         if (!labelOffset) {
             Vec2 dir = kDiagonal;

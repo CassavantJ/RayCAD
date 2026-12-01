@@ -207,6 +207,7 @@ private:
     int revision_ = 0;
     int rollback_ = -1;
     int current_ = -1;
+    std::map<std::string, int> keptCurrent_; // B10: the current row of each open document shown before
     QString message_;
 
     // Reorder check.

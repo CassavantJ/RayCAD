@@ -176,3 +176,37 @@ TEST_CASE("An ellipse goes out to DXF and comes back an ellipse", "[sketch][elli
     CHECK(std::abs(std::hypot(mm.x - cc.x, mm.y - cc.y) - 16) < 1e-6);
     CHECK(std::abs(std::atan2(mm.y - cc.y, mm.x - cc.x) - 0.5) < 1e-6);
 }
+
+TEST_CASE("An elliptical arc solves with seven freedoms and goes through DXF", "[sketch][ellipse][dxf]")
+{
+    sketch::Sketch s;
+    const SketchEntId c = addPoint(s, {0, 0});
+    const SketchEntId m = addPoint(s, {20, 0}, true);
+    const SketchEntId a = addPoint(s, {0, -10});
+    const SketchEntId b = addPoint(s, {20 * std::cos(0.5), 10 * std::sin(0.5)});
+    addEntity(s, sketch::EllipseArc{c, m, a, b, 10, true});
+    const auto r = solve(s);
+    CHECK(r.status == sketch::SolveStatus::UnderConstrained);
+    CHECK(r.freeDof == 7);
+    CHECK(std::abs(pointOf(r.solved, b).x - 20 * std::cos(0.5)) < 1e-9);
+    QTemporaryDir dir;
+    REQUIRE(dir.isValid());
+    const std::string path = QDir(dir.path()).filePath(QStringLiteral("arc.dxf")).toStdString();
+    REQUIRE(sketch::exportDxf(path, s, UnitSystem::Metric));
+    const auto read = api::sketch_edit::readDxf(path, UnitSystem::Metric, true);
+    REQUIRE(read);
+    const sketch::EllipseArc* arc = nullptr;
+    for (const sketch::Entity& e : read->sketch.entities) {
+        if (const auto* x = std::get_if<sketch::EllipseArc>(&e.geom))
+            arc = x;
+    }
+    REQUIRE(arc != nullptr);
+    CHECK(std::abs(arc->minorRadius - 10) < 1e-6);
+    const Vec2 st = pointOf(read->sketch, arc->start), en = pointOf(read->sketch, arc->end);
+    // Counter-clockwise from (0, -10) to the end, as written (or the same arc the other way round).
+    const Vec2 from = arc->ccw ? st : en, to = arc->ccw ? en : st;
+    CHECK(std::abs(from.x) < 1e-6);
+    CHECK(std::abs(from.y + 10) < 1e-6);
+    CHECK(std::abs(to.x - 20 * std::cos(0.5)) < 1e-6);
+    CHECK(std::abs(to.y - 10 * std::sin(0.5)) < 1e-6);
+}

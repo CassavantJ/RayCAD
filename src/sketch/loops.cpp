@@ -306,6 +306,55 @@ Result<SourceSet> collectSources(const Sketch& s)
                 poles.push_back(Vec2{ec.x + ux.x * x + uy.x * y, ec.y + ux.y * x + uy.y * y});
             }
             addSpline(set, e.id, tag, poles, 3, true);
+        } else if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
+            // Eight cubic Bezier pieces (each a 4-pole spline, its own part tag 16..23): the circular-arc Bezier of
+            // the unit circle mapped onto the ellipse, so each piece stays within about 1e-6 of its size.
+            const Vec2 ec = pt(ea->center);
+            const Vec2 u = pt(ea->majorEnd) - ec;
+            const double ea_ = std::sqrt(u.x * u.x + u.y * u.y);
+            const double eb = ea->minorRadius;
+            if (!(ea_ > kTol) || !(eb > kTol)) {
+                set.open.push_back({e.id, OpenCurve::Why::Degenerate});
+                continue;
+            }
+            const Vec2 ux{u.x / ea_, u.y / ea_};
+            const Vec2 uy{-ux.y, ux.x};
+            const auto toEllipse = [&](double x, double y) {
+                return Vec2{ec.x + ux.x * ea_ * x + uy.x * eb * y, ec.y + ux.y * ea_ * x + uy.y * eb * y};
+            };
+            const auto angleOf = [&](Vec2 p) {
+                const Vec2 d = p - ec;
+                return std::atan2((d.x * uy.x + d.y * uy.y) / eb, (d.x * ux.x + d.y * ux.y) / ea_);
+            };
+            const double t0 = angleOf(pt(ea->start));
+            double t1 = angleOf(pt(ea->end));
+            constexpr double twoPi = 2 * std::numbers::pi;
+            if (ea->ccw) {
+                while (t1 <= t0) {
+                    t1 += twoPi;
+                }
+            } else {
+                while (t1 >= t0) {
+                    t1 -= twoPi;
+                }
+            }
+            constexpr int pieces = 8;
+            const double step = (t1 - t0) / pieces;
+            const double k = 4.0 / 3.0 * std::tan(step / 4);
+            for (int i = 0; i < pieces; ++i) {
+                const double a0 = t0 + i * step;
+                const double a1 = a0 + step;
+                const double c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+                std::vector<Vec2> bez{toEllipse(c0, s0), toEllipse(c0 - k * s0, s0 + k * c0),
+                                      toEllipse(c1 + k * s1, s1 - k * c1), toEllipse(c1, s1)};
+                if (i == 0) {
+                    bez.front() = pt(ea->start);
+                }
+                if (i == pieces - 1) {
+                    bez.back() = pt(ea->end);
+                }
+                addSpline(set, e.id, slotPartTag(e.id, 16 + i), bez, 3, false);
+            }
         } else if (const auto* sp = std::get_if<Spline>(&e.geom)) {
             std::vector<Vec2> poles;
             for (SketchEntId p : sp->controlPoints) {

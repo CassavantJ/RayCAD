@@ -472,7 +472,7 @@ void DxfWriter::circle(Vec2 c, double r, std::string_view layer)
     w.bounds_.add({c.x + r, c.y + r});
 }
 
-void DxfWriter::ellipse(Vec2 c, Vec2 majorEnd, double minor, std::string_view layer)
+void DxfWriter::ellipse(Vec2 c, Vec2 majorEnd, double minor, std::string_view layer, double t0, double t1)
 {
     Impl& w = *impl_;
     const Vec2 cs = w.s(c);
@@ -486,8 +486,8 @@ void DxfWriter::ellipse(Vec2 c, Vec2 majorEnd, double minor, std::string_view la
     w.e_.num(21, axis.y);
     w.e_.num(31, 0.0);
     w.e_.num(40, a > 0 ? minor * w.scale_ / a : 1.0);
-    w.e_.num(41, 0.0);
-    w.e_.num(42, 2 * std::numbers::pi);
+    w.e_.num(41, t0);
+    w.e_.num(42, t1);
     w.bounds_.add({cs.x - a, cs.y - a});
     w.bounds_.add({cs.x + a, cs.y + a});
 }
@@ -659,6 +659,8 @@ Result<std::string> writeDxf(const Sketch& input, UnitSystem units)
             used.insert({sl->a, sl->b});
         } else if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
             used.insert({el->center, el->majorEnd});
+        } else if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
+            used.insert({ea->center, ea->majorEnd, ea->start, ea->end});
         }
     }
     const auto pt = [&](SketchEntId id) {
@@ -701,6 +703,21 @@ Result<std::string> writeDxf(const Sketch& input, UnitSystem units)
             arc(w, A, A + n, A - n, true, layer);
         } else if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
             w.ellipse(pt(el->center), pt(el->majorEnd), el->minorRadius, layer);
+        } else if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
+            // ELLIPSE runs counter-clockwise from parameter 41 to 42 (eccentric angles): a clockwise arc reversed.
+            const Vec2 ec = pt(ea->center), m = pt(ea->majorEnd);
+            const double major = dist(ec, m);
+            const Vec2 ux{(m.x - ec.x) / major, (m.y - ec.y) / major};
+            const auto angle = [&](Vec2 p) {
+                const Vec2 d{p.x - ec.x, p.y - ec.y};
+                return std::atan2((-d.x * ux.y + d.y * ux.x) / ea->minorRadius, (d.x * ux.x + d.y * ux.y) / major);
+            };
+            double t0 = angle(pt(ea->ccw ? ea->start : ea->end));
+            double t1 = angle(pt(ea->ccw ? ea->end : ea->start));
+            while (t1 <= t0) {
+                t1 += 2 * std::numbers::pi;
+            }
+            w.ellipse(ec, m, ea->minorRadius, layer, t0, t1);
         }
     }
     return w.document(units, "RayCAD sketch export");

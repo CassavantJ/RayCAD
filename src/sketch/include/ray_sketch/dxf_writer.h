@@ -47,7 +47,9 @@ public:
     void arc(Vec2 centre, double radius, double startDeg, double endDeg, std::string_view layer);
     void circle(Vec2 centre, double radius, std::string_view layer);
     // A whole ellipse: centre, the end of the major semi-axis, the minor semi-axis length.
-    void ellipse(Vec2 centre, Vec2 majorEnd, double minor, std::string_view layer);
+    // The whole ellipse, or the part from parameter t0 to t1 (eccentric angles, counter-clockwise).
+    void ellipse(Vec2 centre, Vec2 majorEnd, double minor, std::string_view layer, double t0 = 0.0,
+                 double t1 = 6.283185307179586476925286766559);
     void point(Vec2 p, std::string_view layer);
     void spline(std::vector<Vec2> poles, int degree, bool closed, std::string_view layer);
     void polyline(const std::vector<Vec2>& pts, bool closed, std::string_view layer);

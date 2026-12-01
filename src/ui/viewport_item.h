@@ -47,6 +47,7 @@
 #include <QtQuick/QQuickRhiItem>
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -235,6 +236,9 @@ private:
     QPointer<ThemeObject> theme_;
     QMetaObject::Connection themeConnection_;
     QList<QMetaObject::Connection> sceneConnections_;
+    // B10: each open document's camera, kept when another is shown and given back when it comes back.
+    std::map<QString, render::Camera> documentCameras_;
+    std::optional<render::Camera> cameraToRestore_;
     QList<QMetaObject::Connection> selectionConnections_;
     int preset_ = 0;
     bool rhiAvailable_ = true;

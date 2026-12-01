@@ -280,6 +280,9 @@ std::vector<SketchEntId> pointsUsed(const Entity& e)
     if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
         return {el->center, el->majorEnd};
     }
+    if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
+        return {ea->center, ea->majorEnd, ea->start, ea->end};
+    }
     return {};
 }
 
@@ -402,7 +405,12 @@ double normAngle(double a) // to [0, 2pi)
 
 // A line, arc or circle of the sketch with its geometry.
 struct Curve {
-    enum class K { Line, Arc, Circle } k;
+    // Ellipse and EllipseArc (trim and extend only: curveOf(..., true)): r is the major radius, minor the minor one,
+    // ux the major axis direction; the parameter is the eccentric angle times r (from the major axis, counter-
+    // clockwise; for an arc, from its start in its direction).
+    enum class K { Line, Arc, Circle, Ellipse, EllipseArc } k;
+    double minor = 0;
+    Vec2 ux{1, 0};
     Vec2 a, b;        // line ends; arc start and end
     Vec2 c;           // arc / circle centre
     double r = 0;     // arc / circle radius
@@ -412,9 +420,60 @@ struct Curve {
     double length() const { return k == K::Line ? len2(sub2(b, a)) : r * sweep; }
 };
 
-std::optional<Curve> curveOf(const Sketch& s, const Entity& e)
+// The eccentric angle of p on an elliptic curve's ellipse.
+double eccentricAngle(const Curve& cv, Vec2 p)
+{
+    const Vec2 d = sub2(p, cv.c);
+    return dmath::atan2(cross2(cv.ux, d) / cv.minor, dot2(d, cv.ux) / cv.r);
+}
+
+bool elliptic(Curve::K k)
+{
+    return k == Curve::K::Ellipse || k == Curve::K::EllipseArc;
+}
+
+std::optional<Curve> curveOf(const Sketch& s, const Entity& e, bool withEllipses = false)
 {
     Curve out{};
+    const auto ellipseFrame = [&](SketchEntId centre, SketchEntId majorEnd, double minor) {
+        auto c = pointOf(s, centre);
+        auto m = pointOf(s, majorEnd);
+        if (!c || !m || !(len2(sub2(*m, *c)) > 0) || !(minor > 0)) {
+            return false;
+        }
+        out.c = *c;
+        out.r = len2(sub2(*m, *c));
+        out.ux = Vec2{(m->x - c->x) / out.r, (m->y - c->y) / out.r};
+        out.minor = minor;
+        return true;
+    };
+    if (withEllipses) {
+        if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
+            if (!ellipseFrame(el->center, el->majorEnd, el->minorRadius)) {
+                return std::nullopt;
+            }
+            out.k = Curve::K::Ellipse;
+            return out;
+        }
+        if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
+            auto a = pointOf(s, ea->start);
+            auto b = pointOf(s, ea->end);
+            if (!a || !b || !ellipseFrame(ea->center, ea->majorEnd, ea->minorRadius)) {
+                return std::nullopt;
+            }
+            out.k = Curve::K::EllipseArc;
+            out.a = *a;
+            out.b = *b;
+            out.ccw = ea->ccw;
+            out.start = normAngle(eccentricAngle(out, *a));
+            const double end = normAngle(eccentricAngle(out, *b));
+            out.sweep = normAngle(ea->ccw ? end - out.start : out.start - end);
+            if (out.sweep <= 0) {
+                out.sweep = kTwoPi;
+            }
+            return out;
+        }
+    }
     if (const auto* l = std::get_if<Line>(&e.geom)) {
         auto a = pointOf(s, l->a);
         auto b = pointOf(s, l->b);
@@ -469,8 +528,9 @@ double paramOf(const Curve& cv, Vec2 p)
         const double l = len2(d);
         return l > 0 ? dot2(sub2(p, cv.a), d) / l : 0.0;
     }
-    const double angle = normAngle(dmath::atan2(p.y - cv.c.y, p.x - cv.c.x));
-    if (cv.k == Curve::K::Circle) {
+    const double angle =
+        elliptic(cv.k) ? normAngle(eccentricAngle(cv, p)) : normAngle(dmath::atan2(p.y - cv.c.y, p.x - cv.c.x));
+    if (cv.k == Curve::K::Circle || cv.k == Curve::K::Ellipse) {
         return angle * cv.r;
     }
     const double along = normAngle(cv.ccw ? angle - cv.start : cv.start - angle);
@@ -484,14 +544,20 @@ Vec2 pointAt(const Curve& cv, double t)
         const double l = len2(d);
         return l > 0 ? Vec2{cv.a.x + d.x * t / l, cv.a.y + d.y * t / l} : cv.a;
     }
-    double angle = cv.k == Curve::K::Circle ? t / cv.r : (cv.ccw ? cv.start + t / cv.r : cv.start - t / cv.r);
+    double angle = cv.k == Curve::K::Circle || cv.k == Curve::K::Ellipse
+                       ? t / cv.r
+                       : (cv.ccw ? cv.start + t / cv.r : cv.start - t / cv.r);
+    if (elliptic(cv.k)) {
+        const double x = cv.r * dmath::cos(angle), y = cv.minor * dmath::sin(angle);
+        return Vec2{cv.c.x + cv.ux.x * x - cv.ux.y * y, cv.c.y + cv.ux.y * x + cv.ux.x * y};
+    }
     return Vec2{cv.c.x + cv.r * dmath::cos(angle), cv.c.y + cv.r * dmath::sin(angle)};
 }
 
 // True if p (on the curve's carrier) lies on the curve itself.
 bool onCurve(const Curve& cv, Vec2 p, double tol)
 {
-    if (cv.k == Curve::K::Circle) {
+    if (cv.k == Curve::K::Circle || cv.k == Curve::K::Ellipse) {
         return true;
     }
     const double t = paramOf(cv, p);
@@ -501,9 +567,65 @@ bool onCurve(const Curve& cv, Vec2 p, double tol)
     return t <= cv.length() + tol || t >= kTwoPi * cv.r - tol;
 }
 
-// Points where the carriers of two curves meet (line: infinite line; arc: its circle).
+// Points where a curve's carrier meets an ellipse (the whole ellipse of `e`): sign changes of the other's implicit
+// function along the ellipse, refined by bisection on the eccentric angle. A touching (no sign change) is not a
+// crossing.
+std::vector<Vec2> ellipseCrossings(const Curve& e, const Curve& o)
+{
+    const auto implicit = [&](Vec2 p) {
+        if (o.k == Curve::K::Line) {
+            const Vec2 d = sub2(o.b, o.a);
+            const double l = len2(d);
+            return l > 0 ? cross2(Vec2{d.x / l, d.y / l}, sub2(p, o.a)) : 0.0;
+        }
+        if (elliptic(o.k)) {
+            const Vec2 d = sub2(p, o.c);
+            const double x = dot2(d, o.ux) / o.r, y = cross2(o.ux, d) / o.minor;
+            return (x * x + y * y - 1) * o.r;
+        }
+        return len2(sub2(p, o.c)) - o.r;
+    };
+    const auto at = [&](double t) {
+        const double x = e.r * dmath::cos(t), y = e.minor * dmath::sin(t);
+        return Vec2{e.c.x + e.ux.x * x - e.ux.y * y, e.c.y + e.ux.y * x + e.ux.x * y};
+    };
+    std::vector<Vec2> out;
+    constexpr int n = 720;
+    double t0 = 0, f0 = implicit(at(0));
+    for (int i = 1; i <= n; ++i) {
+        const double t1 = kTwoPi * i / n;
+        const double f1 = implicit(at(t1));
+        if (f0 == 0) {
+            out.push_back(at(t0));
+        } else if ((f0 < 0) != (f1 < 0) && f1 != 0) {
+            double lo = t0, hi = t1, flo = f0;
+            for (int k = 0; k < 80; ++k) {
+                const double mid = 0.5 * (lo + hi);
+                const double fm = implicit(at(mid));
+                if ((fm < 0) == (flo < 0)) {
+                    lo = mid;
+                    flo = fm;
+                } else {
+                    hi = mid;
+                }
+            }
+            out.push_back(at(0.5 * (lo + hi)));
+        }
+        t0 = t1;
+        f0 = f1;
+    }
+    return out;
+}
+
+// Points where the carriers of two curves meet (line: infinite line; arc: its circle; elliptical arc: its ellipse).
 std::vector<Vec2> carrierCrossings(const Curve& p, const Curve& q)
 {
+    if (elliptic(p.k)) {
+        return ellipseCrossings(p, q);
+    }
+    if (elliptic(q.k)) {
+        return ellipseCrossings(q, p);
+    }
     std::vector<Vec2> out;
     const bool pl = p.k == Curve::K::Line, ql = q.k == Curve::K::Line;
     if (pl && ql) {
@@ -716,6 +838,8 @@ Status takeSolved(const Args& args, Sketch& model, const FeatureId& feature)
             s->width = std::get<Slot>(it->geom).width;
         } else if (auto* el = std::get_if<Ellipse>(&e.geom)) {
             el->minorRadius = std::get<Ellipse>(it->geom).minorRadius;
+        } else if (auto* ea = std::get_if<EllipseArc>(&e.geom)) {
+            ea->minorRadius = std::get<EllipseArc>(it->geom).minorRadius;
         }
     }
     return {};
@@ -876,11 +1000,12 @@ Result<DocStatePtr> trim(const DocState& before, std::string_view argsJson, JobC
     if (entity == nullptr) {
         return args->error("entity", "names no entity of the sketch");
     }
-    const auto cv = curveOf(model, *entity);
+    const auto cv = curveOf(model, *entity, true);
     if (!cv) {
-        return args->error("entity", "must be a line, an arc or a circle");
+        return args->error("entity", "must be a line, an arc, a circle, an ellipse or an elliptical arc");
     }
-    const double length = cv->k == Curve::K::Circle ? kTwoPi * cv->r : cv->length();
+    const bool whole = cv->k == Curve::K::Circle || cv->k == Curve::K::Ellipse; // closed: cut in two places
+    const double length = whole ? kTwoPi * cv->r : cv->length();
     const double eps = std::max(1e-7, length * 1e-9);
     // Crossings with the other curves, as parameters on this one, strictly inside it. A crossing at an end point of
     // the other curve reuses that point, so the trimmed entity stays joined to it.
@@ -890,7 +1015,7 @@ Result<DocStatePtr> trim(const DocState& before, std::string_view argsJson, JobC
         if (other.id == id || other.construction) {
             continue;
         }
-        const auto oc = curveOf(model, other);
+        const auto oc = curveOf(model, other, true);
         if (!oc) {
             continue;
         }
@@ -899,11 +1024,12 @@ Result<DocStatePtr> trim(const DocState& before, std::string_view argsJson, JobC
                 continue;
             }
             const double t = paramOf(*cv, p);
-            if (cv->k == Curve::K::Circle || (t > eps && t < length - eps)) {
+            if (whole || (t > eps && t < length - eps)) {
                 params.push_back(t);
                 for (const SketchEntId& q : pointsUsed(other)) {
                     const auto qp = pointOf(model, q);
-                    if (qp && len2(sub2(*qp, p)) <= eps && !std::holds_alternative<Circle>(other.geom)) {
+                    if (qp && len2(sub2(*qp, p)) <= eps && !std::holds_alternative<Circle>(other.geom) &&
+                        !std::holds_alternative<Ellipse>(other.geom)) {
                         joints.emplace_back(t, q);
                     }
                 }
@@ -914,7 +1040,7 @@ Result<DocStatePtr> trim(const DocState& before, std::string_view argsJson, JobC
     params.erase(std::unique(params.begin(), params.end(), [&](double a, double b) { return b - a <= eps; }),
                  params.end());
     const double here = paramOf(*cv, *at);
-    if (cv->k != Curve::K::Circle && here > length + eps) {
+    if (!whole && here > length + eps) {
         return args->error("at", "is not on the arc");
     }
     RAY_TRY(newPoints, args->optValue("newPoints"));
@@ -954,7 +1080,7 @@ Result<DocStatePtr> trim(const DocState& before, std::string_view argsJson, JobC
         removeEntities(model, orphans);
     };
 
-    if (cv->k == Curve::K::Circle) {
+    if (whole) {
         if (params.size() < 2) {
             removeEntities(model, {id});
             return commit(*e, model, std::string(kTrim));
@@ -971,9 +1097,14 @@ Result<DocStatePtr> trim(const DocState& before, std::string_view argsJson, JobC
         }
         const SketchEntId start = addPoint(hi, 0);
         const SketchEntId end = addPoint(lo, 1);
-        Entity* circle = findEntity(model, id);
-        const SketchEntId center = std::get<Circle>(circle->geom).center;
-        circle->geom = Arc{center, start, end, true};
+        Entity* closed = findEntity(model, id);
+        if (const auto* el = std::get_if<Ellipse>(&closed->geom)) {
+            // An ellipse cut in two places: the part kept is an elliptical arc, with the ellipse's id.
+            closed->geom = EllipseArc{el->center, el->majorEnd, start, end, el->minorRadius, true};
+            return commit(*e, model, std::string(kTrim));
+        }
+        const SketchEntId center = std::get<Circle>(closed->geom).center;
+        closed->geom = Arc{center, start, end, true};
         return commit(*e, model, std::string(kTrim));
     }
 
@@ -994,6 +1125,8 @@ Result<DocStatePtr> trim(const DocState& before, std::string_view argsJson, JobC
             l->a = p;
         } else if (auto* a = std::get_if<Arc>(&x.geom)) {
             a->start = p;
+        } else if (auto* ea = std::get_if<EllipseArc>(&x.geom)) {
+            ea->start = p;
         }
     };
     auto setEnd = [&](Entity& x, const SketchEntId& p) {
@@ -1001,6 +1134,8 @@ Result<DocStatePtr> trim(const DocState& before, std::string_view argsJson, JobC
             l->b = p;
         } else if (auto* a = std::get_if<Arc>(&x.geom)) {
             a->end = p;
+        } else if (auto* ea = std::get_if<EllipseArc>(&x.geom)) {
+            ea->end = p;
         }
     };
     if (!lo) {
@@ -1071,9 +1206,9 @@ Result<DocStatePtr> extend(const DocState& before, std::string_view argsJson, Jo
     if (entity == nullptr) {
         return args->error("entity", "names no entity of the sketch");
     }
-    const auto cv = curveOf(model, *entity);
-    if (!cv || cv->k == Curve::K::Circle) {
-        return args->error("entity", "must be a line or an arc");
+    const auto cv = curveOf(model, *entity, true);
+    if (!cv || cv->k == Curve::K::Circle || cv->k == Curve::K::Ellipse) {
+        return args->error("entity", "must be a line, an arc or an elliptical arc");
     }
     // The end nearest `at` grows along the curve's carrier to the first crossing with another curve.
     const bool atEnd = len2(sub2(*at, cv->b)) < len2(sub2(*at, cv->a));
@@ -1086,7 +1221,7 @@ Result<DocStatePtr> extend(const DocState& before, std::string_view argsJson, Jo
         if (other.id == id || other.construction) {
             continue;
         }
-        const auto oc = curveOf(model, other);
+        const auto oc = curveOf(model, other, true);
         if (!oc) {
             continue;
         }
@@ -1115,7 +1250,8 @@ Result<DocStatePtr> extend(const DocState& before, std::string_view argsJson, Jo
             joint.reset();
             for (const SketchEntId& q : pointsUsed(other)) {
                 const auto qp = pointOf(model, q);
-                if (qp && len2(sub2(*qp, p)) <= eps && !std::holds_alternative<Circle>(other.geom)) {
+                if (qp && len2(sub2(*qp, p)) <= eps && !std::holds_alternative<Circle>(other.geom) &&
+                    !std::holds_alternative<Ellipse>(other.geom)) {
                     joint = q;
                 }
             }
@@ -1127,6 +1263,9 @@ Result<DocStatePtr> extend(const DocState& before, std::string_view argsJson, Jo
     const SketchEntId end = [&] {
         if (const auto* l = std::get_if<Line>(&entity->geom)) {
             return atEnd ? l->b : l->a;
+        }
+        if (const auto* ea = std::get_if<EllipseArc>(&entity->geom)) {
+            return atEnd ? ea->end : ea->start;
         }
         const auto& a = std::get<Arc>(entity->geom);
         return atEnd ? a.end : a.start;
@@ -1147,6 +1286,8 @@ Result<DocStatePtr> extend(const DocState& before, std::string_view argsJson, Jo
         (atEnd ? l->b : l->a) = moved;
     } else if (auto* a = std::get_if<Arc>(&x->geom)) {
         (atEnd ? a->end : a->start) = moved;
+    } else if (auto* ea = std::get_if<EllipseArc>(&x->geom)) {
+        (atEnd ? ea->end : ea->start) = moved;
     }
     if (moved != end && !pointUsedElsewhere(model, end, SketchEntId{})) {
         removeEntities(model, {end});

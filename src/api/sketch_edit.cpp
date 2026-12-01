@@ -503,6 +503,11 @@ Result<DxfRead> readDxf(const std::string& utf8Path, UnitSystem assumeIfUnitless
                     } else if constexpr (std::is_same_v<T, sketch::Ellipse>) {
                         map(g.center);
                         map(g.majorEnd);
+                    } else if constexpr (std::is_same_v<T, sketch::EllipseArc>) {
+                        map(g.center);
+                        map(g.majorEnd);
+                        map(g.start);
+                        map(g.end);
                     } else if constexpr (std::is_same_v<T, sketch::Spline>) {
                         for (SketchEntId& p : g.controlPoints) {
                             map(p);

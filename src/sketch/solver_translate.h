@@ -32,6 +32,7 @@ struct EntityGeo {
     GCS::Circle circle;   // Circle
     GCS::Arc arc;         // Arc; start/end are swapped for a clockwise arc (PlaneGCS arcs run counter-clockwise)
     GCS::Ellipse ellipse; // Ellipse: its own unknowns are focus1 x, y and the minor radius; majorEnd is held on it
+    GCS::ArcOfEllipse ellipseArc; // EllipseArc: focus1 x, y, minor radius, start and end angle (counter-clockwise)
 };
 
 struct GcsModel {
