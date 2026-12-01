@@ -415,12 +415,30 @@ Result<PostInfo> QuickJsPostEngine::inspectSource(std::string_view source, std::
 }
 
 Result<PostOutput> QuickJsPostEngine::runSource(std::string_view source, std::string_view scriptName,
-                                                const PostJob& job, JobContext& ctx)
+                                                const PostJob& given, JobContext& ctx)
 {
     diagnostics_ = {};
-    if (auto ok = validateJob(job); !ok) {
+    if (auto ok = validateJob(given); !ok) {
         return tl::unexpected(ok.error());
     }
+    // A section whose toolpath has no moves (a rest operation with nothing left to cut) is left out of the program:
+    // no tool change, no spindle start, no move to its start for nothing. The others keep their indices in the
+    // output's line map (ProgramPlan::sourceSection), and a warning names each one left out.
+    PostJob effective = given;
+    effective.sections.clear();
+    std::vector<std::uint32_t> sourceSection;
+    std::vector<std::string> emptyWarnings;
+    for (std::size_t i = 0; i < given.sections.size(); ++i) {
+        const PostSection& s = given.sections[i];
+        if (s.toolpath->moves.empty()) {
+            emptyWarnings.push_back("section " + std::to_string(i) + " (" + s.op->name +
+                                    ") has no moves (nothing to cut): it is left out of the program");
+            continue;
+        }
+        effective.sections.push_back(s);
+        sourceSection.push_back(static_cast<std::uint32_t>(i));
+    }
+    const PostJob& job = effective;
     if (ctx.cancel.cancelled()) {
         return tl::unexpected(error(ErrorCode::Cancelled, "posting was cancelled"));
     }
@@ -446,6 +464,8 @@ Result<PostOutput> QuickJsPostEngine::runSource(std::string_view source, std::st
                 detail::ProgramPlan plan;
                 plan.units.inch = job.outputUnits == UnitSystem::Inch;
                 plan.totalMoves = moves;
+                plan.sourceSection = sourceSection;
+                plan.warnings = emptyWarnings;
                 if (auto resolved = resolveProperties(s, *d, job, plan); !resolved) {
                     return tl::unexpected(resolved.error());
                 }

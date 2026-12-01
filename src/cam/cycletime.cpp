@@ -423,7 +423,9 @@ CycleTime estimateCycleTime(std::span<const CycleTimeOperation> ops, const lib::
     Point pos;
     for (const CycleTimeOperation& op : ops) {
         CycleTimePart part;
-        if (op.toolpath != nullptr) {
+        // A toolpath without moves (a rest operation with nothing left to cut) is left out of the program by the post:
+        // no tool change, no rapid to its start, no time.
+        if (op.toolpath != nullptr && !op.toolpath->moves.empty()) {
             const Toolpath& tp = *op.toolpath;
             est.setPart(&part);
             est.startToolpath();
