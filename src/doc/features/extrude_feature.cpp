@@ -174,7 +174,8 @@ std::vector<Vec3> profilePoints(const kernel::Profile& profile)
 
 // How far along `d` (unit) from `o` a solid of `shape` reaches: [min, max] over its vertices and the extremes of its
 // round edges.
-std::pair<double, double> solidSpan(const kernel::Shape& shape, std::uint32_t solid, Vec3 o, Vec3 d)
+std::pair<double, double> solidSpan(const kernel::Shape& shape, std::uint32_t solid, Vec3 o, Vec3 d,
+                                    bool wholeCircles = false)
 {
     double lo = 1e300, hi = -1e300;
     const auto take = [&](Vec3 p) {
@@ -197,7 +198,7 @@ std::pair<double, double> solidSpan(const kernel::Shape& shape, std::uint32_t so
             // The circle's extremes along d, where they lie on the arc (feature gap B9: an arc of a curved end face
             // reaches no further than its ends).
             const auto onArc = [&](double sense) {
-                if (!a || c->closed || !(c->radius > 0)) {
+                if (wholeCircles || !a || c->closed || !(c->radius > 0)) {
                     return true;
                 }
                 const auto e1 = vunit(vsub(c->start, c->center));
@@ -911,6 +912,51 @@ Result<FeatureOutput> buildUpTo(const Feature& f, RebuildContext& ctx, const Ext
             }
             if (!cut && end >= reach + 0.5) {
                 return invalid(where + ": up to next found nothing in the way to stop at on that side of the sketch.");
+            }
+            // COMPATIBILITY: where the run ends on planes square to the direction, all at its far end, the tool is the
+            // extrusion to that end as it was before the exact end (so documents made then keep their names). The
+            // faces the run takes from the target at its far half must all lie on that one square plane; the length
+            // is worked out as it was then (round edges counted as whole circles).
+            {
+                const std::int32_t targetInput = cut ? 0 : 1;
+                std::set<kernel::SubId> fromTarget;
+                for (const kernel::HistoryEntry& e : run->history.entries) {
+                    if (e.relation == kernel::HistoryEntry::Relation::Modified && e.inputIndex == targetInput &&
+                        e.source.kind == kernel::SubKind::Face) {
+                        fromTarget.insert(e.results.begin(), e.results.end());
+                    }
+                }
+                double start = 1e300;
+                for (const std::uint32_t s : pieces) {
+                    start = std::min(start, spans[s].first);
+                }
+                bool square = true, any = false;
+                double oldEnd = -1;
+                for (const std::uint32_t s : pieces) {
+                    oldEnd = std::max(oldEnd, solidSpan(run->shape, s, plane.origin, d, true).second);
+                    for (const kernel::SubId& bound : kernel::adjacent(
+                             run->shape, kernel::SubId{kernel::SubKind::Solid, s}, kernel::SubKind::Face)) {
+                        if (fromTarget.count(bound) == 0) {
+                            continue;
+                        }
+                        auto info = kernel::surfaceInfo(run->shape, bound);
+                        if (!info) {
+                            square = false;
+                            break;
+                        }
+                        const double at = vdot(vsub(info->centroid, plane.origin), d);
+                        if (at <= (start + end) / 2) {
+                            continue; // where the run starts
+                        }
+                        const auto axis = vunit(info->axis);
+                        any = true;
+                        square = square && info->type == kernel::SurfaceType::Plane && axis &&
+                                 std::abs(std::abs(vdot(*axis, d)) - 1) <= 1e-9 && std::abs(at - end) <= 1e-6;
+                    }
+                }
+                if (square && any) {
+                    return kernel::extrude(profile, sign * oldEnd, draftAngle, job);
+                }
             }
             return piecesAsSweep(*longer, *run, cut ? 1 : 0, pieces, plane.origin, d);
         },
