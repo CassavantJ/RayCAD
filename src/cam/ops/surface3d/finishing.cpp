@@ -421,6 +421,21 @@ Nm FinishSurface::tipAt(geom2d::Pt p, std::uint32_t* hint) const
     return std::max(floor_, ceilNm(z));
 }
 
+double FinishSurface::contactSlopeDeg(std::uint32_t tri) const
+{
+    if (tri >= mesh_.triangles.size()) {
+        return 0;
+    }
+    const Triangle& t = mesh_.triangles[tri];
+    const Vec3& a = mesh_.vertices[t.v[0]];
+    const Vec3& b = mesh_.vertices[t.v[1]];
+    const Vec3& c = mesh_.vertices[t.v[2]];
+    const double ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
+    const double vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+    const double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    return dmath::atan2(dmath::sqrt(nx * nx + ny * ny), std::abs(nz)) * (180.0 / 3.14159265358979323846);
+}
+
 Nm FinishSurface::tipAtGrown(geom2d::Pt p, Nm by) const
 {
     const Cutter grown{cutter_.flat + mmOf(by), cutter_.corner};

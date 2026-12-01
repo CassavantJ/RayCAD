@@ -124,6 +124,11 @@ public:
 
     Nm tipAt(geom2d::Pt p, std::uint32_t* hint = nullptr) const; // D(p); hint: drop_cutter.h DropCutter::drop
     Nm tipAtGrown(geom2d::Pt p, Nm by) const;                    // D of the tool grown sideways by `by`
+    // SLOPE: the angle from vertical (degrees, 0 to 90) of the normal of mesh triangle `tri`, the drop's contact
+    // triangle that tipAt's hint returns (the triangle that holds the tool up there); 0 for kNoHint (no contact: the
+    // floor). On a curved face it is within the mesh's chord angle of the face's slope at the contact; where the tool
+    // touches an edge or a crease it is the slope of one of the triangles that meet there.
+    double contactSlopeDeg(std::uint32_t tri) const;
     Nm floorZ() const { return floor_; }
     Nm lowestPart() const { return lowest_; }
     // The proven height over the XY segment a-b (LINKING): samples at most `spacing` apart, the cutter grown by half.

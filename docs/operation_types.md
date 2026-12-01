@@ -95,7 +95,10 @@ retract height (the clearance height when the rapid across is not proven clear t
 when a fixture or the part reaches above the clearance height: never through it). `parallel3d` keeps the tool's centre within the outline grown by its boundary offset,
 samples each pass every sample step, inserts mid-points where the chord would cut below D or leave more than half the
 tolerance, makes a vertical wall or sharp edge a staircase proven by the grown tool, and merges points only while the
-merged move stays within the window at every point checked; its passes stay lines. `waterline3d` finds each level's
+merged move stays within the window at every point checked; its passes stay lines. Its optional slope limits
+(`minSlope`, `maxSlope`, added after gap B3, `"x-storeDefault": false`, so documents without them are unchanged) keep
+only the stretches of each pass where the part's slope at the contact (the drop's contact triangle) lies between them,
+cut at samples, each stretch a pass of its own linked as any. `waterline3d` finds each level's
 contours by marching squares on a grid of drop-cutter heights, then places every point exactly on its grid edge with
 the drop-cutter, pushes it half the tolerance into the free side, measures the slope across the contour, keeps the
 steep points inside the outline (picked faces: grown by the tool's radius; none: the part's own outline, so not round

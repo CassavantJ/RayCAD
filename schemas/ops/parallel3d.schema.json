@@ -10,7 +10,7 @@
   "x-geometry": { "kind": "face", "count": "any", "description": "Click the faces to finish, or pick none to finish the whole part." },
   "x-toolTypes": ["ballEndMill", "bullEndMill", "flatEndMill"],
   "x-propertyOrder": ["stepover", "angle", "direction", "crossPass", "stockToLeaveRadial", "stockToLeaveAxial",
-                      "tolerance", "sampleStep", "boundaryOffset"],
+                      "tolerance", "sampleStep", "boundaryOffset", "minSlope", "maxSlope"],
   "properties": {
     "stepover": {
       "title": "Stepover",
@@ -89,6 +89,26 @@
       "maximum": 100,
       "default": 0,
       "x-unit": "length"
+    },
+    "minSlope": {
+      "title": "Lowest slope",
+      "description": "Only where the part is at least this steep (the angle of the face the tool touches, from level: 0 is a flat face, 90 a wall) are the passes kept; flatter stretches are left out and the pieces left are linked as any passes. 0: no lower limit.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 90,
+      "default": 0,
+      "x-unit": "angle",
+      "x-storeDefault": false
+    },
+    "maxSlope": {
+      "title": "Steepest slope",
+      "description": "Only where the part is at most this steep are the passes kept; steeper stretches (walls, steep flanks, which waterline finishing does better) are left out. 90: no upper limit.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 90,
+      "default": 90,
+      "x-unit": "angle",
+      "x-storeDefault": false
     }
   }
 }

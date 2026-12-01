@@ -35,6 +35,14 @@
 // (sampleStep / 2)^2 / (8 corner): 0.04 um for a 0.1 mm step and a 4 mm ball) or is the edge of a plateau, which the
 // refinement isolates. Stated, not checked.
 //
+// SLOPE LIMITS (`minSlope`, `maxSlope`, degrees; 0 and 90, the defaults, are no limit and change nothing). Each
+// evaluated point gets the slope of the part where the tool touches it: finishing.h SLOPE, the drop's contact triangle
+// (0 where only the floor holds the tool; a staircase's raised points 90). A segment is cut into the runs of samples
+// whose slope lies within [minSlope, maxSlope], each run with the check points between its samples, cut at its first
+// and last sample (nothing is interpolated); each run is simplified and becomes a pass as a whole segment does, and the
+// runs are linked as any passes (LINKING). So maxSlope 30 leaves steep flanks and walls (to waterline3d), minSlope 30
+// leaves flats. A limit the wrong way round (minSlope above maxSlope) is refused.
+//
 // FIXTURES (finishing.h FIXTURES). With fixture bodies, every evaluated point also gets D over the part alone; a point
 // where that is lower than D (by more than 10 nm of rounding) rides a fixture, and every move that spans such a point
 // (sample or check point, its ends included) is left out, counted in a warning.

@@ -394,6 +394,70 @@ struct Lcg {
     double in(double a, double b) { return a + (b - a) * next(); }
 };
 
+// ---------- A dome on a block (the slope limits, the constant scallop, the leads) ----------
+// A block x 0..40, y 0..40, Z -10..0 with a sphere cap of radius 12 about (20, 20, -4) on it: its top at Z 8, its foot
+// on the block's top at radius 11.31, where it is 70.5 degrees steep.
+constexpr double kDomeR = 12, kDomeCz = -4;
+
+const kernel::Shape& domePart()
+{
+    static const kernel::Shape part =
+        unite(ct::box(Vec3{0, 0, -10}, Vec3{40, 40, 0}), sphereCap(20, 20, kDomeCz, 12, 0));
+    return part;
+}
+
+// Where a ball of radius rb with its tip at (x, y, z) touches the dome: the slope there (degrees, the angle of the
+// sphere's normal through the ball's centre from vertical), or -1 when the ball's centre is not at the dome's radius
+// plus its own (within `slack`: the tolerance above the surface) and so does not touch it.
+double domeSlope(double x, double y, double z, double rb, double slack = 0.05)
+{
+    const double dx = x - 20, dy = y - 20, dz = z + rb - kDomeCz;
+    const double d = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (std::abs(d - (kDomeR + rb)) > slack) {
+        return -1;
+    }
+    return std::acos(std::clamp(dz / d, -1.0, 1.0)) * 180 / ct::kPi;
+}
+
+// The end points of the moves of a role.
+std::vector<Vec3> endsOf(const Toolpath& p, MoveRole role)
+{
+    std::vector<Vec3> out;
+    for (const Move& m : p.moves) {
+        if (m.role == role) {
+            out.push_back(Vec3{toMm(m.x), toMm(m.y), toMm(m.z)});
+        }
+    }
+    return out;
+}
+
+// The invariant checker on a finishing toolpath over the dome part, no stock to leave (the tool a named local: see
+// README.md, the MSVC C1001 note).
+std::vector<invariants::Finding> checkDome(const Toolpath& p, const Operation& op, const ResolvedGeometry& g,
+                                           const lib::Tool& tool)
+{
+    const lib::MachineDef machine = ct::machine();
+    const invariants::Claims k = claims(op, g, 0, 0);
+    return invariants::check(invariants::CheckInput{p, g, tool, nullptr, &machine, k});
+}
+
+// Two toolpaths with the same moves (kind, role, end, centre, feed).
+bool sameMoves(const Toolpath& a, const Toolpath& b)
+{
+    if (a.moves.size() != b.moves.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.moves.size(); ++i) {
+        const Move& p = a.moves[i];
+        const Move& q = b.moves[i];
+        if (p.kind != q.kind || p.role != q.role || p.x != q.x || p.y != q.y || p.z != q.z || p.i != q.i ||
+            p.j != q.j || p.k != q.k || p.feedMicronPerMin != q.feedMicronPerMin) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 // ================================== The drop-cutter ==================================
@@ -1263,6 +1327,101 @@ TEST_CASE("finish3d: a 100 x 100 mm part at a 0.2 mm stepover", "[cam][finish3d]
                     plan->levels.size(), plan->gridNodes, plan->drops, plan->pushed, plan->arcsFitted,
                     plan->arcsRefused, path->moves.size(), path->stats.cutLengthMm, seconds, path->warnings.size());
         CHECK(seconds < 120);
+    }
+}
+
+// ================================== parallel3d: slope limits ==================================
+
+namespace {
+
+// parallel3d over the dome part with a 6 mm ball, a 1 mm stepover and the given extra parameters.
+Run domeParallel(const std::string& extra)
+{
+    const ResolvedGeometry g = ct::geometryOn(domePart(), {}, 3);
+    const auto type = ops::makeParallel3dOperationType();
+    const Operation op = finishOp("parallel3d", R"({"stepover":1,"sampleStep":0.2)" + extra + "}");
+    return generate(*type, op, ballMill(6), g);
+}
+
+// Cut end points on the dome (the ball touching the sphere above the block's top: in the corner at the dome's foot the
+// ball touches the block's top too, and the slope there is that face's), and on the block's top away from the dome.
+struct SlopeSeen {
+    double domeMin = 1e9, domeMax = -1;
+    std::size_t dome = 0, flat = 0;
+};
+SlopeSeen slopesOf(const Toolpath& p)
+{
+    SlopeSeen s;
+    for (const Vec3& q : endsOf(p, MoveRole::Cut)) {
+        const double a = domeSlope(q.x, q.y, q.z, 3);
+        if (a >= 0 && q.z >= 0.05) {
+            ++s.dome;
+            s.domeMin = std::min(s.domeMin, a);
+            s.domeMax = std::max(s.domeMax, a);
+        } else if (q.z < 0.05 && std::hypot(q.x - 20, q.y - 20) > 16) {
+            ++s.flat;
+        }
+    }
+    return s;
+}
+
+} // namespace
+
+TEST_CASE("parallel3d: slope limits keep the flats and the dome's top, or its flanks", "[cam][finish3d][parallel3d]")
+{
+    // The slope is the contact triangle's (finishing.h SLOPE): within the mesh's chord angle of the sphere's (a few
+    // degrees at most at this tolerance), so the analytic slope is allowed 3 degrees past each limit.
+    const SlopeSeen all = slopesOf(domeParallel("").path);
+    INFO("no limits: dome " << all.dome << " points, " << all.domeMin << " to " << all.domeMax << " degrees; flat "
+                            << all.flat);
+    CHECK(all.domeMax > 50);
+    CHECK(all.domeMin < 10);
+    CHECK(all.flat > 20);
+    SECTION("at most 30 degrees: the steep flanks left")
+    {
+        const SlopeSeen s = slopesOf(domeParallel(R"(,"maxSlope":30)").path);
+        INFO("dome " << s.dome << " points, " << s.domeMin << " to " << s.domeMax << " degrees; flat " << s.flat);
+        CHECK(s.domeMax <= 33);
+        CHECK(s.domeMin < 10);
+        CHECK(s.flat > 20);
+    }
+    SECTION("at least 30 degrees: the flats and the dome's top left")
+    {
+        const SlopeSeen s = slopesOf(domeParallel(R"(,"minSlope":30)").path);
+        INFO("dome " << s.dome << " points, " << s.domeMin << " to " << s.domeMax << " degrees; flat " << s.flat);
+        CHECK(s.dome > 20);
+        CHECK(s.domeMin >= 27);
+        CHECK(s.domeMax > 50);
+        CHECK(s.flat == 0);
+    }
+    SECTION("the limits the wrong way round are refused; the defaults store nothing")
+    {
+        const ResolvedGeometry g = ct::geometryOn(domePart(), {}, 3);
+        const auto type = ops::makeParallel3dOperationType();
+        const lib::MachineDef m = ct::machine();
+        const lib::Tool tool = ballMill(6);
+        const Operation op = finishOp("parallel3d", R"({"minSlope":40,"maxSlope":30})");
+        const Status st = type->validate(GenerateInput{op, tool, nullptr, m, g});
+        REQUIRE_FALSE(st);
+        CHECK_THAT(st.error().message, ContainsSubstring("lowest slope"));
+        // Explicit defaults give the toolpath of no limits.
+        CHECK(sameMoves(domeParallel(R"(,"minSlope":0,"maxSlope":90)").path, domeParallel("").path));
+    }
+}
+
+TEST_CASE("parallel3d: slope limits through the invariant checker", "[cam][finish3d][parallel3d][slow]")
+{
+    const ResolvedGeometry g = ct::geometryOn(domePart(), {}, 3);
+    const lib::Tool tool = ballMill(6);
+    for (const char* extra : {R"(,"maxSlope":30)", R"(,"minSlope":30)"}) {
+        DYNAMIC_SECTION(extra)
+        {
+            const Operation op = finishOp("parallel3d", R"({"stepover":1,"sampleStep":0.2)" + std::string(extra) + "}");
+            const Run run = domeParallel(extra);
+            const auto found = checkDome(run.path, op, g, tool);
+            INFO(invariants::describe(found));
+            CHECK(found.empty());
+        }
     }
 }
 
