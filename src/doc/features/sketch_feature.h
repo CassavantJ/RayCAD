@@ -56,6 +56,19 @@ std::vector<SketchRegion> sketchRegions(const sketch::Sketch& solved, std::optio
 // their control polygon (the sign is what matters).
 double profileLoopArea2(const kernel::ProfileLoop& loop);
 
+// The sketch's origin (the plane's 0,0), something to snap, constrain and dimension to. It is an ordinary construction
+// Point entity at (0, 0) held by a Fix constraint, with ids derived from the sketch feature's id, so the desktop app
+// and the commands make the same one. A sketch has it only once something refers to it: the sketch commands add it when
+// their arguments name its id (sketch_commands.cpp), so sketches that never use it, and every file from before, are
+// stored as they were.
+SketchEntId sketchOriginId(const FeatureId& sketch);
+Uuid sketchOriginFixId(const FeatureId& sketch);
+bool hasSketchOrigin(const sketch::Sketch& model, const FeatureId& sketch);
+// `model` with the origin and its Fix added when it has no entity with the origin's id (unchanged otherwise).
+sketch::Sketch withSketchOrigin(sketch::Sketch model, const FeatureId& sketch);
+// True when an entity or constraint of `model` other than the origin's own Fix refers to the origin.
+bool sketchOriginUsed(const sketch::Sketch& model, const FeatureId& sketch);
+
 // Reads the sketch model out of a sketch feature's props (for commands that edit it).
 Result<sketch::Sketch> sketchOfFeature(const Feature& feature, bool strict);
 // The props of a sketch feature with its model replaced.

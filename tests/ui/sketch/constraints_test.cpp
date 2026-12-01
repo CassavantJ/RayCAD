@@ -832,11 +832,19 @@ TEST_CASE("a fully dimensioned profile renders nothing while idle", "[sketch][co
     enterXy(w);
     const Rect r = drawRectangle(w);
     (void)r;
-    // Fix the corner at the origin, dimension the width and height, a circle inside with its diameter and position.
-    w.clickAt({0, 0});
-    REQUIRE(w.run("sketch.constrain.fix"));
-    REQUIRE(w.settled());
-    QTest::keyClick(w.window(), Qt::Key_Escape);
+    // The corner drawn on the sketch's origin is coincident with it (the origin is fixed). Dimension the width and
+    // height, a circle inside with its diameter and position.
+    {
+        const auto feature = w.sketch()->featureId();
+        REQUIRE(feature);
+        const SketchEntId origin = api::sketch_edit::originIdOf(*feature);
+        const auto model = api::sketch_edit::modelOf(*w.document()->state(), *feature);
+        REQUIRE(model);
+        CHECK(std::any_of(model->constraints.begin(), model->constraints.end(), [&](const sketch::Constraint& k) {
+            return k.type == sketch::ConstraintType::Coincident &&
+                   std::find(k.refs.begin(), k.refs.end(), origin) != k.refs.end();
+        }));
+    }
     dimensionByClicks(w, {{20, 0}}, {20, -8}, QStringLiteral("60 mm"));
     dimensionByClicks(w, {{0, 12}}, {-9, 12}, QStringLiteral("35 mm"));
     QTest::keyClick(w.window(), Qt::Key_Escape);
@@ -894,4 +902,61 @@ TEST_CASE("the constraint commands are in the palette with keys that do not clas
     CHECK(!commands.disabledReason(*commands.find(QStringLiteral("sketch.constrain.horizontal"))).isEmpty());
     CHECK(w.host->shortcuts()->conflicts().isEmpty());
     CHECK(w.host->shortcuts()->sequence(QStringLiteral("sketch.constrain.dimension")) == QStringLiteral("D"));
+}
+
+// The sketch's origin (ray_api/sketch_edit.h originIdOf): drawn while sketching, picked by the smart dimension tool
+// like any point; a dimension to it brings it into the document's sketch (a fixed construction point), and a circle
+// dimensioned from it in x and y with its diameter is fully constrained. Screenshots: t093_origin_{dark,light}.
+TEST_CASE("dimensions from the sketch's origin fully constrain a circle", "[sketch][constraints][origin]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.newDocument();
+    enterXy(w);
+    REQUIRE(w.sketch()->displayView().origin() != nullptr); // shown before anything is drawn
+    REQUIRE(w.run("sketch.tool.circle"));
+    w.clickAt({30, 20});
+    w.clickAt({36, 20});
+    REQUIRE(w.settled());
+    REQUIRE(w.run("sketch.tool.select"));
+    const auto feature = w.sketch()->featureId();
+    REQUIRE(feature);
+    const SketchEntId origin = api::sketch_edit::originIdOf(*feature);
+    const auto inDocument = [&] {
+        const auto model = api::sketch_edit::modelOf(*w.document()->state(), *feature);
+        REQUIRE(model);
+        return *model;
+    };
+    const auto hasOrigin = [&](const sketch::Sketch& m) {
+        return std::any_of(m.entities.begin(), m.entities.end(),
+                           [&](const sketch::Entity& e) { return e.id == origin; });
+    };
+    CHECK(!hasOrigin(inDocument())); // nothing refers to it yet: not stored
+
+    // The origin and the centre: below the pair, the horizontal distance; beside it, the vertical one.
+    dimensionByClicks(w, {{0, 0}, {30, 20}}, {15, -10}, QStringLiteral("30 mm"));
+    dimensionByClicks(w, {{0, 0}, {30, 20}}, {-10, 10}, QStringLiteral("20 mm"));
+    dimensionByClicks(w, {{36, 20}}, {44, 30}, QStringLiteral("12 mm"));
+    QTest::keyClick(w.window(), Qt::Key_Escape);
+    REQUIRE(w.settled());
+    const sketch::Sketch m = inDocument();
+    CHECK(hasOrigin(m));
+    int toOrigin = 0;
+    for (const sketch::Constraint& c : m.constraints)
+        toOrigin +=
+            c.type != sketch::ConstraintType::Fix && std::find(c.refs.begin(), c.refs.end(), origin) != c.refs.end()
+                ? 1
+                : 0;
+    CHECK(toOrigin == 2);
+    REQUIRE(QTest::qWaitFor([&] { return w.sketch()->status() == QStringLiteral("full"); }, 20000));
+    CHECK(w.sketch()->freeDof() == 0);
+    w.frame({-15, -15}, {55, 40});
+    w.moveTo({60, 45});
+    const QString was = w.host->theme()->property("mode").toString();
+    for (const char* mode : {"dark", "light"}) {
+        w.host->theme()->setProperty("mode", QString::fromLatin1(mode));
+        w.shot((std::string("t093_origin_") + mode).c_str());
+    }
+    w.host->theme()->setProperty("mode", was);
+    w.checkNoWarnings();
 }

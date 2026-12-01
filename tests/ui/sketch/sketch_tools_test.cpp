@@ -341,3 +341,75 @@ TEST_CASE("geometry helpers", "[sketch][tools]")
     CHECK(poly.front().x == Approx(0));
     CHECK(poly.back().x == Approx(4));
 }
+
+TEST_CASE("the sketch's origin: shown, snapped to with a coincident constraint, never reused",
+          "[sketch][tools][origin]")
+{
+    const SketchEntId origin = newId();
+    SECTION("an empty sketch shows its origin: a fixed point at 0, 0 that is not geometry")
+    {
+        const SketchView view(sketch::Sketch{}, origin);
+        REQUIRE(view.origin() != nullptr);
+        CHECK(view.origin()->id == origin);
+        CHECK(view.origin()->p.x == 0);
+        CHECK(view.origin()->p.y == 0);
+        CHECK(view.empty());
+        CHECK(!view.bounds());
+        const Snap s = snapAt(view, {0.3, -0.2}, 1.0, {});
+        CHECK(s.kind == Snap::Kind::Origin);
+        CHECK(s.ref == origin);
+        CHECK(s.p.x == 0);
+    }
+    SECTION("a line from the origin: a new end point with Coincident to the origin, lined up along x")
+    {
+        const SketchView view(sketch::Sketch{}, origin);
+        ToolEngine t;
+        t.setKind(ToolKind::Line);
+        t.hover(view, {0.2, 0.3}, 1.0, true);
+        CHECK(t.click(view).kind == Action::Kind::None);
+        t.hover(view, {30, 0.4}, 1.0, true);
+        const Action a = t.click(view);
+        REQUIRE(a.kind == Action::Kind::Add);
+        CHECK(a.batch.entities.size() == 3); // two points and the line: the origin is not one of them
+        for (const sketch::Entity& e : a.batch.entities) {
+            CHECK(e.id != origin);
+            if (const auto* l = std::get_if<sketch::Line>(&e.geom)) {
+                CHECK(l->a != origin);
+                CHECK(l->b != origin);
+            }
+        }
+        REQUIRE(count(a.batch, sketch::ConstraintType::Coincident) == 1);
+        for (const sketch::Constraint& c : a.batch.constraints) {
+            if (c.type == sketch::ConstraintType::Coincident) {
+                CHECK(c.refs.size() == 2);
+                CHECK(c.refs[1] == origin);
+            }
+        }
+        CHECK(count(a.batch, sketch::ConstraintType::Horizontal) == 1);
+    }
+    SECTION("lined up with the origin: Horizontal with it (a point on the x axis)")
+    {
+        const SketchView view(sketch::Sketch{}, origin);
+        const Snap s = snapAt(view, {25, 0.4}, 1.0, {});
+        CHECK(s.kind == Snap::Kind::Free);
+        REQUIRE(s.alignH);
+        CHECK(*s.alignH == origin);
+        CHECK(s.p.y == 0);
+    }
+    SECTION("a point already on the origin wins over the origin itself")
+    {
+        Rect r; // its first corner is at 0, 0
+        const SketchView view(r.s, origin);
+        const Snap s = snapAt(view, {0.1, 0.1}, 1.0, {});
+        CHECK(s.kind == Snap::Kind::Point);
+        CHECK(s.ref == r.p[0]);
+    }
+    SECTION("the origin in the model is marked, not added twice")
+    {
+        sketch::Sketch m;
+        m.entities.push_back(sketch::Entity{origin, sketch::Point{{0, 0}}, true});
+        const SketchView view(m, origin);
+        CHECK(view.points().size() == 1);
+        CHECK(view.points()[0].origin);
+    }
+}

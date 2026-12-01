@@ -60,6 +60,22 @@ std::string constraintAddArgs(const FeatureId& sketch, const std::vector<sketch:
 // A model as the sketch commands read it (sketch_json form), e.g. the "solved" argument.
 std::string sketchJson(const sketch::Sketch& model);
 
+// ---------- The sketch's origin ----------
+// Every sketch has an origin at its plane's (0, 0) to snap, constrain and dimension to: a construction Point entity
+// held by a Fix, with ids derived from the sketch feature's id (doc's sketch_feature.h). It is stored only once
+// something refers to it: the sketch commands add it when their arguments name its id, so the desktop app shows it
+// (as if it were there) and sends constraints to its id without adding it itself.
+SketchEntId originIdOf(const FeatureId& sketch);
+Uuid originFixIdOf(const FeatureId& sketch); // the id of the Fix that holds it
+// `model` with the origin and its Fix added when it has no origin.
+sketch::Sketch withOrigin(sketch::Sketch model, const FeatureId& sketch);
+// `model` with the origin added when something in it refers to the origin's id and it is missing (what a command
+// that names it stores), else unchanged.
+sketch::Sketch withOriginIfUsed(sketch::Sketch model, const FeatureId& sketch);
+// `model` without the origin and its Fix when nothing else refers to it (what to send as a whole model, so a sketch
+// that never used its origin is stored as it was).
+sketch::Sketch withoutUnusedOrigin(sketch::Sketch model, const FeatureId& sketch);
+
 // ---------- Solving ----------
 // The sketch solver (PlaneGCS): full solves and drag sessions. Both run on workers (sketch.h).
 std::unique_ptr<sketch::ISketchSolver> makeSolver();

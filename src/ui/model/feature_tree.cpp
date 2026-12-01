@@ -863,8 +863,9 @@ void FeatureTreeModel::updateSketchLines()
                     const double dx = bounds->second.x - bounds->first.x, dy = bounds->second.y - bounds->first.y;
                     size = std::max(0.5, std::hypot(dx, dy) * 0.01);
                 }
+                const SketchEntId origin = api::sketch_edit::originIdOf(id);
                 for (const sketchui::ViewPoint& p : view.points()) {
-                    if (p.used)
+                    if (p.used || p.id == origin) // the sketch's origin is a reference, not a point to show
                         continue;
                     const Vec2 c = p.p;
                     for (const auto& [a, b] : {std::pair<Vec2, Vec2>{{c.x - size, c.y}, {c.x + size, c.y}},

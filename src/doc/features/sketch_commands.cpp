@@ -51,6 +51,22 @@ tl::unexpected<Error> cancelled(const Args& args)
     return e;
 }
 
+// Whether a string anywhere in `v` is `text` (an id named by the arguments).
+bool mentions(const Value& v, const std::string& text)
+{
+    if (v.isString()) {
+        return v.asString() == text;
+    }
+    if (v.isArray()) {
+        return std::any_of(v.asArray().begin(), v.asArray().end(), [&](const Value& x) { return mentions(x, text); });
+    }
+    if (v.isObject()) {
+        return std::any_of(v.asObject().begin(), v.asObject().end(),
+                           [&](const Member& m) { return m.key == text || mentions(m.value, text); });
+    }
+    return false;
+}
+
 Result<Editing> open(const Args& args, const DocState& before, JobContext* job)
 {
     RAY_TRY(id, args.id("id"));
@@ -63,6 +79,12 @@ Result<Editing> open(const Args& args, const DocState& before, JobContext* job)
         return args.error("id", "names a " + it->type + " feature, not a sketch");
     }
     RAY_TRY(model, sketchOfFeature(*it, false));
+    // The sketch's origin (sketch_feature.h) comes into the model when the arguments name it (a line drawn from it, a
+    // constraint or dimension to it, a solved form that has it) and it is not there yet.
+    if (!hasSketchOrigin(*model, FeatureId{*id}) &&
+        mentions(args.root(), sketchOriginId(FeatureId{*id}).value.toString())) {
+        *model = withSketchOrigin(std::move(*model), FeatureId{*id});
+    }
     Editing out;
     out.next = std::make_shared<DocState>(before);
     out.index = static_cast<std::size_t>(it - before.features.begin());
@@ -652,7 +674,8 @@ Result<LabelEdits> labelArg(const Args& args, std::string_view key, const Sketch
 // shape the person sees. When they already satisfy the changed constraints (the caller solved the result) commit
 // stores them without solving; otherwise they are only the starting point and the stored sketch is solved from them.
 // Either way what is stored satisfies the constraints, so a caller's "solved" cannot leave the document unsolved.
-Status takeSolved(const Args& args, Sketch& model)
+// The sketch's origin may be missing from it when this command brings the origin in (open): it stays at (0, 0).
+Status takeSolved(const Args& args, Sketch& model, const FeatureId& feature)
 {
     RAY_TRY(value, args.optValue("solved"));
     if (*value == nullptr) {
@@ -660,10 +683,15 @@ Status takeSolved(const Args& args, Sketch& model)
     }
     const PropsReader r(args.command(), **value);
     RAY_TRY(solved, sketchFromJson(r, **value, "solved"));
-    if (solved->entities.size() != model.entities.size()) {
+    const SketchEntId origin = sketchOriginId(feature);
+    const bool originOnlyHere = hasSketchOrigin(model, feature) && !hasSketchOrigin(*solved, feature);
+    if (solved->entities.size() + (originOnlyHere ? 1 : 0) != model.entities.size()) {
         return args.error("solved", "must have the same entities as the sketch");
     }
     for (Entity& e : model.entities) {
+        if (originOnlyHere && e.id == origin) {
+            continue;
+        }
         const auto it = std::find_if(solved->entities.begin(), solved->entities.end(),
                                      [&](const Entity& s) { return s.id == e.id; });
         if (it == solved->entities.end() || it->geom.index() != e.geom.index()) {
@@ -687,7 +715,7 @@ Result<DocStatePtr> constraintAdd(const DocState& before, std::string_view argsJ
     RAY_TRY(constraints, arrayArg(*args, "constraints"));
     RAY_TRY(model, merged(e->model, nullptr, *constraints, std::string(kConstraintAdd)));
     RAY_TRY(labels, labelArg(*args, "labels", *model));
-    RAY_TRY(solved, takeSolved(*args, *model));
+    RAY_TRY(solved, takeSolved(*args, *model, e->feature));
     return commit(*e, *model, std::string(kConstraintAdd), *labels);
 }
 
@@ -734,7 +762,7 @@ Result<DocStatePtr> constraintRemove(const DocState& before, std::string_view ar
         }
         model.constraints.erase(it);
     }
-    RAY_TRY(solved, takeSolved(*args, model));
+    RAY_TRY(solved, takeSolved(*args, model, e->feature));
     return commit(*e, model, std::string(kConstraintRemove));
 }
 
@@ -779,7 +807,7 @@ Result<DocStatePtr> constraintSet(const DocState& before, std::string_view argsJ
     if (*driven) {
         it->driven = **driven;
     }
-    RAY_TRY(solved, takeSolved(*args, model));
+    RAY_TRY(solved, takeSolved(*args, model, e->feature));
     return commit(*e, model, std::string(kConstraintSet));
 }
 

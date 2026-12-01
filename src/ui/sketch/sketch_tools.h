@@ -10,11 +10,11 @@
 // point it places nothing (that point is there already). Typed "x" and "y" place it at those coordinates.
 //
 // Snaps, strongest first: an existing point (end point, centre: the new geometry uses that point, which is the
-// coincidence), the midpoint of a line (Midpoint), horizontal / vertical from the tool's anchor (the line gets
-// Horizontal / Vertical), a curve (PointOnCurve; with an axis snap, where the axis line crosses the curve), and
-// alignment with another point (Horizontal / Vertical between the two points). The line tool also snaps a segment
-// leaving an arc or line end along its tangent (Tangent at the joint). Typed values (fields) override the pointer:
-// a typed length or diameter also adds the dimension.
+// coincidence; the sketch's origin: a new point with Coincident to it), the midpoint of a line (Midpoint), horizontal /
+// vertical from the tool's anchor (the line gets Horizontal / Vertical), a curve (PointOnCurve; with an axis snap,
+// where the axis line crosses the curve), and alignment with another point (Horizontal / Vertical between the two
+// points). The line tool also snaps a segment leaving an arc or line end along its tangent (Tangent at the joint).
+// Typed values (fields) override the pointer: a typed length or diameter also adds the dimension.
 #pragma once
 
 #include "sketch_geom.h"
@@ -55,9 +55,11 @@ struct Glyph {
 const char* glyphName(Glyph::Kind kind);
 
 struct Snap {
-    enum class Kind { Free, Point, Midpoint, OnCurve } kind = Kind::Free;
+    // Origin: the sketch's origin (SketchView::origin). Unlike another point it is not reused: the tool makes a
+    // point there with a Coincident constraint to it, so the origin itself never becomes a curve's end.
+    enum class Kind { Free, Point, Midpoint, OnCurve, Origin } kind = Kind::Free;
     Vec2 p{};
-    SketchEntId ref;             // Point: the point; Midpoint, OnCurve: the curve
+    SketchEntId ref;             // Point: the point; Midpoint, OnCurve: the curve; Origin: the origin
     bool center = false;         // Point: an arc or circle centre
     bool curveConstrains = true; // OnCurve: the curve takes a PointOnCurve (lines, arcs, circles)
     enum class Axis { None, Horizontal, Vertical } axis = Axis::None; // from the anchor

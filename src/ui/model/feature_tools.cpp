@@ -963,6 +963,7 @@ void FeatureToolModel::loadSketch()
             if (auto model = api::sketch_edit::modelOf(*state, id)) {
                 const sketchui::SketchView view(*model);
                 for (const sketchui::ViewPoint& p : view.points()) {
+                    // (The sketch's origin is a construction point: never a hole position by itself.)
                     if (!p.construction && (!p.used || p.center))
                         info->freePoints.emplace_back(p.id, p.p);
                     if (!p.construction && p.used && p.center)

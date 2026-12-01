@@ -5,6 +5,7 @@
 #include "scene_controller.h"
 #include "section_model.h"
 #include "selection_model.h"
+#include "settings.h"
 #include "shortcuts.h"
 #include "viewport_item.h"
 
@@ -86,6 +87,9 @@ constexpr UiCommand kGeneralCommands[] = {
     {"view.toggleProjection", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Perspective Projection"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "View"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Switches between perspective and orthographic projection"), "", CommandContext::Global, ""},
+    {"view.toggleOrigin", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model Origin"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "View"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shows or hides the model origin (0, 0, 0) and its X, Y and Z axes in this workspace"), "", CommandContext::Global, ""},
     {"view.hideSelectedBodies", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Hide Body"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "View"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Hides the bodies of the selected elements"), "", CommandContext::Global, ""},
@@ -248,12 +252,12 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"view", "view.bottom", 1, kStandardViews},
     {"view", "view.iso", 1, kStandardViews},
     {"view", "view.toggleProjection", 1},
+    {"view", "view.toggleOrigin", 1},
     {"view", "view.section.toggle", 2}, // T-023
     {"view", "view.draft.toggle", 2},
     {"view", "view.hideSelectedBodies", 3},
     {"view", "view.isolateSelectedBodies", 3},
     {"view", "view.showAllBodies", 3},
-    // (The origin's show/hide command goes here, in group 3, when it lands.)
     {"view", "ui.commandPalette", 4},
     // Model: the Design workspace's menu (sketch, the feature tools, the direct edits, the model tree's feature).
     {"model", "sketch.mode.new", 0},
@@ -870,6 +874,22 @@ QString CommandCatalog::shortcutText(const QString& id) const
     return c ? nativeText(c->defaultShortcut) : QString();
 }
 
+void CommandCatalog::setSettings(SettingsObject* settings)
+{
+    settings_ = settings;
+}
+
+QString CommandCatalog::originSettingKey(int workspace)
+{
+    return workspace == kCamWorkspace || workspace == kSimWorkspace ? QStringLiteral("view.origin.cam")
+                                                                    : QStringLiteral("view.origin.model");
+}
+
+bool CommandCatalog::originShown() const
+{
+    return settings_ && settings_->value(originSettingKey(context_ ? context_->workspace() : 0)).toBool();
+}
+
 QVariantMap CommandCatalog::entry(const Command& c) const
 {
     const QString reason = disabledReason(c);
@@ -889,6 +909,8 @@ QVariantMap CommandCatalog::entry(const Command& c) const
         if (ViewportItem* v = viewport_ ? viewport_() : nullptr) {
             marked = v->perspective();
         }
+    } else if (c.id == QLatin1String("view.toggleOrigin")) {
+        marked = originShown();
     } else if (section_ && SectionModel::handles(c.id)) {
         marked = section_->commandMarked(c.id); // T-023
     }
@@ -1083,6 +1105,10 @@ bool CommandCatalog::runUi(const QString& id)
         v->fitSelection();
     } else if (id == QLatin1String("view.toggleProjection")) {
         v->toggleProjection();
+    } else if (id == QLatin1String("view.toggleOrigin")) {
+        if (!settings_)
+            return false;
+        settings_->set(originSettingKey(context_ ? context_->workspace() : 0), !originShown());
     } else if (id == QLatin1String("view.hideSelectedBodies")) {
         for (const int b : bodies) {
             scene_->setBodyVisible(b, false);

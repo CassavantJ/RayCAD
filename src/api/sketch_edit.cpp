@@ -353,6 +353,42 @@ std::string constraintAddArgs(const FeatureId& sketchId, const std::vector<sketc
     return json::write(json::Value::object(std::move(members)));
 }
 
+SketchEntId originIdOf(const FeatureId& sketch)
+{
+    return features::sketchOriginId(sketch);
+}
+
+Uuid originFixIdOf(const FeatureId& sketch)
+{
+    return features::sketchOriginFixId(sketch);
+}
+
+sketch::Sketch withOrigin(sketch::Sketch model, const FeatureId& sketch)
+{
+    return features::withSketchOrigin(std::move(model), sketch);
+}
+
+sketch::Sketch withOriginIfUsed(sketch::Sketch model, const FeatureId& sketch)
+{
+    if (features::hasSketchOrigin(model, sketch) || !features::sketchOriginUsed(model, sketch)) {
+        return model;
+    }
+    return features::withSketchOrigin(std::move(model), sketch);
+}
+
+sketch::Sketch withoutUnusedOrigin(sketch::Sketch model, const FeatureId& sketch)
+{
+    if (!features::hasSketchOrigin(model, sketch) || features::sketchOriginUsed(model, sketch)) {
+        return model;
+    }
+    const SketchEntId origin = features::sketchOriginId(sketch);
+    std::erase_if(model.entities, [&](const sketch::Entity& e) { return e.id == origin; });
+    std::erase_if(model.constraints, [&](const sketch::Constraint& c) {
+        return std::find(c.refs.begin(), c.refs.end(), origin) != c.refs.end();
+    });
+    return model;
+}
+
 std::unique_ptr<sketch::ISketchSolver> makeSolver()
 {
     return sketch::makePlaneGcsSolver();

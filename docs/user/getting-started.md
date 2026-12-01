@@ -39,6 +39,11 @@ change **Units** in **Settings** (General).
 
 Turn the view with the cube at the top right, or **Fit**, **Iso** and **Persp** under it.
 
+The small X (red), Y (green) and Z (blue) axes with a dot are the model origin, 0, 0, 0. **View > Model Origin**
+shows or hides it; RayCAD remembers the choice, separately for the CAM workspace, where it starts hidden because the
+setup's WCS is the origin that matters there. In a sketch, the sketch's own origin is drawn with its X and Y axes:
+start a line or a shape on it, or dimension from it, and that geometry is tied to the origin.
+
 Every command is in the menus at the top left (**File**, **Edit**, **View**, the workspace's own menu and **Help**;
 **Alt** with the underlined letter opens one) and in the command palette (**Ctrl+K**, or **Search commands**).
 

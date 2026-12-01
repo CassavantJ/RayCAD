@@ -78,6 +78,7 @@ set(RAY_UI_QML_FILES
     qml/Gallery.qml
     qml/Viewport.qml
     qml/ViewCube.qml
+    qml/ModelOrigin.qml
     qml/SelectionFilterBar.qml
     qml/CommandHost.qml
     qml/CommandPalette.qml

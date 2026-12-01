@@ -686,6 +686,12 @@ QVariantMap ViewportItem::cameraState() const
                        {QStringLiteral("fovDeg"), c.fovDeg}, {QStringLiteral("orthoHeight"), c.orthoHeight}};
 }
 
+QVariant ViewportItem::projectWorld(qreal x, qreal y, qreal z) const
+{
+    const auto v = nav::project(camera(), Vec3{x, y, z}, width(), height());
+    return v ? QVariant(*v) : QVariant();
+}
+
 // ---------- picking and highlight ----------
 std::uint8_t ViewportItem::pickMask() const
 {

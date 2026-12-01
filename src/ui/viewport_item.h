@@ -150,6 +150,9 @@ public:
     // factor > 1 zooms in, about the model point under (x, y) (item coordinates).
     Q_INVOKABLE void zoomAt(qreal factor, qreal x, qreal y);
     Q_INVOKABLE QVariantMap cameraState() const;
+    // A world point (mm) in this item's coordinates; undefined when it is behind the camera. QML overlays bind to it
+    // through cameraChanged (via viewRight) and the item's size.
+    Q_INVOKABLE QVariant projectWorld(qreal x, qreal y, qreal z) const;
     Q_INVOKABLE void cancelBox();
     // A click-select at (x, y) in item coordinates, as the left button would do it (the answer is asynchronous).
     Q_INVOKABLE void selectAt(qreal x, qreal y, int modifiers = 0);

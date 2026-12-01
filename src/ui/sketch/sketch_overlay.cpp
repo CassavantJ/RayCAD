@@ -63,6 +63,10 @@ QColor colourOf(const ThemeObject* theme, Style s)
         return theme->hover();
     case Style::Preview:
         return theme->accent();
+    case Style::OriginX:
+        return theme->axisX();
+    case Style::OriginY:
+        return theme->axisY();
     }
     return theme->sketchGeometry();
 }
@@ -200,11 +204,13 @@ QSGNode* SketchOverlay::updatePaintNode(QSGNode* old, UpdatePaintNodeData*)
     const SketchOverlayScene& scene = tool_->overlay();
     const Metrics m = metricsOf(theme_);
     // Back to front: guides, construction, geometry, highlights, preview, then the points.
-    const Style order[] = {Style::Guide,     Style::Construction, Style::Geometry, Style::Constrained, Style::Conflict,
-                           Style::Highlight, Style::Hovered,      Style::Selected, Style::Preview};
+    const Style order[] = {Style::OriginX,  Style::OriginY,     Style::Guide,    Style::Construction,
+                           Style::Geometry, Style::Constrained, Style::Conflict, Style::Highlight,
+                           Style::Hovered,  Style::Selected,    Style::Preview};
     std::map<int, std::vector<Vertex>> byStyle;
     for (const SketchOverlayScene::Line& line : scene.lines) {
-        const bool thinLine = line.style == Style::Guide || line.style == Style::Construction;
+        const bool thinLine = line.style == Style::Guide || line.style == Style::Construction ||
+                              line.style == Style::OriginX || line.style == Style::OriginY;
         const double width =
             thinLine ? m.thin
             : (line.style == Style::Hovered || line.style == Style::Selected || line.style == Style::Highlight)

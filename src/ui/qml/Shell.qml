@@ -120,6 +120,11 @@ FocusScope {
                                Math.max(0, viewportArea.height - top - bottom))
             }
         }
+        // The model origin (ModelOrigin.qml): over the model, under every other overlay.
+        ModelOrigin {
+            anchors.fill: parent
+            view: viewport.view
+        }
         // T-022: measurement labels over the model (same geometry as the view item).
         MeasureOverlay {
             anchors.fill: parent

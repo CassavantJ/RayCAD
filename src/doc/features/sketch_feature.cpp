@@ -12,7 +12,10 @@
 #include <map>
 #include <new>
 #include <set>
+#include <span>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace ray::doc::features {
 namespace {
@@ -375,6 +378,90 @@ std::vector<SketchRegion> sketchRegions(const sketch::Sketch& solved, std::optio
         }
     }
     return out;
+}
+
+namespace {
+Uuid originDerived(const FeatureId& sketch, std::string_view purpose)
+{
+    Hasher h;
+    h.str("ray.doc.sketch.origin/1");
+    h.bytes(std::as_bytes(std::span<const std::uint8_t>(sketch.value.bytes)));
+    h.str(purpose);
+    const Hash256 d = h.finish();
+    Uuid id;
+    std::copy_n(d.bytes.begin(), id.bytes.size(), id.bytes.begin());
+    id.bytes[6] = static_cast<std::uint8_t>((id.bytes[6] & 0x0F) | 0x40);
+    id.bytes[8] = static_cast<std::uint8_t>((id.bytes[8] & 0x3F) | 0x80);
+    return id;
+}
+} // namespace
+
+SketchEntId sketchOriginId(const FeatureId& sketch)
+{
+    return SketchEntId{originDerived(sketch, "point")};
+}
+
+Uuid sketchOriginFixId(const FeatureId& sketch)
+{
+    return originDerived(sketch, "fix");
+}
+
+bool hasSketchOrigin(const sketch::Sketch& model, const FeatureId& sketch)
+{
+    const SketchEntId origin = sketchOriginId(sketch);
+    return std::any_of(model.entities.begin(), model.entities.end(),
+                       [&](const sketch::Entity& e) { return e.id == origin; });
+}
+
+sketch::Sketch withSketchOrigin(sketch::Sketch model, const FeatureId& sketch)
+{
+    if (hasSketchOrigin(model, sketch)) {
+        return model;
+    }
+    const SketchEntId origin = sketchOriginId(sketch);
+    model.entities.push_back(sketch::Entity{origin, sketch::Point{Vec2{0, 0}}, true});
+    std::sort(model.entities.begin(), model.entities.end(),
+              [](const sketch::Entity& a, const sketch::Entity& b) { return a.id < b.id; });
+    sketch::Constraint fix;
+    fix.id = sketchOriginFixId(sketch);
+    fix.type = sketch::ConstraintType::Fix;
+    fix.refs = {origin};
+    model.constraints.push_back(std::move(fix));
+    std::sort(model.constraints.begin(), model.constraints.end(),
+              [](const sketch::Constraint& a, const sketch::Constraint& b) { return a.id < b.id; });
+    return model;
+}
+
+bool sketchOriginUsed(const sketch::Sketch& model, const FeatureId& sketch)
+{
+    const SketchEntId origin = sketchOriginId(sketch);
+    const Uuid fix = sketchOriginFixId(sketch);
+    for (const sketch::Constraint& c : model.constraints) {
+        if (c.id != fix && std::find(c.refs.begin(), c.refs.end(), origin) != c.refs.end()) {
+            return true;
+        }
+    }
+    for (const sketch::Entity& e : model.entities) {
+        bool uses = false;
+        std::visit(
+            [&](const auto& g) {
+                using T = std::decay_t<decltype(g)>;
+                if constexpr (std::is_same_v<T, sketch::Line> || std::is_same_v<T, sketch::Slot>) {
+                    uses = g.a == origin || g.b == origin;
+                } else if constexpr (std::is_same_v<T, sketch::Arc>) {
+                    uses = g.center == origin || g.start == origin || g.end == origin;
+                } else if constexpr (std::is_same_v<T, sketch::Circle>) {
+                    uses = g.center == origin;
+                } else if constexpr (std::is_same_v<T, sketch::Spline>) {
+                    uses = std::find(g.controlPoints.begin(), g.controlPoints.end(), origin) != g.controlPoints.end();
+                }
+            },
+            e.geom);
+        if (uses) {
+            return true;
+        }
+    }
+    return false;
 }
 
 Result<sketch::Sketch> sketchOfFeature(const Feature& feature, bool strict)

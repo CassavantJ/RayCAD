@@ -10,7 +10,8 @@ target_link_libraries(ray_ui_viewport_tests PRIVATE ray_ui ray_render ray_api Qt
 target_include_directories(ray_ui_viewport_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/ui")
 target_compile_definitions(ray_ui_viewport_tests PRIVATE
     RAY_KERNEL_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/unit/kernel/data"
-    RAY_CORPUS_DIR="${CMAKE_SOURCE_DIR}/tests/corpus/files")
+    RAY_CORPUS_DIR="${CMAKE_SOURCE_DIR}/tests/corpus/files"
+    RAY_SHOTS_DIR="${CMAKE_SOURCE_DIR}/build/shots")
 set_property(TARGET ray_ui_viewport_tests PROPERTY FOLDER "tests")
 
 add_test(NAME ray_ui_viewport_tests COMMAND ray_ui_viewport_tests "~[wallclock]")

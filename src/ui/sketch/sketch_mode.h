@@ -68,7 +68,21 @@ class ViewportItem;
 
 // What the overlay draws, in view item coordinates (logical pixels).
 struct SketchOverlayScene {
-    enum class Style { Geometry, Constrained, Conflict, Construction, Selected, Hovered, Preview, Guide, Highlight };
+    // OriginX / OriginY: the sketch origin's short x and y axes (the axis colours); the origin's point is drawn in the
+    // style its entity would have (it is fixed: Constrained unless selected or hovered).
+    enum class Style {
+        Geometry,
+        Constrained,
+        Conflict,
+        Construction,
+        Selected,
+        Hovered,
+        Preview,
+        Guide,
+        Highlight,
+        OriginX,
+        OriginY
+    };
     struct Line {
         Style style;
         std::vector<QPointF> points;
@@ -250,6 +264,9 @@ private:
     void leave();
     void turnView();
     void setModel(sketch::Sketch model);
+    // The display form of a model of this sketch, with the sketch's origin in it (shown, snapped to and picked even
+    // before the model has it: ray_api/sketch_edit.h).
+    sketchui::SketchView viewOf(const sketch::Sketch& model) const;
     void refreshDisplay();
     void requestSolve();
     void run(const QString& actionId, std::string argsJson, const QString& label, std::function<void(bool)> done = {});

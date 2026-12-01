@@ -309,9 +309,20 @@ TEST_CASE("a rectangle and a circle drawn by pointer, with inferred constraints,
     {
         const sketch::Sketch m = documentSketch(w);
         CHECK(countOf<sketch::Line>(m) == 4);
-        CHECK(countOf<sketch::Point>(m) == 4);
+        // Four corners and the sketch's origin: the first corner was placed on it, so it is coincident with it (the
+        // origin is held by a Fix and is not a corner itself).
+        CHECK(countOf<sketch::Point>(m) == 4 + 1);
         CHECK(count(m, sketch::ConstraintType::Horizontal) == 2);
         CHECK(count(m, sketch::ConstraintType::Vertical) == 2);
+        CHECK(count(m, sketch::ConstraintType::Coincident) == 1);
+        CHECK(count(m, sketch::ConstraintType::Fix) == 1);
+        const SketchEntId origin = api::sketch_edit::originIdOf(*w.sketch()->featureId());
+        for (const sketch::Entity& e : m.entities) {
+            if (const auto* l = std::get_if<sketch::Line>(&e.geom)) {
+                CHECK(l->a != origin);
+                CHECK(l->b != origin);
+            }
+        }
     }
     const std::size_t afterRectangle = w.document()->undoCount();
 
@@ -345,7 +356,7 @@ TEST_CASE("a rectangle and a circle drawn by pointer, with inferred constraints,
     {
         const sketch::Sketch m = documentSketch(w);
         CHECK(countOf<sketch::Line>(m) == 5);
-        CHECK(countOf<sketch::Point>(m) == 4 + 1 + 1); // rectangle, circle centre, the line's new end only
+        CHECK(countOf<sketch::Point>(m) == 4 + 1 + 1 + 1); // rectangle, origin, circle centre, the line's new end
         CHECK(count(m, sketch::ConstraintType::Horizontal) == 3);
     }
     w.shot("t092_profile");
@@ -402,7 +413,7 @@ TEST_CASE("an open sketch renders nothing while idle; entering and leaving chang
     REQUIRE(w.sketch()->editFeature(QString::fromStdString(id->value.toString())));
     REQUIRE(QTest::qWaitFor([&] { return w.sketch()->active(); }, 5000));
     REQUIRE(w.settled());
-    CHECK(w.sketch()->entityCount() == 8);
+    CHECK(w.sketch()->entityCount() == 9); // the rectangle and the sketch's origin it was drawn from
     CHECK(w.sketch()->tool() == QStringLiteral("select"));
 
     // Idle: the cursor rests over the sketch; no frame for a second.

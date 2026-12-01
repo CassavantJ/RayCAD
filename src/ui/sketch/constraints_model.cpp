@@ -507,7 +507,12 @@ void SketchConstraintsModel::refresh()
         return su::layoutDimension(view, c, su::sub(label, base->anchor), gap);
     };
 
+    const auto feature = tool_->featureId();
+    const std::optional<Uuid> originFix =
+        feature ? std::optional<Uuid>(api::sketch_edit::originFixIdOf(*feature)) : std::nullopt;
     for (const sketch::Constraint& c : model.constraints) {
+        if (originFix && c.id == *originFix)
+            continue; // the origin's own Fix is part of the origin: no glyph to select or delete
         const bool isSelected = selected_ && *selected_ == c.id;
         const bool isHovered = hovered_ && *hovered_ == c.id;
         const bool isBad = bad_.count(c.id) > 0;
@@ -1102,6 +1107,8 @@ void SketchConstraintsModel::startTrial()
     c.refs = edit_->pick.refs;
     c.value = edit_->pick.value;
     trial.constraints.push_back(c);
+    if (const auto feature = tool_->featureId()) // a dimension to the origin: the step brings the origin in
+        trial = api::sketch_edit::withOriginIfUsed(std::move(trial), *feature);
     edit_->checking = true;
     const std::uint64_t serial = edit_->serial;
     const bool wasBad = tool_->status() == QLatin1String("over") || tool_->status() == QLatin1String("conflict");

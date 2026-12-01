@@ -53,6 +53,7 @@ namespace ray::ui {
 class SceneController;
 class SectionModel;
 class SelectionModel;
+class SettingsObject;
 class ShortcutManager;
 class ViewportItem;
 
@@ -94,6 +95,15 @@ public:
     void setShortcuts(ShortcutManager* shortcuts) { shortcuts_ = shortcuts; }
     // T-023: view.section.* and view.draft.* run on the section view (section_model.h).
     void setSectionView(SectionModel* section);
+    // view.toggleOrigin reads and writes the model origin's settings here (view.origin.model / view.origin.cam).
+    void setSettings(SettingsObject* settings);
+    // The setting that says whether the model origin is shown in workspace `workspace` (AppContext::workspace):
+    // "view.origin.cam" in the CAM and Simulate workspaces, else "view.origin.model". QML binds to it with the
+    // workspace as the argument.
+    static QString originSettingKey(int workspace);
+    Q_INVOKABLE QString originKey(int workspace) const { return originSettingKey(workspace); }
+    // Whether the model origin is shown in the workspace shown now (false without settings).
+    bool originShown() const;
     ShortcutManager* shortcuts() const { return shortcuts_; }
     AppContext* context() const { return context_; }
 
@@ -203,6 +213,7 @@ private:
     ViewportProvider viewport_;
     ShortcutManager* shortcuts_ = nullptr;
     QPointer<SectionModel> section_; // T-023
+    QPointer<SettingsObject> settings_;
     QPointer<QQuickWindow> window_;
     bool rightDown_ = false;
     QPointF rightAt_;

@@ -230,6 +230,33 @@ SketchView::SketchView(const sketch::Sketch& model)
     }
 }
 
+SketchView::SketchView(const sketch::Sketch& model, const SketchEntId& origin) : SketchView(model)
+{
+    const auto it = std::lower_bound(points_.begin(), points_.end(), origin,
+                                     [](const ViewPoint& p, const SketchEntId& k) { return p.id < k; });
+    if (it != points_.end() && it->id == origin) {
+        it->origin = true;
+        return;
+    }
+    ViewPoint p{origin, Vec2{0, 0}, true, false, false};
+    p.origin = true;
+    points_.insert(it, p);
+}
+
+const ViewPoint* SketchView::origin() const
+{
+    for (const ViewPoint& p : points_) {
+        if (p.origin)
+            return &p;
+    }
+    return nullptr;
+}
+
+bool SketchView::empty() const
+{
+    return curves_.empty() && std::all_of(points_.begin(), points_.end(), [](const ViewPoint& p) { return p.origin; });
+}
+
 const ViewPoint* SketchView::pointEntry(const SketchEntId& id) const
 {
     const auto it = std::lower_bound(points_.begin(), points_.end(), id,
@@ -275,8 +302,10 @@ std::optional<std::pair<Vec2, Vec2>> SketchView::bounds() const
         lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)};
         hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
     };
-    for (const ViewPoint& p : points_)
-        grow(p.p);
+    for (const ViewPoint& p : points_) {
+        if (!p.origin)
+            grow(p.p);
+    }
     for (const ViewCurve& c : curves_) {
         for (const Vec2& p : c.poly)
             grow(p);
@@ -289,12 +318,20 @@ std::optional<std::pair<Vec2, Vec2>> SketchView::bounds() const
 SketchView::Hit SketchView::hitPoint(Vec2 q, double tol, const std::set<SketchEntId>& exclude) const
 {
     Hit best;
+    bool bestIsOrigin = false;
     for (const ViewPoint& p : points_) {
         if (exclude.count(p.id))
             continue;
         const double d = distance(p.p, q);
-        if (d <= tol && (best.kind == Hit::Kind::None || d < best.d))
+        if (d > tol)
+            continue;
+        // A point lying on the origin wins over the origin itself (it is what a snap there should reuse).
+        const bool better = best.kind == Hit::Kind::None ||
+                            (p.origin ? d < best.d - 1e-9 : (bestIsOrigin ? d <= best.d + 1e-9 : d < best.d));
+        if (better) {
             best = Hit{Hit::Kind::Point, p.id, p.p, d};
+            bestIsOrigin = p.origin;
+        }
     }
     return best;
 }

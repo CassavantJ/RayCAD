@@ -139,6 +139,15 @@ std::vector<KeyDef> makeKeys()
     // ---- navigation ----
     add("navigation.preset", "Mouse navigation", "The mouse mapping of the 3D view (raycad, middle-orbit, right-orbit)",
         stringPattern("^[a-z0-9][a-z0-9-]*$", 64), Value::string("raycad"));
+    // ---- view ----
+    add("view.origin.model", "Model origin in Design",
+        "Show the model origin (0, 0, 0) and its X, Y and Z axes in the 3D view of the Design workspace and while "
+        "sketching",
+        booleanSchema(), Value::boolean(true));
+    add("view.origin.cam", "Model origin in CAM",
+        "Show the model origin in the 3D view of the CAM and Simulate workspaces, where the setup's WCS is the "
+        "origin that matters",
+        booleanSchema(), Value::boolean(false));
     // ---- window ----
     add("window.x", "Window left", "Left edge of the main window in logical pixels", integerRange(-100000, 100000),
         Value());
@@ -549,6 +558,8 @@ UserSettings SettingsStore::Impl::typed() const
     }
     s.lastDriverVersion = str("graphics.lastDriverVersion");
     s.navigationPreset = str("navigation.preset");
+    s.originInDesign = optBool("view.origin.model").value_or(true);
+    s.originInCam = optBool("view.origin.cam").value_or(false);
     const auto x = optInt("window.x");
     const auto y = optInt("window.y");
     const auto w = optInt("window.width");

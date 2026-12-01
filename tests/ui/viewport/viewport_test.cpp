@@ -20,16 +20,21 @@
 #include "app_host.h"
 #include "app_options.h"
 #include "files.h"
+#include "palette_commands.h"
 #include "scene_controller.h"
 #include "selection_model.h"
 #include "session.h"
+#include "settings.h"
 #include "theme_object.h"
+#include "ui_commands.h"
 #include "viewport_item.h"
 #include "viewport_navigation.h"
 
+#include <ray_api/settings.h>
 #include <ray_api/viewer.h>
 #include <ray_render/viewport.h>
 
+#include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFileInfo>
 #include <QtCore/QMimeData>
@@ -1162,4 +1167,111 @@ int main(int argc, char** argv)
 {
     QGuiApplication app(argc, argv);
     return Catch::Session().run(argc, argv);
+}
+
+// The model origin (ModelOrigin.qml, view.toggleOrigin): a dot at 0, 0, 0 with X, Y and Z axes over the view, one size
+// on screen. Shown in the Design workspace and hidden in CAM by default, each workspace's setting toggled on its own
+// and kept in the user settings; not in fit all, not drawn by the renderer, no frames while idle. Screenshots:
+// build/shots/origin_{dark,light}.png.
+TEST_CASE("the model origin: shown per workspace, toggled by a command, kept, outside the view's own drawing",
+          "[origin]")
+{
+    RAY_REQUIRE_RHI();
+    Window w("dark");
+    w.open(kBoxHole);
+    QQuickItem* origin = w.find("modelOrigin");
+    REQUIRE(origin != nullptr);
+    ui::CommandCatalog* commands = w.host->commands();
+    ui::SettingsObject* settings = w.host->settings();
+
+    // Design: shown by default, where the camera puts world 0, 0, 0, the same size on screen at any zoom.
+    REQUIRE(w.context()->workspace() == 0);
+    CHECK(origin->isVisible());
+    CHECK(settings->value(QStringLiteral("view.origin.model")).toBool());
+    CHECK(!settings->value(QStringLiteral("view.origin.cam")).toBool());
+    const auto at = [&] {
+        return origin->property("at").toPointF();
+    };
+    const auto expected = [&] {
+        return *ui::nav::project(w.view()->camera(), Vec3{0, 0, 0}, w.view()->width(), w.view()->height());
+    };
+    CHECK(std::hypot(at().x() - expected().x(), at().y() - expected().y()) < 0.5);
+    const double len = origin->property("len").toDouble();
+    w.view()->zoomAt(0.5, w.view()->width() / 2, w.view()->height() / 2);
+    w.grab();
+    CHECK(std::hypot(at().x() - expected().x(), at().y() - expected().y()) < 0.5);
+    CHECK(origin->property("len").toDouble() == len);
+    const auto entry = commands->find(QStringLiteral("view.toggleOrigin"));
+    REQUIRE(entry);
+    CHECK(entry->category == QStringLiteral("View"));
+    CHECK(commands->info(QStringLiteral("view.toggleOrigin")).value(QStringLiteral("enabled")).toBool());
+
+    // Fit all and the camera do not know about it: the same framing shown or hidden.
+    w.view()->fitAll();
+    w.grab();
+    const QVariantMap shownCamera = w.view()->cameraState();
+    const QImage shownImage = w.grab();
+    REQUIRE(commands->trigger(QStringLiteral("view.toggleOrigin")));
+    CHECK(!origin->isVisible());
+    CHECK(!settings->value(QStringLiteral("view.origin.model")).toBool());
+    w.view()->fitAll();
+    const QImage hiddenImage = w.grab();
+    CHECK(w.view()->cameraState() == shownCamera);
+    // The marker is what differs, around where the origin is.
+    const QPointF o = origin->mapToScene(at()) * w.window()->devicePixelRatio();
+    int differing = 0;
+    for (int dy = -12; dy <= 12; ++dy) {
+        for (int dx = -12; dx <= 12; ++dx) {
+            const QPoint p(int(o.x()) + dx, int(o.y()) + dy);
+            if (shownImage.rect().contains(p) && shownImage.pixel(p) != hiddenImage.pixel(p))
+                ++differing;
+        }
+    }
+    CHECK(differing > 10);
+    REQUIRE(commands->trigger(QStringLiteral("view.toggleOrigin")));
+    CHECK(origin->isVisible());
+
+    // Idle with it shown: no frame for a second.
+    w.grab();
+    QTest::qWait(300);
+    int swapped = 0;
+    QObject::connect(w.window(), &QQuickWindow::frameSwapped, w.window(), [&] { ++swapped; }, Qt::DirectConnection);
+    const std::uint64_t frames = w.view()->viewport()->info().framesRendered;
+    QTest::qWait(1000);
+    CHECK(w.view()->viewport()->info().framesRendered == frames);
+    CHECK(swapped == 0);
+
+    // Screenshots in both themes.
+    QDir().mkpath(QStringLiteral(RAY_SHOTS_DIR));
+    for (const char* mode : {"dark", "light"}) {
+        w.host->theme()->setProperty("mode", QString::fromLatin1(mode));
+        QTest::qWait(300);
+        w.grab().save(QDir(QStringLiteral(RAY_SHOTS_DIR))
+                          .filePath(QStringLiteral("origin_%1.png").arg(QString::fromLatin1(mode))),
+                      "PNG");
+    }
+    w.host->theme()->setProperty("mode", QStringLiteral("dark"));
+
+    // CAM: hidden by default (the setup's WCS is the origin there); toggled there, only there.
+    w.context()->setWorkspace(ui::kCamWorkspace);
+    w.grab();
+    CHECK(!origin->isVisible());
+    CHECK(!commands->info(QStringLiteral("view.toggleOrigin")).value(QStringLiteral("marked")).toBool());
+    REQUIRE(commands->trigger(QStringLiteral("view.toggleOrigin")));
+    CHECK(origin->isVisible());
+    CHECK(settings->value(QStringLiteral("view.origin.cam")).toBool());
+    CHECK(settings->value(QStringLiteral("view.origin.model")).toBool());
+    REQUIRE(commands->trigger(QStringLiteral("view.toggleOrigin")));
+    CHECK(!origin->isVisible());
+    w.context()->setWorkspace(0);
+    w.grab();
+    CHECK(origin->isVisible());
+
+    // Kept in the user's settings: the store has what was set (view.origin.model off, here).
+    REQUIRE(commands->trigger(QStringLiteral("view.toggleOrigin")));
+    auto store = api::settingsOf(*w.host->app());
+    REQUIRE(store);
+    CHECK(store->isSet("view.origin.model"));
+    CHECK(!store->get().originInDesign);
+    w.checkNoWarnings();
 }

@@ -18,6 +18,7 @@ add_executable(ray_doc_tests
     sketch_stability_test.cpp
     sketch_tool_commands_test.cpp
     sketch_dimension_commands_test.cpp
+    sketch_origin_test.cpp
     sketch_solved_store_test.cpp
     state_test.cpp
     transform_body_test.cpp # T-077

@@ -731,11 +731,16 @@ void SketchModel::turnView()
 }
 
 // ---------- the model ----------
+su::SketchView SketchModel::viewOf(const sketch::Sketch& model) const
+{
+    return su::SketchView(model, api::sketch_edit::originIdOf(feature_));
+}
+
 void SketchModel::setModel(sketch::Sketch model)
 {
     model_ = std::move(model);
     ++modelSerial_;
-    const su::SketchView view(model_);
+    const su::SketchView view = viewOf(model_);
     engine_.modelChanged(view);
     for (auto it = selected_.begin(); it != selected_.end();) {
         if (view.pointEntry(*it) == nullptr && view.curve(*it) == nullptr)
@@ -772,14 +777,14 @@ bool sameEntities(const sketch::Sketch& a, const sketch::Sketch& b)
 void SketchModel::refreshDisplay()
 {
     if (dragSketch_)
-        display_ = su::SketchView(*dragSketch_);
+        display_ = viewOf(*dragSketch_);
     else if (solved_ && solvedSerial_ == modelSerial_ && solved_->status != sketch::SolveStatus::Failed &&
              solved_->status != sketch::SolveStatus::Conflicting)
-        display_ = su::SketchView(solved_->solved);
+        display_ = viewOf(solved_->solved);
     else if (lastGood_ && sameEntities(*lastGood_, model_))
-        display_ = su::SketchView(*lastGood_); // T-093: while solving, and after a failed solve, the last good shape
+        display_ = viewOf(*lastGood_); // T-093: while solving, and after a failed solve, the last good shape
     else
-        display_ = su::SketchView(model_);
+        display_ = viewOf(model_);
     updateOverlay();
 }
 
@@ -1003,6 +1008,8 @@ void SketchModel::apply(const su::Action& action)
                                 action.batch.constraints.end());
         std::sort(next.entities.begin(), next.entities.end(),
                   [](const sketch::Entity& x, const sketch::Entity& y) { return x.id < y.id; });
+        // Drawn from, or lined up with, the origin: it comes into the model (the command adds the same one).
+        next = api::sketch_edit::withOriginIfUsed(std::move(next), feature_);
         if (pending_) {
             run(QStringLiteral("feature.sketch.add"),
                 api::sketch_edit::sketchAddArgs(feature_, name_.toStdString(), planeJson_, next), trs("New sketch"));
@@ -1027,9 +1034,14 @@ void SketchModel::deleteSelection()
 {
     if (!active_ || selected_.empty() || pending_)
         return;
+    const SketchEntId origin = api::sketch_edit::originIdOf(feature_);
     std::string ids;
-    for (const SketchEntId& id : selected_)
-        ids += (ids.empty() ? "\"" : ",\"") + id.value.toString() + "\"";
+    for (const SketchEntId& id : selected_) {
+        if (id != origin) // the origin stays: deleting it would only take its constraints along
+            ids += (ids.empty() ? "\"" : ",\"") + id.value.toString() + "\"";
+    }
+    if (ids.empty())
+        return;
     run(QStringLiteral("sketch.entity.remove"),
         "{\"entities\":[" + ids + "],\"id\":\"" + feature_.value.toString() + "\"}", trs("Delete"));
     selected_.clear();
@@ -1425,6 +1437,9 @@ void SketchModel::startDrag(const su::SketchView::Hit& hit, Vec2 at)
 {
     if (model_.entities.empty())
         return;
+    if (const su::ViewPoint* o = display_.origin();
+        o != nullptr && hit.kind == su::SketchView::Hit::Kind::Point && hit.id == o->id)
+        return; // the origin is fixed: nothing to drag
     sketch::Sketch model = model_;
     if (doc::Document* d = liveDoc()) // T-093: dimension expressions at their values now
         model = api::sketch_edit::withEvaluatedDimensions(*d->state(), std::move(model));
@@ -1677,13 +1692,28 @@ void SketchModel::updateOverlay()
             return S::Conflict;
         return construction ? S::Construction : base;
     };
+    // The sketch's origin: its x and y axes, short and of one length on screen, in the axis colours.
+    if (const su::ViewPoint* o = display_.origin()) {
+        const auto q0 = project(o->p), qx = project(su::add(o->p, {1, 0})), qy = project(su::add(o->p, {0, 1}));
+        const double len = theme_ ? theme_->spacingS() * 4.0 : 32.0;
+        const auto axis = [&](const std::optional<QPointF>& q, S style) {
+            if (!q0 || !q)
+                return;
+            const QPointF d = *q - *q0;
+            const double n = std::hypot(d.x(), d.y());
+            if (n > 1e-9)
+                scene.lines.push_back({style, {*q0, *q0 + d * (len / n)}, false});
+        };
+        axis(qx, S::OriginX);
+        axis(qy, S::OriginY);
+    }
     for (const su::ViewCurve& c : display_.curves())
         polyline(c.poly, styleOf(c.id, c.construction), c.construction);
     for (const su::ViewPoint& p : display_.points()) {
         if (const auto q = project(p.p)) {
             S s = styleOf(p.id, p.construction);
             if (s == S::Construction)
-                s = base;
+                s = p.origin ? S::Constrained : base; // the origin is fixed
             scene.points.push_back({s, *q});
         }
     }

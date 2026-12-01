@@ -103,6 +103,8 @@ Snap snapAt(const SketchView& view, Vec2 q, double tol, const SnapOptions& optio
         s.ref = hp.id;
         const ViewPoint* vp = view.pointEntry(hp.id);
         s.center = vp != nullptr && vp->center;
+        if (vp != nullptr && vp->origin)
+            s.kind = Snap::Kind::Origin;
         return s;
     }
     // 2. The midpoint of a line.
@@ -280,6 +282,10 @@ SketchEntId ToolEngine::pointFor(const Placed& p, Batch& b) const
     if (p.snap.kind == Snap::Kind::Point)
         return p.snap.ref;
     b.entities.push_back(sketch::Entity{p.id, sketch::Point{p.snap.p}, false});
+    if (p.snap.kind == Snap::Kind::Origin) {
+        addConstraint(b, ConstraintType::Coincident, {p.id, p.snap.ref});
+        return p.id; // on the origin: lining up with other points adds nothing
+    }
     if (p.snap.kind == Snap::Kind::Midpoint)
         addConstraint(b, ConstraintType::Midpoint, {p.id, p.snap.ref});
     if (p.snap.kind == Snap::Kind::OnCurve && p.snap.curveConstrains)
@@ -315,6 +321,9 @@ void ToolEngine::glyphsFor(const Snap& s, std::vector<Glyph>& out) const
     case Snap::Kind::Point:
         out.push_back({s.center ? Glyph::Kind::Center : Glyph::Kind::Coincident, s.p});
         break;
+    case Snap::Kind::Origin:
+        out.push_back({Glyph::Kind::Coincident, s.p});
+        return;
     case Snap::Kind::Midpoint:
         out.push_back({Glyph::Kind::Midpoint, s.p});
         break;

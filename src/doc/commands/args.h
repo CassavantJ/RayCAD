@@ -41,6 +41,8 @@ public:
     tl::unexpected<Error> error(const std::string& what) const; // about the arguments as a whole
 
     const std::string& command() const { return command_; }
+    // The arguments as parsed (a JSON object).
+    const json::Value& root() const { return root_; }
 
 private:
     Args(std::string command, json::Value root) : command_(std::move(command)), root_(std::move(root)) {}

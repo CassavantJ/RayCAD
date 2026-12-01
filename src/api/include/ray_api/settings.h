@@ -72,6 +72,11 @@ struct UserSettings {
     std::string lastDriverVersion;
     // ---- navigation ----
     std::string navigationPreset = "raycad"; // a ui navigation preset id
+    // ---- view ----
+    // The model origin marker in the 3D view ("view.origin.model", "view.origin.cam"): shown in the Design workspace
+    // and while sketching, hidden in the CAM and Simulate workspaces (the setup's WCS triad is the origin there).
+    bool originInDesign = true;
+    bool originInCam = false;
     // ---- window ----
     std::optional<WindowGeometry> window;     // nullopt until the window was closed once
     std::map<std::string, PanelState> panels; // "model", "properties": every known panel is listed

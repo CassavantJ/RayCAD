@@ -52,6 +52,7 @@ struct ViewPoint {
     bool construction = false;
     bool center = false; // the centre of an arc or circle
     bool used = false;   // some curve uses it (a lone point is not)
+    bool origin = false; // the sketch's origin (ray_api/sketch_edit.h): fixed at (0, 0), maybe not in the model yet
 };
 
 struct ViewCurve {
@@ -71,6 +72,9 @@ class SketchView {
 public:
     SketchView() = default;
     explicit SketchView(const sketch::Sketch& model);
+    // The model's view with the sketch's origin `origin` (its id) marked, and added at (0, 0) when the model does
+    // not have it yet: the sketch mode shows it, snaps to it and picks it like a point.
+    SketchView(const sketch::Sketch& model, const SketchEntId& origin);
 
     const std::vector<ViewPoint>& points() const { return points_; }
     const std::vector<ViewCurve>& curves() const { return curves_; }
@@ -79,8 +83,11 @@ public:
     const ViewCurve* curve(const SketchEntId& id) const;
     // The curves that use a point.
     std::vector<const ViewCurve*> curvesAt(const SketchEntId& point) const;
-    bool empty() const { return points_.empty() && curves_.empty(); }
-    // Bounds of everything (nullopt when empty).
+    // The sketch's origin (nullptr when this view was made without it).
+    const ViewPoint* origin() const;
+    // Nothing but (maybe) the origin.
+    bool empty() const;
+    // Bounds of everything but the origin (nullopt when empty).
     std::optional<std::pair<Vec2, Vec2>> bounds() const;
 
     struct Hit {
@@ -89,8 +96,8 @@ public:
         Vec2 at;      // the point, or the nearest point on the curve
         double d = 0; // distance from the query, mm
     };
-    // The point within `tol` nearest `q` (points win over curves), else the nearest curve within `tol`. Entities in
-    // `exclude` (and curves using an excluded point, when `excludeUsers`) are skipped.
+    // The point within `tol` nearest `q` (points win over curves; another point wins over the origin it lies on), else
+    // the nearest curve within `tol`. Entities in `exclude` are skipped.
     Hit hit(Vec2 q, double tol, const std::set<SketchEntId>& exclude = {}) const;
     Hit hitPoint(Vec2 q, double tol, const std::set<SketchEntId>& exclude = {}) const;
     Hit hitCurve(Vec2 q, double tol, const std::set<SketchEntId>& exclude = {}) const;

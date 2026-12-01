@@ -79,7 +79,8 @@ AppHost::AppHost(const AppOptions& options, QString cacheDir, QObject* parent)
     settings_ = std::make_unique<SettingsObject>(theme_.get(), context_.get(), scene_.get(), units_.get(),
                                                  [this] { return jobs(); });
     connect(commands_.get(), &CommandCatalog::settingsRequested, settings_.get(), &SettingsObject::open);
-    section_->setUnits(units_.get()); // T-023: the section offset in the display units
+    commands_->setSettings(settings_.get()); // view.toggleOrigin
+    section_->setUnits(units_.get());        // T-023: the section offset in the display units
 
     // Text without an explicit font gets the theme's UI font.
     QGuiApplication::setFont(theme_->uiFont());
