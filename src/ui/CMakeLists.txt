@@ -163,6 +163,7 @@ set(RAY_UI_QML_FILES
     qml/cam/Templates.qml # T-057
     qml/cam/SetupSheetDialog.qml # T-076
     qml/cam/Fixtures.qml # T-077
+    qml/cam/TrimPanel.qml # gap B16
     qml/cam/SimPanel.qml # T-074
     qml/cam/Timeline.qml
     qml/cam/NcProgramView.qml # feature gap 9
@@ -245,6 +246,8 @@ qt_add_qml_module(ray_ui
         cam/setupsheet_tool.cpp
         cam/fixtures_tool.h # T-077
         cam/fixtures_tool.cpp
+        cam/trim_tool.h # gap B16: the trim mode
+        cam/trim_tool.cpp
         cam/sim_tool.h # T-074
         cam/sim_tool.cpp
         cam/nc_program.h # feature gap 9: open, backplot and edit an outside NC program

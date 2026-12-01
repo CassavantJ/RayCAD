@@ -161,6 +161,15 @@ each and **Generate all**.
 
 ![Posting blocked by a stale operation](images/12-post-blocked.png)
 
+To leave part of a toolpath out (a pass you do not want, or everything in an area), right-click the operation in the
+CAM tree and choose **Edit Toolpath…**. In the trim panel, the pass under the pointer is highlighted: click it to remove
+it (again to keep it), or drag a box to remove every cut inside it at every depth (from the **Top** view the box is the
+area drawn). **Apply** stores the edits with the operation and generates its toolpath again; the links around what was
+removed are made again, and a piece the tool cannot enter safely is left out with a warning on the operation. The
+edits stay with the operation when it is generated again after a change, and are reported when a pass they named is no
+longer there. The tree marks a trimmed operation; **Clear Toolpath Edits** in the same menu gives the whole toolpath
+back. (This part is checked by `tests/ui/cam/trim_test.cpp`, not by the flow test below.)
+
 ## 7. Save
 
 **File > Save** writes a `.raycad` file with the part, the setups, the operations and the tools they use (copied into

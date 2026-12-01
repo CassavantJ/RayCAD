@@ -192,6 +192,9 @@ var paths = {
     // Flat area: a stepped block seen from the side, rings drawn above its two flat tops.
     "op-flatarea3d": { d: "M 1.75 13.5 H 14.25 V 9.5 H 8.5 V 6.5 H 1.75 Z "
                           + "M 2.5 4.5 H 7.75 M 9.25 7.5 H 13.5 M 3.5 2.5 H 6.75" },
+    // Gap B16: toolpath trimming, three passes with the middle one cut out of (the trim mode, the CAM tree's mark).
+    "path-trim": { d: "M 1.75 3.5 H 14.25 M 1.75 12.5 H 14.25 M 1.75 8 H 5 M 11 8 H 14.25 "
+                      + "M 6.5 6 L 9.5 10 M 9.5 6 L 6.5 10" },
     // 2D drawings: a sheet (its border, a view on it, the title block in the corner); a view and the view projected
     // from it, on one line; an arrow up out of a tray (export); a printer with its sheet; four corners (fit).
     "drawing": { d: "M 1.75 3 H 14.25 V 13 H 1.75 Z M 8.75 13 V 10.25 H 14.25 M 3.75 5 H 7.25 V 8.5 H 3.75 Z" },
