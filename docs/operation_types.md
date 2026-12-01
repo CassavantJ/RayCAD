@@ -104,7 +104,10 @@ the drop-cutter, pushes it half the tolerance into the free side, measures the s
 steep points inside the outline (picked faces: grown by the tool's radius; none: the part's own outline, so not round
 its outer walls or down its through holes unless the boundary offset grows it), and checks every move (fitted arcs, else the lines between
 points, pushed out where a check fails) against the drop-cutter at most a quarter of the sample step apart; levels are
-a constant stepdown (not a constant scallop). The rules are in `src/cam/ops/parallel3d/op.h` and
+a constant stepdown by default, or (`stepdownMode` "scallop", with `scallopHeight`; added after gap B3, both
+`"x-storeDefault": false`) chosen level by level from the slope at each kept contour point so the scallop between
+neighbouring contours stays within the height (the step from the tool's corner radius and the slope, the stepdown the
+largest; tried again closer when the next level's own points need it). The rules are in `src/cam/ops/parallel3d/op.h` and
 `src/cam/ops/waterline3d/op.h`; the test (`tests/unit/cam/finish3d_test.cpp`) checks the drop-cutter against analytic
 planes, edges, vertices, a meshed sphere and cylinder and brute force, and runs both types with flat, ball and bull nose
 end mills, with and without stock to leave, on adaptive3d's part through the invariant checker and a second analytic

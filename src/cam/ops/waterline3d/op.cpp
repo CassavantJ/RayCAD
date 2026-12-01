@@ -31,6 +31,8 @@ tl::unexpected<Error> failure(ErrorCode code, std::string message)
 
 struct Params {
     double stepdown = 0.5, minSlope = 30, sampleStep = 0.25, boundaryOffset = 0;
+    bool scallop = false;         // op.h LEVELS, SCALLOP: the stepdown chosen per level for a scallop height
+    double scallopHeight = 0.005; // mm
     bool climb = true;
     s3::FinishParams finish;
 };
@@ -56,6 +58,8 @@ Result<Params> readParams(std::string_view json)
     }
     Params out;
     out.stepdown = p->number("stepdown");
+    out.scallop = p->text("stepdownMode") == "scallop";
+    out.scallopHeight = p->number("scallopHeight");
     out.minSlope = p->number("minSlope");
     out.climb = p->text("direction") != "conventional";
     out.sampleStep = p->number("sampleStep");
@@ -106,6 +110,14 @@ public:
         mu_ = std::max<Nm>(toNm(p_.finish.tolerance / 2), 1000);
         sigma_ = std::max<Nm>(std::min<Nm>(gs_ / 4, 50'000), 1000);
         tanMin_ = p_.minSlope >= 89.999 ? 1e12 : dmath::tan(p_.minSlope * 3.14159265358979323846 / 180.0);
+        if (p_.scallop) {
+            // op.h LEVELS, SCALLOP: the spacing of two contacts along a slope that leaves the scallop height with the
+            // corner radius c (2 sqrt(h (2c - h)), at most 2c); a flat end mill's step is the scallop itself.
+            const double c = plan_.setup.corner, h = p_.scallopHeight;
+            scallopSpan_ = c <= 0 ? 0.0 : (h < c ? 2.0 * dmath::sqrt(h * (2.0 * c - h)) : 2.0 * c);
+            const double floorDeg = std::max(p_.minSlope, kWaterlineScallopMinSlopeDeg);
+            tanScallop_ = floorDeg >= 89.999 ? 1e12 : dmath::tan(floorDeg * 3.14159265358979323846 / 180.0);
+        }
         if (stage == Waterline3dStage::Checks) {
             return std::move(plan_);
         }
@@ -149,13 +161,19 @@ public:
             return tl::unexpected(st.error());
         }
         Progress levelProgress = ctx_.progress.sub(0.65);
-        for (std::size_t i = 0; i < levels_.size(); ++i) {
-            if (auto st = ctx_.cancel.check(); !st) {
+        if (p_.scallop) {
+            if (auto st = scallopLevels(levelProgress); !st) {
                 return tl::unexpected(st.error());
             }
-            levelProgress.set(static_cast<double>(i) / static_cast<double>(levels_.size()));
-            if (auto st = level(levels_[i]); !st) {
-                return tl::unexpected(st.error());
+        } else {
+            for (std::size_t i = 0; i < levels_.size(); ++i) {
+                if (auto st = ctx_.cancel.check(); !st) {
+                    return tl::unexpected(st.error());
+                }
+                levelProgress.set(static_cast<double>(i) / static_cast<double>(levels_.size()));
+                if (auto st = level(levels_[i]); !st) {
+                    return tl::unexpected(st.error());
+                }
             }
         }
         for (const auto& [what, w] : blocked_) {
@@ -606,7 +624,8 @@ private:
             }
         }
         std::vector<char> keep(n, 1);
-        if (p_.minSlope > 0) {
+        std::vector<double> slope(n, 1e12); // op.h SLOPE, as a tangent (not measured: steep)
+        if (p_.minSlope > 0 || p_.scallop) {
             const double h = static_cast<double>(gs_) / 2;
             for (std::size_t k = 0; k < n; ++k) {
                 if (!flagB[k]) {
@@ -616,7 +635,8 @@ private:
                 const auto [nx, ny] = normal[k];
                 const double toPart = static_cast<double>(tip(along(loop.pts[k], nx, ny, -h)) - z) / h;
                 const double away = static_cast<double>(z - tip(along(loop.pts[k], nx, ny, h))) / h;
-                keep[k] = std::max(toPart, away) >= tanMin_ ? 1 : 0;
+                slope[k] = std::max(toPart, away);
+                keep[k] = p_.minSlope <= 0 || slope[k] >= tanMin_ ? 1 : 0;
             }
             std::vector<char> filled = keep;
             for (std::size_t k = 0; k < n; ++k) {
@@ -668,6 +688,14 @@ private:
                         w.at = loop.pts[k];
                         w.z = z;
                     }
+                }
+            }
+        }
+        // op.h LEVELS, SCALLOP: the largest step to the next level that each kept point allows.
+        if (p_.scallop) {
+            for (std::size_t k = 0; k < n; ++k) {
+                if (keep[k] != 0) {
+                    levelStep_ = std::min(levelStep_, scallopStep(slope[k]));
                 }
             }
         }
@@ -886,24 +914,120 @@ private:
         }
     }
 
-    Status level(Nm z)
+    // One level's kept runs (op.h AT EACH LEVEL up to KEPT); in scallop mode also levelStep_, the largest step to the
+    // next level its kept points allow.
+    struct Analysed {
+        Waterline3dLevel rep;
+        std::vector<Run> runs;
+        Nm step = 0; // scallop mode: levelStep_ rounded down; 0 without kept points
+    };
+    Result<Analysed> analyse(Nm z)
     {
         std::vector<Run> loops;
         std::vector<std::vector<bool>> inB, exact;
         if (auto st = contours(z, loops, inB, exact); !st) {
-            return st;
+            return tl::unexpected(st.error());
         }
-        Waterline3dLevel rep;
-        rep.z = z;
-        rep.loops = loops.size();
-        std::vector<Run> runs;
+        Analysed a;
+        a.rep.z = z;
+        a.rep.loops = loops.size();
+        levelStep_ = std::numeric_limits<double>::infinity();
         for (std::size_t i = 0; i < loops.size(); ++i) {
+            if (auto st = ctx_.cancel.check(); !st) {
+                return tl::unexpected(st.error());
+            }
+            loopRuns(std::move(loops[i]), inB[i], z, a.runs);
+        }
+        a.rep.runs = a.runs.size();
+        if (std::isfinite(levelStep_)) {
+            a.step = std::max<Nm>(kWaterlineMinScallopStepNm, static_cast<Nm>(std::floor(levelStep_)));
+        }
+        return a;
+    }
+
+    Status level(Nm z)
+    {
+        auto a = analyse(z);
+        if (!a) {
+            return tl::unexpected(a.error());
+        }
+        emitLevel(std::move(*a));
+        return {};
+    }
+
+    // op.h LEVELS, SCALLOP: the step a kept point of slope tangent t allows (nm), the slope taken as at least
+    // max(minSlope, kWaterlineScallopMinSlopeDeg).
+    double scallopStep(double t) const
+    {
+        const double te = std::max(t, tanScallop_);
+        if (te >= 1e11) {
+            return scallopSpan_ <= 0 ? std::numeric_limits<double>::infinity() : scallopSpan_ * 1e6;
+        }
+        const double root = dmath::sqrt(1.0 + te * te);
+        return scallopSpan_ <= 0 ? p_.scallopHeight * 1e6 * root : scallopSpan_ * 1e6 * te / root;
+    }
+
+    // op.h LEVELS, SCALLOP: from the top down, each next level one step below, the step the smaller of the stepdown
+    // and what the kept points of this level and of the next allow (the next level tried again closer, at most
+    // kWaterlineScallopTries times, while its own points want a smaller step).
+    Status scallopLevels(Progress& progress)
+    {
+        const Nm top = plan_.top, bottom = plan_.bottom;
+        if (top <= bottom) {
+            return {};
+        }
+        Nm z = std::max(bottom, top - stepdown_);
+        std::optional<Analysed> cur;
+        {
+            auto a = analyse(z);
+            if (!a) {
+                return tl::unexpected(a.error());
+            }
+            cur = std::move(*a);
+        }
+        std::size_t count = 1;
+        while (true) {
             if (auto st = ctx_.cancel.check(); !st) {
                 return st;
             }
-            loopRuns(std::move(loops[i]), inB[i], z, runs);
+            progress.set(static_cast<double>(top - z) / static_cast<double>(top - bottom));
+            const Nm here = cur->step;
+            Analysed done = std::move(*cur);
+            emitLevel(std::move(done));
+            if (z <= bottom) {
+                break;
+            }
+            Nm step = here > 0 ? std::min(stepdown_, here) : stepdown_;
+            std::optional<Analysed> next;
+            for (int tries = 0;; ++tries) {
+                const Nm zn = std::max(bottom, z - step);
+                auto a = analyse(zn);
+                if (!a) {
+                    return tl::unexpected(a.error());
+                }
+                const Nm there = a->step;
+                if (there <= 0 || there >= z - zn || tries + 1 >= kWaterlineScallopTries || zn == z - 1) {
+                    next = std::move(*a);
+                    z = zn;
+                    break;
+                }
+                step = std::max<Nm>(1, std::min(step - 1, there));
+            }
+            cur = std::move(next);
+            if (++count > kWaterlineMaxLevels) {
+                return failure(ErrorCode::InvalidArgument, "The scallop height would need more than " +
+                                                               std::to_string(kWaterlineMaxLevels) +
+                                                               " levels: make it larger");
+            }
         }
-        rep.runs = runs.size();
+        return {};
+    }
+
+    void emitLevel(Analysed a)
+    {
+        const Nm z = a.rep.z;
+        Waterline3dLevel& rep = a.rep;
+        std::vector<Run>& runs = a.runs;
         if (!p_.climb) {
             for (Run& r : runs) {
                 std::reverse(r.pts.begin(), r.pts.end());
@@ -951,7 +1075,6 @@ private:
             }
         }
         plan_.levels.push_back(rep);
-        return {};
     }
 
     const GenerateInput& in_;
@@ -961,6 +1084,8 @@ private:
     const s3::FinishSurface* surf_ = nullptr;
     Nm stepdown_ = 0, gs_ = 0, mu_ = 0, sigma_ = 0;
     double tanMin_ = 0;
+    double scallopSpan_ = 0, tanScallop_ = 0; // op.h LEVELS, SCALLOP: mm; the slope floor as a tangent
+    double levelStep_ = 0;                    // nm: the smallest step the current level's kept points allow
     Nm x0_ = 0, y0_ = 0;
     std::int64_t nx_ = 0, ny_ = 0;
     geom2d::Regions gridArea_; // THE GRID's extent

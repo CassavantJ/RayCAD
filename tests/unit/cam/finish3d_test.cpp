@@ -1425,4 +1425,101 @@ TEST_CASE("parallel3d: slope limits through the invariant checker", "[cam][finis
     }
 }
 
+// ================================== waterline3d: constant scallop ==================================
+
+namespace {
+
+// waterline3d over the dome part with a 6 mm ball and the given extra parameters.
+Run domeWaterline(const std::string& extra)
+{
+    const ResolvedGeometry g = ct::geometryOn(domePart(), {}, 3);
+    const auto type = ops::makeWaterline3dOperationType();
+    const Operation op = finishOp("waterline3d", R"({"stepdown":1,"sampleStep":0.25)" + extra + "}");
+    return generate(*type, op, ballMill(6), g);
+}
+
+// The levels that cut the dome, top down: Z and the mean slope (degrees) of their cut end points on it.
+std::vector<std::pair<double, double>> domeLevels(const Toolpath& p)
+{
+    std::map<double, std::pair<double, int>> byZ;
+    for (const Vec3& q : endsOf(p, MoveRole::Cut)) {
+        const double a = domeSlope(q.x, q.y, q.z, 3);
+        if (a >= 0) {
+            auto& [sum, n] = byZ[q.z];
+            sum += a;
+            ++n;
+        }
+    }
+    std::vector<std::pair<double, double>> out;
+    for (auto it = byZ.rbegin(); it != byZ.rend(); ++it) {
+        out.emplace_back(it->first, it->second.first / it->second.second);
+    }
+    return out;
+}
+
+// The scallop a ball of radius rb leaves on a sphere of radius R between two of its positions whose centres (at R + rb
+// from the sphere's centre) are `dphi` radians apart: how far the point where the two balls' surfaces meet lies above
+// the sphere (exact for the sphere; the plane's formula, which the operation uses, is never smaller on a dome).
+double sphereCusp(double R, double rb, double dphi)
+{
+    const double rho = R + rb, half = dphi / 2;
+    const double across = rho * std::sin(half);
+    return rho * std::cos(half) - std::sqrt(std::max(0.0, rb * rb - across * across)) - R;
+}
+
+} // namespace
+
+TEST_CASE("waterline3d: constant scallop levels on a dome", "[cam][finish3d][waterline3d]")
+{
+    const double h = 0.01;
+    const Run scallop = domeWaterline(R"(,"stepdownMode":"scallop","scallopHeight":0.01)");
+    const auto levels = domeLevels(scallop.path);
+    REQUIRE(levels.size() >= 10);
+    double worst = 0, dzSteep = 0, dzShallow = 1e9;
+    std::size_t pairs = 0;
+    for (std::size_t k = 0; k + 1 < levels.size(); ++k) {
+        const auto [z1, a1] = levels[k];
+        const auto [z2, a2] = levels[k + 1];
+        INFO("levels Z " << z1 << " (" << a1 << " degrees) and Z " << z2 << " (" << a2 << " degrees)");
+        CHECK(a2 > a1); // down the dome, steeper
+        if (a1 < 30) {
+            continue; // the upper level is not within the slope limit: its scallop is not set (op.h LEVELS, SCALLOP)
+        }
+        ++pairs;
+        const double cusp = sphereCusp(kDomeR, 3, (a2 - a1) * ct::kPi / 180);
+        CHECK(cusp <= h + 0.001);
+        worst = std::max(worst, cusp);
+        if (a1 < 40) {
+            dzShallow = std::min(dzShallow, z1 - z2);
+        }
+        if (a1 > 50) {
+            dzSteep = std::max(dzSteep, z1 - z2);
+        }
+    }
+    INFO(levels.size() << " levels on the dome, " << pairs << " pairs within the slope limit; worst scallop " << worst
+                       << " mm; step " << dzShallow << " mm near 30 degrees, " << dzSteep << " mm above 50");
+    CHECK(pairs >= 8);
+    CHECK(worst > 0.5 * h);           // not needlessly dense
+    CHECK(dzSteep > 1.3 * dzShallow); // the step follows the slope
+    // The constant stepdown (the default) is unchanged by the new parameters at their defaults, and its 1 mm levels
+    // leave far more on the dome.
+    const Run constant = domeWaterline("");
+    CHECK(sameMoves(constant.path, domeWaterline(R"(,"stepdownMode":"constant","scallopHeight":0.005)").path));
+    const auto coarse = domeLevels(constant.path);
+    REQUIRE(coarse.size() >= 2);
+    CHECK(coarse.size() < levels.size());
+}
+
+TEST_CASE("waterline3d: constant scallop levels through the invariant checker", "[cam][finish3d][waterline3d][slow]")
+{
+    const ResolvedGeometry g = ct::geometryOn(domePart(), {}, 3);
+    const lib::Tool tool = ballMill(6);
+    const std::string extra = R"(,"stepdownMode":"scallop","scallopHeight":0.01)";
+    const Operation op = finishOp("waterline3d", R"({"stepdown":1,"sampleStep":0.25)" + extra + "}");
+    const Run run = domeWaterline(extra);
+    const auto found = checkDome(run.path, op, g, tool);
+    INFO(invariants::describe(found));
+    CHECK(found.empty());
+}
+
 } // namespace ray::cam

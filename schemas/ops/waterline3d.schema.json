@@ -9,17 +9,37 @@
   "x-cuttingUsed": ["rpm", "clockwise", "feedCut", "feedPlunge", "coolant"],
   "x-geometry": { "kind": "face", "count": "any", "description": "Click the faces to finish, or pick none to finish the whole part." },
   "x-toolTypes": ["ballEndMill", "bullEndMill", "flatEndMill"],
-  "x-propertyOrder": ["stepdown", "minSlope", "direction", "stockToLeaveRadial", "stockToLeaveAxial", "tolerance",
-                      "sampleStep", "boundaryOffset"],
+  "x-propertyOrder": ["stepdownMode", "stepdown", "scallopHeight", "minSlope", "direction", "stockToLeaveRadial",
+                      "stockToLeaveAxial", "tolerance", "sampleStep", "boundaryOffset"],
   "properties": {
+    "stepdownMode": {
+      "title": "Levels",
+      "description": "How far apart the levels are: a constant stepdown, or as close as a scallop height needs where the part is steeper than the slope limit (closer on shallower slopes, never farther than the stepdown).",
+      "enum": ["constant", "scallop"],
+      "x-enumTitles": ["Constant stepdown", "Scallop height"],
+      "x-enumDescriptions": ["Every level one stepdown below the last", "Each level as far below the last as the scallop height allows on the slopes it cuts, at most the stepdown"],
+      "default": "constant",
+      "x-storeDefault": false
+    },
     "stepdown": {
       "title": "Stepdown",
-      "description": "Height between levels (a constant step, not a constant scallop). On a wall at an angle a from vertical a ball leaves cusps about (stepdown tan a) squared over 8 times its radius deep.",
+      "description": "Height between levels (constant stepdown), or the largest height between them (scallop height). On a wall at an angle a from vertical a ball leaves cusps about (stepdown tan a) squared over 8 times its radius deep.",
       "type": "number",
       "minimum": 0.001,
       "maximum": 100,
       "default": 0.5,
       "x-unit": "length"
+    },
+    "scallopHeight": {
+      "title": "Scallop height",
+      "description": "The highest ridge left between neighbouring levels where the part is steeper than the slope limit (from the tool's corner radius and the slope at each contour point). Where the part is shallower than 5 degrees the levels do not follow it.",
+      "type": "number",
+      "minimum": 0.0001,
+      "maximum": 5,
+      "default": 0.005,
+      "x-unit": "length",
+      "x-relevantWhen": { "stepdownMode": ["scallop"] },
+      "x-storeDefault": false
     },
     "minSlope": {
       "title": "Steeper than",

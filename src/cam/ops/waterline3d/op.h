@@ -21,9 +21,21 @@
 // boundary offset), grown by two steps, whatever B is (so its edge stays free); D at every node (the drop-cutter,
 // exact). The grid only finds where contours are: no emitted point and no chord relies on it for safety.
 //
-// LEVELS (constant stepdown, not constant scallop). Top: the highest D at a node inside B. Bottom: the part's lowest
-// point plus the axial stock (finishing.h FLOOR). z_i = top - i stepdown while above the bottom, then the bottom.
-// At most kWaterlineMaxLevels.
+// LEVELS (`stepdownMode` "constant", the default: constant stepdown, not constant scallop). Top: the highest D at a
+// node inside B. Bottom: the part's lowest point plus the axial stock (finishing.h FLOOR). z_i = top - i stepdown while
+// above the bottom, then the bottom. At most kWaterlineMaxLevels.
+// SCALLOP (`stepdownMode` "scallop", `scallopHeight` h; both "x-storeDefault": false). The levels are chosen one at a
+// time from the top down so the scallop between neighbouring contours stays at most h where the part is within the
+// slope limit; `stepdown` is then the largest step. On a slope at angle a from level, two contacts of the tool's corner
+// (radius c) dz apart in height are dz / sin a apart along the slope, and the cusp between them is c - sqrt(c^2 -
+// (dz / sin a)^2 / 4) (the plane's formula; on a convex face the true cusp is smaller): it is at most h when dz <=
+// s sin a, s = 2 sqrt(h (2c - h)) (2c when h >= c). A flat end mill (c = 0) leaves a step whose corner stands
+// dz cos a off the slope: dz <= h / cos a. Each kept point of a level (KEPT below; a is its SLOPE angle, taken as at
+// least max(minSlope, kWaterlineScallopMinSlopeDeg): a waterline at a shallower slope would need levels closer than the
+// stepdown's purpose, so there the scallop is not held) allows such a step; the next level is the smallest of them (and
+// the stepdown) below this one, at least kWaterlineMinScallopStepNm, and is worked out; if its own kept points allow
+// less (a slope that gets shallower going down), it is tried again that much below this level, at most
+// kWaterlineScallopTries times. A level with no kept point allows the stepdown. The last level is the bottom.
 //
 // AT EACH LEVEL:
 //   CONTOURS. Marching squares on the nodes (free: D <= z), saddles decided by D at the cell's centre; each crossing
@@ -83,6 +95,9 @@ namespace ray::cam::ops {
 inline constexpr Nm kBisectNm = 500; // waterline3d CONTOURS: the bisection's last bracket
 inline constexpr std::size_t kWaterlineMaxLevels = 10'000;
 inline constexpr std::size_t kWaterlineMaxNodes = 16'000'000;
+inline constexpr double kWaterlineScallopMinSlopeDeg = 5; // waterline3d LEVELS, SCALLOP: shallower counts as this
+inline constexpr Nm kWaterlineMinScallopStepNm = 1'000;   // waterline3d LEVELS, SCALLOP: the smallest step
+inline constexpr int kWaterlineScallopTries = 4;          // waterline3d LEVELS, SCALLOP: tries of the next level
 
 enum class Waterline3dStage { Checks, Full };
 
