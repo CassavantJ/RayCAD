@@ -75,68 +75,6 @@ double mm2(double nm2)
     return nm2 / 1e12;
 }
 
-// RINGS, as moves (op.h): the spans of a closed ring made fit for the toolpath. An arc whose end is its start inside a
-// path of more spans (geom2d: a whole circle) is removed: the offsets and booleans can leave one where an arc a few
-// nanometres long rounds to a single point, and cut as a whole circle it would run round the obstacle's vertex. An arc
-// whose chord is under geom2d::kMinArcChord becomes a line (its sagitta is far under a nanometre for any radius the
-// offsets make). An arc whose ends are not the same distance from its centre (to 1 nm; the offsets' intersections of
-// nearly tangent curves can leave an end tens of nanometres off) is centred again on the perpendicular bisector of its
-// ends, on the same side, with their mean distance as radius; it becomes a line if that still does not fit.
-Path forMoves(const Path& in)
-{
-    Path p = in;
-    p.spans.clear();
-    Pt at = in.start;
-    const auto dist = [](Pt a, Pt b) {
-        const double dx = static_cast<double>(b.x - a.x), dy = static_cast<double>(b.y - a.y);
-        return std::sqrt(dx * dx + dy * dy);
-    };
-    for (const geom2d::Span& sp : in.spans) {
-        if (sp.kind == geom2d::SpanKind::Line) {
-            if (!(sp.end == at)) {
-                p.spans.push_back(sp);
-                at = sp.end;
-            }
-            continue;
-        }
-        if (sp.end == at) {
-            if (in.spans.size() > 1) {
-                continue; // a whole circle in a path of more spans
-            }
-            p.spans.push_back(sp);
-            continue;
-        }
-        const double chord = dist(at, sp.end);
-        geom2d::Span out = sp;
-        if (chord < static_cast<double>(geom2d::kMinArcChord)) {
-            out = geom2d::Span{geom2d::SpanKind::Line, sp.end, {}, 0};
-        } else {
-            const double ds = dist(at, sp.centre), de = dist(sp.end, sp.centre);
-            if (std::abs(ds - de) > 1.0) {
-                const double r = (ds + de) / 2;
-                const double mx = (static_cast<double>(at.x) + static_cast<double>(sp.end.x)) / 2;
-                const double my = (static_cast<double>(at.y) + static_cast<double>(sp.end.y)) / 2;
-                const double nx = -static_cast<double>(sp.end.y - at.y) / chord;
-                const double ny = static_cast<double>(sp.end.x - at.x) / chord;
-                const double side =
-                    (static_cast<double>(sp.centre.x) - mx) * nx + (static_cast<double>(sp.centre.y) - my) * ny;
-                const double h = std::sqrt(std::max(0.0, r * r - chord * chord / 4)) * (side < 0 ? -1.0 : 1.0);
-                const Pt c{geom2d::roundNm(mx + nx * h), geom2d::roundNm(my + ny * h)};
-                const double rs = dist(at, c), re = dist(sp.end, c);
-                if (std::abs(rs - re) <= 1.0) {
-                    out.centre = c;
-                    out.radius = geom2d::roundNm((rs + re) / 2);
-                } else {
-                    out = geom2d::Span{geom2d::SpanKind::Line, sp.end, {}, 0};
-                }
-            }
-        }
-        p.spans.push_back(out);
-        at = sp.end;
-    }
-    return p;
-}
-
 // A ring to cut: its path, the piece of the room it lies in, and its offset from the room's edge (in stepovers).
 struct Ring {
     Path path;
@@ -543,7 +481,7 @@ private:
                     return st;
                 }
                 Path path = p_.climb ? r.path : geom2d::reverse(r.path);
-                path = forMoves(startNearest(forMoves(path)));
+                path = startNearest(path);
                 prove(path, z, rep);
             }
         }

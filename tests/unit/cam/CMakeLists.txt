@@ -165,6 +165,7 @@ add_subdirectory(invariants)
 # the integer goldens (tests/golden/geom2d) and, tagged [wallclock], the 500-loop timing and the cancel latency.
 # src/ for the private header (cam/geom2d.h), tests/unit/kernel for the profile builders.
 add_executable(ray_cam_geom2d_tests
+    geom2d_arc_ends_test.cpp # arcs inside paths never whole circles, arc ends on their circles (after flatarea3d)
     geom2d_basic_test.cpp
     geom2d_degenerate_test.cpp # degenerate and near-degenerate sweeps, fitted arc ends (shared-code fixes after T-056)
     geom2d_fit_test.cpp

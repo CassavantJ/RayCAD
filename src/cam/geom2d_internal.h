@@ -185,6 +185,17 @@ inline double spanLength(Pt start, const Span& s)
 // The vertices of a path: start, then every span end (a closed path's last end, equal to start, is left out).
 std::vector<Pt> vertices(const Path& p);
 
+// ARC ENDS (geom2d.cpp): every arc end of `p` brought within kArcEndTolerance of its circle, a junction of a line and
+// an arc onto the arc's circle (the line takes the difference), an arc whose ends still miss its circle centred again
+// on the perpendicular bisector of its ends. Spans are neither added nor removed. For the results of the offsets and
+// booleans, whose junctions of nearly tangent curves can miss a circle by tens of nanometres.
+inline constexpr double kArcEndTolerance = 1.0; // nm; the contract (geom2d.h Span) allows 1.25, the IR 2
+void settleArcEnds(Path& p);
+// Removes every span of a path of more than one span that ends where it starts (geom2d.h Span: inside such a path an
+// arc to its own start would read as a whole circle; a line to its start is nothing). `parallel` (may be null), one
+// entry per span, loses the same entries.
+void dropZeroLength(Path& p, std::vector<int>* parallel = nullptr);
+
 // Cancellation poll every `every` steps.
 inline Status poll(JobContext& ctx, std::size_t step, std::size_t every = 256)
 {

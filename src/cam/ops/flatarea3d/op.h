@@ -28,9 +28,9 @@
 // to its chord inside a curved face (the raise).
 //
 // RINGS (as pocket2d's). A shrunk by k s, k = 0, 1, ... while anything is left, s = toNm(D * stepover / 100) (at most
-// 2 f: refused above); every loop of every ring a closed pass at z (an arc whose end is its start inside a path of
-// more spans, which an offset can leave where a few nanometres of arc round to one point, is removed: it would be cut
-// as a whole circle). COVERAGE: the area the flat can reach, T = the
+// 2 f: refused above); every loop of every ring a closed pass at z, as geom2d's offsets and startAt make it (no arc to
+// its own start inside a path, arc ends on their circles: geom2d.h Span) and appendMoves writes it (an arc a post
+// would round to one point written as a line). COVERAGE: the area the flat can reach, T = the
 // faces within A grown by f; what the rings' flats sweep (each ring is the edge of a region R of A shrunk, so its flat
 // sweeps exactly R grown by f less R shrunk by f); what is left of T, shrunk by kFlatScallopNm (an uncut strip narrower
 // than 10 um is accepted), in pieces of kFlatLeftMm2 or more (smaller ones are the offsets' own rounding where arcs
