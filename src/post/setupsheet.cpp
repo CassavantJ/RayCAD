@@ -327,6 +327,8 @@ std::string operationWords(const cam::Operation& op, const std::map<std::string,
         return "3D waterline finishing";
     if (t == "scallop3d") // gap B3
         return "3D scallop finishing";
+    if (t == "pencil3d") // gap B3
+        return "3D pencil finishing";
     if (t == "drill") {
         const std::string cycle = stringOf(params, "cycle");
         if (cycle == "spot")

@@ -31,6 +31,12 @@ std::vector<std::vector<Pt>> polygonsOf(const geom2d::Regions& regions)
     return out;
 }
 
+double len2(Pt a, Pt b)
+{
+    const double dx = static_cast<double>(b.x - a.x), dy = static_cast<double>(b.y - a.y);
+    return dx * dx + dy * dy;
+}
+
 double segmentDistance(Pt p, Pt a, Pt b)
 {
     const double ax = static_cast<double>(a.x), ay = static_cast<double>(a.y);
@@ -389,20 +395,20 @@ void sharpenContours(const ClGrid& g, std::span<const double> dist, std::span<co
             const Pt p0 = l.pts[(k + n - 1) % n], p1 = l.pts[k], p2 = l.pts[(k + 1) % n], p3 = l.pts[(k + 2) % n];
             const double ux = static_cast<double>(p1.x - p0.x), uy = static_cast<double>(p1.y - p0.y);
             const double vx = static_cast<double>(p3.x - p2.x), vy = static_cast<double>(p3.y - p2.y);
-            const double lu = std::hypot(ux, uy), lv = std::hypot(vx, vy);
+            const double lu = std::sqrt(ux * ux + uy * uy), lv = std::sqrt(vx * vx + vy * vy);
             if (!(lu > 0) || !(lv > 0)) {
                 continue;
             }
             const double cross = ux * vy - uy * vx, dot = ux * vx + uy * vy;
-            if (std::abs(std::atan2(cross, dot)) <= kSharpTurnRad) {
+            if (std::abs(dmath::atan2(cross, dot)) <= kSharpTurnRad) {
                 continue;
             }
             // p1 + s u = p2 + t v.
             const double wx = static_cast<double>(p2.x - p1.x), wy = static_cast<double>(p2.y - p1.y);
             const double s = (wx * vy - wy * vx) / cross, t = (wx * uy - wy * ux) / cross;
             const Pt x{p1.x + geom2d::roundNm(ux * s), p1.y + geom2d::roundNm(uy * s)};
-            const double d1 = std::hypot(static_cast<double>(x.x - p1.x), static_cast<double>(x.y - p1.y));
-            const double d2 = std::hypot(static_cast<double>(x.x - p2.x), static_cast<double>(x.y - p2.y));
+            const double d1 = std::sqrt(len2(x, p1));
+            const double d2 = std::sqrt(len2(x, p2));
             // On the right of the chord p1 -> p2 (the smaller distance), within a step of both ends.
             const double side = wx * static_cast<double>(x.y - p1.y) - wy * static_cast<double>(x.x - p1.x);
             if (s > 0 && t < 0 && d1 <= reach && d2 <= reach && side < 0) {

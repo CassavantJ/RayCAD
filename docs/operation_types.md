@@ -6,7 +6,7 @@ first one and is the example throughout; the milling types (T-052 to T-056) foll
 
 ## The types
 
-Fourteen types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin_ops.cpp`), each with its schema in
+Fifteen types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin_ops.cpp`), each with its schema in
 `schemas/ops/<type>.schema.json` (whose top `description` says what the type reads) and its rules in the header
 `src/cam/ops/<type>.h`:
 
@@ -25,6 +25,7 @@ Fourteen types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/bui
 | `parallel3d` | gap B3 | faces (optional) | "3D parallel finishing": straight passes at an angle one stepover apart (zigzag or one way, an optional cross pass at 90 degrees), the tip following the part as a drop-cutter finds it for the tool's true shape (flat, bull nose or ball end mill) with the radial and axial stock to leave, refined where the height changes fast so no move cuts below it; links stay down only where proven clear, else retract |
 | `waterline3d` | gap B3 | faces (optional) | "3D waterline finishing": closed contours at Z levels one stepdown apart from the top down, where the tool's true shape touches the part with its stock to leave, kept where the part is steeper than a slope limit (shallow areas are left to `parallel3d`), climb or conventional, every point and move checked with the drop-cutter, arcs fitted where they check free, stepping down from level to level where proven clear |
 | `scallop3d` | gap B3 | faces (optional) | "3D scallop finishing": passes one constant 3D stepover apart (given as a distance or as the scallop height a ball or bull nose's corner leaves), offset along the surface the tool's tip follows from the boundary inward, so the scallop stays about the same on flat, sloped and steep areas; flat, bull nose or ball end mill, climb or conventional, every point and move proven with the drop-cutter |
+| `pencil3d` | gap B3 | faces (optional) | "3D pencil finishing": passes along the concave corners where a ball or bull nose touches the part at two points at once (internal edges, fillets smaller than its corner, the feet of walls and slopes), found where the drop-cutter's contact face changes in a valley of its surface and the faces meet at the corner angle or more, with optional offset passes either side a stepover apart along the surface; every point and move proven with the drop-cutter |
 | `helicalbore` | feature gap 10 | holes | "Bore (helical)": mills a round hole or its counterbore to size with an end mill on one helix to depth, a flat circle at the bottom and an optional finishing pass (out to the wall, a circle, a helix up), climb or conventional, compensation in the computer, the control or for wear. `pocket2d` was not used: it picks floors or outlines (a through hole has none) and clears in rings per step-down |
 
 Areas bounded by picked edges (added after T-104, gaps G1 and G2 of `docs/proving/parts.md`): a part's outside cut
@@ -126,7 +127,16 @@ pass with the drape; climb puts the part not yet finished on the tool's right. I
 `src/cam/ops/scallop3d/op.h`; the test (`tests/unit/cam/finish3d_more_test.cpp`, `ray_cam_finish3d_more_tests`, the
 invariant checker's cases in `ray_cam_finish3d_more_slow`) runs it on a part with a 25 degree ramp, a plateau, a boss
 with a fillet smaller than the tools' corner, a sphere cap and a pocket, and measures the scallop square to the ramp
-against the flat-face value.
+against the flat-face value. `pencil3d` ("3D pencil finishing", a ball or bull nose end mill) labels each grid node
+with the part's face its drop came from; on every grid edge between two labels it bisects from the lower node to
+where the contact changes, and keeps that point when D bends up there (a valley, not the ridge a convex edge makes)
+and the faces meet at the corner angle or more (the larger of the contact triangles' normals and the turn of D's
+profile, which covers a cliff of D whose upper contact lies on an edge); the points are joined cell by cell into
+chains, moved half the tolerance to the lower face's side (so the chords across a curved corner do not climb the wall
+beside it), and laid with the drape; offset passes are contours of the distance along the surface from the chains
+(none round a chain's ends). Its rules are in `src/cam/ops/pencil3d/op.h`; its test, in the same file, finds the
+boss's fillet all round, the pocket's floor-to-wall corner with a bull nose, and the ramp's 25 degree foot only when
+the corner angle is below 25 degrees.
 
 Known limits of the types as they are: `pocket2d` takes the walls as vertical (the footprint at the floor);
 `chamfer2d` and `engrave` take edges only (their generators refuse faces); geometry is picked on model faces and

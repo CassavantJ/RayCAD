@@ -1,4 +1,4 @@
-// More 3D finishing (gap B3): scallop3d, and what it stands on beyond the drop-cutter
+// More 3D finishing (gap B3): scallop3d and pencil3d, and what they stand on beyond the drop-cutter
 // (src/cam/ops/surface3d/cl_grid.h: the surface on a grid, contours, the distance along it; drape.h: a pass laid on the
 // surface with every move proven). The part: a block with a 25 degree ramp up to a plateau, a round boss with a
 // concave fillet of radius 2 at its base (smaller than the 4 mm radius of the tools), a sphere cap and a rounded
@@ -6,10 +6,12 @@
 // leave 0 and above 0, through the independent invariant checker (tests/unit/cam/invariants: the tool as a solid of
 // revolution against the part meshed at 1 um, every feed move and rapid; in the slow tier) and through a second check
 // written here: the tool's lower surface sampled along every move against the part's analytic top heights. Then: no
-// rapid below the stock top, and whether the type did its job (scallop: the scallop height on the ramp). Hidden
+// rapid below the stock top, and whether the type did its job (scallop: the scallop height on the ramp; pencil: the
+// tool resting where it touches both sides of the boss's fillet, the pocket's corner, the ramp's foot). Hidden
 // ("[.measure]"): a 100 x 100 mm part's generation time.
 #include "pocket2d_test_util.h"
 
+#include "cam/ops/pencil3d/op.h"
 #include "cam/ops/scallop3d/op.h"
 #include "cam/ops/surface3d/cl_grid.h"
 #include "cam/ops/surface3d/drape.h"
@@ -722,6 +724,148 @@ TEST_CASE("scallop3d: the scallop height on the ramp and on the level top", "[ca
     CHECK(worstTop <= target + 0.0101);
 }
 
+// ================================== pencil3d ==================================
+
+namespace {
+
+// Whether a cut of the toolpath passes the tool's tip within `xy` mm of (x, y) (seen from above) and `dz` mm of z.
+bool visits(const Toolpath& p, double x, double y, double z, double xy = 0.05, double dz = 0.012)
+{
+    for (const Pos& q : positions(p, 0.02)) {
+        if (!q.rapid && p.moves[q.move].role == MoveRole::Cut && std::hypot(q.x - x, q.y - y) <= xy &&
+            std::abs(q.z - z) <= dz) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("pencil3d: registered with its schema, and its refusals", "[cam][finish3d_more][pencil3d]")
+{
+    OperationRegistry registry;
+    registerBuiltinOperationTypes(registry);
+    const ResolvedGeometry g = ct::geometryOn(morePart(), {}, 3);
+    const lib::MachineDef m = ct::machine();
+    const IOperationType* t = registry.find("pencil3d");
+    REQUIRE(t != nullptr);
+    CHECK(t->paramsSchemaJson() == ct::readText(std::string(RAY_SCHEMA_DIR) + "/ops/pencil3d.schema.json"));
+    const Operation op = finishOp("pencil3d", "{}");
+    CHECK(t->validate(GenerateInput{op, ballMill(8), nullptr, m, g}));
+    CHECK(t->validate(GenerateInput{op, ct::endMill(8, 30, 1), nullptr, m, g}));
+    auto st = t->validate(GenerateInput{op, ct::endMill(8), nullptr, m, g});
+    REQUIRE_FALSE(st);
+    CHECK_THAT(st.error().message, ContainsSubstring("ball or bull nose end mill"));
+    lib::Tool drill = ct::endMill(6);
+    drill.type = lib::ToolType::Drill;
+    st = t->validate(GenerateInput{op, drill, nullptr, m, g});
+    REQUIRE_FALSE(st);
+    CHECK_THAT(st.error().message, ContainsSubstring("flat, bull nose or ball end mill"));
+}
+
+// Did it do its job: the tool runs where it touches both sides of each corner sharper than the angle. A ball of
+// radius 4 beside the boss (a wall of radius 6 standing 8 high, its fillet of radius 2 smaller than the ball) rests on
+// the floor and against the wall with its axis 10 from the boss's axis and its tip on the floor (Z 0); a bull nose
+// (flat 3, corner 1) in the pocket rests on its floor (Z -5) and against its wall y = 38 with its axis at y = 42; the
+// ball at the 25 degree ramp's foot rests on the floor and the ramp with its axis at x = 5 + 4 (cos 25 - 1) / sin 25
+// = 4.113, found with a corner angle of 20 degrees, not with 30.
+TEST_CASE("pencil3d: the tool runs where it touches both sides of the corners", "[cam][finish3d_more][pencil3d]")
+{
+    const ResolvedGeometry g = ct::geometryOn(morePart(), {}, 3);
+    const lib::MachineDef m = ct::machine();
+    const auto type = ops::makePencil3dOperationType();
+    SECTION("ball 8: the boss's fillet, all round; the ramp's foot only at 20 degrees")
+    {
+        const ToolCase tc = ball8();
+        for (const double angle : {30.0, 20.0}) {
+            const Operation op = finishOp("pencil3d", R"({"minAngle":)" + std::to_string(angle) + "}");
+            JobContext ctx;
+            auto plan = ops::planPencil3d(GenerateInput{op, tc.tool, nullptr, m, g}, ctx);
+            REQUIRE(plan);
+            const Run run = generate(*type, op, tc.tool, g);
+            std::size_t round = 0;
+            for (int k = 0; k < 36; ++k) {
+                const double a = k * 10 * ct::kPi / 180;
+                round += visits(run.path, 60 + 10 * std::cos(a), 20 + 10 * std::sin(a), 0) ? 1 : 0;
+            }
+            std::size_t foot = 0;
+            for (int k = 0; k <= 16; ++k) {
+                foot += visits(run.path, 4.113, 9 + k, 0) ? 1 : 0;
+            }
+            std::printf("pencil3d ball 8 at %.0f degrees: %zu crossings, %zu corner points, %zu chains, %zu moves, cut "
+                        "%.1f mm, %.2f s; the boss's corner visited at %zu of 36 angles, the ramp's foot at %zu of 17 "
+                        "points\n",
+                        angle, plan->crossings, plan->corners, plan->chains.size(), run.path.moves.size(),
+                        run.path.stats.cutLengthMm, run.seconds, round, foot);
+            CHECK(round == 36);
+            if (angle < 25) {
+                CHECK(foot == 17);
+            } else {
+                CHECK(foot == 0);
+            }
+            checkFinish("pencil3d", run.path, op, g, tc, 0, 0, run.seconds, false, 0.1, 8, 32);
+        }
+    }
+    SECTION("bull 8 r1: the pocket's floor and wall")
+    {
+        const ToolCase tc = bull8();
+        const Operation op = finishOp("pencil3d", "{}");
+        const Run run = generate(*type, op, tc.tool, g);
+        std::size_t along = 0;
+        for (int k = 0; k <= 13; ++k) {
+            along += visits(run.path, 56 + k, 42, -5) ? 1 : 0;
+        }
+        std::printf("pencil3d bull 8 r1: %zu moves, cut %.1f mm, %.2f s; the pocket's corner visited at %zu of 14 "
+                    "points\n",
+                    run.path.moves.size(), run.path.stats.cutLengthMm, run.seconds, along);
+        CHECK(along == 14);
+        checkFinish("pencil3d", run.path, op, g, tc, 0, 0, run.seconds, false, 0.1, 8, 32);
+    }
+}
+
+TEST_CASE("pencil3d: offset passes either side, a light gouge check with stock to leave",
+          "[cam][finish3d_more][pencil3d][gouge]")
+{
+    const ResolvedGeometry g = ct::geometryOn(morePart(), {}, 3);
+    const lib::MachineDef m = ct::machine();
+    const auto type = ops::makePencil3dOperationType();
+    for (const ToolCase& tc : {ball8(), bull8()}) {
+        INFO(tc.name);
+        const Operation op =
+            finishOp("pencil3d", R"({"passes":2,"stepover":0.6,"stockToLeaveRadial":0.3,"stockToLeaveAxial":0.2})");
+        JobContext ctx;
+        auto plan = ops::planPencil3d(GenerateInput{op, tc.tool, nullptr, m, g}, ctx);
+        REQUIRE(plan);
+        CHECK(plan->offsetRuns > 0);
+        const Run run = generate(*type, op, tc.tool, g);
+        CHECK(run.path.moves.size() > 50);
+        CHECK(run.path.warnings.empty());
+        checkFinish("light pencil3d", run.path, op, g, tc, 0.3, 0.2, run.seconds, false, 0.1, 8, 32);
+    }
+}
+
+TEST_CASE("pencil3d: gouge free with ball and bull nose, offset passes, stock to leave 0 and above 0",
+          "[cam][finish3d_more][pencil3d][gouge][slow]")
+{
+    const ResolvedGeometry g = ct::geometryOn(morePart(), {}, 3);
+    const auto type = ops::makePencil3dOperationType();
+    for (const ToolCase& tc : {ball8(), bull8()}) {
+        for (const auto& [radial, axial] : {std::pair{0.0, 0.0}, std::pair{0.3, 0.2}}) {
+            DYNAMIC_SECTION(tc.name << " stock " << radial << "/" << axial)
+            {
+                const Operation op = finishOp("pencil3d", R"({"passes":2,"stepover":0.5,"minAngle":20,)"
+                                                          R"("stockToLeaveRadial":)" +
+                                                              std::to_string(radial) + R"(,"stockToLeaveAxial":)" +
+                                                              std::to_string(axial) + "}");
+                const Run run = generate(*type, op, tc.tool, g);
+                CHECK(run.path.moves.size() > 100);
+                checkFinish("pencil3d", run.path, op, g, tc, radial, axial, run.seconds, true);
+            }
+        }
+    }
+}
+
 // ================================== Measured by hand ==================================
 
 TEST_CASE("finish3d_more: a 100 x 100 mm part", "[cam][finish3d_more][.measure]")
@@ -745,6 +889,22 @@ TEST_CASE("finish3d_more: a 100 x 100 mm part", "[cam][finish3d_more][.measure]"
         std::printf("scallop3d 100 x 100 at 0.5 mm, 10 mm ball: %zu grid nodes, %zu levels, %zu runs (%zu half), %zu "
                     "drops, %zu staircases, %zu moves, cut %.1f mm, %.2f s, %zu warnings\n",
                     plan->gridNodes, plan->levels, plan->runs, plan->halfRuns, plan->drops, plan->staircases,
+                    path->moves.size(), path->stats.cutLengthMm, seconds, path->warnings.size());
+        CHECK(seconds < 120);
+    }
+    {
+        const Operation op = finishOp("pencil3d", R"({"passes":2,"stepover":0.5})");
+        JobContext ctx;
+        const auto t0 = std::chrono::steady_clock::now();
+        auto plan = ops::planPencil3d(GenerateInput{op, tool, nullptr, m, g}, ctx);
+        REQUIRE(plan);
+        auto path = s3::linkFinishing(plan->passes, plan->setup, *plan->surface, plan->warnings, ctx);
+        REQUIRE(path);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("pencil3d 100 x 100, 2 offset passes 0.5 apart, 10 mm ball: %zu grid nodes, %zu crossings, %zu "
+                    "corner points, %zu chains, %zu offset runs, %zu drops, %zu moves, cut %.1f mm, %.2f s, %zu "
+                    "warnings\n",
+                    plan->gridNodes, plan->crossings, plan->corners, plan->chains.size(), plan->offsetRuns, plan->drops,
                     path->moves.size(), path->stats.cutLengthMm, seconds, path->warnings.size());
         CHECK(seconds < 120);
     }

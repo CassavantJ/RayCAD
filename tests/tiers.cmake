@@ -66,8 +66,8 @@ set(RAY_SLOW_TESTS
     # six sections each and their finish checks, about 14 minutes (the checker on parallel3d's dense passes).
     ray_cam_adaptive3d_slow
     ray_cam_finish3d_slow
-    # Gap B3: scallop3d's gouge tests through the invariant checker, about 330 s (ray_cam_finish3d_more_tests keeps the
-    # unit cases, a light gouge case and the did-it-do-its-job checks).
+    # Gap B3: scallop3d's and pencil3d's gouge tests through the invariant checker, about 330 and 45 s
+    # (ray_cam_finish3d_more_tests keeps the unit cases, a light gouge case each and the did-it-do-its-job checks).
     ray_cam_finish3d_more_slow)
 
 # Disabled in the Debug configuration of an MSVC build only (see MSVC DEBUG above).

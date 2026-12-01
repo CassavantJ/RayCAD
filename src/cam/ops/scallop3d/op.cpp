@@ -302,7 +302,7 @@ private:
                 const Pt p0 = l.pts[(k + n - 1) % n], p1 = l.pts[k], p2 = l.pts[(k + 1) % n];
                 double ux = static_cast<double>(p1.x - p0.x), uy = static_cast<double>(p1.y - p0.y);
                 double vx = static_cast<double>(p2.x - p1.x), vy = static_cast<double>(p2.y - p1.y);
-                const double lu = std::hypot(ux, uy), lv = std::hypot(vx, vy);
+                const double lu = std::sqrt(ux * ux + uy * uy), lv = std::sqrt(vx * vx + vy * vy);
                 if (!(lu > 0) || !(lv > 0)) {
                     continue;
                 }
@@ -310,13 +310,13 @@ private:
                 uy /= lu;
                 vx /= lv;
                 vy /= lv;
-                const double turn = std::atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+                const double turn = dmath::atan2(ux * vy - uy * vx, ux * vx + uy * vy);
                 if (turn <= s3::kSharpTurnRad) {
                     continue; // a right turn, or a gentle one
                 }
-                const double half = std::sin((3.14159265358979323846 - turn) / 2);
+                const double half = dmath::sin((3.14159265358979323846 - turn) / 2);
                 const double len = std::min(s, s * (1 - half) / (2 * std::max(half, 1e-6)));
-                const double ox = ux - vx, oy = uy - vy, lo = std::hypot(ox, oy);
+                const double ox = ux - vx, oy = uy - vy, lo = std::sqrt(ox * ox + oy * oy);
                 const Pt tip{p1.x + geom2d::roundNm(ox / lo * len), p1.y + geom2d::roundNm(oy / lo * len)};
                 if (geom2d::locate(tip, plan_.boundary) != geom2d::Where::Outside) {
                     moved[k] = tip;
