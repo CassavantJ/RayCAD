@@ -58,6 +58,12 @@ constexpr UiCommand kModelCommands[] = {
     {"model.tool.mirror", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Mirror…"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the Mirror panel: features of a body, or a whole body, mirrored about a plane"), "", CommandContext::Model, "feature.mirror.add"},
+    {"model.tool.linearPattern", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Linear Pattern…"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the Linear Pattern panel: copies of a feature or a body along one or two directions"), "", CommandContext::Model, "feature.linear_pattern.add"},
+    {"model.tool.circularPattern", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Circular Pattern…"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the Circular Pattern panel: copies of a feature or a body about an axis"), "", CommandContext::Model, "feature.circular_pattern.add"},
     {"model.feature.edit", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Edit Feature"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the feature selected in the model tree for editing"), "", CommandContext::Global, "feature.edit"},
@@ -114,6 +120,8 @@ constexpr ToolType kTools[] = {
     {"hole", "hole", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Hole")},
     {"datum_plane", "datumPlane", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Datum Plane")},
     {"mirror", "mirror", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Mirror")}, // feature gap 7
+    {"linear_pattern", "linearPattern", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Linear Pattern")},
+    {"circular_pattern", "circularPattern", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Circular Pattern")},
 };
 
 const ToolType* toolOfType(const QString& type)
@@ -909,6 +917,21 @@ void FeatureToolModel::defaults()
     }
     if (type_ == QLatin1String("mirror"))
         values_[QStringLiteral("plane")] = QStringLiteral("yz");
+    if (type_ == QLatin1String("linear_pattern")) {
+        values_[QStringLiteral("direction")] = QStringLiteral("x");
+        values_[QStringLiteral("count")] = QStringLiteral("3");
+        values_[QStringLiteral("spacing")] = len;
+        values_[QStringLiteral("direction2")] = QString();
+        values_[QStringLiteral("count2")] = QStringLiteral("2");
+        values_[QStringLiteral("spacing2")] = len;
+        values_[QStringLiteral("flip")] = false;
+        values_[QStringLiteral("flip2")] = false;
+    } else if (type_ == QLatin1String("circular_pattern")) {
+        values_[QStringLiteral("axis")] = QStringLiteral("z");
+        values_[QStringLiteral("count")] = QStringLiteral("6");
+        values_[QStringLiteral("angle")] = QStringLiteral("360 deg");
+        values_[QStringLiteral("flip")] = false;
+    }
     // A sweep on a sketch that lies on a face of a body joins that body by default.
     if (sweepType(type_) || type_ == QLatin1String("hole")) {
         auto planeJson = sketch.isEmpty() ? Result<std::string>(tl::unexpected(Error{ErrorCode::NotFound, "", {}}))
@@ -1057,6 +1080,40 @@ void FeatureToolModel::loadFeature(const doc::Feature& f)
     }
     if (type_ == QLatin1String("mirror"))
         values_[QStringLiteral("plane")] = planeValue(p.value(QStringLiteral("plane")).toObject(), &faceRef_);
+    // A pattern's direction or axis: a model axis, or the picked edge (face) kept in faceRef_.
+    const auto dirValue = [&](const char* key, const char* pick) {
+        const QJsonObject d = p.value(QLatin1String(key)).toObject();
+        if (d.contains(QStringLiteral("principal")))
+            return d.value(QStringLiteral("principal")).toString();
+        if (d.isEmpty())
+            return QString();
+        faceRef_ = d.contains(QStringLiteral("edge")) ? d.value(QStringLiteral("edge")).toObject()
+                                                      : d.value(QStringLiteral("face")).toObject();
+        return QString::fromLatin1(pick);
+    };
+    const auto countText = [&](const char* key) {
+        const QJsonValue v = p.value(QLatin1String(key));
+        return v.isString() ? v.toString() : QLocale::c().toString(v.toDouble());
+    };
+    if (type_ == QLatin1String("linear_pattern")) {
+        values_[QStringLiteral("direction")] = dirValue("direction", "edge");
+        values_[QStringLiteral("count")] = countText("count");
+        values_[QStringLiteral("spacing")] = storedText(p.value(QStringLiteral("spacing")), false);
+        values_[QStringLiteral("flip")] = p.value(QStringLiteral("reverse")).toBool();
+        const QJsonObject d2 = p.value(QStringLiteral("direction2")).toObject();
+        values_[QStringLiteral("direction2")] = d2.value(QStringLiteral("principal")).toString();
+        if (!d2.isEmpty()) {
+            values_[QStringLiteral("count2")] = countText("count2");
+            values_[QStringLiteral("spacing2")] = storedText(p.value(QStringLiteral("spacing2")), false);
+            values_[QStringLiteral("flip2")] = p.value(QStringLiteral("reverse2")).toBool();
+        }
+    } else if (type_ == QLatin1String("circular_pattern")) {
+        values_[QStringLiteral("axis")] = dirValue("axis", "pick");
+        values_[QStringLiteral("count")] = countText("count");
+        if (p.contains(QStringLiteral("angle")))
+            values_[QStringLiteral("angle")] = storedText(p.value(QStringLiteral("angle")), true);
+        values_[QStringLiteral("flip")] = p.value(QStringLiteral("reverse")).toBool();
+    }
 }
 
 // ---------- the chosen sketch ----------
@@ -1720,6 +1777,55 @@ Result<std::string> FeatureToolModel::propsJson() const
             return fail(trf("Select a planar face in the view"));
         p.insert(QStringLiteral("plane"), *plane);
     }
+    const auto countProp = [&](const char* prop, const QString& key) {
+        const QString text = values_.value(key).toString().trimmed();
+        bool ok = false;
+        const double n = QLocale::c().toDouble(text, &ok);
+        if (ok)
+            p.insert(QLatin1String(prop), n);
+        else if (!text.isEmpty())
+            p.insert(QLatin1String(prop), text);
+        return !text.isEmpty();
+    };
+    if (type_ == QLatin1String("linear_pattern")) {
+        const QString dir = values_.value(QStringLiteral("direction")).toString();
+        if (dir == QLatin1String("edge")) {
+            if (faceRef_.isEmpty())
+                return fail(trf("Select a straight edge in the view"));
+            p.insert(QStringLiteral("direction"), QJsonObject{{QStringLiteral("edge"), faceRef_}});
+        } else {
+            p.insert(QStringLiteral("direction"), QJsonObject{{QStringLiteral("principal"), dir}});
+        }
+        if (!countProp("count", QStringLiteral("count")))
+            return fail(trf("'count' is empty: give a number"));
+        if (!setExpr(p, "spacing", QStringLiteral("spacing"), false))
+            return fail(trf("'spacing' is empty: give a length"));
+        p.insert(QStringLiteral("reverse"), values_.value(QStringLiteral("flip")).toBool());
+        const QString dir2 = values_.value(QStringLiteral("direction2")).toString();
+        if (!dir2.isEmpty()) {
+            p.insert(QStringLiteral("direction2"), QJsonObject{{QStringLiteral("principal"), dir2}});
+            if (!countProp("count2", QStringLiteral("count2")))
+                return fail(trf("'count2' is empty: give a number"));
+            if (!setExpr(p, "spacing2", QStringLiteral("spacing2"), false))
+                return fail(trf("'spacing2' is empty: give a length"));
+            p.insert(QStringLiteral("reverse2"), values_.value(QStringLiteral("flip2")).toBool());
+        }
+    } else if (type_ == QLatin1String("circular_pattern")) {
+        const QString axis = values_.value(QStringLiteral("axis")).toString();
+        if (axis == QLatin1String("pick")) {
+            if (faceRef_.isEmpty())
+                return fail(trf("Select an edge or a cylindrical face in the view"));
+            const bool edge = faceRef_.value(QStringLiteral("kind")).toString() == QLatin1String("edge");
+            p.insert(QStringLiteral("axis"),
+                     QJsonObject{{edge ? QStringLiteral("edge") : QStringLiteral("face"), faceRef_}});
+        } else {
+            p.insert(QStringLiteral("axis"), QJsonObject{{QStringLiteral("principal"), axis}});
+        }
+        if (!countProp("count", QStringLiteral("count")))
+            return fail(trf("'count' is empty: give a number"));
+        setExpr(p, "angle", QStringLiteral("angle"), true);
+        p.insert(QStringLiteral("reverse"), values_.value(QStringLiteral("flip")).toBool());
+    }
     return jsonText(p);
 }
 
@@ -1789,7 +1895,9 @@ QString FeatureToolModel::fieldOfMessage(const QString& message) const
         {"'offset'", "offset"},           {"'tipAngle'", "tipAngle"}, {"counterbore", "cboreDiameter"},
         {"countersink", "csinkDiameter"}, {"'thread", "size"},        {"/props/distance", "distance"},
         {"/props/radius", "radius"},      {"/props/angle", "angle"},  {"/props/depth", "depth"},
-        {"/props/diameter", "diameter"},  {"'extent'", "extent"},
+        {"/props/diameter", "diameter"},  {"'extent'", "extent"},     {"'count2'", "count2"},
+        {"'spacing2'", "spacing2"},       {"'count'", "count"},       {"'spacing'", "spacing"},
+        {"'thickness'", "thickness"},
     };
     for (const auto& [needle, key] : fields) {
         if (message.contains(QLatin1String(needle)))

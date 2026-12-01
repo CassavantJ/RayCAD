@@ -12,6 +12,7 @@
 #include "../features/import_feature.h"
 #include "../features/mirror_feature.h"
 #include "../features/offset_face_feature.h"
+#include "../features/pattern_feature.h"
 #include "../features/resize_hole_feature.h"
 #include "../features/revolve_feature.h"
 #include "../features/sketch_commands.h"
@@ -107,6 +108,8 @@ Status registerBuiltinCommands(CommandRegistry& registry)
             {features::kOffsetFaceType, features::offsetFacePropsSchema()},
             {features::kResizeHoleType, features::resizeHolePropsSchema()},
             {features::kMirrorType, features::mirrorPropsSchema()}, // feature gap 7
+            {features::kLinearPatternType, features::linearPatternPropsSchema()},
+            {features::kCircularPatternType, features::circularPatternPropsSchema()},
         };
         for (const auto& [type, schema] : typed) {
             for (auto& handler : features::makeTypedFeatureCommands(type, schema)) {

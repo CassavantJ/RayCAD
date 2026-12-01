@@ -438,6 +438,75 @@ Item {
                     choices: root.type === "mirror" || root.type === "split_body"
                              ? root.listChoices(FeatureTool.planes, "key", "title") : []
                 }
+                // Linear pattern.
+                ChoiceRow {
+                    visible: root.type === "linear_pattern"
+                    key: "direction"
+                    label: qsTr("Direction")
+                    choices: [
+                        { value: "x", text: qsTr("X axis") },
+                        { value: "y", text: qsTr("Y axis") },
+                        { value: "z", text: qsTr("Z axis") },
+                        { value: "edge", text: qsTr("Selected edge") }
+                    ]
+                }
+                ChoiceRow {
+                    visible: root.type === "circular_pattern"
+                    key: "axis"
+                    label: qsTr("Axis")
+                    choices: [
+                        { value: "x", text: qsTr("X axis") },
+                        { value: "y", text: qsTr("Y axis") },
+                        { value: "z", text: qsTr("Z axis") },
+                        { value: "pick", text: qsTr("Selected edge or face") }
+                    ]
+                }
+                FieldRow {
+                    visible: root.type === "linear_pattern" || root.type === "circular_pattern"
+                    key: "count"
+                    label: qsTr("Count")
+                }
+                FieldRow {
+                    visible: root.type === "linear_pattern"
+                    key: "spacing"
+                    label: qsTr("Spacing")
+                }
+                FieldRow {
+                    visible: root.type === "circular_pattern"
+                    key: "angle"
+                    label: qsTr("Angle")
+                }
+                SwitchRow {
+                    visible: root.type === "linear_pattern" || root.type === "circular_pattern"
+                    key: "flip"
+                    text: qsTr("Reverse direction")
+                }
+                ChoiceRow {
+                    visible: root.type === "linear_pattern"
+                    key: "direction2"
+                    label: qsTr("Second direction")
+                    choices: [
+                        { value: "", text: qsTr("None") },
+                        { value: "x", text: qsTr("X axis") },
+                        { value: "y", text: qsTr("Y axis") },
+                        { value: "z", text: qsTr("Z axis") }
+                    ]
+                }
+                FieldRow {
+                    visible: root.type === "linear_pattern" && root.values["direction2"] !== ""
+                    key: "count2"
+                    label: qsTr("Count 2")
+                }
+                FieldRow {
+                    visible: root.type === "linear_pattern" && root.values["direction2"] !== ""
+                    key: "spacing2"
+                    label: qsTr("Spacing 2")
+                }
+                SwitchRow {
+                    visible: root.type === "linear_pattern" && root.values["direction2"] !== ""
+                    key: "flip2"
+                    text: qsTr("Reverse second direction")
+                }
                 SwitchRow {
                     visible: root.type === "mirror" && root.values["mode"] === "bodies"
                     key: "merge"

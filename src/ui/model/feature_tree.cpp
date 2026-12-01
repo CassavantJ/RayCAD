@@ -51,6 +51,8 @@ QString typeTitle(const QString& type)
         {"offset_face", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Push/Pull")},
         {"resize_hole", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Resize hole")},
         {"mirror", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Mirror")}, // feature gap 7
+        {"linear_pattern", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Linear pattern")},
+        {"circular_pattern", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Circular pattern")},
     };
     for (const auto& [t, title] : titles) {
         if (type == QLatin1String(t))
@@ -80,6 +82,10 @@ QString iconOf(const QString& type)
         return QStringLiteral("resizeHole");
     if (type == QLatin1String("mirror")) // feature gap 7
         return QStringLiteral("mirror");
+    if (type == QLatin1String("linear_pattern"))
+        return QStringLiteral("linearPattern");
+    if (type == QLatin1String("circular_pattern"))
+        return QStringLiteral("circularPattern");
     return QStringLiteral("document");
 }
 

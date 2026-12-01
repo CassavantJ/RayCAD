@@ -7,6 +7,7 @@
 #include "features/import_feature.h"
 #include "features/mirror_feature.h"
 #include "features/offset_face_feature.h"
+#include "features/pattern_feature.h"
 #include "features/resize_hole_feature.h"
 #include "features/revolve_feature.h"
 #include "features/sketch_feature.h"
@@ -81,6 +82,8 @@ Status registerBuiltinFeatureTypes(FeatureRegistry& registry)
         types.push_back(features::makeOffsetFaceFeatureType());
         types.push_back(features::makeResizeHoleFeatureType());
         types.push_back(features::makeMirrorFeatureType()); // feature gap 7
+        types.push_back(features::makeLinearPatternFeatureType());
+        types.push_back(features::makeCircularPatternFeatureType());
         for (const auto& type : types) {
             if (registry.find(type->typeName()) != nullptr) {
                 return tl::unexpected(

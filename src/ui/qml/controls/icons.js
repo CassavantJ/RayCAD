@@ -80,6 +80,14 @@ var paths = {
     "datum": { d: "M 1.5 11.5 L 5 4.5 H 14.5 L 11 11.5 Z" },
     // Feature gap 7: a shape and its image across a dashed mirror line.
     "mirror": { d: "M 8 1.5 V 3 M 8 5 V 7 M 8 9 V 11 M 8 13 V 14.5 M 6 4 L 2 12 H 6 Z M 10 4 L 14 12 H 10 Z" },
+    // Three squares in a row along an arrow.
+    "linearPattern": { d: "M 1.5 3.5 H 4.5 V 6.5 H 1.5 Z M 6.5 3.5 H 9.5 V 6.5 H 6.5 Z M 11.5 3.5 H 14.5 V 6.5 H 11.5 Z "
+                          + "M 1.5 11 H 14 M 12 9 L 14 11 L 12 13" },
+    // Four circles around a centre.
+    "circularPattern": { d: "M 9.5 3 A 1.5 1.5 0 1 1 6.5 3 A 1.5 1.5 0 1 1 9.5 3 Z "
+                            + "M 14.5 8 A 1.5 1.5 0 1 1 11.5 8 A 1.5 1.5 0 1 1 14.5 8 Z "
+                            + "M 9.5 13 A 1.5 1.5 0 1 1 6.5 13 A 1.5 1.5 0 1 1 9.5 13 Z "
+                            + "M 4.5 8 A 1.5 1.5 0 1 1 1.5 8 A 1.5 1.5 0 1 1 4.5 8 Z M 7.25 8 H 8.75" },
     "parameters": { d: "M 2.5 5 L 7 11 M 7 5 L 2.5 11 M 9.5 6.5 H 14 M 9.5 9.5 H 14" },
     "warning": { d: "M 8 2 L 14.5 13.5 H 1.5 Z M 8 6.5 V 9.5 M 8 11.5 V 11.6" },
     "suppress": { d: "M 6 4 V 12 M 10 4 V 12" },

@@ -32,7 +32,9 @@ Column {
             { tool: "chamfer", type: "chamfer", icon: "chamfer", title: qsTr("Chamfer") },
             { tool: "hole", type: "hole", icon: "hole", title: qsTr("Hole") },
             { tool: "datumPlane", type: "datum_plane", icon: "datum", title: qsTr("Datum plane") },
-            { tool: "mirror", type: "mirror", icon: "mirror", title: qsTr("Mirror") }
+            { tool: "mirror", type: "mirror", icon: "mirror", title: qsTr("Mirror") },
+            { tool: "linearPattern", type: "linear_pattern", icon: "linearPattern", title: qsTr("Linear pattern") },
+            { tool: "circularPattern", type: "circular_pattern", icon: "circularPattern", title: qsTr("Circular pattern") }
         ]
         delegate: ToolButton {
             required property var modelData

@@ -169,3 +169,75 @@ TEST_CASE("mirror refuses what it cannot copy", "[doc][gap7][mirror]")
         "mirror", 8, R"({"plane":{"principal":"yz"},"bodies":[")" + uuid('b', 1) + R"("],)" + featureList(3) + "}"));
     CHECK(both.find("not both") != std::string::npos);
 }
+
+TEST_CASE("linear pattern copies a hole in one and two directions", "[doc][gap7][pattern]")
+{
+    Model m;
+    block(m);
+    SECTION("one direction, the count an expression")
+    {
+        hole(m, 10, 10);
+        m.run(
+            addFeature("linear_pattern", 8,
+                       R"({"direction":{"principal":"x"},"count":"2 + 1","spacing":"10 mm",)" + featureList(6) + "}"));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 8).status == FeatureStatus::Ok);
+        CHECK(volumeOf(*b, 'b') == Catch::Approx(40 * 20 * 10 - 3 * cylinder(3, 10)).epsilon(1e-6));
+        const BuiltBody& body = bodyOf(*b, 'b');
+        CHECK(wallAt(body.shape, 20, 10, 3));
+        CHECK(wallAt(body.shape, 30, 10, 3));
+    }
+    SECTION("two directions")
+    {
+        hole(m, 10, 5);
+        m.run(addFeature("linear_pattern", 8,
+                         R"({"direction":{"principal":"x"},"count":3,"spacing":10,"direction2":{"principal":"y"},)"
+                         R"("count2":2,"spacing2":10,)" +
+                             featureList(6) + "}"));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 8).status == FeatureStatus::Ok);
+        CHECK(volumeOf(*b, 'b') == Catch::Approx(40 * 20 * 10 - 6 * cylinder(3, 10)).epsilon(1e-6));
+        CHECK(wallAt(bodyOf(*b, 'b').shape, 30, 15, 3));
+    }
+    SECTION("a copy off the body fails with a message")
+    {
+        hole(m, 10, 10);
+        m.run(addFeature("linear_pattern", 8,
+                         R"({"direction":{"principal":"x"},"count":3,"spacing":20,)" + featureList(6) + "}"));
+        const BuildResultPtr b = m.build();
+        CHECK(report(*b, 8).status == FeatureStatus::Warning);
+    }
+}
+
+TEST_CASE("circular pattern copies a hole about the Z axis", "[doc][gap7][pattern]")
+{
+    Model m;
+    m.run(addFeature("sketch", 2, sketchProps(R"({"principal":"xy"})", SketchJson().circleAt(1, 0, 0, 30))));
+    m.run(addFeature("extrude", 3, extrudeProps(2, "10", "new", 'b')));
+    m.run(addFeature("datum_plane", 4, R"({"base":{"principal":"xy"},"offset":10})"));
+    hole(m, 20, 0);
+    m.run(addFeature("circular_pattern", 8, R"({"axis":{"principal":"z"},"count":4,)" + featureList(6) + "}"));
+    const BuildResultPtr b = m.build();
+    INFO(reports(*b));
+    REQUIRE(report(*b, 8).status == FeatureStatus::Ok);
+    CHECK(volumeOf(*b, 'b') == Catch::Approx(cylinder(30, 10) - 4 * cylinder(3, 10)).epsilon(1e-6));
+    const BuiltBody& body = bodyOf(*b, 'b');
+    CHECK(wallAt(body.shape, 0, 20, 3));
+    CHECK(wallAt(body.shape, -20, 0, 3));
+    CHECK(wallAt(body.shape, 0, -20, 3));
+}
+
+TEST_CASE("linear pattern of a whole body keeps separate solids in the body", "[doc][gap7][pattern]")
+{
+    Model m;
+    block(m);
+    m.run(addFeature("linear_pattern", 8,
+                     R"({"direction":{"principal":"x"},"count":3,"spacing":50,"bodies":[")" + uuid('b', 1) + R"("]})"));
+    const BuildResultPtr b = m.build();
+    INFO(reports(*b));
+    REQUIRE(report(*b, 8).status != FeatureStatus::Failed);
+    CHECK(volumeOf(*b, 'b') == Catch::Approx(3 * 40 * 20 * 10).epsilon(1e-6));
+    CHECK(bodyOf(*b, 'b').shape.count(kernel::SubKind::Solid) == 3);
+}
