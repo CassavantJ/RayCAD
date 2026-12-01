@@ -379,6 +379,8 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"cam", "cam.templates.saveFrom", 3},
     {"cam", "cam.templates.reapply", 3},
     {"cam", "cam.fixtures.open", 3},
+    {"cam", "cam.trim.edit", 3}, // gap B16
+    {"cam", "cam.trim.clear", 3},
     {"cam", "cam.post.open", 4},
     {"cam", "cam.post.gcode", 4},
     {"cam", "cam.post.verify", 4}, // feature B14
@@ -413,6 +415,8 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"camTree", "cam.tree.duplicate", 1, nullptr, kCam},
     {"camTree", "cam.tree.delete", 1, nullptr, kCam},
     {"camTree", "cam.tree.suppress", 2, nullptr, kCam},
+    {"camTree", "cam.trim.edit", 2, nullptr, kCam}, // gap B16
+    {"camTree", "cam.trim.clear", 2, nullptr, kCam},
     {"camTree", "cam.tree.moveUp", 2, nullptr, kCam},
     {"camTree", "cam.tree.moveDown", 2, nullptr, kCam},
     {"camTree", "cam.tree.sortByTool", 2, nullptr, kCam}, // gap B6
@@ -621,6 +625,8 @@ const std::vector<UiCommand>& allUiCommands()
         out.insert(out.end(), sheets.begin(), sheets.end());
         const std::span<const UiCommand> fixtures = camFixturesUiCommands(); // T-077
         out.insert(out.end(), fixtures.begin(), fixtures.end());
+        const std::span<const UiCommand> trim = camTrimUiCommands(); // gap B16
+        out.insert(out.end(), trim.begin(), trim.end());
         const std::span<const UiCommand> sim = camSimUiCommands(); // T-074
         out.insert(out.end(), sim.begin(), sim.end());
         const std::span<const UiCommand> directEdit = directEditUiCommands(); // T-083

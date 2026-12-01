@@ -49,4 +49,5 @@ lists it.
 In the CAM tree, **Ctrl+C** copies the selected operations, or the selected setup with its operations; **Ctrl+V**
 pastes copied operations after the selected operation or into the selected setup, and a copied setup after the
 selected one. The same commands are in the Edit menu and the CAM menu (Copy Operations or Setup, Paste Operations or
-Setup). This clipboard is also shared by every open document.
+Setup). This clipboard is also shared by every open document. Cut, duplicate and sorting by tool are in
+[Copy, paste and sort in the CAM tree](copy-paste-and-sort.md).

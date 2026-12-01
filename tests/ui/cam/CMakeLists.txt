@@ -81,6 +81,24 @@ endif()
 list(APPEND _mods "QSG_NO_VSYNC=set:1")
 set_tests_properties(ray_ui_cam_post_tests PROPERTIES ENVIRONMENT_MODIFICATION "${_mods}")
 
+# Feature gap B16: the trim mode (cam/trim_tool.h) on the real window: a pass picked with a real click, applied and
+# regenerated, a region dragged, cancel, clear.
+add_executable(ray_ui_cam_trim_tests trim_test.cpp)
+target_link_libraries(ray_ui_cam_trim_tests PRIVATE ray_ui ray_render ray_api Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick
+                                                    Qt6::Test Catch2::Catch2)
+target_include_directories(ray_ui_cam_trim_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/ui" "${CMAKE_SOURCE_DIR}/tests/unit/cam")
+target_compile_definitions(ray_ui_cam_trim_tests PRIVATE RAY_CORPUS_DIR="${CMAKE_SOURCE_DIR}/tests/corpus/files")
+set_property(TARGET ray_ui_cam_trim_tests PROPERTY FOLDER "tests")
+add_test(NAME ray_ui_cam_trim_tests COMMAND ray_ui_cam_trim_tests)
+set_tests_properties(ray_ui_cam_trim_tests PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 4)
+ray_test_runtime_path(ray_ui_cam_trim_tests QT)
+get_test_property(ray_ui_cam_trim_tests ENVIRONMENT_MODIFICATION _mods)
+if(NOT _mods)
+    set(_mods)
+endif()
+list(APPEND _mods "QSG_NO_VSYNC=set:1")
+set_tests_properties(ray_ui_cam_trim_tests PROPERTIES ENVIRONMENT_MODIFICATION "${_mods}")
+
 # The whole of M2 in one window, as a user does it (import, setup, drill, post, viewer, edit, post again, save and
 # reopen): Catch2 driving the real window as above. Its screenshots go to build/shots/m2_flow_*.png.
 add_executable(ray_ui_cam_flow_tests flow_test.cpp)

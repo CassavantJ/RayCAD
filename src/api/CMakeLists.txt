@@ -42,6 +42,8 @@ add_library(ray_api STATIC
     cam_sketch.cpp
     include/ray_api/cam_sort.h # sorting a setup's operations by tool, and the advice while it would help (gap B6)
     cam_sort.cpp
+    include/ray_api/cam_trim.h # toolpath trimming: passes, the edits of a pick or a region, the trim command (gap B16)
+    cam_trim.cpp
     include/ray_api/references.h # every reference of a document and how it resolves, for the reference review (T-083)
     references.cpp
     include/ray_api/nc_program.h # an outside NC program read for the backplot (feature gap 9)

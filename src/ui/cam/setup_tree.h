@@ -98,6 +98,9 @@ public:
         // left uncut, a lead made smaller), one per line; "" for a setup and for any other status.
         WarningsRole,
         SelectedRole, // gap 5: the row is one of the selected rows (the current row always is)
+        // Gap B16: the toolpath edits an operation carries (passes and regions removed: Operation::extraJson
+        // "toolpathEdits"), 0 for a setup and for an operation without any.
+        TrimmedRole,
     };
 
     SetupTreeModel(SceneController* scene, Session* session, AppContext* context, QObject* parent = nullptr);
@@ -213,6 +216,7 @@ private:
         int siblings = 0; // the list's length
         // T-057: Operation::templateId.
         std::string templateId;
+        int trimEdits = 0; // gap B16: its toolpath edits
     };
     struct Statuses {
         std::map<OperationId, cam::OpState> ops;

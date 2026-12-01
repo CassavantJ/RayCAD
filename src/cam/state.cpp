@@ -10,6 +10,7 @@
 
 #include "json.h"
 #include "stock.h"
+#include "toolpath_edit.h"
 
 #include <algorithm>
 #include <exception>
@@ -743,6 +744,12 @@ Result<Hash256> operationHash(const CamSnapshot& snapshot, const naming::IResolv
         h.i64(p.count).f64(p.angleDeg).f64(p.centerX).f64(p.centerY);
         if (p.mode == OpPattern::Mode::Mirror) // only then, so the other modes keep their hashes
             h.i64(static_cast<std::int64_t>(p.mirrorAxis)).f64(p.mirrorAt);
+    }
+    // Feature gap B16: the toolpath edits (Operation::extraJson "toolpathEdits", toolpath_edit.h), only when there are
+    // any, so every other operation keeps its hash.
+    if (const std::string edits = trim::editsHashText(op); !edits.empty()) {
+        h.str("toolpath-edits");
+        h.str(edits);
     }
     // The setup it runs in.
     RAY_CAM_TRY(putSetup(h, snapshot, resolver, *setup, setupIndex, depth));

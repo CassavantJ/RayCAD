@@ -28,6 +28,8 @@ add_library(ray_cam STATIC
     stock.cpp    # in-process stock: carried into a later setup's frame and sliced (task T-075)
     stock.h
     toolpath.cpp # Toolpath::serialize, deserialize, hash: the RCTP format
+    toolpath_edit.cpp # feature gap B16: toolpath trimming and pass deletion (an operation's toolpath edits)
+    toolpath_edit.h
     templates.cpp # operation templates: variables, rules, the plan of an application (task T-057)
     templates.h
     # Operation types (docs/operation_types.md): one set of files per type, the shared params reader, the registry.

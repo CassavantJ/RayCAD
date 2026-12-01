@@ -228,7 +228,7 @@ FocusScope {
                     // What its panels cover of the view, from the left and the right edge: the view frames the model
                     // in the rest (Fit, frameRect below).
                     readonly property real coverLeft: Math.max(setupPanelHost.coverLeft, operationPanelHost.coverLeft,
-                                                               fixturesPanelHost.coverLeft)
+                                                               fixturesPanelHost.coverLeft, trimPanelHost.coverLeft)
                     readonly property real coverRight: gcodeViewHost.coverRight
                     // T-044: cam/SetupPanel.qml (and its markers and labels over the view).
                     SetupPanel {
@@ -246,6 +246,11 @@ FocusScope {
                     // T-077: cam/Fixtures.qml, in the same place (one CAM panel at a time).
                     Fixtures {
                         id: fixturesPanelHost
+                        anchors.fill: parent
+                    }
+                    // Gap B16: cam/TrimPanel.qml, the trim mode, in the same place (one CAM panel at a time).
+                    TrimPanel {
+                        id: trimPanelHost
                         anchors.fill: parent
                     }
                     // T-045: the selected operation's toolpath in the view (CamToolpaths draws into the viewport).
