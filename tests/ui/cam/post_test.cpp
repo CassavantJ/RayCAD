@@ -74,6 +74,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -1124,6 +1125,31 @@ TEST_CASE("the G-code viewer: colours, find, copy, keys; a line highlights its m
         [&] { return (row = w.find(QStringLiteral("gcodeLine.%1").arg(moveLine))) && row->isVisible(); }, 5000));
     w.clickScene(w.centreOf(row));
     REQUIRE(QTest::qWaitFor([&] { return g->currentLine() == moveLine && g->highlighted(); }, kTimeoutMs));
+    // Back at the top: the rows kept for reuse from down there do not lie, shown, over the rows now shown (the layout
+    // audit at 250 % found such a pair).
+    {
+        QMetaObject::invokeMethod(list, "positionViewAtBeginning");
+        w.settle();
+        std::vector<QQuickItem*> rows;
+        std::function<void(QQuickItem*)> collect = [&](QQuickItem* item) {
+            if (item->objectName().startsWith(QStringLiteral("gcodeLine.")) && item->isVisible())
+                rows.push_back(item);
+            for (QQuickItem* c : item->childItems())
+                collect(c);
+        };
+        collect(list);
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            for (std::size_t j = i + 1; j < rows.size(); ++j) {
+                const QRectF a = rows[i]->mapRectToScene(QRectF(0, 0, rows[i]->width(), rows[i]->height()));
+                const QRectF b = rows[j]->mapRectToScene(QRectF(0, 0, rows[j]->width(), rows[j]->height()));
+                const QRectF both = a.intersected(b);
+                INFO(rows[i]->objectName().toStdString() << " and " << rows[j]->objectName().toStdString());
+                CHECK_FALSE((both.width() > 2 && both.height() > 2));
+            }
+        }
+        QMetaObject::invokeMethod(list, "positionViewAtIndex", Q_ARG(int, moveLine), Q_ARG(int, 4 /* Contain */));
+        w.settle();
+    }
     const auto hit = g->highlightedHit();
     REQUIRE(hit);
     const camui::MoveRef move = *index.moveOf(static_cast<std::size_t>(moveLine));

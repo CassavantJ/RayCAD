@@ -83,7 +83,8 @@ Result<DocStatePtr> applyImport(const DocState& before, std::string_view argsJso
             body.color = imported.color;
             body.visible = true;
             if (props->format == ImportFormat::Stl) {
-                body.extraJson = std::string(kMeshBodyExtra); // a reference mesh (B17): not editable geometry
+                // A reference mesh (B17): not editable geometry; one that is no closed solid is marked open.
+                body.extraJson = std::string(imported.open ? kOpenMeshBodyExtra : kMeshBodyExtra);
             }
             next->bodies.push_back(std::move(body));
         }

@@ -427,10 +427,13 @@ private:
     int hiddenOffer_ = -1;
     QPointF hiddenOfferAt_;
     QString sketchNotice_;
-    std::uint64_t sketchPickSerial_ = 0;
+    std::uint64_t sketchPickSerial_ = 0, sketchHoverSerial_ = 0;
+    int sketchHoverNearest_ = -1; // the nearest curve within reach of the pointer, shown or behind the model
     std::vector<camui::SketchCandidate> sketchCandidates(double x, double y) const;
+    std::optional<double> bodyDepth(const std::optional<render::PickHit>& hit, const render::Camera& cam) const;
     void pickSketchAt(QPointF at, bool chain);
-    void setSketchHover(int index);
+    void hoverSketchAt(QPointF at);
+    void setSketchHover(int index, int nearest = -1);
     bool eventFilter(QObject* watched, QEvent* event) override;
     void loadSketchItems();
     void drawSketchLines();

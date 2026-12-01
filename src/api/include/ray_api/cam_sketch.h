@@ -30,6 +30,13 @@ std::map<Uuid, kernel::ProfileCurve> curvesOf(const sketch::Sketch& model);
 Uuid slotCurveId(const Uuid& slot, int k);
 inline constexpr int kEllipsePieces = 16;
 Uuid ellipseCurveId(const Uuid& ellipse, int k);
+// The curves of curvesOf that are pieces of one entity, picked together (an ellipse's or an elliptical arc's), by curve
+// id: that entity, and whether it closes on itself (an ellipse) or is open (an arc, chained by its ends).
+struct PieceOwner {
+    Uuid entity;
+    bool closed = false;
+};
+std::map<Uuid, PieceOwner> pieceOwners(const sketch::Sketch& model);
 // The standalone points of a sketch model (not construction, used by no curve), by entity id: places to drill.
 std::map<Uuid, Vec2> pointsOf(const sketch::Sketch& model);
 
