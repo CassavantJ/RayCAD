@@ -211,5 +211,7 @@ void buildBp2(Part& part);
 void buildBp3(Part& part);
 // The posted-program sweep's part (SW/sweep.cpp): every operation type on one small block, four setups.
 void buildSweep(Part& part);
+// One back bore (G87) in a 20 mm hole: the quick check of the posted-program comparison of a shifted cycle.
+void buildBackBore(Part& part);
 
 } // namespace ray::bench

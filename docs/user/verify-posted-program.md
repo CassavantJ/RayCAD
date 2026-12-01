@@ -118,6 +118,9 @@ RayCAD's test suite runs this check on every shipped post, in millimetres and in
 - with its smoothing option on;
 - with its other output formats: arcs by radius, a sequence number on every block, every decimal written out, and
   the other dwell form;
-- on two work offsets with subprograms. It covers the benchmark parts and a test part
+- on two work offsets with subprograms.
+
+The test part's operations include every operation type, every drilling and boring cycle, trimmed toolpaths, and
+repeated and mirrored operations, some of them with cutter compensation in the control. It covers the benchmark parts and a test part
 that carries every operation type. This is the slow-tier test `ray_bench_parts_verifysweep`. It prints a table of
 every program it checked.

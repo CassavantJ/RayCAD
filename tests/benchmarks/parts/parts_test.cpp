@@ -1044,6 +1044,22 @@ TEST_CASE("the posted-program sweep: every operation type through every shipped 
     std::vector<std::string> roots;
     for (const lib::LibraryStack::RootInfo& r : app.libraries()->roots())
         roots.push_back(r.dir);
+    // The trimmed operations (gap B16) did have a region cut out of them: what is posted is the trimmed toolpath.
+    for (const char* name : {"Pocket, trimmed", "Parallel, trimmed"}) {
+        bool found = false, trimmed = false;
+        for (const auto& [id, op] : state->cam->operations) {
+            if (op.name != name)
+                continue;
+            found = true;
+            const auto& tp = statuses.at(id).toolpath;
+            REQUIRE(tp != nullptr);
+            for (const std::string& w : tp->warnings)
+                trimmed = trimmed || w.find("1 region cut out") != std::string::npos;
+        }
+        INFO(name);
+        CHECK(found);
+        CHECK(trimmed);
+    }
 
     std::ostringstream table;
     table << "| Setup | Post | Units | Variant | Result | Largest deviation (mm) | Motions | Events new "
@@ -1131,4 +1147,58 @@ TEST_CASE("the posted-program sweep: every operation type through every shipped 
     std::cout << table.str() << runs << " programs, " << findings << " findings\n";
     if (const char* out = std::getenv("RAYCAD_SWEEP_REPORT"))
         std::ofstream(out, std::ios::binary) << table.str();
+}
+
+// A back bore (G87) goes down shifted off the hole's axis by its Q, then cuts on the axis: the posted-program check
+// compares the cycle at its cutting position (the nearest of the points at the lowest level), so a correct program
+// matches; it once reported every post's G87 1 mm (the Q) off. Quick tier.
+TEST_CASE("verify posted program: a back bore (G87) is compared where it cuts, not where it goes down shifted",
+          "[bench][verifyg87]")
+{
+    const PartDef def{5, "BB1", &buildBackBore};
+    auto b = buildPart(def);
+    Part& part = *b->part;
+    api::HeadlessApp& app = *b->app;
+    api::OpenDocument& od = part.document();
+    const doc::DocStatePtr state = od.document->state();
+    const doc::BuildResultPtr build = od.document->build();
+    const auto statuses = generateAll(def, part, app, state, build);
+    std::vector<std::string> roots;
+    for (const lib::LibraryStack::RootInfo& r : app.libraries()->roots())
+        roots.push_back(r.dir);
+    api::cam_post::Inputs in;
+    in.setup = state->cam->setups.front().id;
+    in.state = state;
+    in.build = build;
+    in.statuses = statuses;
+    in.libraryRoots = roots;
+    in.documentName = "BB1";
+    api::cam_post::Settings s;
+    s.postId = "fanuc";
+    s.units = UnitSystem::Metric;
+    JobContext ctx;
+    auto posted = api::cam_post::run(in, s, ctx);
+    REQUIRE(posted);
+    const std::string& text = posted->output.text;
+    REQUIRE(text.find("G87") != std::string::npos);
+    REQUIRE(text.find("Q1.") != std::string::npos);
+    api::cam_verify_post::Options o;
+    o.simulate = false; // the comparison is what this checks
+    auto report = api::cam_verify_post::verify(*posted, state, build, o, app.jobs(), ctx);
+    REQUIRE(report);
+    INFO(api::cam_verify_post::reportText(*report, o.toleranceMm));
+    CHECK(report->matches(o.toleranceMm));
+    CHECK(report->maxDeviationMm < 0.001);
+    CHECK(report->unrecognisedLines.empty());
+    // The reader does go down shifted: some motion reaches the cycle's lowest level off the hole's axis by Q.
+    const auto read = gcode::read(text, gcode::ReadOptions{}, ctx.cancel);
+    REQUIRE(read);
+    double lowest = 1e9;
+    for (const gcode::Motion& m : read->motions)
+        lowest = std::min({lowest, m.from.z, m.to.z});
+    bool shifted = false;
+    for (const gcode::Motion& m : read->motions)
+        for (const Vec3& v : {m.from, m.to})
+            shifted = shifted || (std::abs(v.z - lowest) < 1e-6 && std::abs(std::hypot(v.x - 23, v.y - 23) - 1) < 1e-3);
+    CHECK(shifted);
 }

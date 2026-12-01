@@ -11,11 +11,12 @@
 // rectangle from (55, 52) for the sketch-curve contour.
 // Setups (from the same box stock, so each program stands alone, but for SW BORE):
 //   SW MILL   face, adaptive2d, pocket2d, contour2d (computer, and G41 in the control), slot, chamfer2d, engrave
-//             (text; and text repeated three times), helicalbore, threadmill, a sketch-curve contour, and a pocket
-//             mirrored across X at 60;
+//             (text; and text repeated three times), helicalbore, threadmill, a sketch-curve contour, a trimmed pocket
+//             (gap B16), the G41 outline repeated and mirrored, and a pocket mirrored across X at 60;
 //   SW DRILL  spot, drill, peck, chip break, tap, ream;
 //   SW BORE   bore, fine bore (G76), back bore (G87), from the stock SW MILL leaves (its helically bored hole);
-//   SW 3D     adaptive3d, parallel3d, waterline3d, scallop3d, pencil3d and flatarea3d on the pocket's faces.
+//   SW 3D     adaptive3d, parallel3d (and a trimmed one), waterline3d, scallop3d, pencil3d and flatarea3d on the
+//             pocket's faces.
 // Feeds are set by hand (the calculator has no presets for the custom boring bar); the tap's feed is its pitch times
 // its speed, as the posts require.
 #include "../bench_part.h"
@@ -197,6 +198,23 @@ void buildSweep(Part& p)
                      R"("heights":)" + mh + R"(,"params":{"side":"inside"},"sketchGeometry":[{"sketch":")" +
                      curvesSketch + R"(","entities":[)" + ids + "]}]}");
     }
+    // Toolpath trimming (gap B16): the pocket again with the cuts in its front left corner removed (a region, WCS mm:
+    // the WCS origin is the stock corner, 3 mm out from the block's).
+    const std::string trimmedPocket =
+        p.op(s1, "Pocket, trimmed", "pocket2d", 3, cut(8000, 900), mh, pocketPick, R"({"stepover":40,"stepdown":4})");
+    p.invoke("cam.operation.trim", R"({"id":")" + trimmedPocket +
+                                       R"(","edits":[{"kind":"region","polygon":[[0,0],[33,0],[33,28],[0,28]]}]})");
+    // Compensation in the control with a repeat and with a mirror: the G41 outline again 130 mm along X, and the G41
+    // outline generated on the block reflected across X at 63 in the WCS (its middle: the block is symmetric about it).
+    const std::string g41Params =
+        R"({"side":"outside","direction":"climb","compensation":"control","leadType":"arc","leadLength":3})";
+    const std::string g41Repeat = p.op(s1, "Outline, G41 repeated", "contour2d", 2, cut(6000, 1200), mh,
+                                       p.refs(kernel::SubKind::Edge, bottomOutline), g41Params);
+    p.invoke("cam.operation.edit",
+             R"({"id":")" + g41Repeat + R"(","pattern":{"mode":"linear","countX":2,"pitchX":130,"countY":1}})");
+    const std::string g41Mirror = p.op(s1, "Outline, G41 mirrored", "contour2d", 2, cut(6000, 1200), mh,
+                                       p.refs(kernel::SubKind::Edge, bottomOutline), g41Params);
+    p.invoke("cam.operation.edit", R"({"id":")" + g41Mirror + R"(","pattern":{"mode":"mirror","axis":"x","at":63}})");
     const std::string mirrored =
         p.op(s1, "Pocket, mirrored", "pocket2d", 3, cut(8000, 900), mh, pocketPick, R"({"stepover":40,"stepdown":4})");
     p.invoke("cam.operation.edit", R"({"id":")" + mirrored + R"(","pattern":{"mode":"mirror","axis":"x","at":60}})");
@@ -235,10 +253,45 @@ void buildSweep(Part& p)
     const std::string faces = p.refs(kernel::SubKind::Face, pocketFaces);
     p.op(s4, "Adaptive 3D", "adaptive3d", 2, cut(6000, 1500), mh, faces, R"({"stepdown":3})");
     p.op(s4, "Parallel", "parallel3d", 8, cut(10000, 1500), mh, faces, "{}");
+    // Toolpath trimming of a 3D finish: the parallel passes again, those in the pocket's front left corner removed.
+    const std::string trimmedParallel =
+        p.op(s4, "Parallel, trimmed", "parallel3d", 8, cut(10000, 1500), mh, faces, "{}");
+    p.invoke("cam.operation.trim", R"({"id":")" + trimmedParallel +
+                                       R"(","edits":[{"kind":"region","polygon":[[0,0],[33,0],[33,28],[0,28]]}]})");
     p.op(s4, "Waterline", "waterline3d", 8, cut(10000, 1500), mh, faces, "{}");
     p.op(s4, "Scallop", "scallop3d", 8, cut(10000, 1500), mh, faces, "{}");
     p.op(s4, "Pencil", "pencil3d", 8, cut(10000, 1200), mh, faces, "{}");
     p.op(s4, "Flat area", "flatarea3d", 3, cut(8000, 1200), mh, p.faceRef(pocketFloor), "{}");
+}
+
+// A 40 x 40 x 15 block with one 20 mm through hole and one back bore (G87) in it: the quick check that the posted
+// program's back bore is compared at its cutting position, not where it goes down shifted by its Q.
+void buildBackBore(Part& p)
+{
+    Sketch block(p);
+    block.rect(0, 0, 40, 40);
+    p.extrude(p.sketchOnXY(block), 15.0, "new", false);
+    const std::string top = p.datum(15);
+    Sketch hole(p);
+    hole.point(20, 20);
+    p.hole(R"({"sketch":")" + p.sketchOn(top, hole) + R"(","target":")" + p.body() +
+           R"(","kind":"simple","diameter":20,"end":"through"})");
+    p.build();
+    const auto bore = p.cylindersAt(20, 20);
+    REQUIRE(bore.size() == 1);
+    lib::Tool bar = p.shippedTool("10 mm 4FL carbide flat end mill");
+    bar.id = ToolId{Uuid::fromString("5a5ee900-0000-4000-8000-000000000016")};
+    bar.name = "16 mm boring bar (back bore test)";
+    bar.type = lib::ToolType::BoringBar;
+    bar.diameter = 16;
+    bar.presets.clear();
+    p.useTool(1, bar, "CAT40 ER32 collet chuck, 70 mm gauge", true, "no boring bar ships");
+    p.embedLibrary({"fanuc"}, {"6061-T6"});
+    const std::string s = p.setup("BB", "fanuc", "6061-T6", 2101, "BACK BORE",
+                                  R"({"type":"box","xNeg":3,"xPos":3,"yNeg":3,"yPos":3,"zNeg":0,"zPos":1})",
+                                  R"({"origin":{"mode":"stockCorner","corner":0},"workOffset":1})");
+    p.op(s, "Back bore", "drill", 1, cut(1200, 120), heights(20, 3, 3), p.refs(kernel::SubKind::Face, bore),
+         R"({"cycle":"backBore","shift":1,"backBoreDepth":4,"backBoreBelow":3})");
 }
 
 } // namespace ray::bench

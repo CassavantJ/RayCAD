@@ -30,6 +30,9 @@ add_test(NAME ray_bench_parts_simcomp COMMAND ray_bench_parts "[simcomp]")
 add_test(NAME ray_bench_parts_combos COMMAND ray_bench_parts "[combos]")
 ray_test_runtime_path(ray_bench_parts_simcomp)
 ray_test_runtime_path(ray_bench_parts_combos)
+# Feature B14: a back bore (G87) compared where it cuts (quick tier).
+add_test(NAME ray_bench_parts_verifyg87 COMMAND ray_bench_parts "[verifyg87]")
+ray_test_runtime_path(ray_bench_parts_verifyg87)
 # Feature B14: the posted-program sweep, every operation type through every shipped post (slow tier, tests/tiers.cmake).
 add_test(NAME ray_bench_parts_verifysweep COMMAND ray_bench_parts "[verifysweep]")
 set_tests_properties(ray_bench_parts_verifysweep PROPERTIES TIMEOUT 7200)
