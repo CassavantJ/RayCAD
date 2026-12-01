@@ -2,6 +2,7 @@
 add_executable(ray_cam_engine_tests
     clipboard_test.cpp # duplicate, copy and paste of operations and setups (gap 5)
     engine_api_test.cpp
+    sort_test.cpp # sorting a setup's operations by tool (gap B6)
     engine_directedit_test.cpp # operation references through the direct-edit features (T-082)
     engine_document_test.cpp
     engine_notify_test.cpp # notifications, status on a worker, validate, previews, material and feeds record (T-045)
