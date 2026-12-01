@@ -1894,6 +1894,15 @@ TEST_CASE("rib lines picked in the view, a sweep path of model edges and a loft 
         const auto props = w.tool()->propsJson();
         REQUIRE(props.has_value());
         CHECK(props->find("\"edges\"") != std::string::npos);
+        // A twist goes into the props; with a guide as well it is refused.
+        w.tool()->setValue(QStringLiteral("twist"), QStringLiteral("30 deg"));
+        const auto twisted = w.tool()->propsJson();
+        REQUIRE(twisted.has_value());
+        CHECK(twisted->find("\"twist\"") != std::string::npos);
+        w.tool()->setValue(QStringLiteral("guideSketch"), idString(profile));
+        CHECK_FALSE(w.tool()->propsJson().has_value());
+        w.tool()->setValue(QStringLiteral("guideSketch"), QString());
+        w.tool()->setValue(QStringLiteral("twist"), QString());
         w.previewed();
         w.commit();
         w.settle();

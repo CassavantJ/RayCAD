@@ -18,6 +18,7 @@
 // draft() written down (both now implemented). Additive.
 // Amended for rib, sweep and loft: PathCurve, sweep(), loft() and selectSolids(). Additive.
 // Amended for the variable-radius fillet: filletVariable(). Additive.
+// Amended for sweep twist and guide: SweepOptions and a sweep() that takes them. Additive.
 //
 // Contract:
 //  - Shape is an immutable value handle. Every operation returns a new Shape plus a ShapeHistory.
@@ -210,6 +211,13 @@ struct PathCurve { enum class Kind { Line, Arc, Bspline } kind; std::vector<Vec3
 Result<SweepResult> sweep(const Profile&, std::span<const PathCurve> path, JobContext&);
 Result<SweepResult> loft(std::span<const Profile> sections, bool ruled, JobContext&);
 Result<OpResult>    selectSolids(const Shape&, std::span<const std::uint32_t> solids);
+// Sweep options (additive): `twist` turns the profile about the path by that many radians from start to end, evenly
+// along it (counter-clockwise about the path's direction; the path must be straight); `guide` is a second chain of
+// curves (as `path`) the profile's outline follows, scaled as it goes so the guide stays on it (the guide must start
+// on the outline; a profile with holes takes no guide; OCCT manages it for some outlines, a circle, and fails on others,
+// a polygon, with a message). Not both. With neither it is sweep() above.
+struct SweepOptions { double twist = 0; std::vector<PathCurve> guide; };
+Result<SweepResult> sweep(const Profile&, std::span<const PathCurve> path, const SweepOptions&, JobContext&);
 // A fillet whose radius runs linearly from radiusStart at the start of each picked edge's contour (the tangent chain
 // OCCT extends it along) to radiusEnd at its end (additive; otherwise as fillet()).
 Result<OpResult> filletVariable(const Shape&, std::span<const SubId> edges, double radiusStart, double radiusEnd,

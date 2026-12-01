@@ -282,6 +282,18 @@ Item {
                     label: qsTr("Path sketch")
                     choices: root.type === "sweep" ? root.sketchChoices() : []
                 }
+                FieldRow {
+                    visible: root.type === "sweep"
+                    key: "twist"
+                    label: qsTr("Twist")
+                    placeholder: qsTr("none")
+                }
+                ChoiceRow {
+                    visible: root.type === "sweep"
+                    key: "guideSketch"
+                    label: qsTr("Guide sketch")
+                    choices: root.type === "sweep" ? [{ value: "", text: qsTr("None") }].concat(root.sketchChoices()) : []
+                }
                 ChoiceRow {
                     visible: root.type === "loft"
                     key: "sketch2"

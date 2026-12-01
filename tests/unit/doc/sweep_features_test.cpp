@@ -306,3 +306,101 @@ TEST_CASE("a loft joined to a base keeps its faces' names through an edit of the
     followed(*b, *after, 'a', side, side, "a side of the loft");
     followed(*b, *after, 'a', top, top, "the loft's top");
 }
+
+TEST_CASE("a twisted sweep and a sweep along a guide", "[doc][sweep][twist]")
+{
+    Model m;
+    // The path: X from 0 to 40 on the XY plane.
+    m.run(addFeature("sketch", 3,
+                     sketchProps(R"({"principal":"xy"})", SketchJson().point(1, 0, 0).point(2, 40, 0).line(3, 1, 2))));
+    SECTION("a 4 x 2 bar turned a quarter, with a hole")
+    {
+        m.run(addFeature(
+            "sketch", 2,
+            sketchProps(R"({"principal":"yz"})", SketchJson().rect(1, -2, -1, 2, 1).circleAt(10, 0, 0, 0.5))));
+        m.run(addFeature("sweep", 4,
+                         R"({"sketch":")" + uuid('f', 2) + R"(","path":{"sketch":")" + uuid('f', 3) +
+                             R"("},"twist":"90 deg","operation":"new","target":")" + uuid('a', 1) + R"("})"));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 4).status == FeatureStatus::Ok);
+        // A twist keeps every section's area (Cavalieri).
+        CHECK(volumeOf(*b, 'a') == Catch::Approx((8 - kPi * 0.25) * 40).epsilon(1e-5));
+        // The end cap is the section turned a quarter: 2 wide in Y, 4 tall in Z.
+        const auto end = findFace(bodyOf(*b, 'a').shape, [](const kernel::SurfaceInfo& s) {
+            return s.type == kernel::SurfaceType::Plane && near(s.centroid.x, 40, 1e-6);
+        });
+        REQUIRE(end);
+        const auto info = kernel::surfaceInfo(bodyOf(*b, 'a').shape, *end);
+        REQUIRE(info);
+        CHECK(info->bounds.max.y - info->bounds.min.y == Catch::Approx(2).margin(1e-5));
+        CHECK(info->bounds.max.z - info->bounds.min.z == Catch::Approx(4).margin(1e-5));
+        // A longer path: the end cap follows. (The twisted sides change shape with the rate of turn: the resolver
+        // cannot tell them the same, and says so.)
+        const FacePred cap = [](const kernel::SurfaceInfo& s) {
+            return s.type == kernel::SurfaceType::Plane && s.centroid.x > 1;
+        };
+        m.run(editFeature("sketch", 3,
+                          R"({"sketch":)" + SketchJson().point(1, 0, 0).point(2, 50, 0).line(3, 1, 2).json() + "}"));
+        const BuildResultPtr after = m.build();
+        INFO(reports(*after));
+        REQUIRE(report(*after, 4).status == FeatureStatus::Ok);
+        CHECK(volumeOf(*after, 'a') == Catch::Approx((8 - kPi * 0.25) * 50).epsilon(1e-5));
+        followed(*b, *after, 'a', cap, cap, "the twisted sweep's end cap");
+        // A larger hole leaves the outer twisted sides as they were: they follow.
+        const FacePred side = [](const kernel::SurfaceInfo& s) {
+            return s.type != kernel::SurfaceType::Plane && std::hypot(s.centroid.y, s.centroid.z) > 0.3;
+        };
+        m.run(editFeature("sketch", 2,
+                          R"({"sketch":)" + SketchJson().rect(1, -2, -1, 2, 1).circleAt(10, 0, 0, 0.6).json() + "}"));
+        const BuildResultPtr wider = m.build();
+        INFO(reports(*wider));
+        REQUIRE(report(*wider, 4).status == FeatureStatus::Ok);
+        CHECK(volumeOf(*wider, 'a') == Catch::Approx((8 - kPi * 0.36) * 50).epsilon(1e-5));
+        followed(*after, *wider, 'a', side, side, "a twisted side");
+    }
+    SECTION("a twist along a bent path is refused")
+    {
+        m.run(addFeature("sketch", 2, sketchProps(R"({"principal":"yz"})", SketchJson().rect(1, -2, -1, 2, 1))));
+        m.run(addFeature(
+            "sketch", 5,
+            sketchProps(R"({"principal":"xy"})",
+                        SketchJson().point(1, 0, 0).point(2, 40, 0).point(3, 40, 20).line(4, 1, 2).line(5, 2, 3))));
+        m.run(addFeature("sweep", 6,
+                         R"({"sketch":")" + uuid('f', 2) + R"(","path":{"sketch":")" + uuid('f', 5) +
+                             R"("},"twist":"90 deg","operation":"new","target":")" + uuid('a', 1) + R"("})"));
+        const BuildResultPtr b = m.build();
+        CHECK(report(*b, 6).status == FeatureStatus::Failed);
+        CHECK(report(*b, 6).message.find("straight path") != std::string::npos);
+    }
+    SECTION("a circle along a guide that moves away from the path: a frustum")
+    {
+        // The circle of radius 2 about the path; the guide from its edge at (0, 2, 0) to (40, 4, 0).
+        m.run(addFeature("sketch", 2, sketchProps(R"({"principal":"yz"})", SketchJson().circleAt(1, 0, 0, 2))));
+        m.run(addFeature(
+            "sketch", 5,
+            sketchProps(R"({"principal":"xy"})", SketchJson().point(1, 40, 4).point(2, 0, 2).line(3, 1, 2))));
+        m.run(addFeature("sweep", 6,
+                         R"({"sketch":")" + uuid('f', 2) + R"(","path":{"sketch":")" + uuid('f', 3) +
+                             R"("},"guide":{"sketch":")" + uuid('f', 5) + R"("},"operation":"new","target":")" +
+                             uuid('a', 1) + R"("})"));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 6).status == FeatureStatus::Ok);
+        // The radius grows from 2 to 4: pi L (r0^2 + r0 r1 + r1^2) / 3.
+        CHECK(volumeOf(*b, 'a') == Catch::Approx(kPi * 40 * (4 + 8 + 16) / 3).epsilon(1e-4));
+        // A square along a guide from its corner: OCCT cannot follow it, and the message says so.
+        m.run(addFeature("sketch", 7, sketchProps(R"({"principal":"yz"})", SketchJson().rect(1, -2, -2, 2, 2))));
+        m.run(addFeature(
+            "sketch", 8,
+            sketchProps(R"({"principal":"xy"})", SketchJson().point(1, 0, 2).point(2, 40, 4).line(3, 1, 2))));
+        m.run(addFeature("sweep", 9,
+                         R"({"sketch":")" + uuid('f', 7) + R"(","path":{"sketch":")" + uuid('f', 3) +
+                             R"("},"guide":{"sketch":")" + uuid('f', 8) + R"("},"operation":"new","target":")" +
+                             uuid('c', 1) + R"("})"));
+        const BuildResultPtr square = m.build();
+        CHECK(report(*square, 9).status == FeatureStatus::Failed);
+        INFO(report(*square, 9).message);
+        CHECK(report(*square, 9).message.find("guide") != std::string::npos);
+    }
+}

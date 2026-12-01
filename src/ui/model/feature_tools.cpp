@@ -1262,6 +1262,8 @@ void FeatureToolModel::defaults()
             values_[QStringLiteral("sketch")] = before.isEmpty() ? last : before;
             values_[QStringLiteral("pathSketch")] = last;
             values_[QStringLiteral("pathMode")] = QStringLiteral("sketch");
+            values_[QStringLiteral("twist")] = QString();       // none
+            values_[QStringLiteral("guideSketch")] = QString(); // none
         } else {
             values_[QStringLiteral("sketch")] = before.isEmpty() ? last : before;
             values_[QStringLiteral("sketch2")] = last;
@@ -1565,6 +1567,10 @@ void FeatureToolModel::loadFeature(const doc::Feature& f)
             path.contains(QStringLiteral("edges")) ? QStringLiteral("edges") : QStringLiteral("sketch");
         if (path.contains(QStringLiteral("edges")))
             edges_ = path.value(QStringLiteral("edges")).toArray();
+        values_[QStringLiteral("twist")] =
+            p.contains(QStringLiteral("twist")) ? storedText(p.value(QStringLiteral("twist")), true) : QString();
+        values_[QStringLiteral("guideSketch")] =
+            p.value(QStringLiteral("guide")).toObject().value(QStringLiteral("sketch")).toString();
     } else if (type_ == QLatin1String("loft")) {
         const QJsonArray sections = p.value(QStringLiteral("sections")).toArray();
         for (std::size_t i = 0; i < kLoftSections.size(); ++i) {
@@ -2613,6 +2619,14 @@ Result<std::string> FeatureToolModel::propsJson() const
                     p.insert(QStringLiteral("path"), QJsonObject{{QStringLiteral("sketch"), path}});
                 }
                 p.insert(QStringLiteral("sketch"), sketch);
+                // Feature gap: a twist, or a guide sketch (not both).
+                const QString guide = values_.value(QStringLiteral("guideSketch")).toString();
+                const bool twisted = setExpr(p, "twist", QStringLiteral("twist"), true);
+                if (!guide.isEmpty()) {
+                    if (twisted)
+                        return fail(trf("A sweep takes a twist or a guide, not both"));
+                    p.insert(QStringLiteral("guide"), QJsonObject{{QStringLiteral("sketch"), guide}});
+                }
             } else {
                 QJsonArray sections;
                 for (const char* key : kLoftSections) { // up to the first row left empty

@@ -15,6 +15,10 @@
 //        "entities"?: [ids]} | {"edges": [<edge reference>, ...]}}
 //   The profile regions moved along the path (kernel::sweep): the path sketch's lines, arcs and splines (the listed
 //   ones; all that are not construction when absent), or model edges (lines and arcs), as one chain.
+//   (additive) "twist": <angle>: the profile turns that much about a straight path from its start to its end;
+//   "guide": {as "path"}: a guide curve the profile's outline follows, scaled as it goes (it starts on the outline;
+//   run from its end nearer the path's start); not both, and a profile with holes takes no guide (kernel::sweep with
+//   SweepOptions).
 // loft {"sections": [{"sketch": "<sketch id>", "region"?: ["<entity id>", ...]}, ...] (two or more), "ruled"?: false,
 //       "operation", "target"}
 //   Through each section's region (the one its entities pick; the sketch's only region when absent), in order.
