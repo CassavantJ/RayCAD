@@ -70,6 +70,8 @@ const char* glyphName(Glyph::Kind kind)
         return "tangent";
     case Glyph::Kind::Dimension:
         return "dimension";
+    case Glyph::Kind::Grid:
+        return "grid";
     }
     return "";
 }
@@ -186,6 +188,11 @@ Snap snapAt(const SketchView& view, Vec2 q, double tol, const SnapOptions& optio
         s.guides.emplace_back(atX->p, s.p);
     if (atY != nullptr)
         s.guides.emplace_back(atY->p, s.p);
+    // 6. The grid (weakest): the nearest crossing of its minor lines. Coordinates only, no constraint.
+    if (options.grid && *options.grid > 0 && atX == nullptr && atY == nullptr) {
+        s.p = nearestGridPoint(q, *options.grid);
+        s.grid = true;
+    }
     return s;
 }
 
@@ -331,6 +338,8 @@ void ToolEngine::glyphsFor(const Snap& s, std::vector<Glyph>& out) const
         out.push_back({Glyph::Kind::OnCurve, s.p});
         break;
     case Snap::Kind::Free:
+        if (s.grid)
+            out.push_back({Glyph::Kind::Grid, s.p}); // a grid crossing: shown, though it makes no constraint
         break;
     }
     if (s.alignH)
@@ -519,6 +528,7 @@ void ToolEngine::hover(const SketchView& view, Vec2 q, double tol, bool snapping
     default: {
         SnapOptions options;
         options.enabled = snapping;
+        options.grid = grid_;
         if (!placed_.empty() && kind_ != ToolKind::Spline && !(kind_ == ToolKind::Slot && placed_.size() == 2) &&
             !(kind_ == ToolKind::Arc3 && placed_.size() == 2) && kind_ != ToolKind::ArcTangent)
             options.anchor = placed_.back().snap.p;

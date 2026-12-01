@@ -93,6 +93,9 @@ constexpr UiCommand kGeneralCommands[] = {
     {"view.toggleSketchGrid", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Grid"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "View"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shows or hides a grid on the sketch plane behind the sketch being edited"), "", CommandContext::Global, ""},
+    {"view.toggleSketchGridSnap", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Snap to Grid"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "View"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "While sketching, sends points to the nearest grid crossing when nothing else is snapped to (Alt: no snapping)"), "", CommandContext::Global, ""},
     {"view.hideSelectedBodies", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Hide Body"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "View"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Hides the bodies of the selected elements"), "", CommandContext::Global, ""},
@@ -261,7 +264,8 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"view", "view.toggleProjection", 1},
     {"view", "view.toggleOrigin", 1},
     {"view", "view.toggleSketchGrid", 1, nullptr, kDesign}, // enabled while a sketch is edited (sketch_mode.h)
-    {"view", "view.section.toggle", 2},                     // T-023
+    {"view", "view.toggleSketchGridSnap", 1, nullptr, kDesign},
+    {"view", "view.section.toggle", 2}, // T-023
     {"view", "view.draft.toggle", 2},
     {"view", "view.hideSelectedBodies", 3},
     {"view", "view.isolateSelectedBodies", 3},
@@ -937,6 +941,8 @@ QVariantMap CommandCatalog::entry(const Command& c) const
         marked = originShown();
     } else if (c.id == QLatin1String("view.toggleSketchGrid")) {
         marked = settings_ && settings_->value(QStringLiteral("view.sketchGrid")).toBool();
+    } else if (c.id == QLatin1String("view.toggleSketchGridSnap")) {
+        marked = settings_ && settings_->value(QStringLiteral("view.sketchGridSnap")).toBool();
     } else if (section_ && SectionModel::handles(c.id)) {
         marked = section_->commandMarked(c.id); // T-023
     }

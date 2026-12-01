@@ -14,7 +14,8 @@
 // vertical from the tool's anchor (the line gets Horizontal / Vertical), a curve (PointOnCurve; with an axis snap,
 // where the axis line crosses the curve), and alignment with another point (Horizontal / Vertical between the two
 // points). The line tool also snaps a segment leaving an arc or line end along its tangent (Tangent at the joint).
-// Typed values (fields) override the pointer: a typed length or diameter also adds the dimension.
+// Last, the grid (Snap to Grid): the nearest crossing of the lines drawn, coordinates only. Typed values (fields)
+// override the pointer: a typed length or diameter also adds the dimension.
 #pragma once
 
 #include "sketch_geom.h"
@@ -49,7 +50,8 @@ ToolKind toolFromName(const std::string& name);
 std::string toolName(ToolKind kind);
 
 struct Glyph {
-    enum class Kind { Coincident, Center, Midpoint, OnCurve, Horizontal, Vertical, Tangent, Dimension } kind;
+    // Grid: a grid crossing (no constraint: shown so it is not taken for a point snap).
+    enum class Kind { Coincident, Center, Midpoint, OnCurve, Horizontal, Vertical, Tangent, Dimension, Grid } kind;
     Vec2 at;
 };
 const char* glyphName(Glyph::Kind kind);
@@ -65,12 +67,16 @@ struct Snap {
     enum class Axis { None, Horizontal, Vertical } axis = Axis::None; // from the anchor
     std::optional<SketchEntId> alignH, alignV;                        // the point it lines up with (same y / same x)
     std::vector<std::pair<Vec2, Vec2>> guides;                        // dashed inference lines
+    bool grid = false; // Free: moved to the nearest grid crossing (coordinates only, no constraint)
 };
 
 struct SnapOptions {
     std::optional<Vec2> anchor; // the tool's previous point: horizontal / vertical inference
     std::set<SketchEntId> exclude;
-    bool enabled = true; // false: the pointer as it is (Alt held)
+    bool enabled = true; // false: the pointer as it is (Alt held: the grid too)
+    // Snap to Grid: the grid's minor step in mm (gridSpacing, the step drawn). The weakest snap: when nothing else
+    // applies, the pointer goes to the nearest crossing.
+    std::optional<double> grid;
 };
 Snap snapAt(const SketchView& view, Vec2 q, double tol, const SnapOptions& options);
 
@@ -112,6 +118,8 @@ public:
     void setKind(ToolKind kind); // resets the tool's state
     bool construction() const { return construction_; }
     void setConstruction(bool on) { construction_ = on; }
+    // Snap to Grid: the minor step in mm, or nullopt when off (SnapOptions::grid).
+    void setGrid(std::optional<double> step) { grid_ = step; }
     // A drawing operation is under way (a point placed, a chain going): Esc first ends it.
     bool busy() const;
     // Esc: ends the chain / drops the points placed. False if there was nothing to end.
@@ -157,6 +165,7 @@ private:
 
     ToolKind kind_ = ToolKind::Select;
     bool construction_ = false;
+    std::optional<double> grid_;
     std::vector<Placed> placed_;            // points placed in this operation
     std::optional<SketchEntId> chainStart_; // line chain: its first point (closing it ends the chain)
     std::optional<SketchEntId> lastCurve_;  // the last curve of a chain (tangent arc continues from it)

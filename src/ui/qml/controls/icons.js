@@ -63,6 +63,7 @@ var paths = {
     "spline": { d: "M 1.5 12 C 4 2 8 2 8.5 8 C 9 14 13 13 14.5 4" },
     "construction": { d: "M 2 14 L 4 12 M 6 10 L 8 8 M 10 6 L 12 4 M 13.5 2.5 L 14 2" },
     "grid": { d: "M 2.5 2.5 H 13.5 V 13.5 H 2.5 Z M 6.25 2.5 V 13.5 M 9.75 2.5 V 13.5 M 2.5 6.25 H 13.5 M 2.5 9.75 H 13.5" },
+    "gridSnap": { d: "M 2.5 2.5 H 13.5 V 13.5 H 2.5 Z M 8 2.5 V 6 M 8 10 V 13.5 M 2.5 8 H 6 M 10 8 H 13.5 M 9.5 8 A 1.5 1.5 0 1 1 6.5 8 A 1.5 1.5 0 1 1 9.5 8 Z" },
     "trim": { d: "M 2 8 H 6 M 10 8 H 14 M 5.5 2.5 L 10.5 13.5 M 10.5 2.5 L 5.5 13.5" },
     "extend": { d: "M 2 8 H 8 M 9.5 8 H 10.5 M 12 8 H 12.5 M 14 2.5 V 13.5 M 9 5.5 L 11.5 8 L 9 10.5" },
     "offset": { d: "M 2 13 V 6 A 3 3 0 0 1 5 3 H 13 M 5 13 V 7.5 A 1.5 1.5 0 0 1 6.5 6 H 13" },
@@ -103,6 +104,7 @@ var paths = {
     "glyph-symmetric": { d: "M 8 2 V 3.5 M 8 5.5 V 7 M 8 9 V 10.5 M 8 12.5 V 14 "
                             + "M 5.5 5 L 2 8 L 5.5 11 M 10.5 5 L 14 8 L 10.5 11" },
     "glyph-fix": { d: "M 4.5 7.5 H 11.5 V 13.5 H 4.5 Z M 6 7.5 V 5.5 A 2 2 0 0 1 10 5.5 V 7.5" },
+    "glyph-grid": { d: "M 5.5 2.5 V 13.5 M 10.5 2.5 V 13.5 M 2.5 5.5 H 13.5 M 2.5 10.5 H 13.5" },
     "driven": { d: "M 5 3 Q 2.5 8 5 13 M 11 3 Q 13.5 8 11 13 M 6.5 8 H 9.5" },
     "delete": { d: "M 3 4.5 H 13 M 6.5 4.5 V 3 H 9.5 V 4.5 M 4.5 4.5 L 5.25 13.5 H 10.75 L 11.5 4.5" },
     // T-046: the tool library (an end mill on its side view), read-only items, reading folders again.

@@ -107,6 +107,20 @@ private:
     std::vector<ViewCurve> curves_; // in model order
 };
 
+// ---------- the sketch grid (view.sketchGrid, view.sketchGridSnap) ----------
+// One spacing for the grid drawn and the grid snapped to: 1, 2 or 5 times a power of ten in the display unit
+// (`unitMm`: 1 for mm, 25.4 for inches), the smallest whose lines are at least `minPx` apart where one pixel is
+// `mmPerPx` mm; major lines on every multiple of the next power of ten. nullopt when the scale is not usable.
+struct GridSpacing {
+    double minor = 0;          // mm
+    double major = 0;          // mm
+    long long majorEvery = 10; // minor steps per major line
+};
+inline constexpr double kGridMinPx = 14.0;
+std::optional<GridSpacing> gridSpacing(double mmPerPx, double unitMm, double minPx = kGridMinPx);
+// The grid crossing nearest q (lines through the origin every `step` mm along x and y).
+Vec2 nearestGridPoint(Vec2 q, double step);
+
 // ---------- curves ----------
 // The polyline of a circle arc from angle `start` sweeping `sweep` (signed: positive counter-clockwise).
 std::vector<Vec2> arcPolyline(Vec2 center, double r, double start, double sweep);

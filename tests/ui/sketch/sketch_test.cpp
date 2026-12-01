@@ -741,3 +741,49 @@ TEST_CASE("the sketch grid: toggled while sketching, kept as a setting, drawn be
     REQUIRE(w.run("sketch.mode.finish"));
     w.checkNoWarnings();
 }
+
+// Snap to Grid (view.toggleSketchGridSnap, the toolbar's button): off by default, its own setting, independent of the
+// grid shown; a line drawn near crossings lands on them (the grid's minor step at this zoom) with no constraint.
+TEST_CASE("snap to grid: toggled while sketching, kept, points on the grid's crossings", "[sketch][grid]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.newDocument();
+    ui::CommandCatalog* commands = w.host->commands();
+    CHECK(!w.host->settings()->value(QStringLiteral("view.sketchGridSnap")).toBool()); // off by default
+    CHECK(!commands->info(QStringLiteral("view.toggleSketchGridSnap")).value(QStringLiteral("enabled")).toBool());
+    enterXy(w);
+    REQUIRE(w.run("view.toggleSketchGridSnap"));
+    CHECK(w.host->settings()->value(QStringLiteral("view.sketchGridSnap")).toBool());
+    CHECK(!w.host->settings()->value(QStringLiteral("view.sketchGrid")).toBool()); // the grid itself stays hidden
+    CHECK(commands->info(QStringLiteral("view.toggleSketchGridSnap")).value(QStringLiteral("marked")).toBool());
+    CHECK(w.find(QStringLiteral("sketchTool.gridSnap"))->property("checked").toBool());
+    const auto g = w.sketch()->gridNow();
+    REQUIRE(g);
+    const double s = g->minor;
+
+    REQUIRE(w.run("sketch.tool.line"));
+    w.clickAt({7 * s + 0.3 * s, 3 * s - 0.2 * s});
+    w.moveTo({19 * s - 0.3 * s, 11 * s + 0.25 * s});
+    w.clickAt({19 * s - 0.3 * s, 11 * s + 0.25 * s});
+    QTest::keyClick(w.window(), Qt::Key_Escape);
+    REQUIRE(w.settled());
+    const sketch::Sketch m = documentSketch(w);
+    CHECK(m.constraints.empty());
+    int points = 0;
+    for (const sketch::Entity& e : m.entities) {
+        if (const auto* p = std::get_if<sketch::Point>(&e.geom)) {
+            ++points;
+            CHECK(p->p.x / s == Approx(std::round(p->p.x / s)).margin(1e-9));
+            CHECK(p->p.y / s == Approx(std::round(p->p.y / s)).margin(1e-9));
+        }
+    }
+    CHECK(points == 2);
+    auto store = api::settingsOf(*w.host->app());
+    REQUIRE(store);
+    CHECK(store->get().sketchGridSnap);
+    REQUIRE(w.run("view.toggleSketchGridSnap"));
+    CHECK(!store->get().sketchGridSnap);
+    REQUIRE(w.run("sketch.mode.finish"));
+    w.checkNoWarnings();
+}
