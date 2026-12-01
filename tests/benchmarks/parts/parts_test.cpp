@@ -713,7 +713,7 @@ void verifyPosts(const PartDef& d)
                 auto camCopy = std::make_shared<cam::CamState>(*state->cam);
                 for (cam::Setup& su : camCopy->setups) {
                     if (su.id == setup.id)
-                        su.parts.copies.push_back(cam::PartCopy{2, 0, 0});
+                        su.parts.copies.push_back(cam::PartCopy{2, 250, 0}); // placed 250 mm along X
                 }
                 auto twoParts = std::make_shared<doc::DocState>(*state);
                 twoParts->cam = camCopy;
@@ -731,6 +731,33 @@ void verifyPosts(const PartDef& d)
                 CHECK(subReport->matches(o.toleranceMm));
                 CHECK(subReport->unrecognisedLines.empty());
                 CHECK(subReport->newEvents == 0);
+                // Every part is simulated, each where it is placed.
+                CHECK(subReport->simulated);
+                CHECK(subReport->partsSimulated == 2);
+
+                // A pattern of two parts 250 mm apart: the program moves the second part itself.
+                auto patternCam = std::make_shared<cam::CamState>(*state->cam);
+                for (cam::Setup& su : patternCam->setups) {
+                    if (su.id == setup.id) {
+                        su.parts.mode = cam::PartInstances::Mode::Pattern;
+                        su.parts.countX = 2;
+                        su.parts.pitchX = 250;
+                    }
+                }
+                auto pattern = std::make_shared<doc::DocState>(*state);
+                pattern->cam = patternCam;
+                api::cam_post::Inputs in3 = in;
+                in3.state = pattern;
+                auto pat = api::cam_post::run(in3, s, ctx);
+                REQUIRE(pat);
+                auto patReport = api::cam_verify_post::verify(*pat, pattern, build, o, app.jobs(), ctx);
+                REQUIRE(patReport);
+                INFO(api::cam_verify_post::reportText(*patReport, o.toleranceMm));
+                CHECK(patReport->matches(o.toleranceMm));
+                CHECK(patReport->newEvents == 0);
+                CHECK(patReport->partsSimulated == 2);
+                // The second part's events are the first part's, moved: as many as for one part, twice.
+                CHECK(patReport->events.size() >= report->events.size());
             }
         }
     }

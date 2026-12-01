@@ -403,6 +403,19 @@ Item {
                                 }
                             }
                         }
+                        SectionTitle {
+                            text: qsTr("CAM")
+                        }
+                        SettingRow {
+                            key: "cam.verifyAfterPost"
+                            Switch {
+                                objectName: "setting.cam.verifyAfterPost"
+                                Accessible.name: qsTr("%1: %2").arg(AppSettings.title("cam.verifyAfterPost")).arg(text)
+                                checked: root.values["cam.verifyAfterPost"] !== false
+                                text: checked ? qsTr("On") : qsTr("Off")
+                                onToggled: AppSettings.set("cam.verifyAfterPost", checked)
+                            }
+                        }
                     }
 
                     // ---------- Appearance ----------

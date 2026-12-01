@@ -27,6 +27,8 @@ add_library(ray_api STATIC
     include/ray_api/cam_setupsheet.h # setup sheets: the gate, the HTML, file names and output (T-076)
     cam_setupsheet.cpp
     include/ray_api/cam_sim.h # the SimProgram of a setup, and the simulator that carries stock between setups (T-075)
+    include/ray_api/cam_control_motion.h # feature B14: cutter compensation and rapids as the control runs them
+    cam_control_motion.cpp
     cam_sim.cpp
     include/ray_api/cam_sim_session.h # the on-screen simulation of a setup: timeline, seeks, display meshes (T-074)
     cam_sim_session.cpp

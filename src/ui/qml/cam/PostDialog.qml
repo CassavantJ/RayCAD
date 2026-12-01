@@ -641,6 +641,21 @@ FocusScope {
                     text: CamPost.resultPath
                 }
             }
+            // Feature B14: a program that differs from its toolpaths, or that could not be checked, is never passed
+            // over quietly: a warning line in front of the report.
+            Label {
+                objectName: "postVerifyWarning"
+                width: parent.width
+                visible: CamPost.verifyState === "differs" || CamPost.verifyState === "failed"
+                wrapMode: Text.Wrap
+                font: Theme.strongFont
+                color: Theme.warning
+                text: CamPost.verifyState === "differs"
+                      ? qsTr("Warning: the program does not match its toolpaths. Check the lines named below before "
+                             + "it runs on the machine.")
+                      : qsTr("Warning: the program could not be verified. Check it before it runs on the machine.")
+                Accessible.role: Accessible.AlertMessage
+            }
             // Feature B14: "Verify posted program": the report of the program read back, compared and simulated.
             Label {
                 objectName: "postVerifyReport"
@@ -654,6 +669,13 @@ FocusScope {
                      : CamPost.verifyState === "running" ? Theme.textSecondary
                      : Theme.warning
                 text: CamPost.verifyText
+            }
+            CheckBox {
+                objectName: "postVerifyAfter"
+                visible: !CamPost.busy && root.state !== "asking"
+                text: qsTr("Verify the program after it is written")
+                checked: AppSettings.values["cam.verifyAfterPost"] !== false
+                onToggled: AppSettings.set("cam.verifyAfterPost", checked)
             }
             Row {
                 id: buttonRow
