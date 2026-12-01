@@ -22,6 +22,7 @@
 #include <ray/cam.h>
 #include <ray_api/cam_post.h>
 #include <ray_api/cam_setupsheet.h>
+#include <ray_api/cam_sim_session.h>
 #include <ray_api/cam_verify_post.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -760,6 +761,76 @@ void verifyPosts(const PartDef& d)
                 CHECK(patReport->events.size() >= report->events.size());
             }
         }
+    }
+}
+
+// The simulation panel's run applies cutter compensation done by the control (cam_sim.h controlCompensation): BP3's
+// profile finished with G41 is simulated where the control puts the tool, so it gouges nothing it did not gouge before,
+// and the moves added at corners map back to the toolpath's own (the timeline, the events and the G-code links).
+TEST_CASE("BP3: the simulation runs the G41 profile as the control does; moves map back to the toolpath's",
+          "[bench][parts][simcomp]")
+{
+    const PartDef* bp3 = nullptr;
+    for (const PartDef& d : kParts)
+        if (std::string(d.name) == "BP3")
+            bp3 = &d;
+    REQUIRE(bp3 != nullptr);
+    auto b = buildPart(*bp3);
+    Part& part = *b->part;
+    api::HeadlessApp& app = *b->app;
+    api::OpenDocument& od = part.document();
+    const doc::DocStatePtr state = od.document->state();
+    const doc::BuildResultPtr build = od.document->build();
+    const auto statuses = generateAll(*bp3, part, app, state, build);
+    const cam::Setup& setup = state->cam->setups.front();
+    api::cam_sim::RunRequest request;
+    request.state = state;
+    request.build = build;
+    request.setup = setup.id;
+    std::size_t g41 = 0;
+    bool found = false;
+    for (const OperationId& id : setup.operations) {
+        const cam::Operation& op = state->cam->operations.at(id);
+        if (op.suppressed)
+            continue;
+        if (op.paramsJson.find("\"compensation\":\"control\"") != std::string::npos) {
+            g41 = request.toolpaths.size();
+            found = true;
+        }
+        request.toolpaths.push_back(statuses.at(id).toolpath);
+        request.toolNumbers.push_back(op.tool.toolNumber);
+    }
+    REQUIRE(found);
+    request.cellMm = 0.2;
+    JobContext ctx;
+    api::cam_sim::SimSession session(app.jobs());
+    auto run = session.run(request, ctx);
+    REQUIRE(run);
+    const api::cam_sim::RunResult& r = **run;
+    // The G41 operation's moves as the control runs them, each mapped to one of the toolpath's, in order, every one of
+    // the toolpath's reached.
+    REQUIRE(g41 < r.sourceMove.size());
+    const std::vector<std::uint32_t>& source = r.sourceMove[g41];
+    const std::size_t given = request.toolpaths[g41]->moves.size();
+    REQUIRE_FALSE(source.empty());
+    CHECK(source.size() >= given);
+    CHECK(source.size() == r.timeline.ops[g41].moves());
+    CHECK(r.toolpathMoves(g41) == given);
+    for (std::size_t k = 1; k < source.size(); ++k)
+        CHECK(source[k] >= source[k - 1]);
+    for (std::uint32_t m = 0; m < given; ++m) {
+        const auto last = r.lastRunMove(g41, m);
+        REQUIRE(last);
+        CHECK(r.toolpathMove(g41, *last) == m);
+    }
+    // Operations without compensation in the control keep their moves as they are.
+    for (std::size_t i = 0; i < r.sourceMove.size(); ++i)
+        if (i != g41)
+            CHECK(r.sourceMove[i].empty());
+    // No gouge on the finished profile: the control's offset keeps the tool off the wall.
+    for (const sim::SimEvent& e : r.events) {
+        INFO(e.message);
+        CHECK_FALSE((e.kind == sim::EventKind::Gouge && e.operation == r.ops[g41]));
     }
 }
 
