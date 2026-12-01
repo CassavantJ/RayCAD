@@ -66,6 +66,7 @@ add_subdirectory(ui/model) # T-098
 add_subdirectory(ui/cam) # T-044, T-045
 add_subdirectory(ui/cam_tools) # T-046 (sets up its own screen and driver-thread listeners)
 add_subdirectory(ui/a11y) # T-103
+add_subdirectory(ui/drawing) # 2D drawings
 add_subdirectory(benchmarks/ui) # T-100: section 9 measurements in the window (tools/perf_pass.py)
 # (Keep every add_subdirectory above this line: the sanitizer options below reach only the tests defined so far.)
 
@@ -81,7 +82,8 @@ foreach(_target IN ITEMS ray_render_tests ray_ui_controls_tests ray_ui_viewport_
                          ray_ui_cam_fixtures_tests # T-077
                          ray_ui_cam_sim_tests # T-074
                          ray_ui_a11y_tests # T-103
-                         ray_bench_ui ray_ui_cam_nc_tests) # T-100; ray_ui_cam_nc_tests: feature gap 9
+                         ray_bench_ui ray_ui_cam_nc_tests # T-100; ray_ui_cam_nc_tests: feature gap 9
+                         ray_ui_drawing_tests) # 2D drawings
     target_sources(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support/driver_threads_listener.cpp")
 endforeach()
 
@@ -115,7 +117,8 @@ foreach(_target IN ITEMS ray_ui_controls_tests ray_ui_viewport_tests ray_ui_star
                          ray_ui_cam_fixtures_tests # T-077
                          ray_ui_cam_sim_tests # T-074
                          ray_ui_a11y_tests # T-103
-                         ray_bench_ui ray_ui_cam_nc_tests) # T-100; ray_ui_cam_nc_tests: feature gap 9
+                         ray_bench_ui ray_ui_cam_nc_tests # T-100; ray_ui_cam_nc_tests: feature gap 9
+                         ray_ui_drawing_tests) # 2D drawings
     target_sources(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ui/screen/test_screen_listener.cpp")
     target_link_libraries(${_target} PRIVATE ray_ui_test_screen)
 endforeach()
@@ -135,7 +138,8 @@ foreach(_target IN ITEMS ray_ui_controls_tests ray_ui_viewport_tests ray_ui_star
                          ray_ui_cam_fixtures_tests # T-077
                          ray_ui_cam_sim_tests # T-074
                          ray_ui_a11y_tests # T-103
-                         ray_bench_ui ray_ui_cam_nc_tests) # T-100; ray_ui_cam_nc_tests: feature gap 9
+                         ray_bench_ui ray_ui_cam_nc_tests # T-100; ray_ui_cam_nc_tests: feature gap 9
+                         ray_ui_drawing_tests) # 2D drawings
     target_sources(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ui/foreign_input_listener.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/ui/window_focus.cpp")
     target_link_libraries(${_target} PRIVATE Qt6::GuiPrivate) # window_focus.cpp: QWindowSystemInterface

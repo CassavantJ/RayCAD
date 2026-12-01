@@ -47,6 +47,8 @@ FocusScope {
     // T-074: made at start-up so the simulation's commands (cam.sim.open, from anywhere) are there before the Simulate
     // workspace is first shown.
     readonly property bool simulating: CamSim.running
+    // 2D drawings: while a drawing is open its view covers the view area, and the overlays and panels under it hide.
+    readonly property bool drawingShown: Drawings.open
 
     readonly property alias viewportHost: viewportHost
     readonly property alias viewportArea: viewportArea
@@ -177,6 +179,7 @@ FocusScope {
         Item {
             id: workspaceHost
             objectName: "workspaceHost"
+            visible: !shell.drawingShown // 2D drawings: the drawing view covers the view area
             anchors.fill: parent
             // A workspace's panels go over the view's own overlays (the view cube's axis triad in the bottom left
             // corner), as the Design workspace's feature panel does.
@@ -334,6 +337,7 @@ FocusScope {
         ContextMenu {
             objectName: "viewportContextMenu"
             anchors.fill: parent
+            visible: !Drawings.open // 2D drawings: the sheet's right button pans
         }
 
         // T-019: recent files, New part and Open while no document is open.
@@ -348,7 +352,7 @@ FocusScope {
             id: viewCube
             anchors.fill: parent
             view: viewport.view
-            visible: Session.hasDocument || !AppContext.hasSession || NcProgram.open
+            visible: (Session.hasDocument || !AppContext.hasSession || NcProgram.open) && !shell.drawingShown
             // T-103: hidden while the panels on the left would reach it (a narrow view at a large scale).
             columnShown: viewportArea.panelsLeft + Theme.spacingS <= width - columnWidth - Theme.spacingS
             // A narrow view: the selection filter (top centre) would reach under the cube (top right), so the cube
@@ -363,26 +367,26 @@ FocusScope {
             id: selectionFilterBar
             anchors.top: parent.top
             anchors.horizontalCenter: parent.horizontalCenter
-            visible: Scene.bodyCount > 0 && !SketchTool.active
+            visible: Scene.bodyCount > 0 && !SketchTool.active && !shell.drawingShown
         }
 
         // T-092: New sketch, the plane picker, the sketch tools and the sketch's status (sketch/SketchPanel.qml).
         SketchPanel {
             anchors.fill: parent
-            visible: viewportArea.designShown // T-044: Design only
+            visible: viewportArea.designShown && !shell.drawingShown // T-044: Design only
         }
         // T-098: the open feature tool's property panel and the Extrude offer after a sketch (model/FeaturePanel.qml).
         FeaturePanel {
             id: featurePanelHost
             anchors.fill: parent
-            visible: viewportArea.designShown
+            visible: viewportArea.designShown && !shell.drawingShown
             extraTop: sectionPanelItem.visible ? sectionPanelItem.height + Theme.panelGap : 0 // T-103: below it
         }
         // T-083: the direct-edit tools' panel (model/DirectEditPanel.qml), in the feature panel's place.
         DirectEditPanel {
             id: directEditPanelHost
             anchors.fill: parent
-            visible: viewportArea.designShown
+            visible: viewportArea.designShown && !shell.drawingShown
             extraTop: sectionPanelItem.visible ? sectionPanelItem.height + Theme.panelGap : 0 // T-103: below it
         }
         // T-083: the reference review (panels/References.qml), bottom right, made the first time it is shown.
@@ -395,7 +399,7 @@ FocusScope {
             property bool used: References.shown
             onUsedChanged: if (used) used = true // stays once made
             active: used
-            visible: References.shown && Session.hasDocument
+            visible: References.shown && Session.hasDocument && !shell.drawingShown
             width: item ? Math.min(parent.width - 2 * Theme.spacingL, item.implicitWidth) : 0
             // Up to 60 % of the view, below the view cube and its buttons; with the replace dialog above it, no more
             // than leaves the dialog its minimum (its title, a row, its buttons), but never less than its own (only
@@ -425,7 +429,7 @@ FocusScope {
             property bool used: Replacement.shown
             onUsedChanged: if (used) used = true // stays once made
             active: used
-            visible: Replacement.shown && Session.hasDocument
+            visible: Replacement.shown && Session.hasDocument && !shell.drawingShown
             width: item ? Math.min(parent.width - 2 * Theme.spacingL, item.implicitWidth) : 0
             height: item ? Math.max(0, Math.min(item.implicitHeight, (referenceReviewLoader.visible
                                                                      ? referenceReviewLoader.y - Theme.spacingS
@@ -445,7 +449,7 @@ FocusScope {
             property bool used: NcProgram.open
             onUsedChanged: if (used) used = true // stays once made
             active: used
-            visible: NcProgram.open
+            visible: NcProgram.open && !shell.drawingShown
             sourceComponent: Component {
                 NcProgramView {
                     view: viewport.view
@@ -454,6 +458,22 @@ FocusScope {
                     leftReserve: viewportArea.designShown ? Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap
                                                           : 0
                 }
+            }
+        }
+
+        // 2D drawings (drawing/DrawingView.qml): the open drawing's sheet over the whole view area, in any workspace;
+        // made the first time a drawing is opened or chosen (Drawings is made at start, so drawings.* are there).
+        Loader {
+            id: drawingLoader
+            objectName: "drawingLoader"
+            z: 2
+            anchors.fill: parent
+            property bool used: Drawings.open || Drawings.choosing
+            onUsedChanged: if (used) used = true // stays once made
+            active: used
+            visible: Drawings.open || Drawings.choosing
+            sourceComponent: Component {
+                DrawingView {}
             }
         }
 
@@ -483,7 +503,7 @@ FocusScope {
             // Never past the bottom of the view area (it scrolls instead) at small window sizes.
             height: Math.max(0, Math.min(implicitHeight, parent.height - anchors.topMargin
                                          - (selectionFilterBar.visible ? selectionFilterBar.height : 0)))
-            visible: SectionView.panelOpen && Session.hasDocument
+            visible: SectionView.panelOpen && Session.hasDocument && !shell.drawingShown
             onCloseRequested: SectionView.panelOpen = false
         }
 
