@@ -340,6 +340,26 @@ ray_test_runtime_path(ray_cam_finish3d_tests)
 add_test(NAME ray_cam_finish3d_slow COMMAND ray_cam_finish3d_tests "[slow]")
 ray_test_runtime_path(ray_cam_finish3d_slow)
 set_tests_properties(ray_cam_finish3d_slow PROPERTIES TIMEOUT 3600)
+# Gap B3: more 3D finishing (scallop3d) and what it stands on beyond the drop-cutter (src/cam/ops/surface3d/cl_grid.h,
+# drape.h): the grid helpers against analytic fields and planes, the drape's moves against the drop-cutter,
+# registration and refusals, a light gouge case per type with the analytic check, and whether each type did its job
+# (the scallop on a ramp). The [slow] cases are the gouge tests of every tool with stock to leave 0 and above 0 through
+# the invariant checker: ray_cam_finish3d_more_slow runs them (the slow tier, tests/tiers.cmake). "[.measure]": a
+# 100 mm part, run by hand.
+add_executable(ray_cam_finish3d_more_tests
+    finish3d_more_test.cpp
+    pocket2d_test_util.h
+)
+target_link_libraries(ray_cam_finish3d_more_tests PRIVATE ray_cam_invariants ray_cam ray_naming ray_kernel ray_lib
+    ray_core Catch2::Catch2WithMain)
+target_include_directories(ray_cam_finish3d_more_tests PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_compile_definitions(ray_cam_finish3d_more_tests PRIVATE RAY_SCHEMA_DIR="${CMAKE_SOURCE_DIR}/schemas")
+set_property(TARGET ray_cam_finish3d_more_tests PROPERTY FOLDER "tests")
+add_test(NAME ray_cam_finish3d_more_tests COMMAND ray_cam_finish3d_more_tests "~[slow]")
+ray_test_runtime_path(ray_cam_finish3d_more_tests)
+add_test(NAME ray_cam_finish3d_more_slow COMMAND ray_cam_finish3d_more_tests "[slow]")
+ray_test_runtime_path(ray_cam_finish3d_more_slow)
+set_tests_properties(ray_cam_finish3d_more_slow PROPERTIES TIMEOUT 3600)
 # The constant-engagement engine of adaptive clearing (task T-060): its contract and refusals, determinism (repeats,
 # 1 to 32 concurrent runs, 20 processes of the probe, the integer goldens in tests/golden/adaptive2d), and the
 # acceptance numbers measured on spike S5's pockets by the independent sweep checker (tests/tools/sweepcheck). The

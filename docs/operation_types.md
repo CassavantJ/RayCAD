@@ -6,7 +6,7 @@ first one and is the example throughout; the milling types (T-052 to T-056) foll
 
 ## The types
 
-Thirteen types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin_ops.cpp`), each with its schema in
+Fourteen types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/builtin_ops.cpp`), each with its schema in
 `schemas/ops/<type>.schema.json` (whose top `description` says what the type reads) and its rules in the header
 `src/cam/ops/<type>.h`:
 
@@ -24,6 +24,7 @@ Thirteen types are registered (`registerBuiltinOperationTypes`, `src/cam/ops/bui
 | `adaptive3d` | gap B3 | faces (optional) | Roughs the stock round a 3D part level by level with adaptive2d's constant-engagement engine, keeping the radial and axial stock to leave from every part of the part above each level (curved, sloped and overhanging faces included), flat, bull nose or ball end mill, helix, ramp or open-edge entry, extra levels on flat faces, rest machining from earlier operations |
 | `parallel3d` | gap B3 | faces (optional) | "3D parallel finishing": straight passes at an angle one stepover apart (zigzag or one way, an optional cross pass at 90 degrees), the tip following the part as a drop-cutter finds it for the tool's true shape (flat, bull nose or ball end mill) with the radial and axial stock to leave, refined where the height changes fast so no move cuts below it; links stay down only where proven clear, else retract |
 | `waterline3d` | gap B3 | faces (optional) | "3D waterline finishing": closed contours at Z levels one stepdown apart from the top down, where the tool's true shape touches the part with its stock to leave, kept where the part is steeper than a slope limit (shallow areas are left to `parallel3d`), climb or conventional, every point and move checked with the drop-cutter, arcs fitted where they check free, stepping down from level to level where proven clear |
+| `scallop3d` | gap B3 | faces (optional) | "3D scallop finishing": passes one constant 3D stepover apart (given as a distance or as the scallop height a ball or bull nose's corner leaves), offset along the surface the tool's tip follows from the boundary inward, so the scallop stays about the same on flat, sloped and steep areas; flat, bull nose or ball end mill, climb or conventional, every point and move proven with the drop-cutter |
 | `helicalbore` | feature gap 10 | holes | "Bore (helical)": mills a round hole or its counterbore to size with an end mill on one helix to depth, a flat circle at the bottom and an optional finishing pass (out to the wall, a circle, a helix up), climb or conventional, compensation in the computer, the control or for wear. `pocket2d` was not used: it picks floors or outlines (a through hole has none) and clears in rings per step-down |
 
 Areas bounded by picked edges (added after T-104, gaps G1 and G2 of `docs/proving/parts.md`): a part's outside cut
@@ -107,6 +108,25 @@ check of every move, with the surface's finish measured on a flat face, the sphe
 a neck, a shank and a holder beside a pillar, a fixture above the retract and the clearance heights, the directions and
 the cross pass, picked faces with a boundary offset, a through hole, and the waterline's chords pushed out and left
 out.
+
+More 3D finishing (gap B3), on the same base, the surface D and `finishing.h`'s checks, reach, fixtures and linking,
+plus two shared pieces: `src/cam/ops/surface3d/cl_grid.h` (D on a grid of nodes with the triangle each drop came
+from, marching-squares contours of a field on that grid, a shortest-path distance along the surface D, the distance
+to a boundary) and `src/cam/ops/surface3d/drape.h` (an XY polyline laid on D: parallel3d's sampling, refinement,
+staircases and simplification on each straight edge, every point and chord proven against the exact drop-cutter, cut
+where a fixture holds the tool up or its body or holder would reach the part). The grid only says where passes go; no
+emitted point or move relies on it. `scallop3d` ("3D scallop finishing") measures the distance along D from the
+boundary (the outline grown by the boundary offset, as parallel3d's) with Dijkstra on a 16-neighbour stencil (within
+2.7 % on a plane, never short, so passes err closer), contours it every stepover (the stepover from a scallop height
+h with corner radius c: 2 sqrt(h (2c - h))), places each contour point where the distance at that point equals the
+level and restores the sharp corners where two fronts meet, pushes each convex corner out along its bisector so the
+area outside it is no farther from a pass than s / 2, adds half-stepover passes beside ridges of the distance (where
+two fronts meet below the next level), drops points where D stands vertical (left to `waterline3d`), and lays each
+pass with the drape; climb puts the part not yet finished on the tool's right. Its rules are in
+`src/cam/ops/scallop3d/op.h`; the test (`tests/unit/cam/finish3d_more_test.cpp`, `ray_cam_finish3d_more_tests`, the
+invariant checker's cases in `ray_cam_finish3d_more_slow`) runs it on a part with a 25 degree ramp, a plateau, a boss
+with a fillet smaller than the tools' corner, a sphere cap and a pocket, and measures the scallop square to the ramp
+against the flat-face value.
 
 Known limits of the types as they are: `pocket2d` takes the walls as vertical (the footprint at the floor);
 `chamfer2d` and `engrave` take edges only (their generators refuse faces); geometry is picked on model faces and

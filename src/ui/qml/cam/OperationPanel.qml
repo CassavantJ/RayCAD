@@ -215,7 +215,7 @@ Item {
                 Icon {
                     anchors.verticalCenter: parent.verticalCenter
                     // Gap B3: the 3D types have icons of their own (icons.js "op-<type>").
-                    name: ["adaptive3d", "parallel3d", "waterline3d"].indexOf(CamOperation.type) >= 0
+                    name: ["adaptive3d", "parallel3d", "waterline3d", "scallop3d"].indexOf(CamOperation.type) >= 0
                           ? "op-" + CamOperation.type : "sliders"
                     color: Theme.accentText
                 }

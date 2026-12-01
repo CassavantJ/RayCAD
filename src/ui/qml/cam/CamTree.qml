@@ -288,7 +288,7 @@ Item {
                                     anchors.verticalCenter: parent.verticalCenter
                                     // Gap B3: the 3D types have icons of their own (icons.js "op-<type>").
                                     name: row.isSetup ? "cube"
-                                          : ["adaptive3d", "parallel3d", "waterline3d"].indexOf(row.rowType) >= 0
+                                          : ["adaptive3d", "parallel3d", "waterline3d", "scallop3d"].indexOf(row.rowType) >= 0
                                             ? "op-" + row.rowType : "sliders"
                                     color: row.bad ? Theme.error : Theme.textSecondary
                                 }
