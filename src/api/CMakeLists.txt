@@ -39,6 +39,8 @@ add_library(ray_api STATIC
     include/ray_api/references.h # every reference of a document and how it resolves, for the reference review (T-083)
     references.cpp
     include/ray_api/nc_program.h # an outside NC program read for the backplot (feature gap 9)
+    include/ray_api/drawing.h # 2D drawings: a new drawing from the part, view geometry, sheets, DXF
+    drawing.cpp
     nc_program.cpp
     include/ray_api/replace_import.h # replacing an imported part with a new revision of its file (T-084)
     replace_import_actions.h
@@ -66,6 +68,8 @@ target_include_directories(ray_api PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(ray_api PRIVATE ray_core ray_kernel ray_naming ray_sketch ray_lib ray_doc ray_store ray_cam ray_sim ray_post)
 # Feature gap 9: ray_api/nc_program.h shows the reader's types (ray_gcode/reader.h) to src/ui, so it is PUBLIC.
 target_link_libraries(ray_api PUBLIC ray_gcode)
+# 2D drawings: ray_api/drawing.h shows the drawing module's types (ray_drawing/*.h) to src/ui, so it is PUBLIC.
+target_link_libraries(ray_api PUBLIC ray_drawing)
 
 # The built-in library (resources/library) beside the programs, where the app looks for it (api.h
 # AppOptions::builtinLibraryDir): <bin>/resources/library in the build tree, as an installed Windows program has it.

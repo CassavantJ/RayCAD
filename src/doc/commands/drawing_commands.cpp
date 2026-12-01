@@ -1,0 +1,275 @@
+// The drawing commands (2D drawings, feature-gaps.md 2.4): each is one undo step on DocState::drawings. The arguments'
+// drawing and view objects have the stored form (drawing_json.h). A state whose last drawing is removed stores none
+// (DocState::drawings null), so it hashes like one that never had any. Drawings never change toolpaths or G-code.
+//
+//   drawing.add          {"drawing": Drawing}                       a new drawing (its id must be new)
+//   drawing.set          {"drawing": Drawing}                       replaces the drawing with that id (any edit)
+//   drawing.remove       {"id": "<drawing>"}
+//   drawing.view.add     {"drawing", "sheet", "view": View}         a view on a sheet (its parent on that sheet)
+//   drawing.view.move    {"drawing", "view", "position": [x, y]}    sheet mm
+//   drawing.view.remove  {"drawing", "view"}                        with the views made from it (their children)
+#include "args.h"
+#include "commands.h"
+#include "drawing_json.h"
+
+#include <ray_drawing/model.h>
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+
+namespace ray::doc::commands {
+namespace {
+
+using json::Value;
+using namespace ray::drawing;
+
+#define RAY_DRW_TRY(var, expr)                                                                                         \
+    auto var = (expr);                                                                                                 \
+    if (!var) {                                                                                                        \
+        return tl::unexpected(var.error());                                                                            \
+    }
+
+using ApplyFn = Result<DocStatePtr> (*)(const DocState& before, std::string_view argsJson);
+
+class DrawingCommand final : public ICommandHandler {
+public:
+    DrawingCommand(std::string_view name, std::string schema, ApplyFn fn)
+        : name_(name), schema_(std::move(schema)), fn_(fn)
+    {
+    }
+    std::string_view name() const override { return name_; }
+    std::string_view argsSchemaJson() const override { return schema_; }
+    bool changesToolpathsOrGcode() const override { return false; }
+    Result<DocStatePtr> apply(DocStatePtr before, std::string_view argsJson) const override
+    {
+        if (!before) {
+            return invalidArgument(std::string(name_) + ": there is no document snapshot to apply it to");
+        }
+        try {
+            return fn_(*before, argsJson);
+        } catch (const std::bad_alloc&) {
+            return tl::unexpected(Error{ErrorCode::Internal, std::string(name_) + ": out of memory", {}});
+        } catch (...) {
+            return tl::unexpected(Error{ErrorCode::Internal, std::string(name_) + ": unexpected failure", {}});
+        }
+    }
+
+private:
+    std::string_view name_;
+    std::string schema_;
+    ApplyFn fn_;
+};
+
+constexpr std::string_view kAdd = "drawing.add";
+constexpr std::string_view kSet = "drawing.set";
+constexpr std::string_view kRemove = "drawing.remove";
+constexpr std::string_view kViewAdd = "drawing.view.add";
+constexpr std::string_view kViewMove = "drawing.view.move";
+constexpr std::string_view kViewRemove = "drawing.view.remove";
+
+// The state being edited: a copy of the snapshot with its own copy of the drawings.
+struct Edit {
+    std::shared_ptr<DocState> doc;
+    std::shared_ptr<DrawingSet> set;
+    DocStatePtr finish()
+    {
+        doc->drawings = set->drawings.empty() ? nullptr : std::shared_ptr<const DrawingSet>(set);
+        return doc;
+    }
+};
+Edit edit(const DocState& before)
+{
+    Edit e;
+    e.doc = std::make_shared<DocState>(before);
+    e.set = before.drawings ? std::make_shared<DrawingSet>(*before.drawings) : std::make_shared<DrawingSet>();
+    return e;
+}
+
+Drawing* findDrawing(DrawingSet& set, const DrawingId& id)
+{
+    for (Drawing& d : set.drawings) {
+        if (d.id == id) {
+            return &d;
+        }
+    }
+    return nullptr;
+}
+
+Result<Drawing*> existing(const Args& args, DrawingSet& set, std::string_view key)
+{
+    RAY_DRW_TRY(id, args.id(key));
+    Drawing* d = findDrawing(set, DrawingId{*id});
+    if (d == nullptr) {
+        return args.error(key, "names no drawing of this document (" + id->toString() + ")");
+    }
+    return d;
+}
+
+Result<Drawing> drawingArg(const Args& args)
+{
+    RAY_DRW_TRY(v, args.optValue("drawing"));
+    if (*v == nullptr) {
+        return args.error("drawing", "is missing");
+    }
+    return drawingjson::readDrawing(**v, args.command(), true);
+}
+
+Result<DocStatePtr> add(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kAdd, argsJson, {"drawing"}));
+    RAY_DRW_TRY(d, drawingArg(*args));
+    Edit e = edit(before);
+    if (findDrawing(*e.set, d->id) != nullptr) {
+        return args->error("drawing", "has the id of a drawing the document has (" + d->id.value.toString() + ")");
+    }
+    e.set->drawings.push_back(std::move(*d));
+    return e.finish();
+}
+
+Result<DocStatePtr> set(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kSet, argsJson, {"drawing"}));
+    RAY_DRW_TRY(d, drawingArg(*args));
+    Edit e = edit(before);
+    Drawing* at = findDrawing(*e.set, d->id);
+    if (at == nullptr) {
+        return args->error("drawing", "names no drawing of this document (" + d->id.value.toString() + ")");
+    }
+    *at = std::move(*d);
+    return e.finish();
+}
+
+Result<DocStatePtr> remove(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kRemove, argsJson, {"id"}));
+    Edit e = edit(before);
+    RAY_DRW_TRY(d, existing(*args, *e.set, "id"));
+    const DrawingId id = (*d)->id;
+    std::erase_if(e.set->drawings, [&](const Drawing& x) { return x.id == id; });
+    return e.finish();
+}
+
+// The sheet holding `view`, and its index there.
+Sheet* sheetOf(Drawing& d, const ViewId& view, std::size_t* index = nullptr)
+{
+    for (Sheet& s : d.sheets) {
+        for (std::size_t i = 0; i < s.views.size(); ++i) {
+            if (s.views[i].id == view) {
+                if (index != nullptr) {
+                    *index = i;
+                }
+                return &s;
+            }
+        }
+    }
+    return nullptr;
+}
+
+Result<DocStatePtr> viewAdd(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kViewAdd, argsJson, {"drawing", "sheet", "view"}));
+    Edit e = edit(before);
+    RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
+    RAY_DRW_TRY(sheetId, args->id("sheet"));
+    Sheet* sheet = nullptr;
+    for (Sheet& s : (*d)->sheets) {
+        if (s.id.value == *sheetId) {
+            sheet = &s;
+        }
+    }
+    if (sheet == nullptr) {
+        return args->error("sheet", "names no sheet of the drawing (" + sheetId->toString() + ")");
+    }
+    RAY_DRW_TRY(v, args->optValue("view"));
+    if (*v == nullptr) {
+        return args->error("view", "is missing");
+    }
+    RAY_DRW_TRY(view, drawingjson::readView(**v, std::string(kViewAdd), true));
+    sheet->views.push_back(std::move(*view));
+    if (auto ok = drawingjson::checkDrawing(**d, std::string(kViewAdd), true); !ok) {
+        return tl::unexpected(ok.error());
+    }
+    return e.finish();
+}
+
+Result<DocStatePtr> viewMove(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kViewMove, argsJson, {"drawing", "view", "position"}));
+    Edit e = edit(before);
+    RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
+    RAY_DRW_TRY(viewId, args->id("view"));
+    std::size_t index = 0;
+    Sheet* sheet = sheetOf(**d, ViewId{*viewId}, &index);
+    if (sheet == nullptr) {
+        return args->error("view", "names no view of the drawing (" + viewId->toString() + ")");
+    }
+    RAY_DRW_TRY(p, args->optValue("position"));
+    const Value* pos = *p;
+    if (pos == nullptr || !pos->isArray() || pos->asArray().size() != 2 || !pos->asArray()[0].isNumber() ||
+        !pos->asArray()[1].isNumber() || !std::isfinite(pos->asArray()[0].asNumber()) ||
+        !std::isfinite(pos->asArray()[1].asNumber())) {
+        return args->error("position", "must be [x, y] in mm");
+    }
+    sheet->views[index].position = {pos->asArray()[0].asNumber(), pos->asArray()[1].asNumber()};
+    return e.finish();
+}
+
+Result<DocStatePtr> viewRemove(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kViewRemove, argsJson, {"drawing", "view"}));
+    Edit e = edit(before);
+    RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
+    RAY_DRW_TRY(viewId, args->id("view"));
+    Sheet* sheet = sheetOf(**d, ViewId{*viewId});
+    if (sheet == nullptr) {
+        return args->error("view", "names no view of the drawing (" + viewId->toString() + ")");
+    }
+    // The view and every view made from it, at any depth.
+    std::set<ViewId> gone{ViewId{*viewId}};
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (const View& v : sheet->views) {
+            if (v.parent && gone.count(*v.parent) != 0 && gone.insert(v.id).second) {
+                grew = true;
+            }
+        }
+    }
+    std::erase_if(sheet->views, [&](const View& v) { return gone.count(v.id) != 0; });
+    return e.finish();
+}
+
+std::string schema(std::string_view required, std::string_view properties)
+{
+    return R"({"type":"object","additionalProperties":false,"required":[)" + std::string(required) +
+           R"(],"properties":{)" + std::string(properties) + "}}";
+}
+
+} // namespace
+
+std::vector<std::unique_ptr<ICommandHandler>> makeDrawingCommandHandlers()
+{
+    const std::string uuid =
+        R"({"type":"string","pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"})";
+    const std::string object =
+        R"x({"type":"object","description":"The stored form (src/doc/commands/drawing_json.h)"})x";
+    const std::string point = R"({"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2})";
+    std::vector<std::unique_ptr<ICommandHandler>> out;
+    out.push_back(std::make_unique<DrawingCommand>(kAdd, schema(R"("drawing")", R"("drawing":)" + object), &add));
+    out.push_back(std::make_unique<DrawingCommand>(kSet, schema(R"("drawing")", R"("drawing":)" + object), &set));
+    out.push_back(std::make_unique<DrawingCommand>(kRemove, schema(R"("id")", R"("id":)" + uuid), &remove));
+    out.push_back(std::make_unique<DrawingCommand>(
+        kViewAdd,
+        schema(R"("drawing","sheet","view")", R"("drawing":)" + uuid + R"(,"sheet":)" + uuid + R"(,"view":)" + object),
+        &viewAdd));
+    out.push_back(std::make_unique<DrawingCommand>(
+        kViewMove,
+        schema(R"("drawing","view","position")",
+               R"("drawing":)" + uuid + R"(,"view":)" + uuid + R"(,"position":)" + point),
+        &viewMove));
+    out.push_back(std::make_unique<DrawingCommand>(
+        kViewRemove, schema(R"("drawing","view")", R"("drawing":)" + uuid + R"(,"view":)" + uuid), &viewRemove));
+    return out;
+}
+
+} // namespace ray::doc::commands
