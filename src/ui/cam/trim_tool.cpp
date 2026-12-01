@@ -292,6 +292,8 @@ bool TrimToolModel::open(const QString& operationId)
             entries_.push_back(Entry{std::move(e), false});
     }
     changed_ = false;
+    removedStored_.clear();
+    watchDocument();
     if (selection_) {
         savedFilter_ = static_cast<std::uint8_t>(selection_->filterMask() &
                                                  ~static_cast<std::uint8_t>(render::PickFilter::Toolpath));
@@ -313,6 +315,8 @@ void TrimToolModel::close()
     if (!active())
         return;
     op_.reset();
+    unwatchDocument();
+    removedStored_.clear();
     if (selection_) {
         selection_->setPathBoxPicking(false);
         selection_->setToolHighlight({});
@@ -407,6 +411,70 @@ bool TrimToolModel::runTrim(const OperationId& op, const std::vector<std::string
         }
     });
     return true;
+}
+
+void TrimToolModel::watchDocument()
+{
+    unwatchDocument();
+    watched_ = liveDoc();
+    if (watched_ == nullptr)
+        return;
+    const std::uint64_t generation = ++watchGeneration_;
+    QPointer<TrimToolModel> self(this);
+    // Every change of the state (an edit, undo, redo) and every published build, on the UI thread.
+    docListener_ = watched_->subscribe([self, generation](doc::DocStatePtr, doc::BuildResultPtr) {
+        if (self && self->watchGeneration_ == generation)
+            self->refreshFromDocument();
+    });
+}
+
+void TrimToolModel::unwatchDocument()
+{
+    ++watchGeneration_;
+    // Only while that document is still open (one closed a moment ago is destroyed already).
+    api::IApp* a = app();
+    api::OpenDocument* od = a != nullptr ? a->findDocument(docId_) : nullptr;
+    if (watched_ != nullptr && docListener_ != 0 && od != nullptr && od->document.get() == watched_)
+        watched_->unsubscribe(docListener_);
+    watched_ = nullptr;
+    docListener_ = 0;
+}
+
+void TrimToolModel::refreshFromDocument()
+{
+    if (!active())
+        return;
+    const cam::Operation* op = liveOperation(*op_);
+    if (op == nullptr) {
+        cancel(); // the operation is gone (an undo of its adding, a removal)
+        return;
+    }
+    std::vector<Entry> next;
+    std::vector<std::string> removed = removedStored_; // dropped here: still dropped (an undo and a redo bring it back)
+    for (api::cam_trim::EditInfo& e : api::cam_trim::storedEdits(*op)) {
+        if (const auto it = std::find(removed.begin(), removed.end(), e.json); it != removed.end()) {
+            removed.erase(it);
+            continue;
+        }
+        next.push_back(Entry{std::move(e), false});
+    }
+    for (const Entry& e : entries_) {
+        if (e.pending)
+            next.push_back(e);
+    }
+    if (const QString name = qs(op->name); name != opName_) {
+        opName_ = name;
+        emit activeChanged();
+    }
+    const bool same =
+        std::equal(next.begin(), next.end(), entries_.begin(), entries_.end(),
+                   [](const Entry& a, const Entry& b) { return a.pending == b.pending && a.info.json == b.info.json; });
+    if (same)
+        return;
+    entries_ = std::move(next);
+    emit editsChanged();
+    updateOverlay();
+    onHighlight(true);
 }
 
 void TrimToolModel::setMessage(const QString& message)
@@ -511,6 +579,8 @@ void TrimToolModel::remove(int index)
 {
     if (index < 0 || index >= static_cast<int>(entries_.size()))
         return;
+    if (!entries_[static_cast<std::size_t>(index)].pending)
+        removedStored_.push_back(entries_[static_cast<std::size_t>(index)].info.json);
     entries_.erase(entries_.begin() + index);
     changed_ = true;
     emit editsChanged();

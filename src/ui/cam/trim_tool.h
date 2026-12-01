@@ -14,7 +14,10 @@
 //              Passes marked are drawn over in the error colour (dashed), regions as their outline. Picks on another
 //              operation's toolpath are ignored. A pass is what src/cam/toolpath_edit.h calls one (ray_api/cam_trim.h).
 //   Edits      the list shows the operation's stored edits and the new ones; remove(i) drops one (a stored one is
-//              then dropped on Apply).
+//              then dropped on Apply). The stored part follows the document while the mode is open: an undo or redo
+//              (or any other change of the operation's edits) shows the edits the operation has then, the new ones and
+//              the stored ones dropped here kept as they were; the operation removed (an undo of its adding) cancels
+//              the mode.
 //   Apply      apply() (Enter) runs cam.operation.trim as the user with the list (one undo step), closes the mode and
 //              has the toolpath generated again (the engine applies the edits after the type: toolpath_edit.h).
 //              cancel() (Esc) leaves the document as it was.
@@ -139,6 +142,9 @@ private:
     void removeOverlay();
     void displayChanged();
     bool runTrim(const OperationId& op, const std::vector<std::string>& edits, const QString& label);
+    void watchDocument();
+    void unwatchDocument();
+    void refreshFromDocument(); // the stored edits as the document has them now (Edits above)
     QString pointText(Vec3 at) const;
 
     QPointer<SceneController> scene_;
@@ -163,7 +169,11 @@ private:
     std::optional<Xform> frame_; // modelFromWcs of the shown toolpath
     std::vector<api::cam_trim::Pass> passes_;
     std::vector<Entry> entries_;
+    std::vector<std::string> removedStored_; // the JSON of the stored edits remove() dropped
     bool changed_ = false;
+    doc::Document* watched_ = nullptr; // the document whose changes refresh the list, while open
+    int docListener_ = 0;
+    std::uint64_t watchGeneration_ = 0;
     std::optional<std::size_t> hovered_;
     QString hoverText_;
     QString message_;
