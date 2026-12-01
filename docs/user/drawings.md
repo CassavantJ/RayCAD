@@ -345,10 +345,10 @@ the rest of it is kept) and **Delete**. On PDF and paper a broken dimension is d
 
 A dimension whose edge changed so that RayCAD found only a likely match ("Repaired, not confirmed" in its panel) is
 listed in the **reference review** (Ctrl+Shift+R, or Review References in the command palette) with the model's and
-the CAM program's
-references, under "Dimension on Drawing 1, Sheet 1": click the row to see the edge in the 3D view, **Confirm** to take
-the match (the dimension measures it again), or **Re-pick** to click the edge or vertex to use instead. Either is one
-undo step on the dimension ("Edit Dimension"); the rest of the dimension is kept.
+the CAM program's references, under "Dimension on Drawing 1, Sheet 1": click the row to see the edge in the 3D view,
+**Confirm** to take the match (the dimension measures it again), or **Re-pick** to click the edge or vertex to use
+instead. Either is one undo step on the dimension ("Edit Dimension"); the rest of the dimension is kept. Edges that
+were split or merged, or are gone, are listed there too.
 
 ### The last value of a broken dimension
 
