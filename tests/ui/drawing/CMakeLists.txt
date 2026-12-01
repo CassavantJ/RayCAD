@@ -21,18 +21,33 @@ add_test(NAME ray_ui_drawing_pdf_tests COMMAND ray_ui_drawing_pdf_tests)
 set_tests_properties(ray_ui_drawing_pdf_tests PROPERTIES TIMEOUT 300)
 ray_test_runtime_path(ray_ui_drawing_pdf_tests QT)
 
-add_executable(ray_ui_drawing_tests drawing_view_test.cpp)
-target_link_libraries(ray_ui_drawing_tests PRIVATE ray_ui ray_render ray_api Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick
-                                                   Qt6::Test Catch2::Catch2)
-target_include_directories(ray_ui_drawing_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/ui")
-target_compile_definitions(ray_ui_drawing_tests PRIVATE RAY_SHOTS_DIR="${CMAKE_SOURCE_DIR}/build/shots") # drawing_*.png
-set_property(TARGET ray_ui_drawing_tests PROPERTY FOLDER "tests")
-add_test(NAME ray_ui_drawing_tests COMMAND ray_ui_drawing_tests)
-set_tests_properties(ray_ui_drawing_tests PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 4)
-ray_test_runtime_path(ray_ui_drawing_tests QT)
-get_test_property(ray_ui_drawing_tests ENVIRONMENT_MODIFICATION _mods)
-if(NOT _mods)
-    set(_mods)
-endif()
-list(APPEND _mods "QSG_NO_VSYNC=set:1")
-set_tests_properties(ray_ui_drawing_tests PROPERTIES ENVIRONMENT_MODIFICATION "${_mods}")
+# The window tests: Catch2 driving the real window with the real session (drawing_window.h has what they share), one
+# executable each so that every one stays well under the CTest timeout.
+#   ray_ui_drawing_tests         drawing_view_test.cpp, as above
+#   ray_ui_drawing_tools_tests   drawing_tools_test.cpp: the angle, ordinate, baseline, chain, radius, surface finish,
+#                                datum, feature control frame, centre mark and centre line tools placed with the mouse;
+#                                tolerances, prefix, suffix and the value override edited in the dimension's panel
+#   ray_ui_drawing_sheets_tests  drawing_sheets_test.cpp: a section's cutting line freed with Ctrl, a detail's centre
+#                                grip, a view with its sections and details moved to another sheet, the sheet panel's
+#                                controls (a custom sheet turned), the DXF export menu, the title block's template list
+#                                and its "this sheet only" switch, and print (the PDF it would open, no viewer opened)
+function(ray_drawing_window_test name source)
+    add_executable(${name} ${source} drawing_window.h)
+    target_link_libraries(${name} PRIVATE ray_ui ray_render ray_api Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
+                                          Catch2::Catch2)
+    target_include_directories(${name} PRIVATE "${CMAKE_SOURCE_DIR}/src/ui")
+    target_compile_definitions(${name} PRIVATE RAY_SHOTS_DIR="${CMAKE_SOURCE_DIR}/build/shots") # drawing_*.png
+    set_property(TARGET ${name} PROPERTY FOLDER "tests")
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 4)
+    ray_test_runtime_path(${name} QT)
+    get_test_property(${name} ENVIRONMENT_MODIFICATION _mods)
+    if(NOT _mods)
+        set(_mods)
+    endif()
+    list(APPEND _mods "QSG_NO_VSYNC=set:1")
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT_MODIFICATION "${_mods}")
+endfunction()
+ray_drawing_window_test(ray_ui_drawing_tests drawing_view_test.cpp)
+ray_drawing_window_test(ray_ui_drawing_tools_tests drawing_tools_test.cpp)
+ray_drawing_window_test(ray_ui_drawing_sheets_tests drawing_sheets_test.cpp)

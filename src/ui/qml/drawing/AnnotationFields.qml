@@ -26,6 +26,23 @@ Column {
     function edit(field, value) {
         Drawings.editAnnotation(root.ann.id, field, value)
     }
+    // The text fields show the annotation as it is, except one being typed in: an edit landing meanwhile (the field
+    // left just before, a rebuild) does not take what is being typed.
+    function showValues() {
+        const a = root.ann
+        const set = (field, value) => {
+            if (!field.activeFocus && field.text !== value)
+                field.text = value
+        }
+        set(valueField, a.text !== undefined && a.kind !== "note" ? a.text : "")
+        set(prefixField, a.prefix !== undefined ? a.prefix : "")
+        set(suffixField, a.suffix !== undefined ? a.suffix : "")
+        set(fitField, a.fit !== undefined ? a.fit : "")
+        set(noteArea, a.kind === "note" && a.text !== undefined ? a.text : "")
+        set(datumField, a.label !== undefined ? a.label : "")
+    }
+    onAnnChanged: showValues()
+    Component.onCompleted: showValues()
     function iconOf(kind) {
         const icons = { linear: "dim-horizontal", diameter: "dim-diameter", radius: "dim-radius",
             angular: "dim-angular", ordinate: "dim-ordinate", holeCallout: "dim-hole", note: "dim-note",
@@ -79,7 +96,6 @@ Column {
         objectName: "drawingAnnotationValue"
         visible: root.valued || root.hole
         width: root.width
-        text: root.ann.text !== undefined ? root.ann.text : ""
         placeholderText: qsTr("Value override")
         Accessible.name: qsTr("Value written")
         Accessible.description: qsTr("Written instead of the measured value; blank writes the measured one, and <> "
@@ -87,19 +103,19 @@ Column {
         onEditingFinished: root.edit("text", text)
     }
     TextField {
+        id: prefixField
         objectName: "drawingAnnotationPrefix"
         visible: root.valued || root.hole
         width: root.width
-        text: root.ann.prefix !== undefined ? root.ann.prefix : ""
         placeholderText: qsTr("Prefix (such as 2X)")
         Accessible.name: qsTr("Prefix")
         onEditingFinished: root.edit("prefix", text)
     }
     TextField {
+        id: suffixField
         objectName: "drawingAnnotationSuffix"
         visible: root.valued || root.hole
         width: root.width
-        text: root.ann.suffix !== undefined ? root.ann.suffix : ""
         placeholderText: qsTr("Suffix (such as TYP)")
         Accessible.name: qsTr("Suffix")
         onEditingFinished: root.edit("suffix", text)
@@ -139,10 +155,10 @@ Column {
         onValueModified: v => root.edit("lower", v)
     }
     TextField {
+        id: fitField
         objectName: "drawingAnnotationFit"
         visible: root.valued && root.ann.tolerance === "fit"
         width: root.width
-        text: root.ann.fit !== undefined ? root.ann.fit : ""
         placeholderText: qsTr("Fit class (such as H7 or H7/g6)")
         Accessible.name: qsTr("Fit class")
         onEditingFinished: root.edit("fit", text)
@@ -155,7 +171,6 @@ Column {
         visible: root.ann.kind === "note"
         width: root.width
         height: Math.max(Theme.controlHeight * 2.5, Math.min(implicitHeight, Theme.controlHeight * 6))
-        text: root.ann.kind === "note" && root.ann.text !== undefined ? root.ann.text : ""
         wrapMode: TextEdit.Wrap
         font: Theme.uiFont
         color: Theme.textPrimary
@@ -198,7 +213,6 @@ Column {
         objectName: "drawingAnnotationDatum"
         visible: root.ann.kind === "datum"
         width: root.width
-        text: root.ann.label !== undefined ? root.ann.label : ""
         placeholderText: qsTr("Datum letter")
         Accessible.name: qsTr("Datum letter")
         onEditingFinished: root.edit("label", text)

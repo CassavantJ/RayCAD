@@ -262,6 +262,10 @@ public:
     Q_INVOKABLE bool print();
     // The files exportDxf(path, true) writes for this drawing.
     QStringList dxfSheetPaths(const QString& path) const;
+    // What print() hands the PDF it wrote to: the system's PDF viewer (QDesktopServices::openUrl) unless replaced (a
+    // test puts its own here, so no viewer opens). True when it was opened.
+    using PdfOpener = std::function<bool(const QUrl& file)>;
+    void setPdfOpener(PdfOpener opener) { pdfOpener_ = std::move(opener); }
 
     // ---- dimensions and annotations (drawing_annotate.cpp) ----
     QVariantList annotations() const;
@@ -447,6 +451,7 @@ private:
     struct PendingClick {
         Vec2 at{};
         bool finish = false; // Enter, queued after the clicks before it
+        bool free = false;   // Ctrl was held at the click (a cut line at any angle), whatever it is when it is applied
         std::shared_ptr<const Picked> picked;
     };
     api::IApp* app() const;
@@ -535,6 +540,7 @@ private:
     bool choosing_ = false;
     JobHandle<QString> exportJob_;
     QString lastExportFolder_;
+    PdfOpener pdfOpener_; // empty: QDesktopServices::openUrl
 
     // Dimensions and annotations.
     std::shared_ptr<const Refreshed> shown_; // what graphics_ was made from (the snapshot picks are made on)

@@ -1414,7 +1414,8 @@ bool DrawingModel::startExport(const QString& kind, const QString& path, bool op
             msg += failed == 1 ? tr(" (1 view could not be made and shows its error)")
                                : tr(" (%1 views could not be made and show their errors)").arg(failed);
         bool ok = true;
-        if (openAfter && !QDesktopServices::openUrl(QUrl::fromLocalFile(path))) {
+        const QUrl file = QUrl::fromLocalFile(path);
+        if (openAfter && !(self->pdfOpener_ ? self->pdfOpener_(file) : QDesktopServices::openUrl(file))) {
             msg = tr("No PDF viewer opened %1: open it to print").arg(QDir::toNativeSeparators(path));
             ok = false;
         }

@@ -299,8 +299,8 @@ command palette. Their keys work while a drawing is open:
   it; the arrow keys move it 1 mm (10 mm with Shift). **Delete** removes the selected ones in one step.
 - **Edit** in the panel (or double-click it): the value written instead of the measured one (`<>` stands for the
   measured value inside other text), a prefix such as `2X` and a suffix such as `TYP`, the tolerance (symmetric,
-  deviation, limits or a fit class such as `H7`), a note's text, a datum's letter, a finish's roughness and process,
-  a frame's fields.
+  deviation, limits or a fit class such as `H7`: choosing Fit class starts it at `H7`, type yours over it), a note's
+  text, a datum's letter, a finish's roughness and process, a frame's fields.
 - **Dimension style:** the toolbar's style button opens the drawing's style: ISO or ASME (switching resets the style
   to that standard's defaults), decimals for lengths and angles, text height and arrow length.
 - Values are written in the drawing's units (millimetres, or inches for an inch document).

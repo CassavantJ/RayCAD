@@ -917,7 +917,8 @@ void DrawingModel::applyViewClick(const PendingClick& click)
         if (!p)
             return;
         if (section) {
-            const Vec2 end = toolFree_ ? *p : locked(tool_.a, *p);
+            // Ctrl as it was at the click: the pick comes back later, when the key may be up already.
+            const Vec2 end = click.free ? *p : locked(tool_.a, *p);
             if (length({end.x - tool_.a.x, end.y - tool_.a.y}) < 1e-3) {
                 showMessage(tr("Click the other end away from the first"), false);
                 return;

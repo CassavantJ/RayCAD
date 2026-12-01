@@ -100,6 +100,9 @@ Item {
     Connections {
         target: Drawings
         function onExportDialogRequested(kind, folder, name) {
+            // Not shown in tests (Files.useNativeDialogs is off there), as the other file dialogs.
+            if (!Files.useNativeDialogs)
+                return
             exportDialogLoader.active = true
             const dialog = exportDialogLoader.item
             dialog.kind = kind

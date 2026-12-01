@@ -691,6 +691,9 @@ bool DrawingModel::editAnnotation(const QString& id, const QString& field, const
         if (!kind)
             return false;
         a.tolerance.kind = *kind;
+        // A fit tolerance needs its class (a stored one without is refused): it starts as H7, to be typed over.
+        if (*kind == Tolerance::Kind::Fit && a.tolerance.fit.empty())
+            a.tolerance.fit = "H7";
     } else if (field == QLatin1String("upper")) {
         if (!number(&a.tolerance.upper, k))
             return false;
@@ -1249,6 +1252,7 @@ void DrawingModel::toolClick(double x, double y, double tol)
         return;
     auto click = std::make_unique<PendingClick>();
     click->at = Vec2{x, y};
+    click->free = toolFree_;
     tool_.cursor = click->at;
     PendingClick* raw = click.get();
     clicks_.push_back(std::move(click));
