@@ -520,6 +520,68 @@ TEST_CASE("toolpath edits: a parallel3d pass and a band across the boss removed"
     }
 }
 
+TEST_CASE("toolpath edits: compensation in the control keeps whole passes only", "[cam][trim][contour2d]")
+{
+    // The stock the part's box: every lead starts outside it, in air (a compensated pass is entered only there).
+    Case c = contourCase();
+    const kernel::Shape plate = box(Vec3{0, 0, 0}, Vec3{60, 40, 10});
+    c.geom = geometryOn(plate, {upFace(plate, 10)});
+    c.op.paramsJson = R"({"maxStepdown":3,"compensation":"control","leadLength":4})";
+    const Toolpath before = c.generate();
+    REQUIRE(std::any_of(before.moves.begin(), before.moves.end(), [](const Move& m) { return m.compensation != 0; }));
+    const auto passes = trim::passesOf(before);
+    REQUIRE(passes.size() >= 3);
+    const auto compensationFindings = [&](const Toolpath& p) {
+        std::vector<invariants::Finding> out;
+        for (const invariants::Finding& f : c.check(p))
+            if (f.id == "compensation")
+                out.push_back(f);
+        return out;
+    };
+    REQUIRE(compensationFindings(before).empty());
+
+    // A whole pass removed: the others are kept whole, compensation switched on and off on their own leads.
+    Case e = c;
+    e.op = withEdits(c.op, "[" + passEdit(before, 1) + "]");
+    const Toolpath after = e.apply(before, e.op);
+    for (const std::string& w : after.warnings)
+        UNSCOPED_INFO(w);
+    CHECK(cuttingMoves(after) < cuttingMoves(before));
+    {
+        const auto found = compensationFindings(after);
+        INFO(invariants::describe(found));
+        CHECK(found.empty());
+    }
+    // Every compensated move of the result is one of the original's, in a pass kept whole.
+    std::size_t compensated = 0;
+    for (const Move& m : after.moves) {
+        if (m.compensation == 0)
+            continue;
+        ++compensated;
+        CHECK(std::any_of(before.moves.begin(), before.moves.end(),
+                          [&](const Move& o) { return std::memcmp(&o, &m, sizeof(Move)) == 0; }));
+    }
+    // Every other pass kept whole: they start outside the stock, in air.
+    std::size_t total = 0, removed = 0;
+    for (std::size_t i = 0; i < before.moves.size(); ++i) {
+        if (before.moves[i].compensation == 0)
+            continue;
+        ++total;
+        removed += i >= passes[1].first && i <= passes[1].last ? 1 : 0;
+    }
+    CHECK(removed > 0);
+    CHECK(compensated == total - removed);
+
+    // A region through every depth: no compensated pass is kept in part (each is left out, said in a warning).
+    Case r = c;
+    r.op = withEdits(c.op, R"([{"kind":"region","polygon":[[45,25],[80,25],[80,60],[45,60]]}])");
+    const Toolpath cut = r.apply(before, r.op);
+    for (const std::string& w : cut.warnings)
+        UNSCOPED_INFO(w);
+    CHECK(compensationFindings(cut).empty());
+    CHECK(hasWarning(cut, "cutter compensation in the control"));
+}
+
 TEST_CASE("toolpath edits: an edit that no longer matches is reported, never applied elsewhere", "[cam][trim]")
 {
     const Case c = pocketCase();
