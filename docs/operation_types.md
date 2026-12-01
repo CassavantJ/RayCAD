@@ -419,6 +419,13 @@ as always; the CAM engine adds the others (src/cam/pattern.h), each linked by a 
 point, across and down to the next copy's start. The pattern is in the operation's input hash only when it has one, so
 every other operation keeps its hash. The type checks the first copy only, and the toolpath says so in a warning: the
 setup's simulation checks the others against the part, the fixtures and the stock. Copies turned about the centre
-refuse arcs outside the XY plane (they cannot be turned about Z). No mirror: a mirrored path would cut the other way
-(climb becomes conventional) and swap G41 and G42; draw or pick the mirrored feature instead. Tests:
-tests/unit/cam/pattern_test.cpp, and the panel in tests/ui/cam/operation_test.cpp ("a pattern of an operation").
+refuse arcs outside the XY plane (they cannot be turned about Z).
+
+Mirror is not a copy of the toolpath: a reflected toolpath would cut the other way round (climb becomes conventional)
+and swap G41 and G42. Instead the engine runs the type a second time on its geometry reflected in a vertical plane of the
+WCS (across X at a given X, or across Y at a given Y): the part, fixture and sketch shapes by kernel::mirrored (the picks
+keep naming the same faces and edges of the reflected bodies), the stock box, the in-process stock slices and the sketch
+holes. The type cuts the reflected feature as its parameters say, and the two toolpaths are linked as copies are. The
+second is checked against the reflected part, which is the real part only where the part is symmetric about the plane;
+a warning says so, and the simulation checks it against the real part. Tests: tests/unit/cam/pattern_test.cpp, and the
+panel in tests/ui/cam/operation_test.cpp ("a pattern of an operation").

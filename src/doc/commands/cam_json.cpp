@@ -1060,7 +1060,10 @@ Result<cam::Setup> readSetup(const Value& value, const Source& source)
 
 namespace {
 constexpr std::pair<const char*, cam::OpPattern::Mode> kPatternModes[] = {{"linear", cam::OpPattern::Mode::Linear},
-                                                                          {"circular", cam::OpPattern::Mode::Circular}};
+                                                                          {"circular", cam::OpPattern::Mode::Circular},
+                                                                          {"mirror", cam::OpPattern::Mode::Mirror}};
+constexpr std::pair<const char*, cam::OpPattern::Axis> kMirrorAxes[] = {{"x", cam::OpPattern::Axis::X},
+                                                                        {"y", cam::OpPattern::Axis::Y}};
 constexpr int kMaxPatternCopies = 1000; // cam/pattern.h
 } // namespace
 
@@ -1072,6 +1075,9 @@ Value toJson(const cam::OpPattern& p)
         members.push_back({"countY", Value::number(p.countY)});
         members.push_back({"pitchX", Value::number(p.pitchX)});
         members.push_back({"pitchY", Value::number(p.pitchY)});
+    } else if (p.mode == cam::OpPattern::Mode::Mirror) {
+        members.push_back({"axis", text(nameOf(p.mirrorAxis, kMirrorAxes))});
+        members.push_back({"at", Value::number(p.mirrorAt)});
     } else {
         members.push_back({"angle", Value::number(p.angleDeg)});
         members.push_back({"centerX", Value::number(p.centerX)});
@@ -1084,8 +1090,8 @@ Value toJson(const cam::OpPattern& p)
 Result<cam::OpPattern> readPattern(const Value& value, const Source& source, std::string_view field)
 {
     RAY_CAMJSON_TRY(o, Obj::of(value, source, std::string(field)));
-    RAY_CAMJSON_CHECK(
-        o->only({"angle", "centerX", "centerY", "count", "countX", "countY", "mode", "pitchX", "pitchY"}));
+    RAY_CAMJSON_CHECK(o->only(
+        {"angle", "at", "axis", "centerX", "centerY", "count", "countX", "countY", "mode", "pitchX", "pitchY"}));
     cam::OpPattern p;
     RAY_CAMJSON_TRY(mode, enumOf(*o, "mode", kPatternModes, std::optional(cam::OpPattern::Mode::Linear)));
     p.mode = *mode;
@@ -1105,7 +1111,14 @@ Result<cam::OpPattern> readPattern(const Value& value, const Source& source, std
     p.angleDeg = *angle;
     p.centerX = *centerX;
     p.centerY = *centerY;
-    if (p.mode == cam::OpPattern::Mode::Linear) {
+    RAY_CAMJSON_TRY(axis, enumOf(*o, "axis", kMirrorAxes, std::optional(cam::OpPattern::Axis::X)));
+    RAY_CAMJSON_TRY(at, o->number("at", 0.0));
+    p.mirrorAxis = *axis;
+    p.mirrorAt = *at;
+    if (p.mode == cam::OpPattern::Mode::Mirror) {
+        if (std::abs(p.mirrorAt) > 1e5)
+            return o->error("at", "must be within 100 m");
+    } else if (p.mode == cam::OpPattern::Mode::Linear) {
         if (p.countX * p.countY > kMaxPatternCopies)
             return o->error("countY", "makes more than " + std::to_string(kMaxPatternCopies) + " copies");
         if (std::abs(p.pitchX) > 1e5 || std::abs(p.pitchY) > 1e5)

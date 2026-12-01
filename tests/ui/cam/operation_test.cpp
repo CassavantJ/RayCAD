@@ -2162,6 +2162,11 @@ TEST_CASE("a pattern of an operation from the panel: previewed, added, edited aw
     REQUIRE(QTest::qWaitFor([&] { return w.op()->active(); }, kTimeoutMs));
     CHECK(pattern->valueOf(QStringLiteral("mode")).toString() == QStringLiteral("linear"));
     CHECK(pattern->valueOf(QStringLiteral("countX")).toInt() == 2);
+    // Mirror offers its axis and plane, not the grid's fields.
+    pattern->setValue(QStringLiteral("mode"), QStringLiteral("mirror"));
+    CHECK(pattern->isRelevant(QStringLiteral("axis")));
+    CHECK(pattern->isRelevant(QStringLiteral("at")));
+    CHECK_FALSE(pattern->isRelevant(QStringLiteral("countX")));
     pattern->setValue(QStringLiteral("mode"), QStringLiteral("none"));
     REQUIRE(QTest::qWaitFor([&] { return w.op()->canCommit(); }, kTimeoutMs));
     REQUIRE(w.op()->commit());

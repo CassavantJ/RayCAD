@@ -741,6 +741,8 @@ Result<Hash256> operationHash(const CamSnapshot& snapshot, const naming::IResolv
         h.i64(static_cast<std::int64_t>(p.mode));
         h.i64(p.countX).i64(p.countY).f64(p.pitchX).f64(p.pitchY);
         h.i64(p.count).f64(p.angleDeg).f64(p.centerX).f64(p.centerY);
+        if (p.mode == OpPattern::Mode::Mirror) // only then, so the other modes keep their hashes
+            h.i64(static_cast<std::int64_t>(p.mirrorAxis)).f64(p.mirrorAt);
     }
     // The setup it runs in.
     RAY_CAM_TRY(putSetup(h, snapshot, resolver, *setup, setupIndex, depth));

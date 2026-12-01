@@ -172,12 +172,14 @@ std::vector<Vec2> sampleSpline(const std::vector<Vec2>& poles)
 // Gap row 2.10: the form of an operation's pattern (cam.h OpPattern; the command's "pattern", cam_json.h readPattern).
 constexpr const char* kPatternFormSchema = R"json({
   "type": "object",
-  "x-propertyOrder": ["mode", "countX", "pitchX", "countY", "pitchY", "count", "angle", "centerX", "centerY"],
+  "x-propertyOrder": ["mode", "countX", "pitchX", "countY", "pitchY", "count", "angle", "centerX", "centerY", "axis",
+    "at"],
   "properties": {
-    "mode": { "type": "string", "title": "Repeat the toolpath", "enum": ["none", "linear", "circular"],
-      "x-enumTitles": ["None", "Grid", "Circular"], "default": "none",
+    "mode": { "type": "string", "title": "Repeat the toolpath", "enum": ["none", "linear", "circular", "mirror"],
+      "x-enumTitles": ["None", "Grid", "Circular", "Mirror"], "default": "none",
       "x-enumDescriptions": ["The toolpath once", "Copies on a grid along X and Y",
-        "Copies turned about a centre"],
+        "Copies turned about a centre",
+        "A second toolpath made for the mirrored geometry, cut the same way (climb stays climb)"],
       "description": "Repeats the toolpath where the part has the same feature again. The operation checks the first copy only: simulate the setup to check the others" },
     "countX": { "type": "integer", "title": "Copies along X", "minimum": 1, "maximum": 1000, "default": 1,
       "x-relevantWhen": { "mode": ["linear"] } },
@@ -195,7 +197,13 @@ constexpr const char* kPatternFormSchema = R"json({
     "centerX": { "type": "number", "title": "Centre X", "minimum": -100000, "maximum": 100000, "default": 0,
       "x-unit": "length", "description": "In the setup's WCS", "x-relevantWhen": { "mode": ["circular"] } },
     "centerY": { "type": "number", "title": "Centre Y", "minimum": -100000, "maximum": 100000, "default": 0,
-      "x-unit": "length", "description": "In the setup's WCS", "x-relevantWhen": { "mode": ["circular"] } }
+      "x-unit": "length", "description": "In the setup's WCS", "x-relevantWhen": { "mode": ["circular"] } },
+    "axis": { "type": "string", "title": "Mirror across", "enum": ["x", "y"],
+      "x-enumTitles": ["X (a plane at a given X)", "Y (a plane at a given Y)"], "default": "x",
+      "x-relevantWhen": { "mode": ["mirror"] } },
+    "at": { "type": "number", "title": "Mirror plane at", "minimum": -100000, "maximum": 100000, "default": 0,
+      "x-unit": "length", "description": "Where the plane crosses the axis, in the setup's WCS",
+      "x-relevantWhen": { "mode": ["mirror"] } }
   }
 })json";
 
@@ -209,6 +217,11 @@ QJsonObject patternFormValues(const cam::OpPattern& p)
         o.insert(QStringLiteral("countY"), p.countY);
         o.insert(QStringLiteral("pitchX"), p.pitchX);
         o.insert(QStringLiteral("pitchY"), p.pitchY);
+    } else if (p.mode == cam::OpPattern::Mode::Mirror) {
+        o.insert(QStringLiteral("mode"), QStringLiteral("mirror"));
+        o.insert(QStringLiteral("axis"),
+                 p.mirrorAxis == cam::OpPattern::Axis::X ? QStringLiteral("x") : QStringLiteral("y"));
+        o.insert(QStringLiteral("at"), p.mirrorAt);
     } else {
         o.insert(QStringLiteral("mode"), QStringLiteral("circular"));
         o.insert(QStringLiteral("count"), p.count);
@@ -2102,7 +2115,7 @@ std::optional<QJsonObject> OperationToolModel::arguments(QString* error, QString
     {
         QJsonObject p = patternForm_->params();
         const QString mode = p.value(QStringLiteral("mode")).toString();
-        if (mode == QLatin1String("linear") || mode == QLatin1String("circular")) {
+        if (mode == QLatin1String("linear") || mode == QLatin1String("circular") || mode == QLatin1String("mirror")) {
             in.pattern = p;
         } else if (editing_) {
             in.pattern = QJsonValue(QJsonValue::Null);
