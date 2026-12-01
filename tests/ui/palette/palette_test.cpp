@@ -1095,7 +1095,8 @@ TEST_CASE("the menu bar's menus list the catalog's commands, with its titles, ke
     // (feature gap 9) after them. DXF goes through Open and Import; its sketch commands are in the Model menu.
     CHECK(entryIds(commands.menuEntries(QStringLiteral("file"))) ==
           QStringList({"file.new", "file.open", "file.import", "replaceImport.open", "nc.open", "file.save",
-                       "file.saveAs", "file.exportStep", "file.exportIges", "file.exportStl", "file.close"}));
+                       "file.saveAs", "file.exportStep", "file.exportIges", "file.exportStl", "file.close",
+                       "document.next", "document.previous"})); // B10: the open documents' tabs
     CHECK(entryIds(commands.menuEntries(QStringLiteral("help"))) == QStringList({"help.licenses", "app.about"}));
 
     // In each workspace each menu's entries are the table's, listed where the palette lists them, with the catalog's

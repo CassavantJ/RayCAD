@@ -556,6 +556,7 @@ void ToolEngine::setTyped(const std::string& key, std::optional<double> value)
             filletRadius_ = *value;
         if (kind_ == ToolKind::Chamfer && key == "distance" && *value > 0) {
             chamferDistance_ = *value;
+            chamferTyped_ = true;
             chamferDistance2_.reset(); // a new distance is an equal-distance chamfer again
         }
         if (kind_ == ToolKind::Chamfer && key == "distance2" && *value > 0)

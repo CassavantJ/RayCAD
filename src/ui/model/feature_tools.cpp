@@ -19,15 +19,37 @@
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QJsonValue>
 #include <QtCore/QLocale>
 #include <QtGui/QMouseEvent>
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <set>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace ray::ui {
+
+namespace {
+
+// B10: the feature clipboard, one for the whole app (copy in one document, paste in another).
+struct ClipFeature {
+    std::string id; // in the document it was copied from
+    std::string type;
+    std::string propsJson;
+};
+
+std::vector<ClipFeature>& featureClipboard()
+{
+    static std::vector<ClipFeature> clip;
+    return clip;
+}
+
+} // namespace
 
 using namespace modelui;
 
@@ -89,6 +111,12 @@ constexpr UiCommand kModelCommands[] = {
     {"model.feature.suppress", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Suppress or Unsuppress Feature"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Switches the feature selected in the model tree off or on again"), "", CommandContext::Global, "feature.suppress"},
+    {"model.feature.copy", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copy Feature"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copies the feature selected in the model tree, with the earlier features it is made from (its sketch)"), "", CommandContext::Global, ""},
+    {"model.feature.paste", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Paste Feature"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Adds the copied features at the end of this document's history, with new ids; references to faces and edges may need picking again"), "", CommandContext::Global, ""},
     {"model.feature.delete", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Delete Feature"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Deletes the feature selected in the model tree"), "", CommandContext::Global, "feature.remove"},
@@ -644,6 +672,8 @@ QString FeatureToolModel::commandReason(const QString& id) const
                    ? trf("It is the last feature: the whole history is built")
                    : QString();
     }
+    if (id == QLatin1String("model.feature.paste"))
+        return featureClipboard().empty() ? trf("Copy a feature first") : QString();
     if (id.startsWith(QLatin1String("model.feature."))) {
         if (!tree_ || !tree_->currentFeatureId())
             return trf("Select a feature in the model tree first");
@@ -684,6 +714,10 @@ bool FeatureToolModel::runCommand(const QString& id)
         return tree_ && tree_->rollTo(-1);
     if (id == QLatin1String("model.rollback.here"))
         return tree_ && tree_->rollTo(tree_->currentIndex());
+    if (id == QLatin1String("model.feature.copy"))
+        return copyFeature();
+    if (id == QLatin1String("model.feature.paste"))
+        return pasteFeatures();
     if (id.startsWith(QLatin1String("model.feature.")) && tree_) {
         const int row = tree_->currentIndex();
         if (id == QLatin1String("model.feature.edit"))
@@ -707,6 +741,85 @@ bool FeatureToolModel::runCommand(const QString& id)
         return false;
     }
     return start(id.section(QLatin1Char('.'), 1, 1));
+}
+
+// ---------- B10: copy and paste of features, between documents too ----------
+
+bool FeatureToolModel::copyFeature()
+{
+    doc::Document* d = liveDoc();
+    if (d == nullptr) {
+        if (doc_ == nullptr)
+            subscribe();
+        d = liveDoc();
+    }
+    if (d == nullptr || !tree_ || !tree_->currentFeatureId())
+        return false;
+    const doc::DocStatePtr state = d->state();
+    // The feature and, transitively, the earlier features whose ids its props name (an extrude's sketch).
+    std::set<std::string> take{tree_->currentFeatureId()->value.toString()};
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (const doc::Feature& f : state->features) {
+            if (take.count(f.id.value.toString()) == 0)
+                continue;
+            for (const doc::Feature& g : state->features) {
+                const std::string gid = g.id.value.toString();
+                if (take.count(gid) == 0 && f.propsJson.find(gid) != std::string::npos) {
+                    take.insert(gid);
+                    grew = true;
+                }
+            }
+        }
+    }
+    std::vector<ClipFeature> clip;
+    for (const doc::Feature& f : state->features) { // history order
+        if (take.count(f.id.value.toString()) != 0)
+            clip.push_back({f.id.value.toString(), f.type, f.propsJson});
+    }
+    const std::size_t n = clip.size();
+    featureClipboard() = std::move(clip);
+    if (context_)
+        context_->setStatusText(n == 1 ? trf("Copied 1 feature") : trf("Copied %1 features").arg(n));
+    return true;
+}
+
+bool FeatureToolModel::pasteFeatures()
+{
+    api::IApp* a = app();
+    const std::vector<ClipFeature>& clip = featureClipboard();
+    if (a == nullptr || clip.empty() || a->active() == nullptr)
+        return false;
+    // New ids for the features, and for the bodies they make ("operation": "new" with its "target"); every other
+    // reference is kept (into another document, a face or edge picked in the first one shows in the reference review).
+    std::map<std::string, std::string> ids;
+    for (const ClipFeature& f : clip) {
+        ids[f.id] = Uuid::generate().toString();
+        const QJsonObject props = QJsonDocument::fromJson(QByteArray::fromStdString(f.propsJson)).object();
+        if (props.value(QStringLiteral("operation")).toString() == QLatin1String("new")) {
+            const std::string target = props.value(QStringLiteral("target")).toString().toStdString();
+            if (!target.empty())
+                ids[target] = Uuid::generate().toString();
+        }
+    }
+    const std::string documentId = a->active()->id;
+    QPointer<FeatureToolModel> self(this);
+    for (const ClipFeature& f : clip) {
+        std::string props = f.propsJson;
+        for (const auto& [from, to] : ids) {
+            for (std::size_t at = props.find(from); at != std::string::npos; at = props.find(from, at + to.size()))
+                props.replace(at, from.size(), to);
+        }
+        const std::string args = R"({"id":")" + ids[f.id] + R"(","props":)" + props + "}";
+        JobHandle<api::ActionResult> job = a->actions().invoke("feature." + f.type + ".add", args, api::Caller::User);
+        const QString type = qs(f.type);
+        job.then([self, type](Result<api::ActionResult> r) {
+            if (self && !r && self->context_)
+                self->context_->showMessage(trf("Paste %1 failed: %2").arg(type, qs(r.error().message)), true);
+        });
+    }
+    (void)documentId;
+    return true;
 }
 
 bool FeatureToolModel::start(const QString& type)

@@ -1547,6 +1547,60 @@ TEST_CASE("Project takes an edge of an imported STEP body into a new sketch", "[
     CHECK(w.status(w.tree()->count() - 1) != QStringLiteral("failed"));
 }
 
+// B10: copy and paste between two open documents: a feature with the sketch it is made from, and sketch entities.
+TEST_CASE("features and sketch entities copy from one open document and paste into another", "[model][b10]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.newDocument();
+    firstExtrude(w, "10 mm");
+    w.commit();
+    const std::string first = w.host->app()->active()->id;
+    // The extrude (the tree's last row) with its sketch.
+    w.tree()->setCurrentIndex(w.tree()->count() - 1);
+    REQUIRE(w.run("model.feature.copy"));
+    // A second document, in a tab of its own: the paste makes the same block.
+    w.newDocument();
+    REQUIRE(w.host->app()->documents().size() == 2);
+    REQUIRE(w.host->app()->active()->id != first);
+    REQUIRE(w.run("model.feature.paste"));
+    REQUIRE(QTest::qWaitFor([&] { return w.document()->state()->features.size() == 2; }, kTimeoutMs));
+    w.settle();
+    CHECK(w.featureTypes() == std::vector<std::string>{"sketch", "extrude"});
+    REQUIRE(w.host->scene()->bodyCount() == 1);
+    CHECK(w.volume() == Approx(40.0 * 25 * 10).epsilon(1e-6));
+
+    // Sketch entities: the first document's rectangle, copied in its sketch, pasted into a new sketch here.
+    REQUIRE(w.host->session()->activate(QString::fromStdString(first)));
+    w.settle();
+    const FeatureId sketchA = w.document()->state()->features.front().id;
+    REQUIRE(w.sketch()->editFeature(QString::fromStdString(sketchA.value.toString())));
+    REQUIRE(QTest::qWaitFor([&] { return w.sketch()->active(); }, kTimeoutMs));
+    std::vector<SketchEntId> lines;
+    for (const sketch::Entity& e : w.sketch()->model().entities) {
+        if (std::holds_alternative<sketch::Line>(e.geom))
+            lines.push_back(e.id);
+    }
+    REQUIRE(lines.size() == 4);
+    w.sketch()->selectEntities(lines);
+    REQUIRE(w.sketch()->copySelection());
+    w.sketch()->finish();
+    REQUIRE(QTest::qWaitFor([&] { return !w.sketch()->active(); }, kTimeoutMs));
+    REQUIRE(w.run("document.next"));
+    REQUIRE(QTest::qWaitFor([&] { return w.host->app()->active()->id != first; }, 5000));
+    w.settle();
+    w.sketch()->newSketch();
+    REQUIRE(w.sketch()->placing());
+    w.sketch()->placeOn(QStringLiteral("xy"));
+    REQUIRE(QTest::qWaitFor([&] { return w.sketch()->active(); }, kTimeoutMs));
+    REQUIRE(w.sketch()->paste());
+    REQUIRE(QTest::qWaitFor([&] { return w.sketch()->entityCount() >= 8; }, kTimeoutMs)); // 4 lines, 4 corners
+    w.sketch()->finish();
+    REQUIRE(QTest::qWaitFor([&] { return !w.sketch()->active(); }, kTimeoutMs));
+    w.settle();
+    CHECK(w.featureTypes() == std::vector<std::string>{"sketch", "extrude", "sketch"});
+}
+
 TEST_CASE("datum planes are drawn in the view, hidden by their eye, and picked where a plane is asked for",
           "[model][datum]")
 {
