@@ -11,6 +11,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -132,7 +133,11 @@ TEST_CASE("pocket2d rest after a larger tool cuts the corners only, and gouges n
                      << cutLength(rest) << " mm, full " << cutLength(*full) << " mm");
         CHECK(rest.stats.cutLengthMm > 0);
         CHECK(cutLength(rest) < 0.25 * cutLength(*full));
-        CHECK(rest.stats.cutLengthMm < 0.3 * full->stats.cutLengthMm);
+        if (fromSlices) {
+            // ("tool" enters its corners from the stock top, as through material: rest.h, so its feed length is not
+            // smaller than the full pocket's.)
+            CHECK(rest.stats.cutLengthMm < 0.3 * full->stats.cutLengthMm);
+        }
         CHECK(farthestCut(rest) < 9.0); // the 6 mm corners, the tool and the margins
         CHECK(rest.stats.minZ == kFloor);
     }
@@ -163,8 +168,77 @@ TEST_CASE("adaptive2d rest after a larger tool cuts the corners only, and gouges
                      << cutLength(rest) << " mm, full " << cutLength(*full) << " mm");
         CHECK(rest.stats.cutLengthMm > 0);
         CHECK(cutLength(rest) < 0.25 * cutLength(*full));
-        CHECK(rest.stats.cutLengthMm < 0.3 * full->stats.cutLengthMm);
+        CHECK(rest.stats.cutLengthMm < (fromSlices ? 0.3 : 0.4) * full->stats.cutLengthMm); // "tool": helixes
         CHECK(farthestCut(rest) < 10.0);
+    }
+}
+
+TEST_CASE("rest after a larger tool that did not go to the floor: nothing rapids or plunges into what it left",
+          "[cam][rest]")
+{
+    // The operation says a 12 mm tool roughed the pocket; the truth: it went only down to Z 12.5 (not the floor at Z
+    // 10) and left 0.5 mm on the walls. The checker starts its in-process stock from that true material (the pocket
+    // cut only from Z 12.5 up, its walls 0.5 mm in, corners r 6; InitialStock::Part of a part that is that material)
+    // and cuts it move by move: a rapid into what is left (rapidStock), or a straight descent into it with a tool that
+    // does not cut at its centre (plunge: linking's feed descents through area it was told is free), is a crash
+    // through material the rule did not prove gone. ("tool" only says where to cut: rest.h.) Against the real part
+    // the toolpath is gouge free as before.
+    const kernel::Shape truth = cut(box(Vec3{0, 0, 0}, Vec3{60, 40, 15}),
+                                    prism({roundedRect(kX0 + 0.5, kY0 + 0.5, kX1 - 0.5, kY1 - 0.5, 6)}, 12.5, 16));
+    const ResolvedGeometry real = geometryOn(part(), {upFace(part(), kFloor)});
+    ResolvedGeometry left = real;
+    left.partShapes = {truth};
+    lib::Tool tool = endMill(3);
+    tool.centreCutting = false; // so the type never plunges on purpose
+    const lib::MachineDef machine = ray::cam::test::machine();
+    for (const bool adaptive : {false, true}) {
+        INFO((adaptive ? "adaptive2d" : "pocket2d"));
+        Result<Toolpath> tp = tl::unexpected(Error{});
+        Operation op;
+        if (adaptive) {
+            AdaptiveCase a;
+            a.tool = tool;
+            a.geom = real;
+            a.op = adaptiveOp(std::string(kAdaptiveParams) + R"(,"restMachining":"tool","restToolDiameter":12})");
+            op = a.op;
+            tp = a.generate();
+        } else {
+            Case c;
+            c.tool = tool;
+            c.geom = real;
+            c.op = pocketOp(std::string(kPocketParams) + R"(,"restMachining":"tool","restToolDiameter":12})");
+            op = c.op;
+            tp = c.generate();
+        }
+        if (!tp) {
+            FAIL("generate failed: " << tp.error().message);
+        }
+        CHECK(tp->stats.cutLengthMm > 0);
+        invariants::Claims k = invariants::claimsFor(op, left);
+        k.wcsInMachine = Vec3{100, 100, -400};
+        k.direction = invariants::Direction::Any;
+        k.centreCutting = false;
+        k.initialStock = invariants::InitialStock::Part;
+        const auto found = invariants::check(invariants::CheckInput{*tp, left, tool, nullptr, &machine, k});
+        std::vector<invariants::Finding> bad;
+        for (const invariants::Finding& f : found) {
+            if (f.id == "rapidStock" || f.id == "plunge") {
+                bad.push_back(f);
+            }
+        }
+        INFO(invariants::describe(bad));
+        CHECK(bad.empty());
+        invariants::Claims kr = invariants::claimsFor(op, real);
+        kr.wcsInMachine = Vec3{100, 100, -400};
+        kr.direction = invariants::Direction::Any;
+        kr.centreCutting = true; // the checker's stock is the box: descents through what the 12 mm tool cleared
+        kr.maxRampAngleDeg = 2 + 1e-6;
+        kr.helixMinDiameter = 3 * ops::kHelixMinFraction - 1e-6;
+        const auto foundReal = invariants::check(invariants::CheckInput{*tp, real, tool, nullptr, &machine, kr});
+        INFO(invariants::describe(foundReal));
+        CHECK(foundReal.empty());
+        std::printf("rest after a 12 mm tool that stopped at Z 12.5, %s: %zu moves, cut %.1f mm\n",
+                    adaptive ? "adaptive2d" : "pocket2d", tp->moves.size(), tp->stats.cutLengthMm);
     }
 }
 

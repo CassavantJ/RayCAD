@@ -242,7 +242,7 @@ TEST_CASE("adaptive3d: registered with its schema, and its refusals", "[cam][ada
 }
 
 TEST_CASE("adaptive3d: gouge free on a sphere cap, a drafted boss and a pocket, flat, ball and bull nose",
-          "[cam][adaptive3d][gouge]")
+          "[cam][adaptive3d][gouge][slow]")
 {
     const kernel::Shape& part = gougePart();
     const ResolvedGeometry g = ct::geometryOn(part, {}, 3); // stock x -3..63, y -3..53, Z -20..18
@@ -368,6 +368,69 @@ TEST_CASE("adaptive3d: picked faces bound the area", "[cam][adaptive3d][gouge]")
     CHECK(run.path.stats.minZ >= 0.2 - 1e-9); // the cap's lowest point (its base at Z 0) plus the axial stock
     std::printf("adaptive3d picked cap: %zu moves, cut %.1f mm, generate %.2f s\n", run.path.moves.size(),
                 run.path.stats.cutLengthMm, run.seconds);
+}
+
+TEST_CASE("adaptive3d: a closed pocket with no room for a helix or a ramp is left with a warning, never plunged",
+          "[cam][adaptive3d][gouge]")
+{
+    // A block x 0..40, y 0..30, Z -12..0 with two closed pockets down to Z -6: a round one of radius 4.6 (the 8 mm
+    // tool's centre has 0.6 mm of room: no helix of the smallest diameter, 2.4 mm, and no ramp as long as the tool) and
+    // a square one x 22..36, y 8..22 (room for a helix). The stock is the block: both pockets are closed.
+    kernel::Shape part = ct::box(Vec3{0, 0, -12}, Vec3{40, 30, 0});
+    part = ct::cut(part, ct::prism({ct::circleLoop(11, 15, 4.6)}, -6, 1));
+    part = ct::cut(part, ct::prism({ct::roundedRect(22, 8, 36, 22, 2)}, -6, 1));
+    const ResolvedGeometry g = ct::geometryOn(part, {}, 0);
+    const Operation op = op3d(R"({"stepdown":3,"stepover":15,"stockToLeaveRadial":0,"stockToLeaveAxial":0})");
+    const lib::MachineDef machine = ct::machine();
+    for (const bool centre : {false, true}) {
+        DYNAMIC_SECTION((centre ? "centre cutting" : "not centre cutting"))
+        {
+            lib::Tool tool = ct::endMill(8, 30);
+            tool.centreCutting = centre;
+            const Run run = generate(op, tool, g);
+            const Toolpath& p = run.path;
+            for (const std::string& w : p.warnings) {
+                std::printf("  warning: %s\n", w.c_str());
+            }
+            // Below the top, inside the round pocket: nothing (not centre cutting) or a plunge (centre cutting).
+            std::size_t inRound = 0, inSquare = 0, plungesInRound = 0;
+            Nm x = p.startX, y = p.startY, z = p.startZ;
+            for (const Move& m : p.moves) {
+                const bool round = std::hypot(toMm(m.x) - 11, toMm(m.y) - 15) < 4.6;
+                const bool square = toMm(m.x) > 22 && toMm(m.x) < 36 && toMm(m.y) > 8 && toMm(m.y) < 22;
+                if (m.kind != MoveKind::Rapid && m.z < 0) {
+                    inRound += round ? 1 : 0;
+                    inSquare += square ? 1 : 0;
+                    plungesInRound += round && m.x == x && m.y == y && m.z < z ? 1 : 0;
+                }
+                x = m.x;
+                y = m.y;
+                z = m.z;
+            }
+            INFO("moves in the round pocket " << inRound << " (plunges " << plungesInRound << "), in the square one "
+                                              << inSquare);
+            CHECK(inSquare > 10);
+            if (centre) {
+                CHECK(plungesInRound > 0);
+            } else {
+                CHECK(inRound == 0);
+                CHECK(std::any_of(p.warnings.begin(), p.warnings.end(), [](const std::string& w) {
+                    return w.find("entered") != std::string::npos || w.find("enter") != std::string::npos;
+                }));
+            }
+            invariants::Claims k = invariants::claimsFor(op, g);
+            k.wcsInMachine = Vec3{100, 100, -400};
+            k.direction = invariants::Direction::Any;
+            k.maxRampAngleDeg = 2 + 1e-6;
+            k.helixMinDiameter = 8 * 0.30 - 1e-5;
+            const auto found = invariants::check(invariants::CheckInput{p, g, tool, nullptr, &machine, k});
+            INFO(invariants::describe(found));
+            CHECK(found.empty());
+            std::printf("adaptive3d no helix room (%s): %zu moves, cut %.1f mm, generate %.2f s, %zu warnings\n",
+                        centre ? "centre cutting" : "not centre cutting", p.moves.size(), p.stats.cutLengthMm,
+                        run.seconds, p.warnings.size());
+        }
+    }
 }
 
 TEST_CASE("adaptive3d: a 100 x 100 mm part in seconds", "[cam][adaptive3d][.measure]")

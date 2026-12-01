@@ -35,8 +35,15 @@
 // (sampleStep / 2)^2 / (8 corner): 0.04 um for a 0.1 mm step and a 4 mm ball) or is the edge of a plateau, which the
 // refinement isolates. Stated, not checked.
 //
-// REACH (finishing.h REACH). A pass whose box is not reachClear has each point tested; blocked points are left out
-// (the pass is split there) and counted in one warning per zone kind, naming the first place.
+// FIXTURES (finishing.h FIXTURES). With fixture bodies, every evaluated point also gets D over the part alone; a point
+// where that is lower than D (by more than 10 nm of rounding) rides a fixture, and every move that spans such a point
+// (sample or check point, its ends included) is left out, counted in a warning.
+//
+// REACH (finishing.h REACH). A pass whose box is not reachClear has each move tested along it (finishing.h REACH, a
+// MOVE: points at most kReachSampleNm apart, the tip at the lower end's height); the move is cut at those points (on
+// the chord, Z rounded up), the pieces touching a blocked point are left out (the pass is split there) and the
+// blocked points counted in one warning per zone kind, naming the first place. (Testing only the kept points would
+// miss the middle of a long straight move beside a wall taller than the flutes, neck, shank or holder reach.)
 //
 // LINKING (finishing.h LINKING): each segment run is a pass; stay-down links where proven, else retract.
 //

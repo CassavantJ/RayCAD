@@ -780,6 +780,9 @@ void writeSheet(Html& h, const SetupSheetInput& in, bool newPage, const std::vec
             const std::size_t holes = holeCount(*s.toolpath);
             h.raw(", " + std::to_string(holes) + (holes == 1 ? " hole" : " holes"));
         }
+        // A toolpath without moves (a rest operation with nothing left to cut): the post leaves it out (engine.cpp).
+        if (s.toolpath != nullptr && s.toolpath->moves.empty())
+            h.raw("<br><i>no moves: nothing to cut, left out of the program</i>");
         h.raw("</td><td><b>T" + std::to_string(op.tool.toolNumber) + "</b>");
         if (s.tool != nullptr)
             h.raw("<br>&#216;" + lengthNumberMm(s.tool->diameter, units));
