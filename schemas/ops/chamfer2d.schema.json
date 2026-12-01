@@ -58,6 +58,7 @@
       "enum": ["inside", "outside"],
       "x-enumTitles": ["Inside the outline", "Outside the outline"],
       "x-enumDescriptions": ["The outline of a plate or a boss: the material is within it", "The rim of a hole or a pocket: the material is around it"],
+      "x-relevantWhen": { "@sketchCurves": [true] },
       "default": "inside"
     }
   }

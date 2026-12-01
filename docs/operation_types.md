@@ -254,7 +254,10 @@ without a `default` cannot be reset (OpSchema refuses such a schema anyway).
   (values are its enum strings) or a boolean (values are `true` / `false`) of the same schema; a name that is not, or a
   value not in its enum, is a schema problem the form reports. A property that is not relevant is hidden and not
   validated by the form; its value stays as it was (or its default) and is stored, so the type must give it no
-  meaning in that case. (The validators of the repository have no `if`/`then`, so this is an annotation.)
+  meaning in that case. (The validators of the repository have no `if`/`then`, so this is an annotation.) A name
+  starting with `@` is not a property but a fact about the operation that the panel gives the form
+  (`SchemaFormModel::setContext`), with string or boolean values: `@sketchCurves` is `true` when the operation has
+  sketch curves (chamfer2d's `sketchMaterial` shows only then). A fact the panel does not give hides the property.
 - `x-storeDefault` (added after T-104): `false` on a property keeps its default out of the stored params when an
   operation is added or edited without it (`api::schema::fillDefaults`; every other property's default is written into
   the document). For a parameter added to a type after documents exist: operations that do not set it keep their

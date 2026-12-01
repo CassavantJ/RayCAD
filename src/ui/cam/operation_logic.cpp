@@ -39,6 +39,15 @@ QString trimmed(double v, int decimals)
 
 } // namespace
 
+int visibleSketchPick(const std::vector<SketchCandidate>& candidates, std::optional<double> hitDepth)
+{
+    for (const SketchCandidate& c : candidates) {
+        if (!hitDepth || c.depth <= *hitDepth + std::max(0.5, 0.005 * std::abs(*hitDepth)))
+            return c.index;
+    }
+    return -1;
+}
+
 GeometrySpec geometrySpec(const QJsonObject& schema)
 {
     GeometrySpec g;
