@@ -329,7 +329,6 @@ private:
     QJsonObject faceRef_;          // datum plane on a face
     QStringList datumPoints_;      // feature gap B9: the datum points picked ("datum:<id>"), after the vertices
     QJsonArray entityPicks_;       // a rib's lines (kept from its props; empty: every line of the sketch)
-    QJsonArray pathEdges_;         // a sweep's path of model edges (kept from its props)
     std::uint64_t edgeSerial_ = 0;
     bool edgesPending_ = false; // model.reference answers for the picked edges still to come
 

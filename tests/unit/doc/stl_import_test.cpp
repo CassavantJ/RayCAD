@@ -143,6 +143,20 @@ TEST_CASE("an STL file imports as a reference mesh that only Move Body may chang
     const naming::TopoRef edge = resolver->makeRef(body.id, kernel::SubId{kernel::SubKind::Edge, 0});
     const Error refused = m.fails(addFeature("fillet", 2, R"({"edges":[)" + refJson(edge) + R"(],"radius":1})"));
     CHECK_THAT(refused.message, ContainsSubstring("'Stock block' is an STL mesh: a reference, not editable geometry"));
+    // So through the generic feature.add and feature.edit too.
+    const std::string filletProps = R"({"edges":[)" + refJson(edge) + R"(],"radius":1})";
+    const Error generic =
+        m.fails(cmd("feature.add",
+                    R"({"id":")" + uuid('f', 2) + R"(","type":"fillet","name":"Fillet","props":)" + filletProps + "}",
+                    "Add fillet"));
+    CHECK_THAT(generic.message, ContainsSubstring("feature.add: 'Stock block' is an STL mesh"));
+    m.run(cmd("feature.add",
+              R"({"id":")" + uuid('f', 2) + R"(","type":"fillet","name":"Fillet","props":{"edges":[],"radius":1}})",
+              "Add fillet"));
+    const Error edited =
+        m.fails(cmd("feature.edit", R"({"id":")" + uuid('f', 2) + R"(","props":)" + filletProps + "}", "Edit fillet"));
+    CHECK_THAT(edited.message, ContainsSubstring("feature.edit: 'Stock block' is an STL mesh"));
+    m.run(cmd("feature.remove", R"({"id":")" + uuid('f', 2) + R"("})", "Remove fillet"));
 
     // Move Body may move it into place.
     m.run(addFeature("transform_body", 3, R"({"body":")" + body.id.value.toString() + R"(","z":"5 mm"})"));

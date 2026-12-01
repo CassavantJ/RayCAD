@@ -13,6 +13,13 @@ cut, single block through the first tool, soft material, then metal (`getting-st
 | `library-sharing.md` | Tools, holders, materials, machines, posts and templates in a shared network folder |
 | `files-and-recovery.md` | The `.raycad` file, locking, exports, and getting work back after a crash |
 | `drawings.md` | 2D drawings of a part: views on a sheet, the title block, PDF and DXF output |
+| `several-parts.md` | Several parts per setup: work offsets, a grid of parts, the order, subprograms |
+| `copy-paste-and-sort.md` | Copy, cut, paste and duplicate operations and setups; sort a setup's operations by tool |
+| `repeat-and-mirror.md` | Repeating an operation on a grid or round a centre, and mirroring it |
+| `rest-machining.md` | Cutting only what earlier operations or a larger tool left |
+| `sketch-curves.md` | Machining from sketch curves and points; setups with no part body |
+| `3d-operations.md` | 3D adaptive roughing and the parallel, waterline, scallop, pencil and flat-area finishing |
+| `colour-map.md` | The simulated stock against the design: colours, numbers and the probe |
 
 The pictures in `images/` are made by `screenshots/make_screenshots.py` from the app and its end-to-end CAM test, so
 they can be made again when the window changes. It runs only with `RAY_TEST_SCREEN` naming a secondary screen

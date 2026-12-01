@@ -4,6 +4,7 @@
 # parts_test.cpp says how to write the produced files. docs/proving/ is the checklist for running them on a machine.
 add_executable(ray_bench_parts
     parts_test.cpp
+    combos_test.cpp # CAM testing pass: combinations of features posted, verified and simulated together
     bench_part.cpp
     bench_part.h
     BP1/bp1.cpp
@@ -22,6 +23,12 @@ add_test(NAME ray_bench_parts_documents COMMAND ray_bench_parts "[documents]")
 add_test(NAME ray_bench_parts_verifypost COMMAND ray_bench_parts "[verifypost]")
 ray_test_runtime_path(ray_bench_parts_verifypost)
 ray_test_runtime_path(ray_bench_parts_documents)
+# The control's cutter compensation in the simulation (BP3's G41 profile), and the combinations of features
+# (combos_test.cpp), each in a process of its own.
+add_test(NAME ray_bench_parts_simcomp COMMAND ray_bench_parts "[simcomp]")
+add_test(NAME ray_bench_parts_combos COMMAND ray_bench_parts "[combos]")
+ray_test_runtime_path(ray_bench_parts_simcomp)
+ray_test_runtime_path(ray_bench_parts_combos)
 foreach(_part bp1 bp2 bp3)
     add_test(NAME ray_bench_parts_${_part} COMMAND ray_bench_parts "[${_part}]")
     ray_test_runtime_path(ray_bench_parts_${_part})

@@ -19,9 +19,11 @@ bool isHole(const std::string& type)
 
 bool isWholePart(const cam::Operation& op)
 {
-    if (op.type == "face" || op.type == "adaptive3d" || op.type == "parallel3d" || op.type == "waterline3d")
+    if (op.type == "face" || op.type == "adaptive3d" || op.type == "parallel3d" || op.type == "waterline3d" ||
+        op.type == "scallop3d" || op.type == "pencil3d" || op.type == "flatarea3d")
         return true;
-    return op.geometry.empty() && !isHole(op.type);
+    // Gap B7: sketch curves are picks too (an operation on them works those curves, not the whole part).
+    return op.geometry.empty() && op.sketchGeometry.empty() && !isHole(op.type);
 }
 
 bool isRoughing(const std::string& type)
@@ -100,6 +102,11 @@ Result<Sorted> sortByTool(const cam::CamState& cam, const SetupId& setupId)
     for (std::size_t i = 0; i < n; ++i) {
         for (const naming::TopoRef& r : ops[i]->geometry)
             refs[i].insert(naming::toJson(r));
+        // Gap B7: the sketch curves and points it machines, each a reference of its own.
+        for (const cam::SketchChainRef& r : ops[i]->sketchGeometry) {
+            for (const Uuid& e : r.entities)
+                refs[i].insert("sketch:" + r.sketch.value.toString() + ":" + e.toString());
+        }
         rest[i] = restFromPrevious(*ops[i]);
     }
     // before[j]: the operations that must come before j.

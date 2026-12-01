@@ -12,6 +12,9 @@
 //              everywhere else (CommandCatalog::inPalette).
 //              Sim (T-074): while the Simulate workspace is shown (play, step, the timeline); like Cam, Model and
 //              Sketch do not apply there, and the palette lists a Sim command only in that workspace.
+//              Drawing (2D drawings): while a drawing is open (its view covers the workspace, in any workspace): the
+//              dimension and annotation tools; Model, Sketch, Cam and Sim do not apply then. The palette lists Drawing
+//              commands everywhere (they say "No drawing is open" until one is).
 //   Fronts     a UI command that is the user's way to a registry action (model.tool.extrude for
 //              feature.extrude.add, sketch.tool.trim for sketch.trim, ...) names it, and the palette and the
 //              shortcut list then show only the UI command (the action stays in the registry for scripts and agents,
@@ -25,7 +28,7 @@
 
 namespace ray::ui {
 
-enum class CommandContext : std::uint8_t { Global, Model, Sketch, Cam, Sim };
+enum class CommandContext : std::uint8_t { Global, Model, Sketch, Cam, Sim, Drawing };
 
 // The CAM workspace's index in AppContext::workspaceNames ("Design", "CAM", "Simulate").
 inline constexpr int kCamWorkspace = 1;

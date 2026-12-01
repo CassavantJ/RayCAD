@@ -339,6 +339,60 @@ TEST_CASE("document commands, undo and redo through actions restore the state ha
     CHECK(wrongDoc.error().code == ErrorCode::NotFound);
 }
 
+TEST_CASE("a document command's action takes the undo step's name as \"label\", else its title", "[api][actions]")
+{
+    auto app = makeTestApp("");
+    const std::string docId = newDocId(*app);
+    auto& actions = app->actions();
+    auto* od = app->findDocument(docId);
+    REQUIRE(od);
+    // Every document command's schema offers it (none of them has a "label" argument of its own).
+    auto info = actions.find("param.set");
+    REQUIRE(info);
+    auto schema = ray::api::json::parse(info->argsSchemaJson);
+    REQUIRE(schema);
+    REQUIRE(schema->find("properties") != nullptr);
+    CHECK(schema->find("properties")->find("label") != nullptr);
+
+    // Without it: the title and the "name" argument.
+    REQUIRE(app->wait(actions.invoke("param.set",
+                                     R"({"id":"00000000-0000-4000-8000-0000000000aa","name":"width",)"
+                                     R"("expression":"2 in","kind":"length"})",
+                                     Caller::User),
+                      kWait));
+    REQUIRE(od->document->undoCommand());
+    const std::string plain = od->document->undoCommand()->label;
+    CHECK(plain.find("width") != std::string::npos);
+    // With it: that name; the command never sees the argument (its own parser would reject it).
+    REQUIRE(app->wait(actions.invoke("param.set",
+                                     R"({"id":"00000000-0000-4000-8000-0000000000aa","expression":"3 in",)"
+                                     R"("label":"Widen to 3 in"})",
+                                     Caller::User),
+                      kWait));
+    REQUIRE(od->document->undoCommand());
+    CHECK(od->document->undoCommand()->label == "Widen to 3 in");
+    CHECK(od->document->undoCommand()->argsJson.find("label") == std::string::npos);
+    // An empty one: the default name.
+    REQUIRE(app->wait(actions.invoke("param.set",
+                                     R"({"id":"00000000-0000-4000-8000-0000000000aa","expression":"4 in",)"
+                                     R"("label":""})",
+                                     Caller::User),
+                      kWait));
+    CHECK(od->document->undoCommand()->label == info->title);
+    // Not a string: refused, nothing changes.
+    const auto before = od->document->state()->stateHash();
+    auto bad = app->wait(actions.invoke("param.set",
+                                        R"({"id":"00000000-0000-4000-8000-0000000000aa","expression":"5 in",)"
+                                        R"("label":7})",
+                                        Caller::User),
+                         kWait);
+    REQUIRE_FALSE(bad);
+    CHECK(od->document->state()->stateHash() == before);
+    // Undo names the step it undoes by its label: the one before is the labelled one.
+    REQUIRE(app->wait(actions.invoke("edit.undo", "{}", Caller::User), kWait));
+    CHECK(od->document->undoCommand()->label == "Widen to 3 in");
+}
+
 TEST_CASE("long-running actions run as jobs with progress and cancel, never blocking the caller",
           "[api][actions][jobs]")
 {

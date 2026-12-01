@@ -82,6 +82,27 @@ Result<FeatureOutput> buildSweep(const Feature& self, RebuildContext& ctx, const
                                  const std::vector<std::vector<kernel::ProfileLoop>>& regions, std::string_view role,
                                  const SweepOne& sweepOne, const std::optional<Xform>& placement = std::nullopt);
 
+// Feature gap B9, shared with the revolve's end at a face. Some solids of `op`, a boolean of the sweep `sweep` (its
+// input `sweepInput`) with another shape, as a sweep tool: the faces from the sweep keep their sweep origins; the other
+// shape's faces are the region's end cap, or its start cap where they lie nearer the start of the pieces along `d`
+// (from `o`) than their end (`d` zero: always the end cap).
+Result<kernel::SweepResult> piecesAsSweep(const kernel::SweepResult& sweep, const kernel::OpResult& op,
+                                          std::int32_t sweepInput, const std::vector<std::uint32_t>& solids, Vec3 o,
+                                          Vec3 d);
+// A cylindrical face a sweep ends at: a point of its axis, the axis (unit) and the radius.
+struct Cylinder {
+    Vec3 origin;
+    Vec3 axis;
+    double radius = 0;
+};
+// The cylinder of the face `ref` when it is one; nullopt for a planar face (facePlane() takes those) and for a
+// reference that does not resolve (facePlane() says why). Refused for a face neither flat nor cylindrical.
+Result<std::optional<Cylinder>> faceCylinder(const RebuildContext& ctx, const naming::TopoRef& ref,
+                                             const std::string& what);
+// The cylinder `cyl` at `radius` as a solid, `half` each way along its axis from its origin, its seam toward `seam`
+// (square to the axis) from it.
+Result<kernel::Shape> cylinderSolid(const Cylinder& cyl, double radius, double half, Vec3 seam, JobContext& job);
+
 // Schema fragments shared by both.
 std::string regionsSchema();
 std::string operationSchema();

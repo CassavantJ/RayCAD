@@ -8,6 +8,14 @@
 //   drawing.view.add     {"drawing", "sheet", "view": View}         a view on a sheet (its parent on that sheet)
 //   drawing.view.move    {"drawing", "view", "position": [x, y]}    sheet mm
 //   drawing.view.remove  {"drawing", "view"}                        with the views made from it (their children)
+//                                                                   and the annotations on them
+//   drawing.annotation.add     {"drawing", "sheet", "annotation": Annotation}   a dimension or annotation on a view of
+//                                                                               the sheet (its id must be new)
+//   drawing.annotation.edit    {"drawing", "annotation": Annotation}  replaces the annotation with that id (its view
+//                                                                     on the same sheet)
+//   drawing.annotation.remove  {"drawing", "ids": ["<annotation>"...]}  one or more, from any sheet
+//   drawing.annotation.move    {"drawing", "id", "position": [x, y]}  its text position, sheet mm from its view's
+//                                                                     position
 #include "args.h"
 #include "commands.h"
 #include "drawing_json.h"
@@ -67,6 +75,10 @@ constexpr std::string_view kRemove = "drawing.remove";
 constexpr std::string_view kViewAdd = "drawing.view.add";
 constexpr std::string_view kViewMove = "drawing.view.move";
 constexpr std::string_view kViewRemove = "drawing.view.remove";
+constexpr std::string_view kAnnAdd = "drawing.annotation.add";
+constexpr std::string_view kAnnEdit = "drawing.annotation.edit";
+constexpr std::string_view kAnnRemove = "drawing.annotation.remove";
+constexpr std::string_view kAnnMove = "drawing.annotation.move";
 
 // The state being edited: a copy of the snapshot with its own copy of the drawings.
 struct Edit {
@@ -236,6 +248,126 @@ Result<DocStatePtr> viewRemove(const DocState& before, std::string_view argsJson
         }
     }
     std::erase_if(sheet->views, [&](const View& v) { return gone.count(v.id) != 0; });
+    std::erase_if(sheet->annotations, [&](const Annotation& a) { return gone.count(a.view) != 0; });
+    return e.finish();
+}
+
+// The sheet holding the annotation `id`, and its index there.
+Sheet* sheetOfAnnotation(Drawing& d, const AnnotationId& id, std::size_t* index = nullptr)
+{
+    for (Sheet& s : d.sheets) {
+        for (std::size_t i = 0; i < s.annotations.size(); ++i) {
+            if (s.annotations[i].id == id) {
+                if (index != nullptr) {
+                    *index = i;
+                }
+                return &s;
+            }
+        }
+    }
+    return nullptr;
+}
+
+Result<Annotation> annotationArg(const Args& args)
+{
+    RAY_DRW_TRY(v, args.optValue("annotation"));
+    if (*v == nullptr) {
+        return args.error("annotation", "is missing");
+    }
+    return drawingjson::readAnnotation(**v, args.command(), true);
+}
+
+Result<DocStatePtr> annotationAdd(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kAnnAdd, argsJson, {"annotation", "drawing", "sheet"}));
+    Edit e = edit(before);
+    RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
+    RAY_DRW_TRY(sheetId, args->id("sheet"));
+    Sheet* sheet = nullptr;
+    for (Sheet& s : (*d)->sheets) {
+        if (s.id.value == *sheetId) {
+            sheet = &s;
+        }
+    }
+    if (sheet == nullptr) {
+        return args->error("sheet", "names no sheet of the drawing (" + sheetId->toString() + ")");
+    }
+    RAY_DRW_TRY(a, annotationArg(*args));
+    if (findView(*sheet, a->view) == nullptr) {
+        return args->error("annotation", "is on a view the sheet does not have (" + a->view.value.toString() + ")");
+    }
+    sheet->annotations.push_back(std::move(*a));
+    if (auto ok = drawingjson::checkDrawing(**d, std::string(kAnnAdd), true); !ok) {
+        return tl::unexpected(ok.error());
+    }
+    return e.finish();
+}
+
+Result<DocStatePtr> annotationEdit(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kAnnEdit, argsJson, {"annotation", "drawing"}));
+    Edit e = edit(before);
+    RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
+    RAY_DRW_TRY(a, annotationArg(*args));
+    std::size_t index = 0;
+    Sheet* sheet = sheetOfAnnotation(**d, a->id, &index);
+    if (sheet == nullptr) {
+        return args->error("annotation", "has the id of no annotation of the drawing (" + a->id.value.toString() + ")");
+    }
+    if (findView(*sheet, a->view) == nullptr) {
+        return args->error("annotation", "is on a view its sheet does not have (" + a->view.value.toString() + ")");
+    }
+    sheet->annotations[index] = std::move(*a);
+    return e.finish();
+}
+
+Result<DocStatePtr> annotationRemove(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kAnnRemove, argsJson, {"drawing", "ids"}));
+    Edit e = edit(before);
+    RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
+    RAY_DRW_TRY(v, args->optValue("ids"));
+    const Value* ids = *v;
+    if (ids == nullptr || !ids->isArray() || ids->asArray().empty()) {
+        return args->error("ids", "must be an array of at least one annotation id");
+    }
+    std::set<AnnotationId> gone;
+    for (const Value& x : ids->asArray()) {
+        const Uuid u = x.isString() ? Uuid::fromString(x.asString()) : Uuid{};
+        if (!x.isString() || u.toString() != x.asString() || u == Uuid{}) {
+            return args->error("ids", "must be an array of annotation ids");
+        }
+        if (sheetOfAnnotation(**d, AnnotationId{u}) == nullptr) {
+            return args->error("ids", "names no annotation of the drawing (" + u.toString() + ")");
+        }
+        gone.insert(AnnotationId{u});
+    }
+    for (Sheet& s : (*d)->sheets) {
+        std::erase_if(s.annotations, [&](const Annotation& a) { return gone.count(a.id) != 0; });
+    }
+    return e.finish();
+}
+
+Result<DocStatePtr> annotationMove(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kAnnMove, argsJson, {"drawing", "id", "position"}));
+    Edit e = edit(before);
+    RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
+    RAY_DRW_TRY(id, args->id("id"));
+    std::size_t index = 0;
+    Sheet* sheet = sheetOfAnnotation(**d, AnnotationId{*id}, &index);
+    if (sheet == nullptr) {
+        return args->error("id", "names no annotation of the drawing (" + id->toString() + ")");
+    }
+    RAY_DRW_TRY(p, args->optValue("position"));
+    const Value* pos = *p;
+    if (pos == nullptr || !pos->isArray() || pos->asArray().size() != 2 || !pos->asArray()[0].isNumber() ||
+        !pos->asArray()[1].isNumber() || !std::isfinite(pos->asArray()[0].asNumber()) ||
+        !std::isfinite(pos->asArray()[1].asNumber()) || std::abs(pos->asArray()[0].asNumber()) > 1e9 ||
+        std::abs(pos->asArray()[1].asNumber()) > 1e9) {
+        return args->error("position", "must be [x, y] in mm");
+    }
+    sheet->annotations[index].textPos = {pos->asArray()[0].asNumber(), pos->asArray()[1].asNumber()};
     return e.finish();
 }
 
@@ -269,6 +401,23 @@ std::vector<std::unique_ptr<ICommandHandler>> makeDrawingCommandHandlers()
         &viewMove));
     out.push_back(std::make_unique<DrawingCommand>(
         kViewRemove, schema(R"("drawing","view")", R"("drawing":)" + uuid + R"(,"view":)" + uuid), &viewRemove));
+    out.push_back(std::make_unique<DrawingCommand>(
+        kAnnAdd,
+        schema(R"("drawing","sheet","annotation")",
+               R"("drawing":)" + uuid + R"(,"sheet":)" + uuid + R"(,"annotation":)" + object),
+        &annotationAdd));
+    out.push_back(std::make_unique<DrawingCommand>(
+        kAnnEdit, schema(R"("drawing","annotation")", R"("drawing":)" + uuid + R"(,"annotation":)" + object),
+        &annotationEdit));
+    out.push_back(std::make_unique<DrawingCommand>(
+        kAnnRemove,
+        schema(R"("drawing","ids")",
+               R"("drawing":)" + uuid + R"(,"ids":{"type":"array","minItems":1,"items":)" + uuid + "}"),
+        &annotationRemove));
+    out.push_back(std::make_unique<DrawingCommand>(
+        kAnnMove,
+        schema(R"("drawing","id","position")", R"("drawing":)" + uuid + R"(,"id":)" + uuid + R"(,"position":)" + point),
+        &annotationMove));
     return out;
 }
 

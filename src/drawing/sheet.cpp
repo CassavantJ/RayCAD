@@ -1,6 +1,8 @@
 // A drawing sheet as vector graphics (sheet.h).
 #include <ray_drawing/sheet.h>
 
+#include "annotate.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -86,14 +88,6 @@ void arrow(std::vector<Prim>& out, Vec2 tip, Vec2 dir, std::optional<ViewId> vie
     p.view = view;
     out.push_back(std::move(p));
 }
-
-// The placement of one view: view coordinates -> sheet.
-struct Placement {
-    Vec2 position{};
-    Vec2 anchor{};
-    double scale = 1;
-    Vec2 map(Vec2 p) const { return {position.x + scale * (p.x - anchor.x), position.y + scale * (p.y - anchor.y)}; }
-};
 
 // Hatch lines at 45 degrees through the loops (even-odd), in view coordinates, `spacing` apart.
 std::vector<std::pair<Vec2, Vec2>> hatchLines(const std::vector<Loop>& loops, double spacing)
@@ -219,6 +213,7 @@ Dash penDash(Pen pen)
 {
     switch (pen) {
     case Pen::Hidden:
+    case Pen::Broken:
         return Dash::Dashed;
     case Pen::Centre:
     case Pen::Cutting:
@@ -249,6 +244,10 @@ const char* penLayer(Pen pen)
         return "BORDER";
     case Pen::Text:
         return "TEXT";
+    case Pen::Dimension:
+        return "DIMENSION";
+    case Pen::Broken:
+        return "BROKEN";
     }
     return "0";
 }
@@ -546,6 +545,9 @@ SheetGraphics composeSheet(const Drawing& drawing, std::size_t sheetIndex, const
                                HAlign::Centre, VAlign::Middle, parent->id));
         }
     }
+
+    // Dimensions and annotations, over the views they belong to.
+    composeAnnotations(drawing, sheet, placed, state, g);
     return g;
 }
 

@@ -107,6 +107,60 @@ constexpr std::pair<const char*, Orient> kOrients[] = {
 constexpr std::pair<const char*, Side> kSides[] = {
     {"right", Side::Right}, {"left", Side::Left}, {"top", Side::Top}, {"bottom", Side::Bottom}};
 constexpr std::pair<const char*, UnitSystem> kUnits[] = {{"metric", UnitSystem::Metric}, {"inch", UnitSystem::Inch}};
+constexpr std::pair<const char*, AnnotationKind> kAnnotationKinds[] = {
+    {"linear", AnnotationKind::Linear},
+    {"diameter", AnnotationKind::Diameter},
+    {"radius", AnnotationKind::Radius},
+    {"angular", AnnotationKind::Angular},
+    {"ordinate", AnnotationKind::Ordinate},
+    {"holeCallout", AnnotationKind::HoleCallout},
+    {"note", AnnotationKind::Note},
+    {"surfaceFinish", AnnotationKind::SurfaceFinish},
+    {"datum", AnnotationKind::Datum},
+    {"featureControl", AnnotationKind::FeatureControl},
+    {"centreMark", AnnotationKind::CentreMark},
+    {"centreLine", AnnotationKind::CentreLine}};
+constexpr std::pair<const char*, LinearDir> kDirs[] = {
+    {"horizontal", LinearDir::Horizontal}, {"vertical", LinearDir::Vertical}, {"aligned", LinearDir::Aligned}};
+constexpr std::pair<const char*, Arrangement> kArrangements[] = {
+    {"single", Arrangement::Single}, {"baseline", Arrangement::Baseline}, {"chain", Arrangement::Chain}};
+constexpr std::pair<const char*, RefPoint> kRefPoints[] = {{"edge", RefPoint::Edge},
+                                                           {"start", RefPoint::Start},
+                                                           {"end", RefPoint::End},
+                                                           {"mid", RefPoint::Mid},
+                                                           {"centre", RefPoint::Centre}};
+constexpr std::pair<const char*, Tolerance::Kind> kTolKinds[] = {{"none", Tolerance::Kind::None},
+                                                                 {"symmetric", Tolerance::Kind::Symmetric},
+                                                                 {"deviation", Tolerance::Kind::Deviation},
+                                                                 {"limits", Tolerance::Kind::Limits},
+                                                                 {"fit", Tolerance::Kind::Fit}};
+constexpr std::pair<const char*, FinishProcess> kProcesses[] = {
+    {"any", FinishProcess::Any},
+    {"removalRequired", FinishProcess::RemovalRequired},
+    {"removalProhibited", FinishProcess::RemovalProhibited}};
+constexpr std::pair<const char*, Gdt> kGdts[] = {{"straightness", Gdt::Straightness},
+                                                 {"flatness", Gdt::Flatness},
+                                                 {"circularity", Gdt::Circularity},
+                                                 {"cylindricity", Gdt::Cylindricity},
+                                                 {"lineProfile", Gdt::LineProfile},
+                                                 {"surfaceProfile", Gdt::SurfaceProfile},
+                                                 {"perpendicularity", Gdt::Perpendicularity},
+                                                 {"parallelism", Gdt::Parallelism},
+                                                 {"angularity", Gdt::Angularity},
+                                                 {"position", Gdt::Position},
+                                                 {"concentricity", Gdt::Concentricity},
+                                                 {"symmetry", Gdt::Symmetry},
+                                                 {"circularRunout", Gdt::CircularRunout},
+                                                 {"totalRunout", Gdt::TotalRunout}};
+constexpr std::pair<const char*, MaterialModifier> kModifiers[] = {
+    {"none", MaterialModifier::None}, {"mmc", MaterialModifier::Mmc}, {"lmc", MaterialModifier::Lmc}};
+constexpr std::pair<const char*, DimStandard> kStandards[] = {{"iso", DimStandard::Iso}, {"asme", DimStandard::Asme}};
+constexpr std::pair<const char*, ArrowStyle> kArrows[] = {{"filled", ArrowStyle::Filled},
+                                                          {"open", ArrowStyle::Open},
+                                                          {"oblique", ArrowStyle::Oblique},
+                                                          {"dot", ArrowStyle::Dot}};
+constexpr std::pair<const char*, TextPlacement> kPlacements[] = {{"above", TextPlacement::Above},
+                                                                 {"inline", TextPlacement::InLine}};
 
 // ---------- Reading ----------
 class Reader {
@@ -265,6 +319,139 @@ private:
         return tl::unexpected(var.error());                                                                            \
     }
 
+Result<double> ranged(const Reader& r, std::string_view key, double fallback, double lo, double hi, bool whole = false)
+{
+    auto x = r.number(key, fallback);
+    if (!x) {
+        return tl::unexpected(x.error());
+    }
+    if (*x < lo || *x > hi || (whole && *x != std::floor(*x))) {
+        return r.error(key, std::string("must be ") + (whole ? "a whole number" : "a number") + " from " +
+                                json::write(Value::number(lo)) + " to " + json::write(Value::number(hi)));
+    }
+    return *x;
+}
+
+Result<DimStyle> readDimStyle(const Value& v, const std::string& where, bool args)
+{
+    Reader r(v, where, args);
+    if (auto ok = r.object(); !ok) {
+        return tl::unexpected(ok.error());
+    }
+    const DimStyle d;
+    DimStyle s;
+    RAY_DJ_TRY(standard, r.choice("standard", kStandards, d.standard));
+    RAY_DJ_TRY(decimals, ranged(r, "decimals", d.decimals, 0, 8, true));
+    RAY_DJ_TRY(angleDecimals, ranged(r, "angleDecimals", d.angleDecimals, 0, 8, true));
+    RAY_DJ_TRY(textHeight, ranged(r, "textHeight", d.textHeight, 0.5, 50));
+    RAY_DJ_TRY(arrowLength, ranged(r, "arrowLength", d.arrowLength, 0.5, 50));
+    RAY_DJ_TRY(arrow, r.choice("arrow", kArrows, d.arrow));
+    RAY_DJ_TRY(gap, ranged(r, "extensionGap", d.extensionGap, 0, 50));
+    RAY_DJ_TRY(overshoot, ranged(r, "extensionOvershoot", d.extensionOvershoot, 0, 50));
+    RAY_DJ_TRY(placement, r.choice("placement", kPlacements, d.placement));
+    RAY_DJ_TRY(unidirectional, r.flag("unidirectional", d.unidirectional));
+    RAY_DJ_TRY(spacing, ranged(r, "baselineSpacing", d.baselineSpacing, 1, 100));
+    s.standard = *standard;
+    s.decimals = static_cast<int>(*decimals);
+    s.angleDecimals = static_cast<int>(*angleDecimals);
+    s.textHeight = *textHeight;
+    s.arrowLength = *arrowLength;
+    s.arrow = *arrow;
+    s.extensionGap = *gap;
+    s.extensionOvershoot = *overshoot;
+    s.placement = *placement;
+    s.unidirectional = *unidirectional;
+    s.baselineSpacing = *spacing;
+    s.extraJson = extras(v, {"angleDecimals", "arrow", "arrowLength", "baselineSpacing", "decimals", "extensionGap",
+                             "extensionOvershoot", "placement", "standard", "textHeight", "unidirectional"});
+    return s;
+}
+
+Value dimStyleJson(const DimStyle& s)
+{
+    return withExtras({{"angleDecimals", num(s.angleDecimals)},
+                       {"arrow", str(nameOf(s.arrow, kArrows))},
+                       {"arrowLength", num(s.arrowLength)},
+                       {"baselineSpacing", num(s.baselineSpacing)},
+                       {"decimals", num(s.decimals)},
+                       {"extensionGap", num(s.extensionGap)},
+                       {"extensionOvershoot", num(s.extensionOvershoot)},
+                       {"placement", str(nameOf(s.placement, kPlacements))},
+                       {"standard", str(nameOf(s.standard, kStandards))},
+                       {"textHeight", num(s.textHeight)},
+                       {"unidirectional", Value::boolean(s.unidirectional)}},
+                      s.extraJson);
+}
+
+Result<GeomRef> readRef(const Value& v, const std::string& where, bool args)
+{
+    Reader r(v, where, args);
+    if (auto ok = r.object(); !ok) {
+        return tl::unexpected(ok.error());
+    }
+    GeomRef out;
+    if (r.find("free") != nullptr) {
+        RAY_DJ_TRY(p, r.numbers("free", 2));
+        out.free = {(*p)[0], (*p)[1]};
+        if (r.find("ref") != nullptr) {
+            return r.error("free", "and 'ref' cannot both be given");
+        }
+        return out;
+    }
+    const Value* t = r.find("ref");
+    if (t == nullptr) {
+        return r.error("ref", "is missing (a reference is {\"point\", \"ref\": TopoRef} or {\"free\": [x, y]})");
+    }
+    auto topo = naming::topoRefFromJson(json::write(*t));
+    if (!topo) {
+        const std::string at = topo.error().context.empty() ? std::string() : " (" + topo.error().context[0] + ")";
+        return r.error("ref", "is not a valid reference: " + topo.error().message + at);
+    }
+    if (topo->kind != kernel::SubKind::Edge && topo->kind != kernel::SubKind::Vertex) {
+        return r.error("ref", "must name an edge or a vertex");
+    }
+    RAY_DJ_TRY(point, r.choice("point", kRefPoints, RefPoint::Edge));
+    if (topo->kind == kernel::SubKind::Vertex && *point != RefPoint::Edge) {
+        return r.error("point", "must be \"edge\" for a vertex");
+    }
+    out.topo = std::move(*topo);
+    out.point = *point;
+    return out;
+}
+
+Value refJson(const GeomRef& g)
+{
+    if (!g.topo) {
+        return Value::object({{"free", vec2(g.free)}});
+    }
+    auto t = json::parse(naming::toJson(*g.topo));
+    return Value::object({{"point", str(nameOf(g.point, kRefPoints))}, {"ref", t ? *t : Value::object({})}});
+}
+
+Result<Tolerance> readTolerance(const Value& v, const std::string& where, bool args)
+{
+    Reader r(v, where, args);
+    if (auto ok = r.object(); !ok) {
+        return tl::unexpected(ok.error());
+    }
+    Tolerance t;
+    RAY_DJ_TRY(kind, r.choice("kind", kTolKinds));
+    RAY_DJ_TRY(upper, r.number("upper", 0.0));
+    RAY_DJ_TRY(lower, r.number("lower", 0.0));
+    RAY_DJ_TRY(fit, r.text("fit", std::string()));
+    t.kind = *kind;
+    t.upper = *upper;
+    t.lower = *lower;
+    t.fit = std::move(*fit);
+    if (t.kind == Tolerance::Kind::Fit && t.fit.empty()) {
+        return r.error("fit", "must be given for a fit tolerance (\"H7\")");
+    }
+    if (t.kind == Tolerance::Kind::Limits && t.upper < t.lower) {
+        return r.error("upper", "must not be below 'lower'");
+    }
+    return t;
+}
+
 Result<Sheet> readSheet(const Value& v, const std::string& where, bool args)
 {
     Reader r(v, where, args);
@@ -301,7 +488,17 @@ Result<Sheet> readSheet(const Value& v, const std::string& where, bool args)
         RAY_DJ_TRY(view, readView(views->asArray()[i], where + " view " + std::to_string(i + 1), args));
         s.views.push_back(std::move(*view));
     }
-    s.extraJson = extras(v, {"height", "id", "name", "orientation", "projection", "scale", "size", "views", "width"});
+    if (const Value* list = r.find("annotations")) {
+        if (!list->isArray()) {
+            return r.error("annotations", "must be an array");
+        }
+        for (std::size_t i = 0; i < list->asArray().size(); ++i) {
+            RAY_DJ_TRY(a, readAnnotation(list->asArray()[i], where + " annotation " + std::to_string(i + 1), args));
+            s.annotations.push_back(std::move(*a));
+        }
+    }
+    s.extraJson = extras(
+        v, {"annotations", "height", "id", "name", "orientation", "projection", "scale", "size", "views", "width"});
     return s;
 }
 
@@ -322,6 +519,13 @@ Value sheetJson(const Sheet& s)
     if (s.size == SheetSize::Custom) {
         m.push_back({"width", num(s.width)});
         m.push_back({"height", num(s.height)});
+    }
+    if (!s.annotations.empty()) {
+        Value::Array list;
+        for (const Annotation& a : s.annotations) {
+            list.push_back(toJson(a));
+        }
+        m.push_back({"annotations", Value::array(std::move(list))});
     }
     return withExtras(std::move(m), s.extraJson);
 }
@@ -458,6 +662,220 @@ Value toJson(const View& v)
     return withExtras(std::move(m), v.extraJson);
 }
 
+namespace {
+
+Status checkAnnotation(const Annotation& a, const std::string& where, bool args)
+{
+    std::size_t topo = 0, free = 0;
+    bool wholeEdges = true;
+    for (const GeomRef& g : a.refs) {
+        topo += g.topo ? 1 : 0;
+        free += g.topo ? 0 : 1;
+        wholeEdges = wholeEdges && g.topo && g.topo->kind == kernel::SubKind::Edge && g.point == RefPoint::Edge;
+    }
+    const std::size_t n = a.refs.size();
+    const char* kind = nameOf(a.kind, kAnnotationKinds);
+    auto bad = [&](const std::string& what) {
+        return fail(where, args, std::string("a ") + kind + " annotation " + what);
+    };
+    const bool leaders = a.kind == AnnotationKind::Note || a.kind == AnnotationKind::SurfaceFinish ||
+                         a.kind == AnnotationKind::Datum || a.kind == AnnotationKind::FeatureControl;
+    if (free != 0 && !leaders) {
+        return bad("needs model references, not free points");
+    }
+    switch (a.kind) {
+    case AnnotationKind::Linear:
+        if (a.arrangement == Arrangement::Single ? (n != 1 && n != 2) : n < 2) {
+            return bad(a.arrangement == Arrangement::Single ? "needs one line edge or two references"
+                                                            : "set needs at least two references");
+        }
+        if (n == 1 && !wholeEdges) {
+            return bad("with one reference needs a whole line edge");
+        }
+        break;
+    case AnnotationKind::Diameter:
+    case AnnotationKind::Radius:
+    case AnnotationKind::HoleCallout:
+    case AnnotationKind::CentreMark:
+        if (n != 1 || !wholeEdges) {
+            return bad("needs one whole edge (a circle or an arc)");
+        }
+        break;
+    case AnnotationKind::Angular:
+    case AnnotationKind::CentreLine:
+        if (n != 2 || !wholeEdges) {
+            return bad("needs two whole edges");
+        }
+        break;
+    case AnnotationKind::Ordinate:
+        if (n < 2) {
+            return bad("needs an origin and at least one point");
+        }
+        break;
+    case AnnotationKind::Datum:
+        if (n != 1) {
+            return bad("needs one reference");
+        }
+        if (a.label.empty()) {
+            return bad("needs a letter ('label')");
+        }
+        break;
+    case AnnotationKind::SurfaceFinish:
+    case AnnotationKind::FeatureControl:
+        if (n > 1) {
+            return bad("takes at most one reference");
+        }
+        break;
+    case AnnotationKind::Note:
+        break;
+    }
+    if (a.datums.size() > 3) {
+        return bad("has at most three datum references");
+    }
+    return {};
+}
+
+} // namespace
+
+Result<Annotation> readAnnotation(const Value& v, const std::string& where, bool args)
+{
+    Reader r(v, where, args);
+    if (auto ok = r.object(); !ok) {
+        return tl::unexpected(ok.error());
+    }
+    Annotation a;
+    RAY_DJ_TRY(id, r.id("id"));
+    RAY_DJ_TRY(view, r.id("view"));
+    RAY_DJ_TRY(kind, r.choice("kind", kAnnotationKinds));
+    RAY_DJ_TRY(textPos, r.numbers("textPos", 2));
+    RAY_DJ_TRY(text, r.text("text", std::string()));
+    RAY_DJ_TRY(prefix, r.text("prefix", std::string()));
+    RAY_DJ_TRY(suffix, r.text("suffix", std::string()));
+    RAY_DJ_TRY(dir, r.choice("dir", kDirs, LinearDir::Horizontal));
+    RAY_DJ_TRY(arrangement, r.choice("arrangement", kArrangements, Arrangement::Single));
+    RAY_DJ_TRY(roughness, ranged(r, "roughness", 0, 0, 1e6));
+    RAY_DJ_TRY(process, r.choice("process", kProcesses, FinishProcess::Any));
+    RAY_DJ_TRY(label, r.text("label", std::string()));
+    RAY_DJ_TRY(characteristic, r.choice("characteristic", kGdts, Gdt::Position));
+    RAY_DJ_TRY(tolValue, ranged(r, "tolValue", 0, 0, 1e6));
+    RAY_DJ_TRY(diameterZone, r.flag("diameterZone", false));
+    RAY_DJ_TRY(modifier, r.choice("modifier", kModifiers, MaterialModifier::None));
+    a.id = AnnotationId{*id};
+    a.view = ViewId{*view};
+    a.kind = *kind;
+    a.textPos = {(*textPos)[0], (*textPos)[1]};
+    a.text = std::move(*text);
+    a.prefix = std::move(*prefix);
+    a.suffix = std::move(*suffix);
+    a.dir = *dir;
+    a.arrangement = *arrangement;
+    a.roughness = *roughness;
+    a.process = *process;
+    a.label = std::move(*label);
+    a.characteristic = *characteristic;
+    a.tolValue = *tolValue;
+    a.diameterZone = *diameterZone;
+    a.modifier = *modifier;
+    if (const Value* t = r.find("tolerance")) {
+        RAY_DJ_TRY(tol, readTolerance(*t, where + " tolerance", args));
+        a.tolerance = std::move(*tol);
+    }
+    if (const Value* d = r.find("datums")) {
+        if (!d->isArray()) {
+            return r.error("datums", "must be an array of strings");
+        }
+        for (const Value& e : d->asArray()) {
+            if (!e.isString()) {
+                return r.error("datums", "must be an array of strings");
+            }
+            a.datums.push_back(e.asString());
+        }
+    }
+    if (const Value* refs = r.find("refs")) {
+        if (!refs->isArray()) {
+            return r.error("refs", "must be an array of references");
+        }
+        for (std::size_t i = 0; i < refs->asArray().size(); ++i) {
+            RAY_DJ_TRY(g, readRef(refs->asArray()[i], where + " reference " + std::to_string(i + 1), args));
+            a.refs.push_back(std::move(*g));
+        }
+    }
+    a.extraJson = extras(v, {"arrangement", "characteristic", "datums", "diameterZone", "dir", "id", "kind", "label",
+                             "modifier", "prefix", "process", "refs", "roughness", "suffix", "text", "textPos",
+                             "tolValue", "tolerance", "view"});
+    if (auto ok = checkAnnotation(a, where, args); !ok) {
+        return tl::unexpected(ok.error());
+    }
+    return a;
+}
+
+Value toJson(const Annotation& a)
+{
+    Value::Array refs;
+    for (const GeomRef& g : a.refs) {
+        refs.push_back(refJson(g));
+    }
+    std::vector<Member> m{{"id", str(a.id.value.toString())},
+                          {"kind", str(nameOf(a.kind, kAnnotationKinds))},
+                          {"refs", Value::array(std::move(refs))},
+                          {"textPos", vec2(a.textPos)},
+                          {"view", str(a.view.value.toString())}};
+    const Annotation d;
+    if (!a.text.empty()) {
+        m.push_back({"text", str(a.text)});
+    }
+    if (!a.prefix.empty()) {
+        m.push_back({"prefix", str(a.prefix)});
+    }
+    if (!a.suffix.empty()) {
+        m.push_back({"suffix", str(a.suffix)});
+    }
+    if (a.tolerance.kind != Tolerance::Kind::None) {
+        std::vector<Member> t{{"kind", str(nameOf(a.tolerance.kind, kTolKinds))},
+                              {"lower", num(a.tolerance.lower)},
+                              {"upper", num(a.tolerance.upper)}};
+        if (!a.tolerance.fit.empty()) {
+            t.push_back({"fit", str(a.tolerance.fit)});
+        }
+        m.push_back({"tolerance", Value::object(std::move(t))});
+    }
+    if (a.dir != d.dir) {
+        m.push_back({"dir", str(nameOf(a.dir, kDirs))});
+    }
+    if (a.arrangement != d.arrangement) {
+        m.push_back({"arrangement", str(nameOf(a.arrangement, kArrangements))});
+    }
+    if (a.roughness != 0) {
+        m.push_back({"roughness", num(a.roughness)});
+    }
+    if (a.process != d.process) {
+        m.push_back({"process", str(nameOf(a.process, kProcesses))});
+    }
+    if (!a.label.empty()) {
+        m.push_back({"label", str(a.label)});
+    }
+    if (a.kind == AnnotationKind::FeatureControl) {
+        m.push_back({"characteristic", str(nameOf(a.characteristic, kGdts))});
+    }
+    if (a.tolValue != 0) {
+        m.push_back({"tolValue", num(a.tolValue)});
+    }
+    if (a.diameterZone) {
+        m.push_back({"diameterZone", Value::boolean(true)});
+    }
+    if (a.modifier != d.modifier) {
+        m.push_back({"modifier", str(nameOf(a.modifier, kModifiers))});
+    }
+    if (!a.datums.empty()) {
+        Value::Array list;
+        for (const std::string& x : a.datums) {
+            list.push_back(str(x));
+        }
+        m.push_back({"datums", Value::array(std::move(list))});
+    }
+    return withExtras(std::move(m), a.extraJson);
+}
+
 Value toJson(const Drawing& d)
 {
     Value::Object fields;
@@ -468,13 +886,16 @@ Value toJson(const Drawing& d)
     for (const Sheet& s : d.sheets) {
         sheets.push_back(sheetJson(s));
     }
-    return withExtras({{"fields", Value::object(std::move(fields))},
-                       {"id", str(d.id.value.toString())},
-                       {"name", str(d.name)},
-                       {"schema", Value::number(kSchema)},
-                       {"sheets", Value::array(std::move(sheets))},
-                       {"units", str(nameOf(d.units, kUnits))}},
-                      d.extraJson);
+    std::vector<Member> m{{"fields", Value::object(std::move(fields))},
+                          {"id", str(d.id.value.toString())},
+                          {"name", str(d.name)},
+                          {"schema", Value::number(kSchema)},
+                          {"sheets", Value::array(std::move(sheets))},
+                          {"units", str(nameOf(d.units, kUnits))}};
+    if (d.style != DimStyle{}) {
+        m.push_back({"dimStyle", dimStyleJson(d.style)});
+    }
+    return withExtras(std::move(m), d.extraJson);
 }
 
 Result<Drawing> readDrawing(const Value& v, const std::string& where, bool args)
@@ -493,6 +914,10 @@ Result<Drawing> readDrawing(const Value& v, const std::string& where, bool args)
     d.id = DrawingId{*id};
     d.name = std::move(*name);
     d.units = *units;
+    if (const Value* style = r.find("dimStyle")) {
+        RAY_DJ_TRY(ds, readDimStyle(*style, where + " dimension style", args));
+        d.style = std::move(*ds);
+    }
     if (const Value* f = r.find("fields")) {
         if (!f->isObject()) {
             return r.error("fields", "must be an object of strings");
@@ -512,7 +937,7 @@ Result<Drawing> readDrawing(const Value& v, const std::string& where, bool args)
         RAY_DJ_TRY(sheet, readSheet(sheets->asArray()[i], where + " sheet " + std::to_string(i + 1), args));
         d.sheets.push_back(std::move(*sheet));
     }
-    d.extraJson = extras(v, {"fields", "id", "name", "schema", "sheets", "units"});
+    d.extraJson = extras(v, {"dimStyle", "fields", "id", "name", "schema", "sheets", "units"});
     if (auto ok = checkDrawing(d, where, args); !ok) {
         return tl::unexpected(ok.error());
     }
@@ -534,6 +959,16 @@ Status checkDrawing(const Drawing& d, const std::string& where, bool args)
         for (const View& v : s.views) {
             if (v.kind != ViewKind::Base && (!v.parent || findView(s, *v.parent) == nullptr)) {
                 return fail(where, args, "the view '" + v.name + "' needs a parent view on its sheet");
+            }
+        }
+        for (const Annotation& a : s.annotations) {
+            if (!ids.insert(a.id.value).second) {
+                return fail(where, args, "the id " + a.id.value.toString() + " is used twice");
+            }
+            if (findView(s, a.view) == nullptr) {
+                return fail(where, args,
+                            "the annotation " + a.id.value.toString() + " is on a view its sheet does not have (" +
+                                a.view.value.toString() + ")");
             }
         }
         if (auto frames = viewFrames(s); !frames) {

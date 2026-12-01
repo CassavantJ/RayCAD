@@ -261,27 +261,55 @@ Item {
                 PickRow {
                     visible: FeatureTool.active
                              && (root.sweep || root.blend || root.type === "hole" || root.picksView
+                                 || root.type === "rib"
+                                 || (root.type === "sweep" && root.values["pathMode"] === "edges")
                                  || (root.type === "datum_plane" && root.values["base"] === "face"))
                 }
 
                 // Rib, sweep and loft.
                 ChoiceRow {
                     visible: root.type === "sweep"
+                    key: "pathMode"
+                    label: qsTr("Path")
+                    choices: [
+                        { value: "sketch", text: qsTr("A sketch") },
+                        { value: "edges", text: qsTr("Model edges") }
+                    ]
+                }
+                ChoiceRow {
+                    visible: root.type === "sweep" && root.values["pathMode"] !== "edges"
                     key: "pathSketch"
                     label: qsTr("Path sketch")
                     choices: root.type === "sweep" ? root.sketchChoices() : []
                 }
+                FieldRow {
+                    visible: root.type === "sweep"
+                    key: "twist"
+                    label: qsTr("Twist")
+                    placeholder: qsTr("none")
+                }
                 ChoiceRow {
-                    visible: root.type === "loft"
-                    key: "sketch2"
-                    label: qsTr("Next section")
-                    choices: root.type === "loft" ? root.sketchChoices() : []
+                    visible: root.type === "sweep"
+                    key: "guideSketch"
+                    label: qsTr("Guide sketch")
+                    choices: root.type === "sweep" ? [{ value: "", text: qsTr("None") }].concat(root.sketchChoices()) : []
                 }
                 ChoiceRow {
                     visible: root.type === "loft"
-                    key: "sketch3"
-                    label: qsTr("Last section")
-                    choices: root.type === "loft" ? [{ value: "", text: qsTr("None") }].concat(root.sketchChoices()) : []
+                    key: "sketch2"
+                    label: qsTr("Section 2")
+                    choices: root.type === "loft" ? root.sketchChoices() : []
+                }
+                // More sections: each row shows once the one before it is chosen.
+                Repeater {
+                    model: root.type === "loft" ? [3, 4, 5, 6] : []
+                    delegate: ChoiceRow {
+                        required property int modelData
+                        visible: (root.values["sketch" + (modelData - 1)] || "") !== ""
+                        key: "sketch" + modelData
+                        label: qsTr("Section %1").arg(modelData)
+                        choices: [{ value: "", text: qsTr("None") }].concat(root.sketchChoices())
+                    }
                 }
                 SwitchRow {
                     visible: root.type === "loft"
@@ -292,6 +320,15 @@ Item {
                     visible: root.type === "rib"
                     key: "thickness"
                     label: qsTr("Thickness")
+                }
+                ChoiceRow {
+                    visible: root.type === "rib"
+                    key: "direction"
+                    label: qsTr("Grows")
+                    choices: [
+                        { value: "parallel", text: qsTr("In the sketch plane") },
+                        { value: "normal", text: qsTr("Square to the sketch") }
+                    ]
                 }
                 ChoiceRow {
                     visible: root.type === "rib"

@@ -125,6 +125,8 @@ public:
     // without a probe.
     CommandContext activeContext() const;
     void setContextProbe(std::function<CommandContext()> probe) { contextProbe_ = std::move(probe); }
+    // 2D drawings: whether a drawing is open (its view then takes the keys: CommandContext::Drawing).
+    void setDrawingProbe(std::function<bool()> probe) { drawingProbe_ = std::move(probe); }
     // Whether the command palette lists the command in the workspace shown (T-044): Cam commands only in the CAM
     // workspace, Model and Sketch ones only outside it. find() and commands() list every command regardless.
     bool inPalette(const Command& command) const;
@@ -225,6 +227,7 @@ private:
     mutable std::map<QString, Usage> usage_;
     std::map<QString, UiHandler> handlers_; // by id prefix
     std::function<CommandContext()> contextProbe_;
+    std::function<bool()> drawingProbe_;
 };
 
 } // namespace ray::ui

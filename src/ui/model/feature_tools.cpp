@@ -25,6 +25,7 @@
 #include <QtGui/QMouseEvent>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <set>
@@ -229,6 +230,22 @@ bool usesSketch(const QString& t)
     return sweepType(t) || t == QLatin1String("hole");
 }
 
+// The tools whose sketch is read and drawn while they are open: those above, and the rib (its lines are picked in the
+// view).
+bool loadsSketch(const QString& t)
+{
+    return usesSketch(t) || t == QLatin1String("rib");
+}
+
+// A sweep whose path is model edges picked in the view.
+bool edgePath(const QString& t, const QVariantMap& values)
+{
+    return t == QLatin1String("sweep") && values.value(QStringLiteral("pathMode")).toString() == QLatin1String("edges");
+}
+
+// The loft's section rows (the first is "sketch").
+constexpr std::array<const char*, 6> kLoftSections{"sketch", "sketch2", "sketch3", "sketch4", "sketch5", "sketch6"};
+
 // Rib, sweep and loft: made from sketches (their whole lines or regions; nothing is picked in the view).
 bool pathType(const QString& t)
 {
@@ -326,6 +343,8 @@ PickSpec pickSpecOf(const QString& type, const QVariantMap& values)
         return is("axis", "pick") ? PickSpec{true, true, true} : PickSpec{};
     if (type == QLatin1String("shell") || type == QLatin1String("draft"))
         return {false, true, false};
+    if (edgePath(type, values))
+        return {true, false, false}; // the sweep's path: model edges, end to end
     return {};
 }
 
@@ -463,7 +482,8 @@ FeatureToolModel::~FeatureToolModel()
 
 bool FeatureToolModel::picking() const
 {
-    return active() && (blendType(type_) || (gapType(type_) && pickSpecOf(type_, values_).any()));
+    return active() && (blendType(type_) ||
+                        ((gapType(type_) || type_ == QLatin1String("sweep")) && pickSpecOf(type_, values_).any()));
 }
 
 const BodyOverlay& FeatureToolModel::overlay() const
@@ -1029,7 +1049,7 @@ void FeatureToolModel::open(const QString& type, std::optional<FeatureId> editId
                 storedRefs_.append(faceRef_);
             selection_->clear();
         }
-    } else if (gapType(type_) || datumMode(type_, values_) || sweepType(type_)) {
+    } else if (gapType(type_) || datumMode(type_, values_) || sweepType(type_) || type_ == QLatin1String("sweep")) {
         if (selection_) {
             savedFilter_ = selection_->filterMask();
             filterSaved_ = true;
@@ -1237,13 +1257,18 @@ void FeatureToolModel::defaults()
             values_[QStringLiteral("thickness")] = inch ? QStringLiteral("0.08 in") : QStringLiteral("2 mm");
             values_[QStringLiteral("sides")] = QStringLiteral("both");
             values_[QStringLiteral("flip")] = false;
+            values_[QStringLiteral("direction")] = QStringLiteral("parallel");
         } else if (type_ == QLatin1String("sweep")) {
             values_[QStringLiteral("sketch")] = before.isEmpty() ? last : before;
             values_[QStringLiteral("pathSketch")] = last;
+            values_[QStringLiteral("pathMode")] = QStringLiteral("sketch");
+            values_[QStringLiteral("twist")] = QString();       // none
+            values_[QStringLiteral("guideSketch")] = QString(); // none
         } else {
             values_[QStringLiteral("sketch")] = before.isEmpty() ? last : before;
             values_[QStringLiteral("sketch2")] = last;
-            values_[QStringLiteral("sketch3")] = QString();
+            for (std::size_t i = 2; i < kLoftSections.size(); ++i)
+                values_[QLatin1String(kLoftSections[i])] = QString();
             values_[QStringLiteral("ruled")] = false;
         }
     }
@@ -1531,17 +1556,29 @@ void FeatureToolModel::loadFeature(const doc::Feature& f)
         values_[QStringLiteral("thickness")] = storedText(p.value(QStringLiteral("thickness")), false);
         values_[QStringLiteral("sides")] = str("sides").isEmpty() ? QStringLiteral("both") : str("sides");
         values_[QStringLiteral("flip")] = p.value(QStringLiteral("flip")).toBool();
+        values_[QStringLiteral("direction")] =
+            str("direction").isEmpty() ? QStringLiteral("parallel") : str("direction");
         entityPicks_ = p.value(QStringLiteral("entities")).toArray();
     } else if (type_ == QLatin1String("sweep")) {
-        values_[QStringLiteral("pathSketch")] =
-            p.value(QStringLiteral("path")).toObject().value(QStringLiteral("sketch")).toString();
-        pathEdges_ = p.value(QStringLiteral("path")).toObject().value(QStringLiteral("edges")).toArray();
+        const QJsonObject path = p.value(QStringLiteral("path")).toObject();
+        values_[QStringLiteral("pathSketch")] = path.value(QStringLiteral("sketch")).toString();
+        // A path of model edges: picked in the view (edges_), as a fillet's edges are.
+        values_[QStringLiteral("pathMode")] =
+            path.contains(QStringLiteral("edges")) ? QStringLiteral("edges") : QStringLiteral("sketch");
+        if (path.contains(QStringLiteral("edges")))
+            edges_ = path.value(QStringLiteral("edges")).toArray();
+        values_[QStringLiteral("twist")] =
+            p.contains(QStringLiteral("twist")) ? storedText(p.value(QStringLiteral("twist")), true) : QString();
+        values_[QStringLiteral("guideSketch")] =
+            p.value(QStringLiteral("guide")).toObject().value(QStringLiteral("sketch")).toString();
     } else if (type_ == QLatin1String("loft")) {
         const QJsonArray sections = p.value(QStringLiteral("sections")).toArray();
-        const char* keys[] = {"sketch", "sketch2", "sketch3"};
-        for (int i = 0; i < 3; ++i)
-            values_[QLatin1String(keys[i])] =
-                i < sections.size() ? sections.at(i).toObject().value(QStringLiteral("sketch")).toString() : QString();
+        for (std::size_t i = 0; i < kLoftSections.size(); ++i) {
+            const auto at = static_cast<qsizetype>(i);
+            values_[QLatin1String(kLoftSections[i])] =
+                at < sections.size() ? sections.at(at).toObject().value(QStringLiteral("sketch")).toString()
+                                     : QString();
+        }
         values_[QStringLiteral("ruled")] = p.value(QStringLiteral("ruled")).toBool();
     }
     // A pattern's direction or axis: a model axis, or the picked edge (face) kept in faceRef_.
@@ -1605,7 +1642,7 @@ void FeatureToolModel::loadSketch()
     sketchLines_.clear();
     const QString sketchText = values_.value(QStringLiteral("sketch")).toString();
     if (tree_)
-        tree_->setToolSketch(usesSketch(type_) && !sketchText.isEmpty()
+        tree_->setToolSketch(loadsSketch(type_) && !sketchText.isEmpty()
                                  ? std::optional<FeatureId>(featureIdOf(sketchText))
                                  : std::nullopt);
     emit optionsChanged();
@@ -1613,7 +1650,7 @@ void FeatureToolModel::loadSketch()
     updateHandles();
     doc::Document* d = liveDoc();
     IJobSystem* jobs = scene_ ? scene_->jobs() : nullptr;
-    if (!usesSketch(type_) || sketchText.isEmpty() || d == nullptr || jobs == nullptr)
+    if (!loadsSketch(type_) || sketchText.isEmpty() || d == nullptr || jobs == nullptr)
         return;
     const FeatureId id = featureIdOf(sketchText);
     const doc::DocStatePtr state = d->state();
@@ -2127,6 +2164,8 @@ void FeatureToolModel::setValue(const QString& key, const QVariant& value)
     if (key == QLatin1String("sketch")) {
         regionPicks_.clear();
         pointPicks_.clear();
+        if (type_ == QLatin1String("rib"))
+            entityPicks_ = QJsonArray(); // the rib's lines are the old sketch's
         emit picksChanged();
         loadSketch();
     } else if (key == QLatin1String("base") && value.toString() == QLatin1String("face")) {
@@ -2135,7 +2174,8 @@ void FeatureToolModel::setValue(const QString& key, const QVariant& value)
                 (key == QLatin1String("plane") || key == QLatin1String("direction") || key == QLatin1String("axis") ||
                  key == QLatin1String("mode") || key == QLatin1String("base") || key == QLatin1String("base2"))) ||
                (sweepType(type_) && key == QLatin1String("extent")) ||
-               (type_ == QLatin1String("fillet") && key == QLatin1String("mode"))) {
+               (type_ == QLatin1String("fillet") && key == QLatin1String("mode")) ||
+               (type_ == QLatin1String("sweep") && key == QLatin1String("pathMode"))) {
         // What the view picks changed (a face for the plane, an edge for the direction...): the old picks go.
         if (key == QLatin1String("mode"))
             datumPoints_.clear();
@@ -2158,7 +2198,9 @@ void FeatureToolModel::clearPicks()
     regionPicks_.clear();
     pointPicks_.clear();
     datumPoints_.clear();
-    if (blendType(type_) || gapType(type_)) {
+    if (type_ == QLatin1String("rib"))
+        entityPicks_ = QJsonArray();
+    if (blendType(type_) || gapType(type_) || type_ == QLatin1String("sweep")) {
         ++edgeSerial_;
         edgesPending_ = false;
         edges_ = QJsonArray();
@@ -2559,26 +2601,39 @@ Result<std::string> FeatureToolModel::propsJson() const
                 return fail(trf("'thickness' is empty: give a length"));
             p.insert(QStringLiteral("sides"), values_.value(QStringLiteral("sides")).toString());
             p.insert(QStringLiteral("flip"), values_.value(QStringLiteral("flip")).toBool());
+            if (values_.value(QStringLiteral("direction")).toString() == QLatin1String("normal"))
+                p.insert(QStringLiteral("direction"), QStringLiteral("normal")); // (parallel: the default, left out)
             p.insert(QStringLiteral("target"), target);
         } else {
             if (operation != QLatin1String("new") && target.isEmpty())
                 return fail(trf("Pick the body to %1").arg(operation));
             if (type_ == QLatin1String("sweep")) {
                 const QString path = values_.value(QStringLiteral("pathSketch")).toString();
-                if (!pathEdges_.isEmpty()) {
-                    p.insert(QStringLiteral("path"), QJsonObject{{QStringLiteral("edges"), pathEdges_}});
+                if (edgePath(type_, values_)) {
+                    if (edges_.isEmpty())
+                        return fail(trf("Pick the path's edges in the view"));
+                    p.insert(QStringLiteral("path"), QJsonObject{{QStringLiteral("edges"), edges_}});
                 } else {
                     if (path.isEmpty() || path == sketch)
                         return fail(trf("Pick the sketch of the path (another sketch than the profile's)"));
                     p.insert(QStringLiteral("path"), QJsonObject{{QStringLiteral("sketch"), path}});
                 }
                 p.insert(QStringLiteral("sketch"), sketch);
+                // Feature gap: a twist, or a guide sketch (not both).
+                const QString guide = values_.value(QStringLiteral("guideSketch")).toString();
+                const bool twisted = setExpr(p, "twist", QStringLiteral("twist"), true);
+                if (!guide.isEmpty()) {
+                    if (twisted)
+                        return fail(trf("A sweep takes a twist or a guide, not both"));
+                    p.insert(QStringLiteral("guide"), QJsonObject{{QStringLiteral("sketch"), guide}});
+                }
             } else {
                 QJsonArray sections;
-                for (const char* key : {"sketch", "sketch2", "sketch3"}) {
+                for (const char* key : kLoftSections) { // up to the first row left empty
                     const QString s = values_.value(QLatin1String(key)).toString();
-                    if (!s.isEmpty())
-                        sections.append(QJsonObject{{QStringLiteral("sketch"), s}});
+                    if (s.isEmpty())
+                        break;
+                    sections.append(QJsonObject{{QStringLiteral("sketch"), s}});
                 }
                 if (sections.size() < 2)
                     return fail(trf("Pick two section sketches or more"));
@@ -3112,7 +3167,8 @@ QVariantList FeatureToolModel::seeds() const
 void FeatureToolModel::updatePickFilter()
 {
     if (!selection_ || !filterSaved_ ||
-        !(gapType(type_) || type_ == QLatin1String("datum_plane") || sweepType(type_) || blendType(type_)))
+        !(gapType(type_) || type_ == QLatin1String("datum_plane") || sweepType(type_) || blendType(type_) ||
+          type_ == QLatin1String("sweep")))
         return;
     const PickSpec spec = pickSpecOf(type_, values_);
     std::uint8_t mask = 0;
@@ -3162,7 +3218,9 @@ int FeatureToolModel::pickCount() const
         return static_cast<int>(regionPicks_.size());
     if (type_ == QLatin1String("hole"))
         return static_cast<int>(pointPicks_.size());
-    if (blendType(type_))
+    if (type_ == QLatin1String("rib"))
+        return static_cast<int>(entityPicks_.size());
+    if (blendType(type_) || edgePath(type_, values_))
         return edges_.size();
     if (datumMode(type_, values_))
         return static_cast<int>(edges_.size() + datumPoints_.size());
@@ -3193,7 +3251,14 @@ QString FeatureToolModel::pickText() const
             return trf("Every point (%1)").arg(freePoints_.size());
         return trf("%1 of %2 points").arg(pointPicks_.size()).arg(freePoints_.size());
     }
-    if (blendType(type_))
+    if (type_ == QLatin1String("rib")) {
+        if (sketchLines_.empty())
+            return trf("No line in the sketch");
+        if (entityPicks_.isEmpty())
+            return trf("Every line (%1)").arg(sketchLines_.size());
+        return trf("%1 of %2 lines").arg(entityPicks_.size()).arg(sketchLines_.size());
+    }
+    if (blendType(type_) || edgePath(type_, values_))
         return edges_.size() == 1 ? trf("1 edge") : trf("%1 edges").arg(edges_.size());
     if (datumMode(type_, values_) || ((type_ == QLatin1String("datum_axis")) && pickSpecOf(type_, values_).vertex)) {
         int faces = 0, edges = 0, vertices = 0;
@@ -3243,6 +3308,10 @@ QString FeatureToolModel::pickHint() const
         return trf("Click regions of the sketch in the view to pick them");
     if (type_ == QLatin1String("hole"))
         return trf("Click points of the sketch in the view to pick them");
+    if (type_ == QLatin1String("rib"))
+        return trf("Click lines of the sketch in the view to pick them (none picked: every line)");
+    if (edgePath(type_, values_))
+        return trf("Click the path's edges in the view, end to end (Shift adds, Ctrl toggles)");
     if (type_ == QLatin1String("fillet") && values_.value(QStringLiteral("mode")).toString() == QLatin1String("faces"))
         return trf("Click a face, then Shift-click the faces it meets: the edges between them are rounded");
     if (blendType(type_))
@@ -3320,6 +3389,40 @@ bool FeatureToolModel::pickAt(qreal x, qreal y)
             regionPicks_.erase(it);
         else
             regionPicks_.push_back(best->entities);
+    } else if (type_ == QLatin1String("rib")) {
+        // The sketch line nearest the click, within 8 pixels, is picked or unpicked.
+        if (!plane_)
+            return false;
+        double bestD = 8;
+        std::optional<SketchEntId> best;
+        for (const auto& [id, ends] : sketchLines_) {
+            const auto a = toView(worldOf(*plane_, ends.first));
+            const auto b = toView(worldOf(*plane_, ends.second));
+            if (!a || !b)
+                continue;
+            const QPointF ab = *b - *a;
+            const double len2 = QPointF::dotProduct(ab, ab);
+            const double t = len2 > 0 ? std::clamp(QPointF::dotProduct(QPointF(x, y) - *a, ab) / len2, 0.0, 1.0) : 0.0;
+            const QPointF q = *a + ab * t;
+            const double dd = std::hypot(q.x() - x, q.y() - y);
+            if (dd <= bestD) {
+                bestD = dd;
+                best = id;
+            }
+        }
+        if (!best)
+            return false;
+        const QString key = idText(best->value);
+        bool removed = false;
+        for (qsizetype i = 0; i < entityPicks_.size(); ++i) {
+            if (entityPicks_.at(i).toString() == key) {
+                entityPicks_.removeAt(i);
+                removed = true;
+                break;
+            }
+        }
+        if (!removed)
+            entityPicks_.append(key);
     } else if (type_ == QLatin1String("hole")) {
         if (!plane_)
             return false;
@@ -3422,6 +3525,18 @@ void FeatureToolModel::updateHighlights()
             }
         }
         lines_->set(QStringLiteral("points"), std::move(segs), render::Token::Accent, 2.5f);
+    } else if (type_ == QLatin1String("rib")) {
+        // The lines that grow into ribs: those picked, or every one.
+        std::vector<Vec3> segs;
+        for (const auto& [id, ends] : sketchLines_) {
+            const QString key = idText(id.value);
+            if (!entityPicks_.isEmpty() && std::none_of(entityPicks_.begin(), entityPicks_.end(),
+                                                        [&](const QJsonValue& v) { return v.toString() == key; }))
+                continue;
+            segs.push_back(worldOf(*plane_, ends.first));
+            segs.push_back(worldOf(*plane_, ends.second));
+        }
+        lines_->set(QStringLiteral("ribLines"), std::move(segs), render::Token::Accent, 2.5f);
     }
 }
 

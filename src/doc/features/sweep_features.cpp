@@ -204,7 +204,11 @@ const std::string& ribSchema()
             R"(,"thickness":)" + lengthSchema("Rib thickness") +
             R"(,"sides":{"enum":["both","first","second"],"default":"both","description":"both: centred on the )"
             R"(sketch plane; first: on the side its normal points to; second: the other side"},)"
-            R"("flip":{"type":"boolean","default":false,"description":"Grow the other way from the line"},"target":)" +
+            R"("flip":{"type":"boolean","default":false,"description":"Grow the other way from the line"},)"
+            R"("direction":{"enum":["parallel","normal"],"default":"parallel","description":"parallel: the rib grows )"
+            R"(from the line in the sketch plane, 'thickness' across the plane; normal: it grows square to the )"
+            R"(sketch plane, 'thickness' across the line in the plane; sides: first is the side to the left of the )"
+            R"(line seen down the normal"},"target":)" +
             uuidSchema());
     return text;
 }
@@ -215,6 +219,7 @@ struct RibProps {
     Value thickness;
     std::string sides = "both";
     bool flip = false;
+    bool normal = false; // grows square to the sketch plane (direction "normal")
     BodyId target;
 };
 
@@ -227,7 +232,7 @@ Result<RibProps> parseRib(const Feature& f, bool strict)
     }
     const PropsReader r(where, *root);
     if (strict) {
-        if (auto ok = r.onlyKeys({"entities", "flip", "sides", "sketch", "target", "thickness"}); !ok) {
+        if (auto ok = r.onlyKeys({"direction", "entities", "flip", "sides", "sketch", "target", "thickness"}); !ok) {
             return tl::unexpected(ok.error());
         }
     }
@@ -237,12 +242,14 @@ Result<RibProps> parseRib(const Feature& f, bool strict)
     auto thickness = r.numeric("thickness", "thickness");
     auto sides = r.choice("sides", "sides", {"both", "first", "second"}, "both");
     auto flip = r.optBool("flip", "flip", false);
+    auto direction = r.choice("direction", "direction", {"parallel", "normal"}, "parallel");
     auto entities = readEntityList(r, "entities");
     for (const Status& st : {sketch ? Status{} : Status(tl::unexpected(sketch.error())),
                              target ? Status{} : Status(tl::unexpected(target.error())),
                              thickness ? Status{} : Status(tl::unexpected(thickness.error())),
                              sides ? Status{} : Status(tl::unexpected(sides.error())),
                              flip ? Status{} : Status(tl::unexpected(flip.error())),
+                             direction ? Status{} : Status(tl::unexpected(direction.error())),
                              entities ? Status{} : Status(tl::unexpected(entities.error()))}) {
         if (!st) {
             return tl::unexpected(st.error());
@@ -253,6 +260,7 @@ Result<RibProps> parseRib(const Feature& f, bool strict)
     out.thickness = std::move(*thickness);
     out.sides = *sides;
     out.flip = *flip;
+    out.normal = *direction == "normal";
     out.entities = std::move(*entities);
     return out;
 }
@@ -382,8 +390,11 @@ private:
                 return invalid(what + ": the line has no length.");
             }
             const Vec3 mid = vmul(vadd(p0, p1), 0.5);
-            // Toward the centre of the body's box first; the other way when that never meets the body.
-            Vec3 toward = vcross(n, *u);
+            // Across the line in the sketch plane (left of it seen down the normal).
+            const Vec3 across = vcross(n, *u);
+            // Toward the centre of the body's box first; the other way when that never meets the body. In the sketch
+            // plane, or square to it (direction "normal").
+            Vec3 toward = props->normal ? n : across;
             if (vdot(vsub(centre, mid), toward) < 0) {
                 toward = vmul(toward, -1.0);
             }
@@ -400,8 +411,14 @@ private:
                     return Vec2{vdot(d, plane.xDir), vdot(d, y)};
                 };
                 const std::uint64_t tag = regionTag({id});
-                const std::array<Vec2, 4> q{local(p0), local(p1), local(vadd(p1, vmul(g, reach))),
-                                            local(vadd(p0, vmul(g, reach)))};
+                // Parallel: the line out along g, extruded `thickness` across the plane. Normal: the line widened
+                // `thickness` across it in the plane, extruded along g (the normal, or against it).
+                const Vec3 a0 = vadd(p0, vmul(across, low)), a1 = vadd(p1, vmul(across, low));
+                const Vec3 b0 = vadd(p0, vmul(across, low + depth)), b1 = vadd(p1, vmul(across, low + depth));
+                const std::array<Vec2, 4> q =
+                    props->normal ? std::array<Vec2, 4>{local(a0), local(a1), local(b1), local(b0)}
+                                  : std::array<Vec2, 4>{local(p0), local(p1), local(vadd(p1, vmul(g, reach))),
+                                                        local(vadd(p0, vmul(g, reach)))};
                 kernel::ProfileLoop loop;
                 loop.tag = tag;
                 for (std::size_t i = 0; i < 4; ++i) {
@@ -409,9 +426,12 @@ private:
                         kernel::ProfileCurve::Kind::Line, {q[i], q[(i + 1) % 4]}, 0.0, false, tag + i});
                 }
                 kernel::Plane slabPlane = plane;
-                slabPlane.origin = vadd(plane.origin, vmul(n, low));
+                if (!props->normal) {
+                    slabPlane.origin = vadd(plane.origin, vmul(n, low));
+                }
                 JobContext job{ctx.job.cancel, ctx.job.progress.sub(1.0 / static_cast<double>(lines.size() + 1))};
-                auto slab = kernel::extrude(kernel::Profile{slabPlane, {loop}}, depth, 0.0, job);
+                const double length = props->normal ? (vdot(g, n) > 0 ? reach : -reach) : depth;
+                auto slab = kernel::extrude(kernel::Profile{slabPlane, {loop}}, length, 0.0, job);
                 if (!slab) {
                     return failed(slab.error().code, what + ": " + slab.error().message);
                 }
@@ -432,7 +452,7 @@ private:
                                    ".");
                 }
                 // The piece that starts at the line: it holds a point just off the line's middle, in the slab's middle.
-                const Vec3 probe = vadd(vadd(mid, vmul(g, 1e-3)), vmul(n, low + depth / 2));
+                const Vec3 probe = vadd(vadd(mid, vmul(g, 1e-3)), vmul(props->normal ? across : n, low + depth / 2));
                 std::vector<std::uint32_t> keep;
                 for (std::uint32_t s = 0; s < pieces->shape.count(kernel::SubKind::Solid); ++s) {
                     if (holds(pieces->shape, s, probe)) {
@@ -524,17 +544,72 @@ const std::string& sweepSchema()
             uuidSchema() + R"(,"entities":)" +
             entityList("The path's curves; all that are not construction when absent") +
             R"(,"edges":{"type":"array","minItems":1,"items":)" + topoRefSchema() +
-            R"(}},"description":"A sketch's lines, arcs and splines, or model edges, end to end"},"operation":)" +
+            R"(}},"description":"A sketch's lines, arcs and splines, or model edges, end to end"},"twist":)" +
+            angleSchema("The profile turns this much about a straight path from its start to its end") +
+            R"(,"guide":{"type":"object","minProperties":1,"maxProperties":2,"additionalProperties":false,)"
+            R"("properties":{"sketch":)" +
+            uuidSchema() + R"(,"entities":)" +
+            entityList("The guide's curves; all that are not construction when absent") +
+            R"(,"edges":{"type":"array","minItems":1,"items":)" + topoRefSchema() +
+            R"(}},"description":"A guide curve, as the path: the profile's outline follows it, scaled as it goes; it )"
+            R"(starts on the outline. Not with a twist, nor with a profile with holes"},"operation":)" +
             operationSchema() + R"(,"target":)" + uuidSchema());
     return text;
 }
+
+// Curves of a sketch (some or all of them), or model edges: a sweep's path, or its guide.
+struct CurveSource {
+    std::optional<FeatureId> sketch;
+    std::vector<SketchEntId> entities;
+    std::vector<naming::TopoRef> edges;
+};
 
 struct SweepProps {
     SweepCommon common;
     std::optional<FeatureId> pathSketch;
     std::vector<SketchEntId> pathEntities;
     std::vector<naming::TopoRef> pathEdges;
+    std::optional<Value> twist;       // an angle
+    std::optional<CurveSource> guide; // a guide curve
 };
+
+Result<CurveSource> readCurveSource(const PropsReader& r, const Value* v, const std::string& key)
+{
+    if (v == nullptr || !v->isObject()) {
+        return r.error(key, "must be {\"sketch\": \"<sketch id>\"} or {\"edges\": [<edge>, ...]}");
+    }
+    CurveSource out;
+    const PropsReader p = r.child(*v);
+    if (v->find("sketch") != nullptr) {
+        auto id = p.uuid("sketch", key + ".sketch");
+        if (!id) {
+            return tl::unexpected(id.error());
+        }
+        out.sketch = FeatureId{*id};
+        auto entities = readEntityList(p, "entities");
+        if (!entities) {
+            return tl::unexpected(entities.error());
+        }
+        out.entities = std::move(*entities);
+    } else if (const Value* edges = v->find("edges"); edges != nullptr && edges->isArray()) {
+        for (std::size_t i = 0; i < edges->asArray().size(); ++i) {
+            auto ref = topoRefFromJson(r, edges->asArray()[i], key + ".edges[" + std::to_string(i) + "]");
+            if (!ref) {
+                return tl::unexpected(ref.error());
+            }
+            if (ref->kind != kernel::SubKind::Edge) {
+                return r.error(key + ".edges", "must list edges");
+            }
+            out.edges.push_back(std::move(*ref));
+        }
+        if (out.edges.empty()) {
+            return r.error(key + ".edges", "must list at least one edge");
+        }
+    } else {
+        return r.error(key, "must be {\"sketch\": \"<sketch id>\"} or {\"edges\": [<edge>, ...]}");
+    }
+    return out;
+}
 
 Result<SweepProps> parseSweep(const Feature& f, bool strict)
 {
@@ -545,7 +620,7 @@ Result<SweepProps> parseSweep(const Feature& f, bool strict)
     }
     const PropsReader r(where, *root);
     if (strict) {
-        if (auto ok = r.onlyKeys({"operation", "path", "regions", "sketch", "target"}); !ok) {
+        if (auto ok = r.onlyKeys({"guide", "operation", "path", "regions", "sketch", "target", "twist"}); !ok) {
             return tl::unexpected(ok.error());
         }
     }
@@ -555,40 +630,45 @@ Result<SweepProps> parseSweep(const Feature& f, bool strict)
         return tl::unexpected(common.error());
     }
     out.common = std::move(*common);
-    const Value* path = r.find("path");
-    if (path == nullptr || !path->isObject()) {
-        return r.error("path", "must be {\"sketch\": \"<sketch id>\"} or {\"edges\": [<edge>, ...]}");
+    auto path = readCurveSource(r, r.find("path"), "path");
+    if (!path) {
+        return tl::unexpected(path.error());
     }
-    const PropsReader p = r.child(*path);
-    if (path->find("sketch") != nullptr) {
-        auto id = p.uuid("sketch", "path.sketch");
-        if (!id) {
-            return tl::unexpected(id.error());
+    out.pathSketch = path->sketch;
+    out.pathEntities = std::move(path->entities);
+    out.pathEdges = std::move(path->edges);
+    if (r.find("twist") != nullptr) {
+        auto twist = r.numeric("twist", "twist");
+        if (!twist) {
+            return tl::unexpected(twist.error());
         }
-        out.pathSketch = FeatureId{*id};
-        auto entities = readEntityList(p, "entities");
-        if (!entities) {
-            return tl::unexpected(entities.error());
+        out.twist = std::move(*twist);
+    }
+    if (const Value* guide = r.find("guide")) {
+        auto source = readCurveSource(r, guide, "guide");
+        if (!source) {
+            return tl::unexpected(source.error());
         }
-        out.pathEntities = std::move(*entities);
-    } else if (const Value* edges = path->find("edges"); edges != nullptr && edges->isArray()) {
-        for (std::size_t i = 0; i < edges->asArray().size(); ++i) {
-            auto ref = topoRefFromJson(r, edges->asArray()[i], "path.edges[" + std::to_string(i) + "]");
-            if (!ref) {
-                return tl::unexpected(ref.error());
-            }
-            if (ref->kind != kernel::SubKind::Edge) {
-                return r.error("path.edges", "must list edges");
-            }
-            out.pathEdges.push_back(std::move(*ref));
-        }
-        if (out.pathEdges.empty()) {
-            return r.error("path.edges", "must list at least one edge");
-        }
-    } else {
-        return r.error("path", "must be {\"sketch\": \"<sketch id>\"} or {\"edges\": [<edge>, ...]}");
+        out.guide = std::move(*source);
+    }
+    if (out.twist && out.guide) {
+        return r.error("guide", "does not go with 'twist': a sweep takes a twist or a guide");
     }
     return out;
+}
+
+// A chain of curves run the other way.
+std::vector<kernel::PathCurve> reversed(std::vector<kernel::PathCurve> curves)
+{
+    std::reverse(curves.begin(), curves.end());
+    for (kernel::PathCurve& c : curves) {
+        if (c.kind == kernel::PathCurve::Kind::Arc) {
+            std::swap(c.pts[0], c.pts[1]);
+        } else {
+            std::reverse(c.pts.begin(), c.pts.end());
+        }
+    }
+    return curves;
 }
 
 // The pieces of a path of model edges (lines and arcs).
@@ -654,7 +734,14 @@ public:
     std::vector<naming::TopoRef> references(const Feature& f) const override
     {
         auto props = parseSweep(f, false);
-        return props ? props->pathEdges : std::vector<naming::TopoRef>{};
+        if (!props) {
+            return {};
+        }
+        std::vector<naming::TopoRef> out = props->pathEdges;
+        if (props->guide) {
+            out.insert(out.end(), props->guide->edges.begin(), props->guide->edges.end());
+        }
+        return out;
     }
     std::vector<BodyId> bodiesWritten(const Feature& f) const override
     {
@@ -678,6 +765,18 @@ public:
         if (props->pathSketch) {
             if (auto s = earlierFeature(state, f, *props->pathSketch, kSketchType, "path sketch"); !s) {
                 return tl::unexpected(s.error());
+            }
+        }
+        if (props->guide && props->guide->sketch) {
+            if (auto s = earlierFeature(state, f, *props->guide->sketch, kSketchType, "guide sketch"); !s) {
+                return tl::unexpected(s.error());
+            }
+        }
+        if (props->twist) {
+            if (auto ok = checkNumeric(*props->twist, documentParams(state), Parameter::Kind::Angle, featureLabel(f),
+                                       "twist");
+                !ok) {
+                return ok;
             }
         }
         return validateSweepCommon(state, index, f, props->common);
@@ -724,9 +823,45 @@ public:
             const Xform placement =
                 naming::sweepPlacement((*artifact)->plane, std::span<const kernel::ProfileLoop>(loops));
             const std::vector<kernel::PathCurve> curves = std::move(*path);
+            kernel::SweepOptions options;
+            if (props->twist) {
+                auto twist = evaluateNumeric(*props->twist, ctx.paramValues, Parameter::Kind::Angle, where, "twist");
+                if (!twist) {
+                    return tl::unexpected(twist.error());
+                }
+                options.twist = *twist;
+            }
+            if (props->guide) {
+                Result<std::vector<PathPiece>> guidePieces = std::vector<PathPiece>{};
+                if (props->guide->sketch) {
+                    auto guideSketch = sketchFor(f, ctx, *props->guide->sketch, nullptr);
+                    if (!guideSketch) {
+                        return tl::unexpected(guideSketch.error());
+                    }
+                    guidePieces = sketchPath(**guideSketch, props->guide->entities, where + ": the guide");
+                } else {
+                    guidePieces = edgePath(ctx, props->guide->edges, where + ": the guide");
+                }
+                if (!guidePieces) {
+                    return tl::unexpected(guidePieces.error());
+                }
+                auto guide = chain(std::move(*guidePieces), where + ": the guide");
+                if (!guide) {
+                    return tl::unexpected(guide.error());
+                }
+                // It runs the path's way: from the end nearer the path's start.
+                const Vec3 start = curves.front().pts.front();
+                const Vec3 g0 = guide->front().pts.front();
+                const kernel::PathCurve& last = guide->back();
+                const Vec3 g1 = last.kind == kernel::PathCurve::Kind::Arc ? last.pts[1] : last.pts.back();
+                options.guide =
+                    vnorm(vsub(g1, start)) < vnorm(vsub(g0, start)) ? reversed(std::move(*guide)) : std::move(*guide);
+            }
             return buildSweep(
                 f, ctx, props->common, (*artifact)->plane, *regions, "sweep",
-                [&](const kernel::Profile& profile, JobContext& job) { return kernel::sweep(profile, curves, job); },
+                [&](const kernel::Profile& profile, JobContext& job) {
+                    return kernel::sweep(profile, curves, options, job);
+                },
                 placement);
         } catch (const std::bad_alloc&) {
             return failed(ErrorCode::Internal, featureLabel(f) + ": out of memory");
