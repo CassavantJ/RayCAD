@@ -120,7 +120,7 @@ struct Doc {
                 return e;
             }
         }
-        FAIL("no top circle of radius " << r);
+        FAIL_CHECK("no top circle of radius " << r); // FAIL here would leave the return unreachable (C4702)
         return {};
     }
     se::ProjectPick pick(kernel::SubId e) const
