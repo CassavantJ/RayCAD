@@ -1098,10 +1098,8 @@ TEST_CASE("the menu bar's menus list the catalog's commands, with its titles, ke
           QStringList({"file.new", "file.open", "file.import", "replaceImport.open", "nc.open", "drawings.new",
                        "drawings.open", "file.save", "file.saveAs", "file.exportStep", "file.exportIges",
                        "file.exportStl", "drawings.exportPdf", "drawings.exportDxf", "drawings.print", "drawings.close",
-                       "file.close", "document.next",
-                       "document.previous"})); // B10: the open documents' tabs
-                                               // CHECK(entryIds(commands.menuEntries(QStringLiteral("help"))) ==
-                                               // QStringList({"help.licenses", "app.about"}));
+                       "file.close", "document.next", "document.previous"})); // B10: the open documents' tabs
+    CHECK(entryIds(commands.menuEntries(QStringLiteral("help"))) == QStringList({"help.licenses", "app.about"}));
 
     // In each workspace each menu's entries are the table's, listed where the palette lists them, with the catalog's
     // title, shortcut, state and reason; separators only between entries.
