@@ -9,6 +9,7 @@ add_executable(ray_bench_parts
     BP1/bp1.cpp
     BP2/bp2.cpp
     BP3/bp3.cpp
+    SW/sweep.cpp
 )
 target_link_libraries(ray_bench_parts PRIVATE ray_roundtrip_compare ray_gcode_interp ray_api ray_store ray_doc ray_cam
     ray_sim ray_post ray_naming ray_kernel ray_lib ray_core Catch2::Catch2WithMain)
@@ -22,6 +23,10 @@ add_test(NAME ray_bench_parts_documents COMMAND ray_bench_parts "[documents]")
 add_test(NAME ray_bench_parts_verifypost COMMAND ray_bench_parts "[verifypost]")
 ray_test_runtime_path(ray_bench_parts_verifypost)
 ray_test_runtime_path(ray_bench_parts_documents)
+# Feature B14: the posted-program sweep, every operation type through every shipped post (slow tier, tests/tiers.cmake).
+add_test(NAME ray_bench_parts_verifysweep COMMAND ray_bench_parts "[verifysweep]")
+set_tests_properties(ray_bench_parts_verifysweep PROPERTIES TIMEOUT 7200)
+ray_test_runtime_path(ray_bench_parts_verifysweep)
 foreach(_part bp1 bp2 bp3)
     add_test(NAME ray_bench_parts_${_part} COMMAND ray_bench_parts "[${_part}]")
     ray_test_runtime_path(ray_bench_parts_${_part})

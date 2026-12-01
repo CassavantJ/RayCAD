@@ -13,6 +13,11 @@ cut, single block through the first tool, soft material, then metal (`getting-st
 | `library-sharing.md` | Tools, holders, materials, machines, posts and templates in a shared network folder |
 | `files-and-recovery.md` | The `.raycad` file, locking, exports, and getting work back after a crash |
 | `drawings.md` | 2D drawings of a part: views on a sheet, the title block, PDF and DXF output |
+| `verify-posted-program.md` | The check of every posted program: read back, compared with its toolpaths, simulated |
+| `subprograms.md` | Work repeated over several work offsets written once as subprograms (M98/M99, Haas M97) |
+| `smoothing-options.md` | The smoothing and high-speed options of each shipped post, and what they write |
+| `nc-program-viewer.md` | Opening, backplotting and editing a G-code file RayCAD did not write |
+| `hole-tables.md` | Tapped holes, NPT, and clearance, counterbore and countersink sizes for screws |
 
 The pictures in `images/` are made by `screenshots/make_screenshots.py` from the app and its end-to-end CAM test, so
 they can be made again when the window changes. It runs only with `RAY_TEST_SCREEN` naming a secondary screen

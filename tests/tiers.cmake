@@ -68,7 +68,10 @@ set(RAY_SLOW_TESTS
     ray_cam_finish3d_slow
     # Gap B3: scallop3d's, pencil3d's and flatarea3d's gouge tests through the invariant checker, about 330, 45 and 15 s
     # (ray_cam_finish3d_more_tests keeps the unit cases, a light gouge case each and the did-it-do-its-job checks).
-    ray_cam_finish3d_more_slow)
+    ray_cam_finish3d_more_slow
+    # Feature B14: every operation type through every shipped post, read back, compared and simulated (the nearest
+    # thing to machine proving; minutes).
+    ray_bench_parts_verifysweep)
 
 # Disabled in the Debug configuration of an MSVC build only (see MSVC DEBUG above).
 set(RAY_MSVC_DEBUG_DISABLED_TESTS
