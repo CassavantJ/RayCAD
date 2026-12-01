@@ -289,8 +289,9 @@ command palette. Their keys work while a drawing is open:
 
 - **Snapping:** while a tool is active the pointer is a crosshair and snaps to the part's vertices (a square), edge
   midpoints (a triangle), circle centres (a ringed cross) and whole edges (drawn over), within a few pixels whatever
-  the zoom. Views being made again after a model change offer nothing to snap to until they are ready; section views
-  never do.
+  the zoom. Views being made again after a model change offer nothing to snap to until they are ready. In a section
+  view (and a detail of one) you can also snap to the cut: its lines (where the cut crosses the part's faces), the
+  points where they meet, and the circles a cut through a hole leaves (see "Dimensions on a section" below).
 - **Preview:** once a tool has what it needs, the dimension follows the pointer until you click where it goes.
 - **Clear placement:** click where the text goes *on the part* (inside the view) and RayCAD finds it a place clear
   of the drawing instead: not over a view, the text of another dimension or annotation, or the title block (with
@@ -350,6 +351,24 @@ the CAM program's references, under "Dimension on Drawing 1, Sheet 1": click the
 instead. Either is one undo step on the dimension ("Edit Dimension"); the rest of the dimension is kept. Edges that
 were split or merged, or are gone, are listed there too.
 
+### Dimensions on a section
+
+A section view can be dimensioned like any other view. Its cut lines (the hatched faces' outlines: where the cutting
+plane crosses the part's faces), the points where they meet and the circles of holes the cut goes across can be
+picked, and so can the edges beyond the cut that the section shows (an edge the cut shortened is measured as the piece
+you see). A cut across a hole along its axis shows the hole's two walls as lines: dimension the hole's width between
+them, or the wall's distance from the part's side.
+
+A cut line is not an edge of the model, so RayCAD remembers it by the model face it was cut from (a point: by the
+faces around it), and, where the cut crosses one face more than once (a face either side of a hole, a hole's two
+walls), by its place among those lines from left to right (then bottom to top) in the view. When the part changes,
+the cut is made again and the dimension measures the same line on the new part: a larger hole, a longer block, the
+cutting line moved. It breaks (red, `?`) rather than measure another line when the face it was cut from is gone,
+split or merged into another (the hole that made the wall was deleted), when RayCAD only found a likely match for that
+face (it is then listed in the reference review as the face, and can be confirmed or re-picked there), or when the
+cut now crosses that face a different number of times than when you picked it (then which line is which cannot be
+told).
+
 ### The last value of a broken dimension
 
 When the drawing view sees a dimension break (it measured on the sheet shown, and a change you made, not an undo or
@@ -394,7 +413,7 @@ the model is still rebuilding.
 
 ## What is not there yet
 
-- Dimensions on section views; a separate line grip on diameter, radius, angle and ordinate dimensions.
+- A separate line grip on diameter, radius, angle and ordinate dimensions.
 - Auxiliary views (looking square onto a slanted face) and broken views (a long part with its middle left out).
 - A section or detail on another sheet than the view it was taken from.
 - An editor for title block templates in the window (edit the file; see "Make your own template"), logos and

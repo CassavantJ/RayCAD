@@ -3,7 +3,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <mutex>
 #include <numbers>
+#include <set>
 
 namespace ray::drawing {
 namespace {
@@ -217,12 +220,153 @@ std::vector<Vec2> loopPoints(const kernel::ProfileLoop& loop)
     return out;
 }
 
-Result<std::vector<kernel::Shape>> cutShapes(const ViewInput& in, std::vector<Loop>& hatch, JobContext& ctx)
+// Where a cut body's elements came from (the boolean's history): its edges and vertices on the input's, its cut
+// elements named from the input's faces (views.h).
+void readHistory(const ViewInput& in, const kernel::OpResult& cut, Vec3 n, CutBody& b)
+{
+    using kernel::SubId;
+    using kernel::SubKind;
+    const kernel::Shape& shape = b.shape;
+    std::set<SubId> cutFaces;
+    std::map<SubId, std::vector<SubId>> faceOrigins, elementOrigins;
+    for (const kernel::HistoryEntry& e : cut.history.entries) {
+        if (e.relation != kernel::HistoryEntry::Relation::Modified) {
+            continue;
+        }
+        for (const SubId& r : e.results) {
+            if (r.kind != e.source.kind) {
+                continue;
+            }
+            if (e.inputIndex == 1) {
+                if (r.kind == SubKind::Face) {
+                    cutFaces.insert(r);
+                }
+            } else if (e.inputIndex == 0) {
+                if (r.kind == SubKind::Face) {
+                    faceOrigins[r].push_back(e.source);
+                } else if (r.kind == SubKind::Edge || r.kind == SubKind::Vertex) {
+                    b.pieces[e.source].push_back(r);
+                    elementOrigins[r].push_back(e.source);
+                }
+            }
+        }
+    }
+    for (auto& [r, from] : elementOrigins) {
+        std::sort(from.begin(), from.end());
+        from.erase(std::unique(from.begin(), from.end()), from.end());
+        if (from.size() == 1) {
+            b.origins.emplace(r, from[0]);
+        }
+    }
+    for (auto& [src, list] : b.pieces) {
+        std::sort(list.begin(), list.end());
+        list.erase(std::unique(list.begin(), list.end()), list.end());
+    }
+    // A planar face lying in the plane is a cut face too (one the boolean made of the box's face and the body's).
+    for (std::uint32_t f = 0; f < shape.count(SubKind::Face); ++f) {
+        const SubId face{SubKind::Face, f};
+        auto info = kernel::surfaceInfo(shape, face);
+        if (!info || info->type != kernel::SurfaceType::Plane) {
+            continue;
+        }
+        const Vec3 d{info->centroid.x - in.planePoint.x, info->centroid.y - in.planePoint.y,
+                     info->centroid.z - in.planePoint.z};
+        if (std::abs(dot(d, n)) <= 1e-6 && std::abs(std::abs(dot(unit(info->axis), n)) - 1) <= 1e-9) {
+            cutFaces.insert(face);
+        }
+    }
+    // The input face of a cut body's face (none for a cut face, or one made of several).
+    const auto originFace = [&](const SubId& f) -> std::optional<SubId> {
+        if (cutFaces.count(f) != 0) {
+            return std::nullopt;
+        }
+        const auto it = faceOrigins.find(f);
+        if (it == faceOrigins.end()) {
+            return std::nullopt;
+        }
+        std::vector<SubId> from = it->second;
+        std::sort(from.begin(), from.end());
+        from.erase(std::unique(from.begin(), from.end()), from.end());
+        return from.size() == 1 ? std::optional<SubId>(from[0]) : std::nullopt;
+    };
+    std::set<SubId> onPlane;
+    for (const SubId& f : cutFaces) {
+        for (const SubKind k : {SubKind::Edge, SubKind::Vertex}) {
+            for (const SubId& s : kernel::adjacent(shape, f, k)) {
+                onPlane.insert(s);
+            }
+        }
+    }
+    // Where each lies in the view, to put siblings in order.
+    const Vec3 right = cross(in.frame.dir, in.frame.up);
+    const auto viewKey = [&](Vec3 p) {
+        return std::pair{std::llround(dot(p, right) * 1e4), std::llround(dot(p, in.frame.up) * 1e4)};
+    };
+    struct Found {
+        CutElement e;
+        std::pair<long long, long long> at;
+    };
+    std::map<std::pair<SubKind, std::vector<SubId>>, std::vector<Found>> groups;
+    for (const SubId& s : onPlane) {
+        std::set<SubId> faces;
+        bool named = true;
+        for (const SubId& f : kernel::adjacent(shape, s, SubKind::Face)) {
+            if (cutFaces.count(f) != 0) {
+                continue;
+            }
+            const auto o = originFace(f);
+            named = named && o.has_value();
+            if (o) {
+                faces.insert(*o);
+            }
+        }
+        const std::size_t need = s.kind == SubKind::Edge ? 1 : 2;
+        if (!named || (s.kind == SubKind::Edge ? faces.size() != 1 : faces.size() < need)) {
+            continue;
+        }
+        Found found;
+        found.e.sub = s;
+        found.e.faces.assign(faces.begin(), faces.end());
+        if (s.kind == SubKind::Vertex) {
+            auto p = kernel::vertexPoint(shape, s);
+            if (!p) {
+                continue;
+            }
+            found.at = viewKey(*p);
+        } else {
+            auto c = kernel::curveInfo(shape, s);
+            if (!c) {
+                continue;
+            }
+            found.at = viewKey(
+                c->type == kernel::CurveType::Circle
+                    ? c->center
+                    : Vec3{(c->start.x + c->end.x) / 2, (c->start.y + c->end.y) / 2, (c->start.z + c->end.z) / 2});
+        }
+        groups[{s.kind, found.e.faces}].push_back(std::move(found));
+    }
+    for (auto& [key, list] : groups) {
+        std::sort(list.begin(), list.end(),
+                  [](const Found& a, const Found& b) { return a.at != b.at ? a.at < b.at : a.e.sub < b.e.sub; });
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            CutElement e = std::move(list[i].e);
+            e.siblings = static_cast<std::uint32_t>(list.size());
+            e.ordinal = list.size() == 1 ? 0 : static_cast<std::uint32_t>(i + 1);
+            b.cuts.push_back(std::move(e));
+        }
+    }
+    std::sort(b.cuts.begin(), b.cuts.end(), [](const CutElement& a, const CutElement& c) { return a.sub < c.sub; });
+}
+
+Result<SectionCutPtr> makeCut(const ViewInput& in, JobContext& ctx)
 {
     const Vec3 n = unit(in.planeNormal);
     if (dot(n, n) < 0.5) {
         return tl::unexpected(Error{ErrorCode::InvalidArgument, "A section needs a cutting plane", {}});
     }
+    auto made = std::make_shared<SectionCut>();
+    made->key = cutKey(in);
+    std::vector<Loop>& hatch = made->hatch;
     // A box on the removed side, larger than every body.
     double size = 1;
     for (const kernel::Shape& s : in.shapes) {
@@ -244,8 +388,8 @@ Result<std::vector<kernel::Shape>> cutShapes(const ViewInput& in, std::vector<Lo
     // The view frame: x right, y up, z towards the eye; the cut faces' loops come out in view coordinates.
     const Vec3 right = cross(in.frame.dir, in.frame.up);
     const Xform viewFrame = inverseXform(right, in.frame.up, scaled(-1, in.frame.dir), {0, 0, 0});
-    std::vector<kernel::Shape> out;
-    for (const kernel::Shape& s : in.shapes) {
+    for (std::uint32_t index = 0; index < in.shapes.size(); ++index) {
+        const kernel::Shape& s = in.shapes[index];
         auto cut = kernel::boolean(kernel::BoolOp::Cut, s, tool->shape, ctx);
         if (!cut) {
             if (cut.error().code == ErrorCode::Cancelled) {
@@ -268,11 +412,19 @@ Result<std::vector<kernel::Shape>> cutShapes(const ViewInput& in, std::vector<Lo
                            n);
             }
             if (side < 0) {
-                out.push_back(s);
+                CutBody b;
+                b.input = index;
+                b.shape = s;
+                b.whole = true;
+                made->bodies.push_back(std::move(b));
             }
             continue;
         }
-        out.push_back(cut->shape);
+        CutBody b;
+        b.input = index;
+        b.shape = cut->shape;
+        readHistory(in, *cut, n, b);
+        made->bodies.push_back(std::move(b));
         for (std::uint32_t f = 0; f < cut->shape.count(kernel::SubKind::Face); ++f) {
             const kernel::SubId face{kernel::SubKind::Face, f};
             auto info = kernel::surfaceInfo(cut->shape, face);
@@ -293,10 +445,146 @@ Result<std::vector<kernel::Shape>> cutShapes(const ViewInput& in, std::vector<Lo
             }
         }
     }
-    return out;
+    return SectionCutPtr(std::move(made));
 }
 
+// The last cuts made, newest last.
+struct CutCache {
+    std::mutex mutex;
+    std::vector<SectionCutPtr> cuts;
+};
+CutCache& cutCache()
+{
+    static CutCache c;
+    return c;
+}
+constexpr std::size_t kCutCacheSize = 8;
+
 } // namespace
+
+std::vector<kernel::SubId> CutBody::piecesOf(kernel::SubId element) const
+{
+    if (whole) {
+        return {element};
+    }
+    const auto it = pieces.find(element);
+    return it == pieces.end() ? std::vector<kernel::SubId>{} : it->second;
+}
+
+std::optional<kernel::SubId> CutBody::originOf(kernel::SubId sub) const
+{
+    if (whole) {
+        return sub;
+    }
+    if (cutOf(sub) != nullptr) {
+        return std::nullopt;
+    }
+    const auto it = origins.find(sub);
+    return it == origins.end() ? std::nullopt : std::optional<kernel::SubId>(it->second);
+}
+
+const CutElement* CutBody::cutOf(kernel::SubId sub) const
+{
+    const auto it = std::lower_bound(cuts.begin(), cuts.end(), sub,
+                                     [](const CutElement& e, const kernel::SubId& s) { return e.sub < s; });
+    return it != cuts.end() && it->sub == sub ? &*it : nullptr;
+}
+
+const CutBody* SectionCut::body(std::uint32_t input) const
+{
+    for (const CutBody& b : bodies) {
+        if (b.input == input) {
+            return &b;
+        }
+    }
+    return nullptr;
+}
+
+bool sectioned(const ViewInput& in)
+{
+    return dot(in.planeNormal, in.planeNormal) > 0.5;
+}
+
+Hash256 cutKey(const ViewInput& in)
+{
+    Hasher h;
+    const std::string tag = "ray.drawing.cut.v1";
+    h.bytes(std::as_bytes(std::span<const char>(tag.data(), tag.size())));
+    for (const kernel::Shape& s : in.shapes) {
+        const Hash256 c = s.isNull() ? Hash256{} : s.contentHash();
+        h.bytes(std::as_bytes(std::span<const std::uint8_t>(c.bytes.data(), c.bytes.size())));
+    }
+    hashVec(h, in.frame.dir);
+    hashVec(h, in.frame.up);
+    hashVec(h, in.planePoint);
+    hashVec(h, in.planeNormal);
+    return h.finish();
+}
+
+Result<SectionCutPtr> sectionCut(const ViewInput& in, JobContext& ctx)
+{
+    if (!sectioned(in)) {
+        return tl::unexpected(Error{ErrorCode::InvalidArgument, "The view is not a section", {}});
+    }
+    const Hash256 key = cutKey(in);
+    CutCache& cache = cutCache();
+    {
+        const std::lock_guard<std::mutex> lock(cache.mutex);
+        for (auto it = cache.cuts.begin(); it != cache.cuts.end(); ++it) {
+            if ((*it)->key == key) {
+                SectionCutPtr found = *it;
+                cache.cuts.erase(it);
+                cache.cuts.push_back(found);
+                return found;
+            }
+        }
+    }
+    auto made = makeCut(in, ctx);
+    if (!made) {
+        return tl::unexpected(made.error());
+    }
+    const std::lock_guard<std::mutex> lock(cache.mutex);
+    cache.cuts.push_back(*made);
+    if (cache.cuts.size() > kCutCacheSize) {
+        cache.cuts.erase(cache.cuts.begin());
+    }
+    return *made;
+}
+
+naming::TopoName sectionCutName(const ViewId& view, kernel::SubKind kind, std::vector<Hash256> parents,
+                                std::uint32_t ordinal, std::uint32_t siblings)
+{
+    std::sort(parents.begin(), parents.end());
+    naming::TopoName n{};
+    n.kind = kind;
+    n.origin = FeatureId{view.value};
+    n.role = kind == kernel::SubKind::Vertex ? "section.vertex" : "section.cut";
+    n.parents = std::move(parents);
+    n.ordinal = ordinal;
+    n.siblingCount = siblings;
+    const auto text = [](Hasher& h, const std::string& s) {
+        const std::uint64_t size = s.size();
+        h.bytes(std::as_bytes(std::span<const std::uint64_t>(&size, 1)));
+        h.bytes(std::as_bytes(std::span<const char>(s.data(), s.size())));
+    };
+    Hasher family;
+    text(family, "ray.drawing.section.name.v1");
+    const std::uint8_t k = static_cast<std::uint8_t>(kind);
+    family.bytes(std::as_bytes(std::span<const std::uint8_t>(&k, 1)));
+    family.bytes(
+        std::as_bytes(std::span<const std::uint8_t>(n.origin.value.bytes.data(), n.origin.value.bytes.size())));
+    text(family, n.role);
+    for (const Hash256& p : n.parents) {
+        family.bytes(std::as_bytes(std::span<const std::uint8_t>(p.bytes.data(), p.bytes.size())));
+    }
+    n.family = family.finish();
+    Hasher id;
+    id.bytes(std::as_bytes(std::span<const std::uint8_t>(n.family.bytes.data(), n.family.bytes.size())));
+    const std::uint32_t counts[] = {ordinal, siblings};
+    id.bytes(std::as_bytes(std::span<const std::uint32_t>(counts, 2)));
+    n.id = id.finish();
+    return n;
+}
 
 Hash256 ViewInput::key() const
 {
@@ -350,12 +638,17 @@ Result<ViewGeometryPtr> makeViewGeometry(const ViewInput& in, JobContext& ctx)
         out->anchor = {(box->min.x + box->max.x) / 2, (box->min.y + box->max.y) / 2};
     }
     std::vector<kernel::Shape> shapes = in.shapes;
-    if (in.kind == ViewKind::Section || (in.kind == ViewKind::Detail && dot(in.planeNormal, in.planeNormal) > 0.5)) {
-        auto cut = cutShapes(in, out->hatch, ctx);
+    if (in.kind == ViewKind::Section || (in.kind == ViewKind::Detail && sectioned(in))) {
+        auto cut = sectionCut(in, ctx);
         if (!cut) {
             return tl::unexpected(cut.error());
         }
-        shapes = std::move(*cut);
+        out->cut = *cut;
+        out->hatch = (*cut)->hatch;
+        shapes.clear();
+        for (const CutBody& b : (*cut)->bodies) {
+            shapes.push_back(b.shape);
+        }
     }
     kernel::HlrOptions options;
     options.hidden = in.hidden;

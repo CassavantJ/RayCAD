@@ -13,6 +13,9 @@
 //     tolerance's own chosen in their lists and set back to the style's, deviation, limits and a fit class, then
 //     prefix, suffix and the value override; the text composed on the sheet after each, one undo step each, undone
 //     and redone.
+//   - A section view made with its tool (the front view cut level), then a Horizontal Dimension between two of its cut
+//     lines and a Diameter Dimension of a hole's circle on the cut, picked with the mouse: references to the cut
+//     (GeomRef::section); the holes made larger, the diameter follows.
 // Windows go on RAY_TEST_SCREEN (tests/ui/screen). Screenshots: build/shots/drawing_tools*.png.
 #include "drawing_window.h"
 
@@ -603,6 +606,120 @@ TEST_CASE("tolerances, decimals, prefix, suffix and the value override edited in
     REQUIRE(w.host->commands()->trigger(QStringLiteral("edit.undo")));
     CHECK(shows({width + QStringLiteral(" H7/g6")}));
     CHECK(stored().prefix.empty());
+
+    for (const QString& warning : w.host->warnings())
+        UNSCOPED_INFO(warning.toStdString());
+    CHECK(w.host->warnings().isEmpty());
+}
+
+TEST_CASE("dimensions placed with the mouse on a section view's cut lines and on a hole the cut shows",
+          "[drawing][tools][section]")
+{
+    Window w;
+    makeCutPart(w);
+    auto* drawings = w.singleton<DrawingModel>("Drawings");
+    const SheetDriver s(w, drawings);
+    using Shape = api::drawing::PickCandidate::Shape;
+    // 2:1: the part larger on the screen than the snap radius around its points.
+    REQUIRE(drawings->setSheetScale(QStringLiteral("2:1")));
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            const drawing::PlacedView* f = placed(drawings, "Front");
+            return viewsReady(drawings, 4) && f != nullptr && std::abs(f->scale - 2) < 1e-9;
+        },
+        kTimeoutMs));
+    QDir().mkpath(QStringLiteral(RAY_SHOTS_DIR));
+
+    // ---- Section View: the front view cut level through its middle (z = 5), placed below it ----
+    const drawing::PlacedView front = s.view("Front");
+    s.tool("section");
+    s.click(onSheet(front, {20, 3}));
+    REQUIRE(drawings->toolStage() == 1);
+    const Vec2 leftMid = onSheet(front, {0, 5});
+    s.pick({leftMid.x - s.px, leftMid.y + s.px}, std::nullopt, leftMid);
+    REQUIRE(drawings->toolStage() == 2);
+    s.hover(onSheet(front, {45, 5}));
+    s.click(onSheet(front, {45, 5}));
+    REQUIRE(drawings->toolStage() == 3);
+    const Vec2 sectionAt{front.position.x, front.box.min.y - 45};
+    s.hover(sectionAt);
+    REQUIRE(QTest::qWaitFor([&] { return drawings->preview() && !drawings->preview()->prims.empty(); }, 10000));
+    s.click(sectionAt);
+    REQUIRE(QTest::qWaitFor([&] { return viewsReady(drawings, 5) && drawings->tool().isEmpty(); }, kTimeoutMs));
+    CHECK(undoIs(w, QStringLiteral("Add View Section A-A")));
+    const drawing::PlacedView section = s.view("Section A-A");
+    for (const drawing::PlacedView& v : drawings->graphics()->views) {
+        INFO("view " << v.name);
+        CHECK((v.id == section.id || v.box.max.x < section.box.min.x || v.box.min.x > section.box.max.x ||
+               v.box.max.y < section.box.min.y || v.box.min.y > section.box.max.y));
+    }
+    // A model point (mm) on the sheet in the section view, by the section's frame (it looks down or up as placed).
+    auto frames = drawing::viewFrames(*drawings->sheet());
+    REQUIRE(frames);
+    const drawing::ViewFrame frame = frames->at(section.id);
+    const auto at = [&](Vec3 p) {
+        const Vec3 r = frame.right();
+        return onSheet(section,
+                       {p.x * r.x + p.y * r.y + p.z * r.z, p.x * frame.up.x + p.y * frame.up.y + p.z * frame.up.z});
+    };
+
+    // ---- Horizontal Dimension: the cut's left line (x = 0) and the second hole's centre on the cut (x = 25), the
+    // text beside the part ----
+    s.tool("horizontal");
+    s.pick(at({0, 22, 5}), Shape::Line);
+    s.pick(at({25, 10, 5}), Shape::Point, at({25, 10, 5}));
+    s.click(at({20, -8, 5}));
+    {
+        const drawing::Annotation a = s.added(1);
+        CHECK(a.kind == drawing::AnnotationKind::Linear);
+        CHECK(a.view == section.id);
+        REQUIRE(a.refs.size() == 2);
+        // Both are the cut's: a line and a circle's centre, referred to by the faces they were cut from.
+        for (const drawing::GeomRef& g : a.refs) {
+            REQUIRE(g.section);
+            CHECK_FALSE(g.topo);
+            CHECK(g.section->kind == kernel::SubKind::Edge);
+            CHECK(g.section->faces.size() == 1);
+        }
+        CHECK(a.refs[0].point == drawing::RefPoint::Edge);
+        CHECK(a.refs[1].point == drawing::RefPoint::Centre);
+        CHECK(texts(drawings, a.id) == QStringList{s.len(25)});
+        checkPlaced(drawings, a);
+        CHECK(undoIs(w, QStringLiteral("Add Dimension ") + s.len(25)));
+    }
+
+    // ---- Diameter Dimension: the second hole's circle on the cut ----
+    const double rim = 3 * 0.7071067811865476;
+    s.tool("diameter");
+    s.pick(at({25 + rim, 10 + rim, 5}), Shape::Circle);
+    s.click(at({36, 26, 5}));
+    {
+        const drawing::Annotation a = s.added(2);
+        CHECK(a.kind == drawing::AnnotationKind::Diameter);
+        REQUIRE(a.refs.size() == 1);
+        REQUIRE(a.refs[0].section);
+        CHECK(a.refs[0].section->kind == kernel::SubKind::Edge);
+        REQUIRE(texts(drawings, a.id).size() == 1);
+        CHECK(texts(drawings, a.id).front().endsWith(s.len(6)));
+        checkPlaced(drawings, a);
+    }
+    QTest::qWait(200);
+    w.window()->grabWindow().save(QStringLiteral(RAY_SHOTS_DIR "/drawing_tools_section.png"));
+
+    // ---- The holes made 8 mm across: the diameter on the cut follows, the distance stays ----
+    w.invoke("feature.edit", R"({"id":")" + kHole + R"(","props":{"sketch":")" + kHoleSketch +
+                                 R"(","target":"b0000000-0000-4000-8000-000000000001","kind":"simple",)"
+                                 R"("flip":true,"diameter":"8 mm","end":"through"}})");
+    const drawing::AnnotationId diameter = sheetAnnotations(drawings).back().id;
+    const bool followed = QTest::qWaitFor(
+        [&] {
+            const QStringList t = texts(drawings, diameter);
+            return s.idle() && viewsReady(drawings, 5) && t.size() == 1 && t.front().endsWith(s.len(8));
+        },
+        kTimeoutMs);
+    INFO("the diameter shows " << texts(drawings, diameter).join(QLatin1Char('|')).toStdString());
+    CHECK(followed);
+    CHECK(texts(drawings, sheetAnnotations(drawings).front().id) == QStringList{s.len(25)});
 
     for (const QString& warning : w.host->warnings())
         UNSCOPED_INFO(warning.toStdString());

@@ -11,6 +11,7 @@
 #include <numbers>
 #include <set>
 #include <tuple>
+#include <variant>
 
 namespace ray::api::drawing {
 namespace {
@@ -222,10 +223,10 @@ std::optional<double> valueOf(const json::Value* v, const std::map<std::string, 
     return std::nullopt;
 }
 
-// The hole feature that made a face of `edge`, if any.
-const doc::Feature* holeFeatureOf(const doc::DocState& state, const doc::BuiltBody& built, kernel::SubId edge)
+// The hole feature that made one of `faces` (an edge's faces, or the faces a section's cut edge was cut from), if any.
+const doc::Feature* holeFeatureOf(const doc::DocState& state, const doc::BuiltBody& built,
+                                  const std::vector<kernel::SubId>& faces)
 {
-    std::vector<kernel::SubId> faces = kernel::adjacent(built.shape, edge, kernel::SubKind::Face);
     for (const kernel::SubId& f : faces) {
         for (const Hash256& n : built.map.namesOf(f)) {
             const naming::TopoName* rec = built.map.record(n);
@@ -273,12 +274,13 @@ int holeCount(const doc::BuiltBody& built, const FeatureId& feature)
     return std::max(1, static_cast<int>(axes.size()));
 }
 
-Result<HoleSpec> holeSpec(const doc::DocState& state, const doc::BuiltBody& built, kernel::SubId edge)
+Result<HoleSpec> holeSpec(const doc::DocState& state, const doc::BuiltBody& built,
+                          const std::vector<kernel::SubId>& faces)
 {
     auto fail = [](const std::string& why) {
         return tl::unexpected(Error{ErrorCode::InvalidArgument, why, {}});
     };
-    const doc::Feature* f = holeFeatureOf(state, built, edge);
+    const doc::Feature* f = holeFeatureOf(state, built, faces);
     if (f == nullptr) {
         return fail("The edge is not an edge of a hole made by a hole feature");
     }
@@ -421,6 +423,36 @@ Result<ResolvedAnnotations> resolveAnnotations(const doc::DocState& state, const
         return tl::unexpected(Error{ErrorCode::Internal, "Out of memory", {}});
     }
     std::map<ViewId, Vec2> anchors;
+    // The cut of each sectioned view (made once per view, shared with its lines through sectionCut's cache).
+    std::map<ViewId, Result<SectionCutPtr>> cuts;
+    JobContext jobContext;
+    if (cancel != nullptr) {
+        jobContext.cancel = *cancel;
+    }
+    // A reference's model element, resolved: one element of the body, else why not (the words after "the edge").
+    const auto resolveOne = [&](const naming::TopoRef& ref) -> Result<std::variant<kernel::SubId, std::string>> {
+        naming::Resolved res;
+        if (cancel != nullptr) {
+            auto rr = resolver->resolve(ref, *cancel);
+            if (!rr) {
+                return tl::unexpected(rr.error());
+            }
+            res = std::move(*rr);
+        } else {
+            res = resolver->resolve(ref);
+        }
+        if (!res.postableWithoutReview() || res.elements.size() != 1) {
+            std::string why = std::string("resolves ") + stateName(res.state);
+            if (res.state == naming::ResolveState::Exact) {
+                why += " to " + std::to_string(res.elements.size()) + " elements";
+            }
+            if (!res.reason.empty()) {
+                why += ": " + res.reason;
+            }
+            return why;
+        }
+        return res.elements[0];
+    };
     for (const Annotation& a : sheet.annotations) {
         ResolvedAnnotation r;
         auto broken = [&](std::string why) {
@@ -433,56 +465,151 @@ Result<ResolvedAnnotations> resolveAnnotations(const doc::DocState& state, const
         } else if (!frames || frames->count(a.view) == 0) {
             broken(frames ? "Its view has no direction" : frames.error().message);
         }
+        // The view's cut, when it is sectioned (null otherwise), and its input.
+        const auto input = inputs.inputs.find(a.view);
+        SectionCutPtr cut;
+        if (r.status != AnnotationStatus::Broken && input != inputs.inputs.end() && sectioned(input->second)) {
+            auto it = cuts.find(a.view);
+            if (it == cuts.end()) {
+                it = cuts.emplace(a.view, sectionCut(input->second, jobContext)).first;
+            }
+            if (!it->second) {
+                if (it->second.error().code == ErrorCode::Cancelled) {
+                    return tl::unexpected(it->second.error());
+                }
+                broken("Its section could not be cut: " + it->second.error().message);
+            } else {
+                cut = *it->second;
+            }
+        }
+        // The cut body of `body` in the view's section.
+        const auto cutBodyOf = [&](const BodyId& body) -> const CutBody* {
+            const std::vector<BodyId>& ids = input->second.bodies;
+            const auto at = std::find(ids.begin(), ids.end(), body);
+            return at == ids.end() ? nullptr : cut->body(static_cast<std::uint32_t>(at - ids.begin()));
+        };
         if (r.status != AnnotationStatus::Broken) {
             const Projector P(frames->at(a.view));
             for (std::size_t i = 0; i < a.refs.size(); ++i) {
                 const GeomRef& g = a.refs[i];
                 RefGeom geo;
-                if (!g.topo) {
+                if (g.isFree()) {
                     geo.kind = RefGeom::Kind::Free;
                     geo.p = g.free;
                     r.refs.push_back(geo);
                     continue;
                 }
                 const std::string which = "Reference " + std::to_string(i + 1) + ": ";
-                const auto body = build.bodies.find(g.topo->body);
+                const auto fails = [&](const std::string& why) {
+                    broken(which + why);
+                    r.refs.push_back(geo);
+                };
+                const BodyId bodyId = g.section ? g.section->faces.front().body : g.topo->body;
+                const auto body = build.bodies.find(bodyId);
                 if (body == build.bodies.end() || body->second.shape.isNull()) {
-                    broken(which + "the body it is on is not built");
-                    r.refs.push_back(geo);
+                    fails("the body it is on is not built");
                     continue;
                 }
-                naming::Resolved res;
-                if (cancel != nullptr) {
-                    auto rr = resolver->resolve(*g.topo, *cancel);
-                    if (!rr) {
-                        return tl::unexpected(rr.error());
+                // What is measured: the element of `shape` (the build's body, or the view's cut body).
+                const kernel::Shape* shape = &body->second.shape;
+                kernel::SubId element{};
+                std::vector<kernel::SubId> holeFaces; // a hole callout: the faces of the hole's edge
+                if (g.section) {
+                    const SectionRef& s = *g.section;
+                    std::vector<kernel::SubId> faces;
+                    std::string why;
+                    for (const naming::TopoRef& f : s.faces) {
+                        auto one = resolveOne(f);
+                        if (!one) {
+                            return tl::unexpected(one.error());
+                        }
+                        if (const auto* w = std::get_if<std::string>(&*one)) {
+                            why = "the face it was cut from " + *w;
+                            break;
+                        }
+                        faces.push_back(std::get<kernel::SubId>(*one));
                     }
-                    res = std::move(*rr);
+                    if (!why.empty()) {
+                        fails(why);
+                        continue;
+                    }
+                    if (!cut) {
+                        fails("it is an edge of a section's cut, and the view is not a section");
+                        continue;
+                    }
+                    const CutBody* cb = cutBodyOf(bodyId);
+                    if (cb == nullptr) {
+                        fails("the section does not show its body");
+                        continue;
+                    }
+                    std::sort(faces.begin(), faces.end());
+                    std::vector<const CutElement*> found;
+                    for (const CutElement& e : cb->cuts) {
+                        if (e.sub.kind == s.kind && e.faces == faces) {
+                            found.push_back(&e);
+                        }
+                    }
+                    const char* what = s.kind == kernel::SubKind::Vertex ? "faces" : "face";
+                    if (found.empty()) {
+                        fails(std::string("the cutting plane no longer crosses the ") + what + " it was cut from");
+                        continue;
+                    }
+                    if (found.size() != s.siblings) {
+                        const auto times = [](std::size_t n) {
+                            return n == 1   ? std::string("once")
+                                   : n == 2 ? std::string("twice")
+                                            : std::to_string(n) + " times";
+                        };
+                        fails(std::string("the cutting plane now crosses the ") + what + " it was cut from " +
+                              times(found.size()) + " (" + times(s.siblings) +
+                              " when it was picked), so which crossing it is cannot be told");
+                        continue;
+                    }
+                    const CutElement* chosen = nullptr;
+                    for (const CutElement* e : found) {
+                        chosen = e->ordinal == s.ordinal ? e : chosen;
+                    }
+                    if (chosen == nullptr) {
+                        fails("its place among the cut's lines cannot be found");
+                        continue;
+                    }
+                    shape = &cb->shape;
+                    element = chosen->sub;
+                    holeFaces = faces;
                 } else {
-                    res = resolver->resolve(*g.topo);
-                }
-                if (!res.postableWithoutReview() || res.elements.size() != 1) {
-                    std::string why = which + "the " + (g.topo->kind == kernel::SubKind::Vertex ? "vertex" : "edge") +
-                                      " resolves " + stateName(res.state);
-                    if (res.state == naming::ResolveState::Exact) {
-                        why += " to " + std::to_string(res.elements.size()) + " elements";
+                    auto one = resolveOne(*g.topo);
+                    if (!one) {
+                        return tl::unexpected(one.error());
                     }
-                    if (!res.reason.empty()) {
-                        why += ": " + res.reason;
+                    const char* what = g.topo->kind == kernel::SubKind::Vertex ? "vertex" : "edge";
+                    if (const auto* w = std::get_if<std::string>(&*one)) {
+                        fails(std::string("the ") + what + " " + *w);
+                        continue;
                     }
-                    broken(why);
-                    r.refs.push_back(geo);
-                    continue;
+                    element = std::get<kernel::SubId>(*one);
+                    holeFaces = kernel::adjacent(body->second.shape, element, kernel::SubKind::Face);
+                    if (cut) {
+                        // In a section: the piece of it the section shows.
+                        const CutBody* cb = cutBodyOf(bodyId);
+                        const std::vector<kernel::SubId> pieces =
+                            cb != nullptr ? cb->piecesOf(element) : std::vector<kernel::SubId>{};
+                        if (pieces.size() != 1) {
+                            fails(std::string("the section cuts the ") + what +
+                                  (pieces.empty() ? " away" : " in pieces"));
+                            continue;
+                        }
+                        shape = &cb->shape;
+                        element = pieces[0];
+                    }
                 }
-                auto made = refGeom(body->second.shape, res.elements[0], g.point, P);
+                auto made = refGeom(*shape, element, g.point, P);
                 if (!made) {
-                    broken(which + made.error().message);
-                    r.refs.push_back(geo);
+                    fails(made.error().message);
                     continue;
                 }
                 r.refs.push_back(std::move(*made));
                 if (a.kind == AnnotationKind::HoleCallout && i == 0 && r.status != AnnotationStatus::Broken) {
-                    auto h = holeSpec(state, body->second, res.elements[0]);
+                    auto h = holeSpec(state, body->second, holeFaces);
                     if (!h) {
                         broken(which + h.error().message);
                     } else {
@@ -529,12 +656,12 @@ std::vector<PickCandidate> pickGeometry(const doc::DocState& state, const doc::B
     }
     const Sheet& sheet = d.sheets[sheetIndex];
     const SheetInputs inputs = sheetInputs(state, build, d, sheetIndex);
-    std::map<std::tuple<ViewId, BodyId, kernel::SubId, RefPoint>, std::size_t> seen;
+    std::map<std::tuple<ViewId, BodyId, bool, kernel::SubId, RefPoint>, std::size_t> seen;
     auto offer = [&](PickCandidate c) {
         if (c.distance > tol) {
             return;
         }
-        const auto key = std::make_tuple(c.view, c.body, c.sub, c.point);
+        const auto key = std::make_tuple(c.view, c.body, !c.cutFaces.empty(), c.sub, c.point);
         if (auto it = seen.find(key); it != seen.end()) {
             if (out[it->second].distance > c.distance) {
                 out[it->second] = c;
@@ -551,8 +678,13 @@ std::vector<PickCandidate> pickGeometry(const doc::DocState& state, const doc::B
         const View* view = findView(sheet, pv.id);
         const auto geo = sheetState.geometry.find(pv.id);
         const auto in = inputs.inputs.find(pv.id);
-        if (view == nullptr || view->kind == ViewKind::Section || geo == sheetState.geometry.end() || !geo->second ||
-            in == inputs.inputs.end() || geo->second->key != in->second.key()) {
+        if (view == nullptr || geo == sheetState.geometry.end() || !geo->second || in == inputs.inputs.end() ||
+            geo->second->key != in->second.key()) {
+            continue;
+        }
+        // A sectioned view's lines are of its cut bodies.
+        const SectionCutPtr& cut = geo->second->cut;
+        if (sectioned(in->second) && !cut) {
             continue;
         }
         if (pv.box.min.x > pv.box.max.x || at.x < pv.box.min.x - tol || at.x > pv.box.max.x + tol ||
@@ -567,14 +699,50 @@ std::vector<PickCandidate> pickGeometry(const doc::DocState& state, const doc::B
             return len2({p.x - at.x, p.y - at.y});
         };
         for (const kernel::HlrCurve& c : geo->second->hlr.curves) {
-            if (!c.edge || c.body >= in->second.shapes.size() || c.body >= in->second.bodies.size()) {
+            if (!c.edge) {
+                continue;
+            }
+            // The shape the line is of (a sectioned view: the cut body) and the input body.
+            const CutBody* cb = nullptr;
+            std::uint32_t index = c.body;
+            if (cut) {
+                if (c.body >= cut->bodies.size()) {
+                    continue;
+                }
+                cb = &cut->bodies[c.body];
+                index = cb->input;
+            }
+            if (index >= in->second.shapes.size() || index >= in->second.bodies.size()) {
                 continue;
             }
             if ((!c.visible && !view->showHidden) || (c.cls == kernel::HlrClass::Smooth && !view->showTangent)) {
                 continue;
             }
-            const kernel::Shape& shape = in->second.shapes[c.body];
-            const BodyId body = in->second.bodies[c.body];
+            const kernel::Shape& shape = cb != nullptr ? cb->shape : in->second.shapes[index];
+            const BodyId body = in->second.bodies[index];
+            // What an element of `shape` is referred to as: itself (no section); in a section, a cut element by its
+            // faces, or the model's element it is the one piece of. False when it cannot be referred to.
+            const auto referable = [&](kernel::SubId sub, PickCandidate& p) {
+                p.sub = sub;
+                p.cutFaces.clear();
+                p.cutOrdinal = 0;
+                p.cutSiblings = 1;
+                if (cb == nullptr) {
+                    return true;
+                }
+                if (const CutElement* e = cb->cutOf(sub)) {
+                    p.cutFaces = e->faces;
+                    p.cutOrdinal = e->ordinal;
+                    p.cutSiblings = e->siblings;
+                    return true;
+                }
+                const std::optional<kernel::SubId> origin = cb->originOf(sub);
+                if (!origin || cb->piecesOf(*origin).size() != 1) {
+                    return false;
+                }
+                p.sub = *origin;
+                return true;
+            };
             auto whole = edgeGeom(shape, *c.edge, P);
             if (!whole) {
                 continue;
@@ -582,7 +750,9 @@ std::vector<PickCandidate> pickGeometry(const doc::DocState& state, const doc::B
             PickCandidate base;
             base.view = pv.id;
             base.body = body;
-            base.sub = *c.edge;
+            if (!referable(*c.edge, base)) {
+                continue;
+            }
             // The edge as drawn (a detail view's piece), nearest point.
             std::vector<Vec2> drawn;
             if (c.kind == kernel::HlrCurve::Kind::Arc) {
@@ -640,7 +810,9 @@ std::vector<PickCandidate> pickGeometry(const doc::DocState& state, const doc::B
                     continue;
                 }
                 PickCandidate x = base;
-                x.sub = v;
+                if (!referable(v, x)) {
+                    continue;
+                }
                 x.point = RefPoint::Edge;
                 x.shape = PickCandidate::Shape::Point;
                 x.at = toSheet(P(*p));
@@ -694,6 +866,33 @@ Result<GeomRef> makeReference(const doc::BuildResult& build, const PickCandidate
         return tl::unexpected(Error{ErrorCode::Internal, "Out of memory", {}});
     }
     GeomRef g;
+    if (!c.cutFaces.empty()) {
+        // A cut element: the faces it was cut from, by their persistent names, and its own name from them.
+        SectionRef s;
+        s.kind = c.sub.kind;
+        s.ordinal = c.cutOrdinal;
+        s.siblings = c.cutSiblings;
+        std::vector<Hash256> parents;
+        for (const kernel::SubId& f : c.cutFaces) {
+            if (f.kind != kernel::SubKind::Face) {
+                return tl::unexpected(Error{ErrorCode::InvalidArgument, "A cut element is cut from faces", {}});
+            }
+            naming::TopoRef ref = resolver->makeRef(c.body, f);
+            const std::span<const Hash256> names = body->second.map.namesOf(f);
+            if (ref.names.empty() || names.empty()) {
+                return tl::unexpected(Error{ErrorCode::InvalidArgument,
+                                            "A face the cutting plane crosses there has no persistent name, so the "
+                                            "line could not be found again",
+                                            {}});
+            }
+            parents.push_back(names.front());
+            s.faces.push_back(std::move(ref));
+        }
+        s.name = sectionCutName(c.view, s.kind, std::move(parents), s.ordinal, s.siblings).id;
+        g.section = std::move(s);
+        g.point = c.sub.kind == kernel::SubKind::Vertex ? RefPoint::Edge : c.point;
+        return g;
+    }
     g.topo = resolver->makeRef(c.body, c.sub);
     if (g.topo->names.empty()) {
         return tl::unexpected(Error{

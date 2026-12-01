@@ -125,6 +125,11 @@ Result<SheetGraphics> makeSheet(const doc::DocState&, const doc::BuildResult&, c
 // Repaired one the user confirmed in the reference review) is used. Split, Merged, an unconfirmed Repaired and Broken
 // make the annotation Broken (drawn with "?" for its value in Pen::Broken, PlacedAnnotation::reason saying why), never
 // a value measured from another edge. Values come from the model's exact geometry projected into the view's frame.
+// In a section view (and a detail of one) the view's cut is made again for the current build (ray_drawing/views.h
+// sectionCut, shared with the view's lines): a model edge or vertex is measured as the piece the section shows (Broken
+// when the section cuts it away or into pieces); a cut element (GeomRef::section) is found again from the faces it was
+// cut from, each resolved as above (Split, Merged, unconfirmed Repaired and Broken make the annotation Broken), and the
+// plane, which must cross them as many times as when it was picked.
 //
 // The sheet's annotations resolved: for each annotation of the sheet (by id) its references in view coordinates, its
 // values, a hole callout's hole and the text as written (ray_drawing/annotations.h). Put the result in
@@ -135,7 +140,9 @@ Result<ray::drawing::ResolvedAnnotations> resolveAnnotations(const doc::DocState
                                                              const CancelToken* cancel = nullptr);
 
 // What a pick on the sheet can attach to: a vertex, an edge's midpoint, a circle's or arc's centre, or a whole edge,
-// of the projected geometry of a view (a section view's cut lines cannot be referenced: none are offered there).
+// of the projected geometry of a view. In a section view (and a detail of one) also the cut's edges and the vertices
+// at their ends (the plane's lines on the model's faces: ray_drawing/views.h CutElement), and the model's edges and
+// vertices the section shows (as the section shows them: an edge the plane trimmed is the piece left).
 struct PickCandidate {
     enum class Shape : std::uint8_t { Point, Line, Circle, Arc, Curve };
     ViewId view;
@@ -148,6 +155,11 @@ struct PickCandidate {
     Vec2 a{}, b{};              // sheet mm: a whole line's ends
     Vec2 centre{};              // sheet mm: a circle's or arc's centre
     double radius = 0;          // sheet mm: a circle's or arc's radius as seen (end on)
+    // A section's cut element: `sub` is then the edge or vertex of the view's cut body (not of the build's shape),
+    // `cutFaces` the build's faces it was cut from (sorted), `cutOrdinal` and `cutSiblings` which of the siblings those
+    // faces give it is (CutElement). Empty `cutFaces` for every other candidate.
+    std::vector<kernel::SubId> cutFaces;
+    std::uint32_t cutOrdinal = 0, cutSiblings = 1;
 };
 // The candidates within `toleranceMm` (sheet mm) of `sheetPoint`: points (vertices, midpoints, centres) first, nearest
 // first, then whole edges, nearest first. `graphics` and `state` are the sheet as drawn (composeSheet's input and
@@ -157,8 +169,10 @@ std::vector<PickCandidate> pickGeometry(const doc::DocState&, const doc::BuildRe
                                         std::size_t sheetIndex, const SheetGraphics& graphics,
                                         const ray::drawing::SheetState& state, Vec2 sheetPoint, double toleranceMm,
                                         std::optional<ViewId> view = std::nullopt);
-// The reference a candidate stands for (its persistent name made from the build's element map). NotFound when its body
-// is not built; InvalidArgument when the element has no name (it could not be found again).
+// The reference a candidate stands for (its persistent name made from the build's element map; a cut element: a
+// ray_drawing SectionRef, the references of the faces it was cut from and its name from sectionCutName). NotFound when
+// its body is not built; InvalidArgument when the element (a cut element: one of its faces) has no name (it could not
+// be found again).
 Result<ray::drawing::GeomRef> makeReference(const doc::BuildResult&, const PickCandidate&);
 // A free point (a leader's end on nothing), and an annotation's text position, from a sheet point: sheet mm from the
 // view's position (PlacedView::position). NotFound when the sheet has no such view.

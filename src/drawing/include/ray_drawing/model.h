@@ -175,12 +175,33 @@ enum class Arrangement : std::uint8_t { Single, Baseline, Chain };
 // A vertex is always its point.
 enum class RefPoint : std::uint8_t { Edge, Start, End, Mid, Centre };
 
-// A reference: a model edge or vertex seen in the annotation's view (by persistent name), or a free point (sheet mm
-// from the view's position, like Annotation::textPos), which only leaders may use.
+// An edge or vertex a section view's cutting plane made (views.h CutElement): the model has no such element, so it is
+// referred to by the model faces it was cut from (persistent references, resolved with the same resolver as any other)
+// and which of the siblings those faces give it is. Found again in the cut of the current build (the view's plane as it
+// is then): only where every face resolves Exact (or as a repair the user confirmed) to one face, and the plane crosses
+// them as many times as when it was picked; else the annotation is Broken.
+struct SectionRef {
+    kernel::SubKind kind = kernel::SubKind::Edge;
+    std::vector<naming::TopoRef> faces; // an edge: the one face; a vertex: the faces around it (two or more)
+    std::uint32_t ordinal = 0;          // 0: alone; else which sibling, 1-based, in the view's order (CutElement)
+    std::uint32_t siblings = 1;
+    Hash256 name; // its persistent name when picked (views.h sectionCutName), what the reference review shows
+};
+
+// A reference: a model edge or vertex seen in the annotation's view (by persistent name), an edge or vertex of a
+// section's cut (`section`), or a free point (sheet mm from the view's position, like Annotation::textPos), which only
+// leaders may use. In a section view (and a detail of one) a model edge or vertex is the piece of it the section shows.
 struct GeomRef {
-    std::optional<naming::TopoRef> topo; // none: the free point
+    std::optional<naming::TopoRef> topo; // a model edge or vertex
+    std::optional<SectionRef> section;   // a cut element (topo is then none)
     RefPoint point = RefPoint::Edge;
     Vec2 free{};
+    bool isFree() const { return !topo && !section; }
+    // The kind of element referred to: Edge or Vertex; nullopt for a free point.
+    std::optional<kernel::SubKind> kind() const
+    {
+        return topo ? std::optional(topo->kind) : section ? std::optional(section->kind) : std::nullopt;
+    }
 };
 
 struct Tolerance {

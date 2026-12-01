@@ -6,8 +6,10 @@
 # asme_drawing_test.cpp: one whole ASME inch drawing (tapped and counterbored holes) and its DXF golden.
 # dimension_test.cpp: a broken dimension's last good value, decimals per dimension, the dimension line dragged apart
 # from its text, text placed clear of the views and other dimensions, and how values are written.
+# section_dims_test.cpp: dimensions on a section view's cut lines and vertices, following the model, Broken when the
+# face a line was cut from is gone.
 add_executable(ray_drawing_tests drawing_test.cpp annotation_test.cpp titleblock_test.cpp annotation_refs_test.cpp
-                                 asme_drawing_test.cpp dimension_test.cpp)
+                                 asme_drawing_test.cpp dimension_test.cpp section_dims_test.cpp)
 target_link_libraries(ray_drawing_tests PRIVATE ray_api ray_doc ray_drawing ray_kernel ray_naming ray_core
     Catch2::Catch2WithMain)
 target_include_directories(ray_drawing_tests PRIVATE "${CMAKE_SOURCE_DIR}/tests/unit/core_jobs")

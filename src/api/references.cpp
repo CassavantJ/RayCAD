@@ -415,11 +415,23 @@ Result<doc::Command> replaceInAnnotation(const doc::DocState& state, const Refer
         return fail(ErrorCode::NotFound, "The dimension is no longer on the drawing");
     }
     const std::vector<std::string> path = splitPath(ref.path);
-    if (path.size() != 2 || path[0] != "refs") {
+    // "refs/<i>": an edge or vertex; "refs/<i>/section/<k>": a face a section's cut element was cut from.
+    const bool face = path.size() == 4 && path[2] == "section";
+    if ((path.size() != 2 && !face) || path[0] != "refs") {
         return fail(ErrorCode::InvalidArgument, "Not a reference of the dimension");
     }
     const std::size_t i = static_cast<std::size_t>(std::stoul(path[1]));
-    if (i >= found->refs.size() || !found->refs[i].topo || naming::toJson(*found->refs[i].topo) != ref.refJson) {
+    const std::size_t k = face ? static_cast<std::size_t>(std::stoul(path[3])) : 0;
+    const naming::TopoRef* stored = nullptr;
+    if (i < found->refs.size()) {
+        const ray::drawing::GeomRef& g = found->refs[i];
+        if (!face && g.topo) {
+            stored = &*g.topo;
+        } else if (face && g.section && k < g.section->faces.size()) {
+            stored = &g.section->faces[k];
+        }
+    }
+    if (stored == nullptr || naming::toJson(*stored) != ref.refJson) {
         return fail(ErrorCode::NotFound, "The reference changed since it was listed; look again");
     }
     if (fresh.size() != 1) {
@@ -430,7 +442,14 @@ Result<doc::Command> replaceInAnnotation(const doc::DocState& state, const Refer
         return fail(ErrorCode::InvalidArgument, "The new reference could not be read");
     }
     ray::drawing::Annotation a = *found;
-    a.refs[i].topo = std::move(*picked); // its point (edge, midpoint, centre, ...) kept
+    if (face) {
+        if (picked->kind != kernel::SubKind::Face || picked->body != stored->body) {
+            return fail(ErrorCode::InvalidArgument, "Pick a face of the same body for this reference");
+        }
+        a.refs[i].section->faces[k] = std::move(*picked);
+    } else {
+        a.refs[i].topo = std::move(*picked); // its point (edge, midpoint, centre, ...) kept
+    }
     return api::drawing::annotationEditCommand(drawingId, a, "Edit " + ref.ownerName);
 }
 
@@ -637,21 +656,29 @@ Result<Listing> list(IApp& app, const std::string& documentId, const doc::DocSta
                             return tl::unexpected(ok.error());
                         }
                         const std::size_t annotationOrder = order++;
-                        std::size_t n = 0;
-                        for (const ray::drawing::GeomRef& g : a.refs) {
-                            n += g.topo ? 1 : 0;
-                        }
+                        // Its model references: each edge or vertex ("refs/<i>"), and each face a section's cut
+                        // element was cut from ("refs/<i>/section/<k>").
+                        std::vector<std::pair<std::string, const naming::TopoRef*>> listed;
                         for (std::size_t i = 0; i < a.refs.size(); ++i) {
-                            if (!a.refs[i].topo) {
-                                continue;
+                            if (a.refs[i].topo) {
+                                listed.emplace_back("refs/" + std::to_string(i), &*a.refs[i].topo);
+                            } else if (a.refs[i].section) {
+                                const std::vector<naming::TopoRef>& faces = a.refs[i].section->faces;
+                                for (std::size_t k = 0; k < faces.size(); ++k) {
+                                    listed.emplace_back("refs/" + std::to_string(i) + "/section/" + std::to_string(k),
+                                                        &faces[k]);
+                                }
                             }
+                        }
+                        const std::size_t n = listed.size();
+                        for (std::size_t i = 0; i < listed.size(); ++i) {
                             if (!resolver) {
                                 resolver = naming::makeResolver(resolverBodies(*build));
                                 if (!resolver) {
                                     return fail(ErrorCode::Internal, "Out of memory");
                                 }
                             }
-                            const naming::TopoRef& t = *a.refs[i].topo;
+                            const naming::TopoRef& t = *listed[i].second;
                             Reference r;
                             r.owner = Owner::Annotation;
                             r.ownerId = a.id.value.toString();
@@ -661,7 +688,7 @@ Result<Listing> list(IApp& app, const std::string& documentId, const doc::DocSta
                             r.drawingName = d.name;
                             r.sheetName = s.name;
                             r.ownerOrder = annotationOrder;
-                            r.path = "refs/" + std::to_string(i);
+                            r.path = listed[i].first;
                             r.index = i;
                             r.of = n;
                             r.kind = t.kind;

@@ -29,7 +29,10 @@
 //            "process":"removalRequired"|"removalProhibited","label","characteristic" (feature control: "position",
 //            "flatness", ... model.h Gdt in lower camel case),"tolValue","diameterZone":true,"modifier":"mmc"|"lmc",
 //            "datums":["A",...], "lastGood":["<text as written>",...] (its last value while Broken, model.h)}
-//   Ref  {"point":"edge"|"start"|"end"|"mid"|"centre","ref":TopoRef (naming.h's JSON form, an edge or a vertex)} or
+//   Ref  {"point":"edge"|"start"|"end"|"mid"|"centre","ref":TopoRef (naming.h's JSON form, an edge or a vertex)},
+//        {"point":...,"section":{"faces":[TopoRef of a face, ...],"kind":"edge"|"vertex","name":"<64 hex>",
+//        "ordinal":n,"siblings":n}} (a section's cut element, model.h SectionRef: an edge from one face, a vertex
+//        from two or more, of one body; ordinal 0 when siblings is 1, else 1 to siblings) or
 //        {"free":[x,y]} (sheet mm from the view's position; notes, surface finish, datum and feature control only)
 //   Title block (only when set): Drawing "titleBlock"?: Template (the drawing's template, a copy), Sheet
 //        "titleBlock"?: Template (a sheet's own), Drawing "revisions"?: [{"approved","date","description","rev"}...]

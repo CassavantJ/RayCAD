@@ -159,7 +159,7 @@ bool hasReferences(const doc::DocState& s)
             for (const drawing::Sheet& sheet : d.sheets) {
                 for (const drawing::Annotation& a : sheet.annotations) {
                     for (const drawing::GeomRef& g : a.refs) {
-                        if (g.topo)
+                        if (!g.isFree())
                             return true;
                     }
                 }
