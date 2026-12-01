@@ -13,6 +13,7 @@
 #include "cam/nc_program.h"
 #include "cam/post_tool.h"
 #include "cam/setup_tree.h"
+#include "drawing/drawing_model.h"
 #include "files.h"
 #include "model/feature_tree.h"
 #include "model/replace_import.h"
@@ -682,6 +683,21 @@ void walkFeatures(Window& w, const Check& check)
     QTest::qWait(300);
     check(w, "NC program view");
     ncModel->close();
+
+    // 2D drawings: a drawing of the part over the view area, a view selected (its property panel shown).
+    auto* drawings = w.singleton<ui::DrawingModel>("Drawings");
+    REQUIRE(w.run("drawings.new"));
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            QQuickItem* v = w.find(QStringLiteral("drawingView"));
+            return v != nullptr && v->isVisible() && drawings->views().size() == 4 && drawings->staleCount() == 0 &&
+                   !drawings->busy();
+        },
+        kTimeoutMs));
+    drawings->setSelectedView(drawings->views().front().toMap().value(QStringLiteral("id")).toString());
+    QTest::qWait(300);
+    check(w, "drawing view, a view selected");
+    drawings->close();
 }
 
 // The recovery prompt (a crashed session's journals) and the notice of a document another session holds.

@@ -21,15 +21,19 @@
 // object per embedded library item, named in the manifest's "cam" and "embedded" keys and written after the feature
 // objects (commands/cam_json.h has their form, task T-032); a state without CAM state is written exactly as before,
 // and a manifest without those keys (a document from before CAM) reads back with a null DocState::cam.
+// Drawings (2D drawings): one object per drawing, listed in the manifest's "drawings" key only when there are some
+// (commands/drawing_json.h has their form).
 // The schemas schemas/doc.manifest.schema.json, schemas/doc.feature.schema.json and schemas/doc.cam.schema.json
 // describe the objects.
 #include "commands/cam_json.h"
+#include "commands/drawing_json.h"
 #include "document_impl.h"
 #include "json.h"
 #include "json_number.h"
 
 #include <ray/cam.h>
 #include <ray/document.h>
+#include <ray_drawing/model.h>
 
 #include <algorithm>
 #include <exception>
@@ -175,6 +179,10 @@ StateObjects serialize(const DocState& state)
                                 {"parameters", Value::array(std::move(params))}};
     // CAM state ("cam", "embedded") only when there is some, so a document without it keeps its bytes and hash.
     for (Member& m : camjson::writeCam(state.cam, out.features)) {
+        members.push_back(std::move(m));
+    }
+    // Drawings ("drawings") only when there are some, likewise (commands/drawing_json.h).
+    for (Member& m : drawingjson::writeDrawings(state.drawings, out.features)) {
         members.push_back(std::move(m));
     }
     // The rollback bar only when it is set, so a document that never used it keeps its bytes and hash.
@@ -414,8 +422,8 @@ Result<DocState> deserialize(std::string_view manifestBytes,
         return tl::unexpected(schema.error());
     }
     DocState state;
-    state.extraJson =
-        extrasOf(manifest, {"bodies", "cam", "embedded", "features", "parameters", "rollback", "schema", "settings"});
+    state.extraJson = extrasOf(manifest, {"bodies", "cam", "drawings", "embedded", "features", "parameters", "rollback",
+                                          "schema", "settings"});
 
     // Settings.
     {
@@ -572,6 +580,13 @@ Result<DocState> deserialize(std::string_view manifestBytes,
         return tl::unexpected(cam.error());
     }
     state.cam = std::move(*cam);
+
+    // Drawings: null when the manifest lists none.
+    auto drawings = drawingjson::readDrawings(manifest, featureObject);
+    if (!drawings) {
+        return tl::unexpected(drawings.error());
+    }
+    state.drawings = std::move(*drawings);
     return state;
 }
 
@@ -662,6 +677,20 @@ Result<DocState> deserializeState(std::string_view manifest,
 Hash256 DocState::stateHash() const
 {
     return hashOf(serializeState(*this).manifest);
+}
+
+std::string drawingToJson(const drawing::Drawing& d)
+{
+    return json::write(drawingjson::toJson(d));
+}
+
+Result<drawing::Drawing> drawingFromJson(std::string_view text)
+{
+    auto parsed = json::parse(text);
+    if (!parsed) {
+        return tl::unexpected(Error{ErrorCode::InvalidArgument, "drawing: " + parsed.error().message, {}});
+    }
+    return drawingjson::readDrawing(*parsed, "drawing", true);
 }
 
 } // namespace ray::doc

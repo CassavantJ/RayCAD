@@ -236,11 +236,17 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"file", "file.import", 0},
     {"file", "replaceImport.open", 0}, // T-084
     {"file", "nc.open", 0},            // feature gap 9: an outside NC program
+    {"file", "drawings.new", 0},       // 2D drawings
+    {"file", "drawings.open", 0},
     {"file", "file.save", 1},
     {"file", "file.saveAs", 1},
     {"file", "file.exportStep", 2},
     {"file", "file.exportIges", 2},
     {"file", "file.exportStl", 2},
+    {"file", "drawings.exportPdf", 2}, // 2D drawings
+    {"file", "drawings.exportDxf", 2},
+    {"file", "drawings.print", 2},
+    {"file", "drawings.close", 3},
     {"file", "file.close", 3},
     // Edit: undo, the deletes, the selection, the clipboard, then settings.
     {"edit", "edit.undo", 0},
@@ -591,6 +597,8 @@ const std::vector<UiCommand>& allUiCommands()
         out.insert(out.end(), replaceImport.begin(), replaceImport.end());
         const std::span<const UiCommand> nc = ncUiCommands(); // feature gap 9
         out.insert(out.end(), nc.begin(), nc.end());
+        const std::span<const UiCommand> drawings = drawingUiCommands(); // 2D drawings
+        out.insert(out.end(), drawings.begin(), drawings.end());
         return out;
     }();
     return all;

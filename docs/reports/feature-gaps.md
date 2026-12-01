@@ -136,7 +136,7 @@ Repository paths are relative to the root.
 
 | Feature | SW | Fusion | MC | RayCAD | Confirmed in |
 |-|-|-|-|-|-|
-| 2D drawings with views, dimensions, title blocks, PDF and DXF output | Y (all tiers) | Y | P (wireframe dimensions) | Absent. Deliberately Later. | `BRIEF.md` CAD table and release scope |
+| 2D drawings with views, dimensions, title blocks, PDF and DXF output | Y (all tiers) | Y | P (wireframe dimensions) | Partial. Sheets A4-A0 and ANSI A-E, first and third angle; base, projected and isometric views from an exact hidden-line projection (hidden, tangent edges, centre marks and lines), kept associative with the model; section and detail views in the model and sheet but not yet placeable from the window; a default title block; vector PDF, layered DXF, print through the PDF viewer. No dimensions or annotations yet. | `src/drawing`, `ray_api/drawing.h`, `src/ui/drawing`, `docs/user/drawings.md` |
 | GD&T, PMI | NC-b | Y | NC | Absent. Deliberately v2. | `BRIEF.md` |
 
 ### 2.5 Import and export
@@ -479,7 +479,7 @@ These are out of scope for this user, or a different product. The source of each
 
 | Item | Why | Source |
 |-|-|-|
-| 2D drawings | Deliberately Later. Shops read drawings more than they make them. | `BRIEF.md` |
+| 2D drawings: dimensions and annotations | Views, sheets and output are built (section 2.4); dimensions, callouts and symbols are next. | `BRIEF.md`, section 2.4 |
 | Probing | Deliberately v2. This shop has no probes. | `BRIEF.md` |
 | PMI, MBD and tolerance-based machining | Deliberately v2 | `BRIEF.md` |
 | Configurations | Deliberately v2 | `BRIEF.md` |
