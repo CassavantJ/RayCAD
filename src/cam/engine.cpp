@@ -36,7 +36,18 @@
 //     operation's hash, as any failure is, and fails the later operation naming it.
 // Nothing here waits on a queued job, so a pool of any size, one worker included, always gets through: the job that
 // makes a stock runs it on its own thread.
+//
+// Rest machining within a setup (gap A2; src/cam/stock.h REST STOCK). An operation whose params ask for the material
+// the operations before it leave ("restMachining": "previous") and that has such operations gets, in prepare(), the
+// slices of that material by its rest key (detail::restStockKey, part of its input hash), kept as carried stocks are
+// (Shared::rest, kRestEntries of them, waited for while another job makes them), or made inside its own job the same
+// way: those operations' toolpaths (from the cache, their own running generation, or generated there and filed), the
+// setup's frame and starting stock (a FromSetupStock setup's carried stock first), CamEngineOptions::simulateSetup
+// over them, then detail::carriedSlices. They replace ResolvedGeometry::stockSlices after the resolution. So the order
+// of regeneration follows the setup's: a rest operation's job makes or waits for the toolpaths before it. Without
+// simulateSetup such an operation fails (InvalidArgument), as a FromSetupStock setup does.
 #include "state.h"
+#include "stock.h"
 
 #include <algorithm>
 #include <chrono>
@@ -97,31 +108,40 @@ struct Shared {
     // T-045: the listeners, by subscription id.
     std::map<int, ICamEngine::Listener> listeners;
     int nextListener = 1;
-    // T-075: carried stocks by CarriedStock::key (bounded by carriedCapacity), and those being made.
-    struct CarriedEntry {
-        std::shared_ptr<const CarriedStock> stock;
+    // T-075: carried stocks by CarriedStock::key (bounded by their capacity), and those being made. Rest machining
+    // (stock.h REST STOCK): the slices of what the operations before one leave, by its rest key, the same way.
+    template <class T>
+    struct Kept {
+        std::shared_ptr<const T> value;
         std::uint64_t used = 0;
     };
-    std::map<Hash256, CarriedEntry> carried;
-    std::size_t carriedCapacity = 4;
-    struct PendingCarried {
+    template <class T>
+    struct Pending {
         std::mutex mutex;
         std::condition_variable done;
-        std::optional<Result<std::shared_ptr<const CarriedStock>>> result;
+        std::optional<Result<std::shared_ptr<const T>>> result;
     };
-    std::map<Hash256, std::shared_ptr<PendingCarried>> carriedRunning;
-    void trimCarried()
-    {
-        while (carried.size() > carriedCapacity) {
-            auto oldest = carried.begin();
-            for (auto it = carried.begin(); it != carried.end(); ++it) {
-                if (it->second.used < oldest->second.used) {
-                    oldest = it;
+    template <class T>
+    struct KeptMap {
+        std::map<Hash256, Kept<T>> kept;
+        std::size_t capacity = 4;
+        std::map<Hash256, std::shared_ptr<Pending<T>>> running;
+        // Caller holds the mutex. Drops the least recently used above the capacity.
+        void trim()
+        {
+            while (kept.size() > capacity) {
+                auto oldest = kept.begin();
+                for (auto it = kept.begin(); it != kept.end(); ++it) {
+                    if (it->second.used < oldest->second.used) {
+                        oldest = it;
+                    }
                 }
+                kept.erase(oldest);
             }
-            carried.erase(oldest);
         }
-    }
+    };
+    KeptMap<CarriedStock> carried;
+    KeptMap<detail::StockSlices> rest; // slices are small: kRestEntries of them
 
     // Caller holds the mutex. Drops the least recently used entries above the capacity.
     template <class Map>
@@ -284,11 +304,17 @@ struct Parts {
 // How often a job waiting for a carried stock that another job makes looks at its own cancel token.
 constexpr std::chrono::milliseconds kCarriedWaitPoll{20};
 // The share of a generation's progress that making its carried stock takes, when it has to (the simulation and the
-// earlier setup's toolpaths are most of the work then).
+// earlier setup's toolpaths are most of the work then). Rest machining's stock takes the same share of what is left.
 constexpr double kCarriedProgressWeight = 0.7;
+// Rest machining: the slices of this many rest stocks are kept (each a few loops per level).
+constexpr std::size_t kRestEntries = 16;
+
+using RestPtr = std::shared_ptr<const detail::StockSlices>;
 
 Result<CarriedPtr> obtainCarried(const Parts& parts, const CamSnapshot& snap, const naming::IResolver& resolver,
                                  const Setup& setup, JobContext& ctx);
+Result<RestPtr> obtainRest(const Parts& parts, const CamSnapshot& snap, const naming::IResolver& resolver,
+                           const Setup& setup, const Operation& op, JobContext& ctx);
 
 // What a generator is given, worked out on a worker: setup resolution and the reduced items.
 struct Prepared {
@@ -309,11 +335,35 @@ bool needsCarried(const Parts& parts, const CamSnapshot& snap, const OperationId
     return setup != nullptr && parts.simulate && std::holds_alternative<FromSetupStock>(setup->stock);
 }
 
-// `weight`: the share of ctx.progress for resolving the geometry; `carriedWeight` that for the carried stock (T-075),
-// used only when the setup has one.
-Result<Prepared> prepare(const CamSnapshot& snap, const naming::IResolver& resolver, const Parts& parts,
-                         const OperationId& id, JobContext& ctx, double weight, double carriedWeight)
+// Whether operation `id` machines what the operations before it in its setup leave (stock.h REST STOCK) and there is
+// such an operation.
+bool needsRest(const CamSnapshot& snap, const OperationId& id)
 {
+    const Setup* setup = detail::setupOf(*snap.cam, id);
+    const auto op = snap.cam->operations.find(id);
+    return setup != nullptr && op != snap.cam->operations.end() && detail::restFromPrevious(op->second.paramsJson) &&
+           !detail::earlierOperations(*snap.cam, *setup, id).empty();
+}
+
+// The shares of a generation's progress: the carried stock (T-075) and the rest stock when the operation needs them,
+// resolving the geometry, and the generator.
+struct Weights {
+    double carried = 0, rest = 0, resolve = 0, generate = 0;
+};
+Weights weightsOf(const Parts& parts, const CamSnapshot& snap, const OperationId& id)
+{
+    Weights w;
+    w.carried = needsCarried(parts, snap, id) ? kCarriedProgressWeight : 0.0;
+    w.rest = needsRest(snap, id) ? kCarriedProgressWeight * (1.0 - w.carried) : 0.0;
+    w.resolve = 0.1 * (1.0 - w.carried - w.rest);
+    w.generate = 1.0 - w.carried - w.rest - w.resolve;
+    return w;
+}
+
+Result<Prepared> prepare(const CamSnapshot& snap, const naming::IResolver& resolver, const Parts& parts,
+                         const OperationId& id, JobContext& ctx, const Weights& weights)
+{
+    const double weight = weights.resolve, carriedWeight = weights.carried;
     RAY_CAM_TRY(ctx.cancel.check());
     const CamState& cam = *snap.cam;
     Prepared out;
@@ -339,6 +389,17 @@ Result<Prepared> prepare(const CamSnapshot& snap, const naming::IResolver& resol
         carrying.set(1);
         carried = std::move(*made);
     }
+    RestPtr rest; // rest machining (stock.h REST STOCK): the slices of what the operations before it leave
+    if (needsRest(snap, id)) {
+        Progress resting = ctx.progress.sub(weights.rest);
+        JobContext restCtx{ctx.cancel, resting};
+        auto made = obtainRest(parts, snap, resolver, *setup, *out.op, restCtx);
+        if (!made) {
+            return tl::unexpected(made.error());
+        }
+        resting.set(1);
+        rest = std::move(*made);
+    }
     Progress resolving = ctx.progress.sub(weight);
     JobContext resolveCtx{ctx.cancel, resolving};
     resolving.set(0, "Resolving geometry");
@@ -348,6 +409,9 @@ Result<Prepared> prepare(const CamSnapshot& snap, const naming::IResolver& resol
     }
     resolving.set(1);
     out.geom = std::move(*geom);
+    if (rest) {
+        out.geom.stockSlices = *rest; // they replace a carried stock's: the simulation started from it
+    }
     return out;
 }
 
@@ -355,9 +419,8 @@ Result<Prepared> prepare(const CamSnapshot& snap, const naming::IResolver& resol
 Result<ToolpathPtr> runGenerator(const CamSnapshot& snap, const naming::IResolver& resolver, const Parts& parts,
                                  const OperationId& id, const Hash256& hash, JobContext& ctx)
 {
-    const double carriedWeight = needsCarried(parts, snap, id) ? kCarriedProgressWeight : 0.0;
-    const double resolveWeight = 0.1 * (1.0 - carriedWeight);
-    auto prepared = prepare(snap, resolver, parts, id, ctx, resolveWeight, carriedWeight);
+    const Weights weights = weightsOf(parts, snap, id);
+    auto prepared = prepare(snap, resolver, parts, id, ctx, weights);
     if (!prepared) {
         return tl::unexpected(prepared.error());
     }
@@ -366,7 +429,7 @@ Result<ToolpathPtr> runGenerator(const CamSnapshot& snap, const naming::IResolve
         return tl::unexpected(valid.error());
     }
     RAY_CAM_TRY(ctx.cancel.check());
-    Progress generating = ctx.progress.sub(1.0 - carriedWeight - resolveWeight);
+    Progress generating = ctx.progress.sub(weights.generate);
     JobContext genCtx{ctx.cancel, generating};
     auto made = prepared->type->generate(input, genCtx);
     if (!made) {
@@ -420,31 +483,16 @@ void noticeFromWorker(const Parts& parts, const OperationId& id)
     });
 }
 
-// Makes the stock FromSetupStock setup `setup` starts from, in this job (see the header of this file).
-Result<CarriedPtr> makeCarried(const Parts& parts, const CamSnapshot& snap, const naming::IResolver& resolver,
-                               const Setup& setup, const Hash256& key, JobContext& ctx)
+// The toolpaths of operations `ids` (in order), each from the cache, from its own running generation, or generated here
+// and filed in the cache as a preview is (see the header of this file); `what` names the stock they are for in
+// messages. `progress` is this step's share.
+Result<std::vector<ToolpathPtr>> earlierToolpaths(const Parts& parts, const CamSnapshot& snap,
+                                                  const naming::IResolver& resolver,
+                                                  const std::vector<OperationId>& ids, const std::string& what,
+                                                  Progress& toolpathsProgress, JobContext& ctx)
 {
     Shared& s = *parts.s;
     const CamState& cam = *snap.cam;
-    const FromSetupStock& from = std::get<FromSetupStock>(setup.stock);
-    const Setup* previous = detail::findSetup(cam, from.previous);
-    if (previous == nullptr) {
-        return failure(ErrorCode::NotFound, "The stock of setup " + detail::label(setup) + " comes from setup " +
-                                                from.previous.value.toString() + ", which is not in the document");
-    }
-    const std::string what =
-        "The stock of setup " + detail::label(setup) + " (what setup " + detail::label(*previous) + " leaves)";
-
-    // 1. The earlier setup's toolpaths: every operation that is not suppressed, in order, as the key has them.
-    std::vector<OperationId> ids;
-    for (const OperationId& id : previous->operations) {
-        const auto op = cam.operations.find(id);
-        if (op != cam.operations.end() && !op->second.suppressed) {
-            ids.push_back(id);
-        }
-    }
-    Progress toolpathsProgress = ctx.progress.sub(0.4);
-    toolpathsProgress.set(0, "Toolpaths of setup " + detail::label(*previous));
     std::vector<ToolpathPtr> toolpaths;
     for (const OperationId& id : ids) {
         RAY_CAM_TRY(ctx.cancel.check());
@@ -519,6 +567,38 @@ Result<CarriedPtr> makeCarried(const Parts& parts, const CamSnapshot& snap, cons
         one.set(1);
         toolpaths.push_back(std::move(toolpath));
     }
+    return toolpaths;
+}
+
+// Makes the stock FromSetupStock setup `setup` starts from, in this job (see the header of this file).
+Result<CarriedPtr> makeCarried(const Parts& parts, const CamSnapshot& snap, const naming::IResolver& resolver,
+                               const Setup& setup, const Hash256& key, JobContext& ctx)
+{
+    const CamState& cam = *snap.cam;
+    const FromSetupStock& from = std::get<FromSetupStock>(setup.stock);
+    const Setup* previous = detail::findSetup(cam, from.previous);
+    if (previous == nullptr) {
+        return failure(ErrorCode::NotFound, "The stock of setup " + detail::label(setup) + " comes from setup " +
+                                                from.previous.value.toString() + ", which is not in the document");
+    }
+    const std::string what =
+        "The stock of setup " + detail::label(setup) + " (what setup " + detail::label(*previous) + " leaves)";
+
+    // 1. The earlier setup's toolpaths: every operation that is not suppressed, in order, as the key has them.
+    std::vector<OperationId> ids;
+    for (const OperationId& id : previous->operations) {
+        const auto op = cam.operations.find(id);
+        if (op != cam.operations.end() && !op->second.suppressed) {
+            ids.push_back(id);
+        }
+    }
+    Progress toolpathsProgress = ctx.progress.sub(0.4);
+    toolpathsProgress.set(0, "Toolpaths of setup " + detail::label(*previous));
+    auto earlier = earlierToolpaths(parts, snap, resolver, ids, what, toolpathsProgress, ctx);
+    if (!earlier) {
+        return tl::unexpected(earlier.error());
+    }
+    std::vector<ToolpathPtr> toolpaths = std::move(*earlier);
 
     // 2. Its frame and starting stock (its own carried stock, for a chain).
     RAY_CAM_TRY(ctx.cancel.check());
@@ -569,52 +649,46 @@ Result<CarriedPtr> makeCarried(const Parts& parts, const CamSnapshot& snap, cons
     return CarriedPtr(std::move(out));
 }
 
-Result<CarriedPtr> obtainCarried(const Parts& parts, const CamSnapshot& snap, const naming::IResolver& resolver,
-                                 const Setup& setup, JobContext& ctx)
+// A stock kept by `key` in `map` (Shared::carried, Shared::rest): taken from it, waited for while another job makes it
+// (polling this job's own cancel), or made here by `make` and filed (see the header of this file).
+template <class T, class Make>
+Result<std::shared_ptr<const T>> obtainKept(Shared& s, Shared::KeptMap<T>& map, const Hash256& key, JobContext& ctx,
+                                            Make make, const char* what)
 {
-    if (!parts.simulate) {
-        return failure(ErrorCode::InvalidArgument,
-                       "The stock of setup " + detail::label(setup) +
-                           " comes from an earlier setup, and this CAM engine cannot simulate one");
-    }
-    auto key = detail::carriedStockKey(snap, resolver, setup);
-    if (!key) {
-        return tl::unexpected(key.error());
-    }
-    Shared& s = *parts.s;
+    using Ptr = std::shared_ptr<const T>;
     for (;;) {
         RAY_CAM_TRY(ctx.cancel.check());
-        std::shared_ptr<Shared::PendingCarried> pending;
+        std::shared_ptr<Shared::Pending<T>> pending;
         bool mine = false;
         {
             std::lock_guard<std::mutex> lock(s.mutex);
-            if (auto cached = s.carried.find(*key); cached != s.carried.end()) {
+            if (auto cached = map.kept.find(key); cached != map.kept.end()) {
                 cached->second.used = ++s.clock;
-                return cached->second.stock;
+                return cached->second.value;
             }
-            std::shared_ptr<Shared::PendingCarried>& slot = s.carriedRunning[*key];
+            std::shared_ptr<Shared::Pending<T>>& slot = map.running[key];
             if (!slot) {
-                slot = std::make_shared<Shared::PendingCarried>();
+                slot = std::make_shared<Shared::Pending<T>>();
                 mine = true;
             }
             pending = slot;
         }
         if (mine) {
-            Result<CarriedPtr> made = failure(ErrorCode::Internal, "The in-process stock could not be made");
+            Result<Ptr> made = failure(ErrorCode::Internal, std::string(what) + " could not be made");
             try {
-                made = makeCarried(parts, snap, resolver, setup, *key, ctx);
+                made = make();
             } catch (const std::bad_alloc&) {
-                made = failure(ErrorCode::Internal, "Out of memory while simulating the in-process stock");
+                made = failure(ErrorCode::Internal, std::string("Out of memory while making ") + what);
             } catch (...) {
-                made = failure(ErrorCode::Internal, "Unexpected failure while simulating the in-process stock");
+                made = failure(ErrorCode::Internal, std::string("Unexpected failure while making ") + what);
             }
             {
                 std::lock_guard<std::mutex> lock(s.mutex);
                 if (made) {
-                    s.carried[*key] = Shared::CarriedEntry{*made, ++s.clock};
-                    s.trimCarried();
+                    map.kept[key] = Shared::Kept<T>{*made, ++s.clock};
+                    map.trim();
                 }
-                s.carriedRunning.erase(*key);
+                map.running.erase(key);
             }
             {
                 std::lock_guard<std::mutex> lock(pending->mutex);
@@ -624,7 +698,7 @@ Result<CarriedPtr> obtainCarried(const Parts& parts, const CamSnapshot& snap, co
             return made;
         }
         // Another job is making it: wait, answering this job's own cancel.
-        Result<CarriedPtr> theirs = failure(ErrorCode::Internal, "The in-process stock could not be made");
+        Result<Ptr> theirs = failure(ErrorCode::Internal, std::string(what) + " could not be made");
         {
             std::unique_lock<std::mutex> lock(pending->mutex);
             while (!pending->result) {
@@ -642,6 +716,117 @@ Result<CarriedPtr> obtainCarried(const Parts& parts, const CamSnapshot& snap, co
     }
 }
 
+Result<CarriedPtr> obtainCarried(const Parts& parts, const CamSnapshot& snap, const naming::IResolver& resolver,
+                                 const Setup& setup, JobContext& ctx)
+{
+    if (!parts.simulate) {
+        return failure(ErrorCode::InvalidArgument,
+                       "The stock of setup " + detail::label(setup) +
+                           " comes from an earlier setup, and this CAM engine cannot simulate one");
+    }
+    auto key = detail::carriedStockKey(snap, resolver, setup);
+    if (!key) {
+        return tl::unexpected(key.error());
+    }
+    const Hash256 k = *key;
+    return obtainKept<CarriedStock>(
+        *parts.s, parts.s->carried, k, ctx, [&] { return makeCarried(parts, snap, resolver, setup, k, ctx); },
+        "the in-process stock");
+}
+
+// ---------- Rest machining within a setup (stock.h REST STOCK) ----------
+
+// Makes the slices of what the operations `ids` before `op` in `setup` leave, in this job: their toolpaths as a
+// carried stock's are found, the setup's frame and starting stock (a FromSetupStock setup's carried stock), the
+// simulation through them, and the slices.
+Result<RestPtr> makeRest(const Parts& parts, const CamSnapshot& snap, const naming::IResolver& resolver,
+                         const Setup& setup, const Operation& op, const std::vector<OperationId>& ids, JobContext& ctx)
+{
+    const std::string what = "The material " + detail::label(op) + " starts from (what the operations before it in " +
+                             "setup " + detail::label(setup) + " leave)";
+    // 1. Their toolpaths.
+    Progress toolpathsProgress = ctx.progress.sub(0.4);
+    toolpathsProgress.set(0, "Toolpaths before " + detail::label(op));
+    auto earlier = earlierToolpaths(parts, snap, resolver, ids, what, toolpathsProgress, ctx);
+    if (!earlier) {
+        return tl::unexpected(earlier.error());
+    }
+    // 2. The setup's frame and starting stock.
+    RAY_CAM_TRY(ctx.cancel.check());
+    CarriedPtr before;
+    if (std::holds_alternative<FromSetupStock>(setup.stock)) {
+        auto made = obtainCarried(parts, snap, resolver, setup, ctx);
+        if (!made) {
+            return tl::unexpected(made.error());
+        }
+        before = std::move(*made);
+    }
+    SetupResolveOptions options;
+    options.stockSolid = true;
+    options.carried = before.get();
+    JobContext resolveCtx{ctx.cancel, Progress{}};
+    auto resolved = resolveSetup(snap, setup, resolver, resolveCtx, options);
+    if (!resolved) {
+        Error e = resolved.error();
+        e.message = what + ": " + e.message;
+        return tl::unexpected(std::move(e));
+    }
+    // 3. The simulation.
+    Progress simulating = ctx.progress.sub(0.5);
+    simulating.set(0, "Simulating the operations before " + detail::label(op));
+    JobContext simCtx{ctx.cancel, simulating};
+    SimulateSetupRequest request{snap, resolver, setup, *resolved, *earlier, kCarriedStockCellMm};
+    auto solid = parts.simulate(request, simCtx);
+    if (!solid) {
+        Error e = solid.error();
+        if (e.code != ErrorCode::Cancelled) {
+            e.message = what + " could not be simulated: " + e.message;
+        }
+        return tl::unexpected(std::move(e));
+    }
+    simulating.set(1);
+    // 4. The slices (stock.h SLICES, no top pad: the same frame). No material left at all: one empty level.
+    Progress slicing = ctx.progress.sub(0.1);
+    JobContext sliceCtx{ctx.cancel, slicing};
+    if (solid->positions.empty() || solid->indices.empty()) {
+        detail::StockSlices none;
+        none.emplace_back(resolved->stockBounds.min.z, std::vector<kernel::ProfileLoop>{});
+        return std::make_shared<const detail::StockSlices>(std::move(none));
+    }
+    auto slices = detail::carriedSlices(*solid, resolved->stockBounds, kCarriedStockCellMm, 0.0, sliceCtx);
+    if (!slices) {
+        Error e = slices.error();
+        if (e.code != ErrorCode::Cancelled) {
+            e.message = what + " could not be sliced: " + e.message;
+        }
+        return tl::unexpected(std::move(e));
+    }
+    slicing.set(1);
+    return std::make_shared<const detail::StockSlices>(std::move(*slices));
+}
+
+Result<RestPtr> obtainRest(const Parts& parts, const CamSnapshot& snap, const naming::IResolver& resolver,
+                           const Setup& setup, const Operation& op, JobContext& ctx)
+{
+    if (!parts.simulate) {
+        return failure(ErrorCode::InvalidArgument,
+                       detail::label(op) +
+                           " machines what the operations before it leave, and this CAM engine cannot simulate them");
+    }
+    auto key = detail::restStockKey(snap, resolver, op.id);
+    if (!key) {
+        return tl::unexpected(key.error());
+    }
+    if (!*key) {
+        return RestPtr{}; // nothing before it: the setup's own stock (needsRest says so first)
+    }
+    const Hash256 k = **key;
+    const std::vector<OperationId> ids = detail::earlierOperations(*snap.cam, setup, op.id);
+    return obtainKept<detail::StockSlices>(
+        *parts.s, parts.s->rest, k, ctx, [&] { return makeRest(parts, snap, resolver, setup, op, ids, ctx); },
+        "the material left by the operations before it");
+}
+
 class Engine final : public ICamEngine {
 public:
     Engine(IJobSystem& jobs, std::shared_ptr<const OperationRegistry> types, CamSnapshotFn snapshot,
@@ -651,7 +836,8 @@ public:
         resolveGeometry_ =
             options.resolveGeometry ? std::move(options.resolveGeometry) : ResolveGeometryFn(&resolveSetupGeometry);
         s_->capacity = std::max<std::size_t>(options.cacheEntries, 1);
-        s_->carriedCapacity = std::max<std::size_t>(options.carriedEntries, 1);
+        s_->carried.capacity = std::max<std::size_t>(options.carriedEntries, 1);
+        s_->rest.capacity = kRestEntries;
         if (!types_) {
             types_ = std::make_shared<const OperationRegistry>();
         }
@@ -862,7 +1048,7 @@ public:
                         return out; // its warnings are those of this exact input
                     }
                 }
-                auto prepared = prepare(snap, *resolver, parts, id, ctx, 0.1, 0.9);
+                auto prepared = prepare(snap, *resolver, parts, id, ctx, weightsOf(parts, snap, id));
                 if (!prepared) {
                     if (prepared.error().code == ErrorCode::Cancelled) {
                         return tl::unexpected(prepared.error());

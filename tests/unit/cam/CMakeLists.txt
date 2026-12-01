@@ -280,6 +280,7 @@ add_executable(ray_cam_adaptive2d_tests
     adaptive2d_test.cpp
     adaptive2d_test_util.h
     pocket2d_test_util.h
+    rest_test.cpp # rest machining within a setup (gap A2): adaptive2d and pocket2d, src/cam/ops/rest.h
     toolpath_dump.h
 )
 target_link_libraries(ray_cam_adaptive2d_tests PRIVATE ray_cam_invariants ray_api ray_store ray_doc ray_cam ray_sim
@@ -351,6 +352,7 @@ add_executable(ray_cam_carried_tests
     carried_bp1_test.cpp
     carried_engine_test.cpp
     carried_stock_test.cpp
+    rest_engine_test.cpp # rest machining within a setup (gap A2) through the engine, the same stand-in simulator
 )
 target_link_libraries(ray_cam_carried_tests PRIVATE ray_api ray_render ray_store ray_doc ray_cam ray_sim ray_post
     ray_naming ray_kernel ray_lib ray_core Catch2::Catch2WithMain)
