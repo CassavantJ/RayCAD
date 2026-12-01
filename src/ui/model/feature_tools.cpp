@@ -895,6 +895,7 @@ void FeatureToolModel::open(const QString& type, std::optional<FeatureId> editId
     values_.clear();
     regionPicks_.clear();
     pointPicks_.clear();
+    datumPoints_.clear();
     edges_ = QJsonArray();
     storedRefs_ = QJsonArray();
     located_.clear();
@@ -1389,8 +1390,13 @@ void FeatureToolModel::loadFeature(const doc::Feature& f)
             }
             if (p.contains(QStringLiteral("angle")))
                 values_[QStringLiteral("angle")] = storedText(p.value(QStringLiteral("angle")), true);
-            for (const QJsonValue& pt : p.value(QStringLiteral("points")).toArray())
-                edges_.append(pt.toObject().value(QStringLiteral("vertex")).toObject());
+            for (const QJsonValue& pt : p.value(QStringLiteral("points")).toArray()) {
+                const QJsonObject o = pt.toObject();
+                if (o.contains(QStringLiteral("datum")))
+                    datumPoints_.append(QStringLiteral("datum:") + o.value(QStringLiteral("datum")).toString());
+                else
+                    edges_.append(o.value(QStringLiteral("vertex")).toObject());
+            }
             if (p.contains(QStringLiteral("face")))
                 edges_.append(p.value(QStringLiteral("face")).toObject());
         }
@@ -1404,8 +1410,13 @@ void FeatureToolModel::loadFeature(const doc::Feature& f)
             faceRef_ = p.value(QStringLiteral("face")).toObject();
         } else if (p.contains(QStringLiteral("points"))) {
             values_[QStringLiteral("mode")] = QStringLiteral("points");
-            for (const QJsonValue& pt : p.value(QStringLiteral("points")).toArray())
-                edges_.append(pt.toObject().value(QStringLiteral("vertex")).toObject());
+            for (const QJsonValue& pt : p.value(QStringLiteral("points")).toArray()) {
+                const QJsonObject o = pt.toObject();
+                if (o.contains(QStringLiteral("datum")))
+                    datumPoints_.append(QStringLiteral("datum:") + o.value(QStringLiteral("datum")).toString());
+                else
+                    edges_.append(o.value(QStringLiteral("vertex")).toObject());
+            }
         } else {
             values_[QStringLiteral("mode")] = QStringLiteral("planes");
             const QJsonArray planes = p.value(QStringLiteral("planes")).toArray();
@@ -2055,6 +2066,8 @@ void FeatureToolModel::setValue(const QString& key, const QVariant& value)
                (sweepType(type_) && key == QLatin1String("extent")) ||
                (type_ == QLatin1String("fillet") && key == QLatin1String("mode"))) {
         // What the view picks changed (a face for the plane, an edge for the direction...): the old picks go.
+        if (key == QLatin1String("mode"))
+            datumPoints_.clear();
         ++edgeSerial_;
         edgesPending_ = false;
         faceRef_ = QJsonObject();
@@ -2073,6 +2086,7 @@ void FeatureToolModel::clearPicks()
 {
     regionPicks_.clear();
     pointPicks_.clear();
+    datumPoints_.clear();
     if (blendType(type_) || gapType(type_)) {
         ++edgeSerial_;
         edgesPending_ = false;
@@ -2381,11 +2395,13 @@ Result<std::string> FeatureToolModel::propsJson() const
                     return fail(trf("'angle' is empty: give an angle"));
             } else if (mode == QLatin1String("three_points")) {
                 const std::vector<QJsonObject> points = picks("vertex");
-                if (points.size() < 3)
-                    return fail(trf("Pick three vertices in the view"));
+                if (points.size() + static_cast<std::size_t>(datumPoints_.size()) < 3)
+                    return fail(trf("Pick three vertices or datum points in the view"));
                 QJsonArray list;
-                for (std::size_t i = 0; i < 3; ++i)
+                for (std::size_t i = 0; i < points.size() && list.size() < 3; ++i)
                     list.append(QJsonObject{{QStringLiteral("vertex"), points[i]}});
+                for (qsizetype i = 0; i < datumPoints_.size() && list.size() < 3; ++i)
+                    list.append(QJsonObject{{QStringLiteral("datum"), datumPoints_.at(i).mid(6)}});
                 p.insert(QStringLiteral("points"), list);
             } else if (mode == QLatin1String("tangent")) {
                 if (faces.empty())
@@ -2401,10 +2417,14 @@ Result<std::string> FeatureToolModel::propsJson() const
                                                           : trf("Select a cylindrical face in the view"));
             p.insert(mode, faceRef_);
         } else if (mode == QLatin1String("points")) {
-            if (edges_.size() < 2)
-                return fail(trf("Pick two vertices in the view"));
-            p.insert(QStringLiteral("points"), QJsonArray{QJsonObject{{QStringLiteral("vertex"), edges_.at(0)}},
-                                                          QJsonObject{{QStringLiteral("vertex"), edges_.at(1)}}});
+            if (edges_.size() + datumPoints_.size() < 2)
+                return fail(trf("Pick two vertices or datum points in the view"));
+            QJsonArray list;
+            for (qsizetype i = 0; i < edges_.size() && list.size() < 2; ++i)
+                list.append(QJsonObject{{QStringLiteral("vertex"), edges_.at(i)}});
+            for (qsizetype i = 0; i < datumPoints_.size() && list.size() < 2; ++i)
+                list.append(QJsonObject{{QStringLiteral("datum"), datumPoints_.at(i).mid(6)}});
+            p.insert(QStringLiteral("points"), list);
         } else {
             p.insert(QStringLiteral("planes"),
                      QJsonArray{*planeProp(values_.value(QStringLiteral("plane1")).toString(), QJsonObject()),
@@ -2949,6 +2969,40 @@ QString FeatureToolModel::endPick() const
                                                                                         : trf("A face");
 }
 
+QString FeatureToolModel::datumWanted() const
+{
+    if (!active())
+        return {};
+    const QString mode = values_.value(QStringLiteral("mode")).toString();
+    if (type_ == QLatin1String("linear_pattern") || type_ == QLatin1String("circular_pattern") ||
+        (type_ == QLatin1String("datum_plane") && mode == QLatin1String("angle")))
+        return QStringLiteral("axis");
+    if ((type_ == QLatin1String("datum_plane") && mode == QLatin1String("three_points")) ||
+        (type_ == QLatin1String("datum_axis") && mode == QLatin1String("points")))
+        return QStringLiteral("point");
+    return {};
+}
+
+bool FeatureToolModel::takeDatum(const QString& key, bool point)
+{
+    const QString wanted = datumWanted();
+    if (wanted.isEmpty() || point != (wanted == QLatin1String("point")) || !key.startsWith(QLatin1String("datum:")))
+        return false;
+    if (editId_ && key.mid(6) == idText(editId_->value))
+        return false; // not the datum being edited
+    if (!point) {
+        setValue(type_ == QLatin1String("linear_pattern") ? QStringLiteral("direction") : QStringLiteral("axis"), key);
+        return true;
+    }
+    if (datumPoints_.contains(key))
+        datumPoints_.removeAll(key);
+    else
+        datumPoints_.append(key);
+    emit picksChanged();
+    schedulePreview();
+    return true;
+}
+
 QVariantList FeatureToolModel::datumAxes() const
 {
     QVariantList out;
@@ -3040,14 +3094,14 @@ int FeatureToolModel::pickCount() const
     if (blendType(type_))
         return edges_.size();
     if (datumMode(type_, values_))
-        return static_cast<int>(edges_.size());
+        return static_cast<int>(edges_.size() + datumPoints_.size());
     if (type_ == QLatin1String("datum_plane"))
         return faceRef_.isEmpty() ? 0 : 1;
     if (gapType(type_)) {
         const PickSpec spec = pickSpecOf(type_, values_);
         if (!spec.any())
             return 0;
-        return spec.single ? (faceRef_.isEmpty() ? 0 : 1) : static_cast<int>(edges_.size());
+        return spec.single ? (faceRef_.isEmpty() ? 0 : 1) : static_cast<int>(edges_.size() + datumPoints_.size());
     }
     return 0;
 }
@@ -3078,7 +3132,7 @@ QString FeatureToolModel::pickText() const
             edges += kind == QLatin1String("edge") ? 1 : 0;
             vertices += kind == QLatin1String("vertex") ? 1 : 0;
         }
-        if (edges_.isEmpty())
+        if (edges_.isEmpty() && datumPoints_.isEmpty())
             return trf("Nothing selected");
         QStringList parts;
         if (faces > 0)
@@ -3087,6 +3141,9 @@ QString FeatureToolModel::pickText() const
             parts << (edges == 1 ? trf("1 edge") : trf("%1 edges").arg(edges));
         if (vertices > 0)
             parts << (vertices == 1 ? trf("1 vertex") : trf("%1 vertices").arg(vertices));
+        if (!datumPoints_.isEmpty())
+            parts << (datumPoints_.size() == 1 ? trf("1 datum point")
+                                               : trf("%1 datum points").arg(datumPoints_.size()));
         return parts.join(QStringLiteral(", "));
     }
     if (type_ == QLatin1String("datum_plane"))
@@ -3139,7 +3196,7 @@ QString FeatureToolModel::pickHint() const
             return trf("Select a straight or round edge in the view");
         if (mode == QLatin1String("face"))
             return trf("Select a cylindrical or conical face in the view");
-        return trf("Click two vertices in the view (Shift adds)");
+        return trf("Click two vertices or datum points in the view (Shift adds)");
     }
     if (type_ == QLatin1String("datum_point")) {
         const QString mode = values_.value(QStringLiteral("mode")).toString();

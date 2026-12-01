@@ -1690,6 +1690,88 @@ TEST_CASE("datum planes are drawn in the view, hidden by their eye, and picked w
     w.checkNoWarnings();
 }
 
+TEST_CASE("datum axes and points are picked by clicking them in the view where a tool asks for one", "[model][datum]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.newDocument();
+    firstExtrude(w, "10 mm");
+    w.commit();
+    // A datum axis along Z (the XZ and YZ planes), and two datum points above the block.
+    openTool(w, "model.tool.datumAxis", "datum_axis");
+    w.tool()->setValue(QStringLiteral("mode"), QStringLiteral("planes"));
+    w.previewed();
+    w.commit();
+    const FeatureId axis = w.document()->state()->features.back().id;
+    std::vector<FeatureId> points;
+    for (const Vec3& p : {Vec3{40, 0, 20}, Vec3{40, 25, 20}}) {
+        openTool(w, "model.tool.datumPoint", "datum_point");
+        w.tool()->setValue(QStringLiteral("mode"), QStringLiteral("xyz"));
+        w.tool()->setValue(QStringLiteral("x"), QStringLiteral("%1 mm").arg(p.x));
+        w.tool()->setValue(QStringLiteral("y"), QStringLiteral("%1 mm").arg(p.y));
+        w.tool()->setValue(QStringLiteral("z"), QStringLiteral("%1 mm").arg(p.z));
+        w.previewed();
+        w.commit();
+        points.push_back(w.document()->state()->features.back().id);
+    }
+    const auto key = [](const FeatureId& id) {
+        return QStringLiteral("datum:") + QString::fromStdString(id.value.toString());
+    };
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            return !w.tree()->busy() && w.tree()->datumLines().has(key(axis) + QStringLiteral(":axis")) &&
+                   w.tree()->datumLines().has(key(points[1]) + QStringLiteral(":point"));
+        },
+        kTimeoutMs));
+    w.view()->setStandardView(QStringLiteral("iso"));
+    w.view()->fitAll();
+    w.settle();
+    const QPointF onAxis = w.view()->mapFromScene(w.sceneOf(Vec3{0, 0, 15}));
+    // Nothing asks for an axis: a click there picks nothing.
+    CHECK(!w.tree()->pickDatumAt(onAxis.x(), onAxis.y()));
+
+    // The circular pattern asks for an axis: a click on the datum axis makes it the pattern's axis.
+    openTool(w, "model.tool.circularPattern", "circular_pattern");
+    CHECK(w.tool()->datumWanted() == QStringLiteral("axis"));
+    w.settle();
+    // Below the block, clear of the panel.
+    const Vec3 below{0, 0, -15};
+    QQuickItem* panel = w.find(QStringLiteral("featurePanel"));
+    REQUIRE(!panel->mapRectToScene(QRectF(0, 0, panel->width(), panel->height())).contains(w.sceneOf(below)));
+    w.clickScene(w.sceneOf(below));
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->values().value(QStringLiteral("axis")).toString() == key(axis); },
+                            5000));
+    w.tool()->cancel();
+    w.settle();
+
+    // A datum axis through two points: clicks on the datum points pick them, a second click unpicks.
+    openTool(w, "model.tool.datumAxis", "datum_axis");
+    w.tool()->setValue(QStringLiteral("mode"), QStringLiteral("points"));
+    CHECK(w.tool()->datumWanted() == QStringLiteral("point"));
+    const Vec3 first{40, 0, 20};
+    panel = w.find(QStringLiteral("featurePanel"));
+    const QRectF panelRect = panel->mapRectToScene(QRectF(0, 0, panel->width(), panel->height()));
+    REQUIRE(!panelRect.contains(w.sceneOf(first)));
+    REQUIRE(!panelRect.contains(w.sceneOf(Vec3{40, 25, 20})));
+    w.clickScene(w.sceneOf(first));
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->datumPoints().size() == 1; }, 5000));
+    w.clickScene(w.sceneOf(first));
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->datumPoints().isEmpty(); }, 5000));
+    w.clickScene(w.sceneOf(first));
+    w.clickScene(w.sceneOf(Vec3{40, 25, 20}));
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->datumPoints().size() == 2; }, 5000));
+    CHECK(w.tool()->datumPoints() == QStringList{key(points[0]), key(points[1])});
+    CHECK(w.tool()->pickText() == QStringLiteral("2 datum points"));
+    const auto props = w.tool()->propsJson();
+    REQUIRE(props.has_value());
+    CHECK(props->find(points[0].value.toString()) != std::string::npos);
+    w.previewed();
+    w.commit();
+    w.settle();
+    CHECK(w.document()->state()->features.back().type == "datum_axis");
+    w.checkNoWarnings();
+}
+
 TEST_CASE("editing an extrude shows the model before it under the preview; cancel shows the part again",
           "[model][edit]")
 {

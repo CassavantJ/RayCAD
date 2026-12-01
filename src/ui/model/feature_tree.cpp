@@ -6,6 +6,7 @@
 #include "../sketch/sketch_geom.h"
 #include "../sketch/sketch_mode.h"
 #include "../viewport_item.h"
+#include "../viewport_navigation.h"
 #include "directedit_tool.h"
 #include "feature_tools.h"
 #include "model_util.h"
@@ -240,6 +241,11 @@ void FeatureTreeModel::setFeatureTool(FeatureToolModel* tool)
     if (tool_) {
         // The datum plane tool asks for a plane, and leaves the datum it edits to its own preview.
         connect(tool_, &FeatureToolModel::activeChanged, this, [this] { updateDatumLines(); });
+        // An axis or a point asked for: the datum axes or points are drawn as pickable.
+        connect(tool_, &FeatureToolModel::valuesChanged, this, [this] {
+            if (tool_->datumWanted() != marksWanted_)
+                drawDatums();
+        });
     }
 }
 
@@ -264,7 +270,7 @@ void FeatureTreeModel::setView(QObject* view)
 bool FeatureTreeModel::eventFilter(QObject* watched, QEvent* event)
 {
     // A click (not a drag) on a datum plane where a plane is asked for picks it; the view still gets the click.
-    if (watched == view_ && planeWanted()) {
+    if (watched == view_ && (planeWanted() || (tool_ && !tool_->datumWanted().isEmpty()))) {
         if (event->type() == QEvent::MouseButtonPress) {
             auto* m = static_cast<QMouseEvent*>(event);
             pressed_ = m->button() == Qt::LeftButton;
@@ -1143,19 +1149,22 @@ void FeatureTreeModel::drawDatums()
     const Vec3 centre =
         box ? Vec3{(box->min.x + box->max.x) / 2, (box->min.y + box->max.y) / 2, (box->min.z + box->max.z) / 2}
             : Vec3{0, 0, 0};
+    marksWanted_ = tool_ ? tool_->datumWanted() : QString();
     for (const DatumMark& m : marks_) {
         const QString base = QStringLiteral("datum:") + idText(m.id.value);
+        const bool pickable = marksWanted_ == (m.point ? QLatin1String("point") : QLatin1String("axis"));
+        const render::Token markColour = pickable ? render::Token::Accent : render::Token::AccentThinLine;
         if (m.point) {
             const double s = datumHalf_ * 0.04;
             std::vector<Vec3> segs{sub(m.at, Vec3{s, 0, 0}), add(m.at, Vec3{s, 0, 0}), sub(m.at, Vec3{0, s, 0}),
                                    add(m.at, Vec3{0, s, 0}), sub(m.at, Vec3{0, 0, s}), add(m.at, Vec3{0, 0, s})};
-            datumLines_->set(base + QStringLiteral(":point"), std::move(segs), colour, 2.0f);
+            datumLines_->set(base + QStringLiteral(":point"), std::move(segs), markColour, pickable ? 3.0f : 2.0f);
         } else {
             // Centred on the point of the axis nearest the model's centre.
             const Vec3 c = add(m.at, mul(m.dir, dot(sub(centre, m.at), m.dir)));
             const double h = datumHalf_;
-            datumLines_->set(base + QStringLiteral(":axis"), {sub(c, mul(m.dir, h)), add(c, mul(m.dir, h))}, colour,
-                             1.5f, true);
+            datumLines_->set(base + QStringLiteral(":axis"), {sub(c, mul(m.dir, h)), add(c, mul(m.dir, h))}, markColour,
+                             pickable ? 2.5f : 1.5f, true);
         }
         keys.insert(base);
     }
@@ -1190,11 +1199,65 @@ std::optional<FeatureId> FeatureTreeModel::datumAt(const render::Ray& ray) const
     return best;
 }
 
+std::optional<FeatureId> FeatureTreeModel::markAt(qreal x, qreal y, bool point) const
+{
+    auto* view = qobject_cast<ViewportItem*>(view_.data());
+    if (view == nullptr || view->width() <= 0 || view->height() <= 0)
+        return std::nullopt;
+    const std::optional<Box3> box = scene_ ? modelBox(*scene_) : std::nullopt;
+    const Vec3 centre =
+        box ? Vec3{(box->min.x + box->max.x) / 2, (box->min.y + box->max.y) / 2, (box->min.z + box->max.z) / 2}
+            : Vec3{0, 0, 0};
+    const auto toView = [&](Vec3 world) {
+        return nav::project(view->camera(), world, view->width(), view->height());
+    };
+    const QPointF at(x, y);
+    std::optional<FeatureId> best;
+    double bestD = 8; // pixels
+    for (const DatumMark& m : marks_) {
+        if (m.point != point)
+            continue;
+        double d = 0;
+        if (m.point) {
+            const auto v = toView(m.at);
+            if (!v)
+                continue;
+            d = std::hypot(v->x() - x, v->y() - y);
+        } else {
+            // The segment drawn (drawDatums): centred on the axis's point nearest the model's centre.
+            const Vec3 c = add(m.at, mul(m.dir, dot(sub(centre, m.at), m.dir)));
+            const auto a = toView(sub(c, mul(m.dir, datumHalf_)));
+            const auto b = toView(add(c, mul(m.dir, datumHalf_)));
+            if (!a || !b)
+                continue;
+            const QPointF ab = *b - *a;
+            const double len2 = QPointF::dotProduct(ab, ab);
+            const double t = len2 > 0 ? std::clamp(QPointF::dotProduct(at - *a, ab) / len2, 0.0, 1.0) : 0.0;
+            const QPointF q = *a + ab * t;
+            d = std::hypot(q.x() - x, q.y() - y);
+        }
+        if (d <= bestD) {
+            bestD = d;
+            best = m.id;
+        }
+    }
+    return best;
+}
+
 bool FeatureTreeModel::pickDatumAt(qreal x, qreal y)
 {
     auto* view = qobject_cast<ViewportItem*>(view_.data());
-    if (view == nullptr || view->width() <= 0 || view->height() <= 0 || !planeWanted())
+    if (view == nullptr || view->width() <= 0 || view->height() <= 0)
         return false;
+    if (!planeWanted()) {
+        // Feature gap B9: an axis or a point asked for.
+        const QString wanted = tool_ ? tool_->datumWanted() : QString();
+        if (wanted.isEmpty())
+            return false;
+        const bool point = wanted == QLatin1String("point");
+        const std::optional<FeatureId> mark = markAt(x, y, point);
+        return mark && tool_->takeDatum(QStringLiteral("datum:") + idText(mark->value), point);
+    }
     const render::Ray ray =
         render::cameraRay(view->camera(), x, y, static_cast<int>(view->width()), static_cast<int>(view->height()));
     const std::optional<FeatureId> datum = datumAt(ray);

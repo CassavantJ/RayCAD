@@ -208,6 +208,12 @@ public:
     const std::vector<api::feature_edit::Region>& regions() const { return regions_; }
     // The props the panel would commit now (canonical-free JSON object text), or the reason it cannot.
     Result<std::string> propsJson() const;
+    // Feature gap B9: what a click on a datum axis or point in the view gives the open tool ("axis", "point" or
+    // empty), and the click itself (key "datum:<id>"): an axis becomes the tool's axis or direction, a point is
+    // picked, or unpicked. True if the tool took it.
+    QString datumWanted() const;
+    bool takeDatum(const QString& key, bool point);
+    const QStringList& datumPoints() const { return datumPoints_; }
 
 signals:
     void activeChanged();
@@ -312,6 +318,7 @@ private:
     QJsonArray edges_;             // TopoRef JSON objects: the stored ones kept (editing), then the selected ones
     std::vector<Vec3> edgePoints_; // where each selected edge was picked (for the radius handle)
     QJsonObject faceRef_;          // datum plane on a face
+    QStringList datumPoints_;      // feature gap B9: the datum points picked ("datum:<id>"), after the vertices
     QJsonArray entityPicks_;       // a rib's lines (kept from its props; empty: every line of the sketch)
     QJsonArray pathEdges_;         // a sweep's path of model edges (kept from its props)
     std::uint64_t edgeSerial_ = 0;
