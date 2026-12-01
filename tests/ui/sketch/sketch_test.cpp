@@ -787,3 +787,65 @@ TEST_CASE("snap to grid: toggled while sketching, kept, points on the grid's cro
     REQUIRE(w.run("sketch.mode.finish"));
     w.checkNoWarnings();
 }
+
+// Text through its panel (a click, then Apply), a chamfered corner and an arc slot, from their commands: each one undo
+// step, and the sketch still solves without a conflict.
+TEST_CASE("text, chamfer and arc slot in the window", "[sketch][newtools]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.newDocument();
+    REQUIRE(w.run("sketch.mode.new"));
+    REQUIRE(QTest::qWaitFor([&] { return w.find(QStringLiteral("sketchPlane.xy")) != nullptr; }, 5000));
+    w.click(w.find(QStringLiteral("sketchPlane.xy")));
+    REQUIRE(QTest::qWaitFor([&] { return w.sketch()->active(); }, 10000));
+    w.frame({-20, -25}, {60, 30});
+
+    REQUIRE(w.run("sketch.tool.text"));
+    CHECK(w.sketch()->tool() == QStringLiteral("text"));
+    QQuickItem* panel = w.find(QStringLiteral("sketchOperationPanel"));
+    REQUIRE(panel != nullptr);
+    CHECK(panel->isVisible());
+    CHECK(!w.sketch()->applyText().isEmpty()); // nowhere to put it yet
+    w.sketch()->setTextString(QStringLiteral("RC"));
+    w.sketch()->setTextHeight(QStringLiteral("8 mm"));
+    w.moveTo({1, 1});
+    CHECK(!w.sketch()->overlay().lines.empty()); // the preview follows the pointer
+    w.clickAt({1, 1});
+    CHECK(w.sketch()->textPlaced());
+    w.shot("sketch_text_panel");
+    CHECK(w.sketch()->applyText().isEmpty());
+    REQUIRE(w.settled());
+    CHECK(!w.sketch()->textPlaced());
+    const int afterText = w.sketch()->entityCount();
+    CHECK(afterText > 20);
+    CHECK(w.sketch()->status() == QStringLiteral("under"));
+
+    REQUIRE(w.run("sketch.tool.rectangle"));
+    w.clickAt({20, -2});
+    w.clickAt({40, 15});
+    REQUIRE(w.settled());
+    REQUIRE(w.run("sketch.tool.chamfer"));
+    w.clickAt({40, 15});
+    REQUIRE(w.settled());
+    CHECK(count(w.sketch()->model(), sketch::ConstraintType::Distance) == 2);
+    CHECK(w.sketch()->status() == QStringLiteral("under"));
+
+    REQUIRE(w.run("sketch.tool.slotArc"));
+    w.clickAt({0, -15});
+    w.clickAt({10, -15});
+    constexpr double pi = 3.14159265358979323846;
+    for (int i = 1; i <= 6; ++i)
+        w.moveTo({10 * std::cos(pi / 2 * i / 6), -15 + 10 * std::sin(pi / 2 * i / 6)});
+    w.clickAt({0, -5});
+    w.clickAt({0, -3}); // half width 2
+    REQUIRE(w.settled());
+    int arcs = 0;
+    for (const sketch::Entity& e : w.sketch()->model().entities)
+        arcs += std::holds_alternative<sketch::Arc>(e.geom) ? 1 : 0;
+    CHECK(arcs == 5);
+    CHECK(w.sketch()->status() == QStringLiteral("under"));
+    w.shot("sketch_text_chamfer_slot");
+    REQUIRE(w.run("sketch.mode.finish"));
+    w.checkNoWarnings();
+}

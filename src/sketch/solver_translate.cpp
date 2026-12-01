@@ -37,6 +37,14 @@ public:
         add(new GCS::ConstraintCurveValue(a.end, a.end.y, a, a.endAngle));
     }
 
+    void ellipseRules(GCS::Ellipse& e, GCS::Point& majorEnd)
+    {
+        // The major axis end point lies at the end of the positive major semi-axis (FreeCAD's internal alignment).
+        tag_ = 0;
+        add(new GCS::ConstraintInternalAlignmentPoint2Ellipse(e, majorEnd, GCS::EllipsePositiveMajorX));
+        add(new GCS::ConstraintInternalAlignmentPoint2Ellipse(e, majorEnd, GCS::EllipsePositiveMajorY));
+    }
+
     Status constraint(int tag, const Constraint& c)
     {
         tag_ = tag;
@@ -90,6 +98,10 @@ public:
                 equal(circle(0).rad, circle(1).rad);
                 return {};
             }
+            if (is({EntityKind::Ellipse, EntityKind::Ellipse})) { // equal minor radii
+                equal(g(0).ellipse.radmin, g(1).ellipse.radmin);
+                return {};
+            }
             break;
         case ConstraintType::Symmetric:
             if (is({EntityKind::Point, EntityKind::Point, EntityKind::Line})) {
@@ -128,6 +140,10 @@ public:
                     add(new GCS::ConstraintPointOnLine(pt(i), line(1 - i)));
                     return {};
                 }
+                if (kind(1 - i) == EntityKind::Ellipse) {
+                    add(new GCS::ConstraintPointOnEllipse(pt(i), g(1 - i).ellipse));
+                    return {};
+                }
                 if (isCircular(kind(1 - i))) {
                     // addConstraintPointOnCircle / addConstraintPointOnArc: a P2PDistance to the centre.
                     GCS::Circle& cl = circle(1 - i);
@@ -163,6 +179,14 @@ public:
         }
         case ConstraintType::Radius:
         case ConstraintType::Diameter:
+            if (count(1) && kind(0) == EntityKind::Ellipse) { // the minor radius
+                if (!(c.value > 0)) {
+                    return tl::unexpected(invalid(what() + " needs a positive value"));
+                }
+                add(new GCS::ConstraintEqual(g(0).ellipse.radmin, value(),
+                                             c.type == ConstraintType::Radius ? 1.0 : 0.5));
+                return {};
+            }
             if (count(1) && isCircular(kind(0))) {
                 if (!(c.value > 0)) {
                     return tl::unexpected(invalid(what() + " needs a positive value"));
@@ -271,6 +295,12 @@ private:
     {
         if (count(2)) {
             for (int i = 0; i < 2; ++i) {
+                if (kind(i) == EntityKind::Line && kind(1 - i) == EntityKind::Ellipse) {
+                    add(new GCS::ConstraintEllipseTangentLine(line(i), g(1 - i).ellipse));
+                    return {};
+                }
+            }
+            for (int i = 0; i < 2; ++i) {
                 if (kind(i) == EntityKind::Line && isCircular(kind(1 - i))) {
                     // addConstraintTangent(Line&, Circle&) / (Line&, Arc&): centre-to-line distance = radius.
                     GCS::Circle& cl = circle(1 - i);
@@ -350,6 +380,12 @@ private:
                 for (SketchEntId id : std::get<Spline>(ent.geom).controlPoints) {
                     fixPoint(m_.geo[static_cast<std::size_t>(m_.pointIndex(id))].point);
                 }
+                break;
+            case EntityKind::Ellipse:
+                // The centre, the focus and the minor radius: its 5 degrees of freedom (the major end follows).
+                fixPoint(e.ellipse.center);
+                fixPoint(e.ellipse.focus1);
+                equal(e.ellipse.radmin, constant(*e.ellipse.radmin));
                 break;
             case EntityKind::Slot: {
                 const auto& s = std::get<Slot>(ent.geom);
@@ -433,6 +469,7 @@ Result<std::unique_ptr<GcsModel>> buildModel(const Sketch& input)
             count += 1;
             break;
         case EntityKind::Arc:
+        case EntityKind::Ellipse:
             count += 3;
             break;
         default:
@@ -456,7 +493,7 @@ Result<std::unique_ptr<GcsModel>> buildModel(const Sketch& input)
             g.firstParam = static_cast<int>(next);
             m->params[next] = c->radius;
             next += 1;
-        } else if (std::holds_alternative<Arc>(e.geom)) {
+        } else if (std::holds_alternative<Arc>(e.geom) || std::holds_alternative<Ellipse>(e.geom)) {
             g.firstParam = static_cast<int>(next);
             next += 3;
         }
@@ -474,6 +511,23 @@ Result<std::unique_ptr<GcsModel>> buildModel(const Sketch& input)
         } else if (const auto* c = std::get_if<Circle>(&e.geom)) {
             g.circle.center = pointGeo(c->center);
             g.circle.rad = &m->params[static_cast<std::size_t>(g.firstParam)];
+        } else if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
+            // focus1 = centre + (major end - centre) / a * sqrt(a^2 - b^2): on the major axis, towards the major end.
+            g.ellipse.center = pointGeo(el->center);
+            double* own = &m->params[static_cast<std::size_t>(g.firstParam)];
+            g.ellipse.focus1 = GCS::Point(own, own + 1);
+            g.ellipse.radmin = own + 2;
+            const GCS::Point mEnd = pointGeo(el->majorEnd);
+            const double cx = *g.ellipse.center.x;
+            const double cy = *g.ellipse.center.y;
+            const double dx = *mEnd.x - cx;
+            const double dy = *mEnd.y - cy;
+            const double a = dmath::sqrt(dx * dx + dy * dy);
+            const double b = el->minorRadius;
+            const double f = a > b ? dmath::sqrt(a * a - b * b) : 0.0;
+            own[0] = a > 0 ? cx + dx / a * f : cx;
+            own[1] = a > 0 ? cy + dy / a * f : cy;
+            own[2] = b;
         } else if (const auto* a = std::get_if<Arc>(&e.geom)) {
             // PlaneGCS arcs run counter-clockwise from start to end; a clockwise arc is the same arc reversed.
             const SketchEntId from = a->ccw ? a->start : a->end;
@@ -511,9 +565,13 @@ Result<std::unique_ptr<GcsModel>> buildModel(const Sketch& input)
 Status emitConstraints(GcsModel& m, const ConstraintSink& sink)
 {
     Emitter emit(m, sink);
-    for (EntityGeo& g : m.geo) {
+    for (std::size_t i = 0; i < m.geo.size(); ++i) {
+        EntityGeo& g = m.geo[i];
         if (g.kind == EntityKind::Arc) {
             emit.arcRules(g.arc);
+        } else if (g.kind == EntityKind::Ellipse) {
+            const auto& el = std::get<Ellipse>(m.sketch.entities[i].geom);
+            emit.ellipseRules(g.ellipse, m.geo[static_cast<std::size_t>(m.pointIndex(el.majorEnd))].point);
         }
     }
     for (std::size_t i = 0; i < m.sketch.constraints.size(); ++i) {
@@ -565,6 +623,8 @@ Sketch writeBack(const GcsModel& m)
             p->p.y = *g.point.y;
         } else if (auto* c = std::get_if<Circle>(&e.geom)) {
             c->radius = *g.circle.rad;
+        } else if (auto* el = std::get_if<Ellipse>(&e.geom)) {
+            el->minorRadius = *g.ellipse.radmin;
         }
     }
     const EntityIndex index(out);

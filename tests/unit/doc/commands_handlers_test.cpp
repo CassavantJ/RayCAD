@@ -83,8 +83,12 @@ TEST_CASE("the built-in registry has the seven model commands and document.impor
                                                         "feature.chamfer.edit",
                                                         "feature.circular_pattern.add", // feature gap 7
                                                         "feature.circular_pattern.edit",
+                                                        "feature.datum_axis.add", // feature gap B9
+                                                        "feature.datum_axis.edit",
                                                         "feature.datum_plane.add",
                                                         "feature.datum_plane.edit",
+                                                        "feature.datum_point.add",
+                                                        "feature.datum_point.edit",
                                                         "feature.delete_face.add", // T-082
                                                         "feature.delete_face.edit",
                                                         "feature.draft.add", // feature gap 7
@@ -122,6 +126,7 @@ TEST_CASE("the built-in registry has the seven model commands and document.impor
                                                         "param.remove",
                                                         "param.rename",
                                                         "param.set",
+                                                        "sketch.chamfer",
                                                         "sketch.constraint.add",
                                                         "sketch.constraint.remove",
                                                         "sketch.constraint.set",

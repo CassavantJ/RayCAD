@@ -131,6 +131,7 @@
             }
           },
           "geometry": { "type": "array", "items": { "type": "object", "required": ["body", "kind", "names"] }, "description": "TopoRefs (naming.h) of what the operation machines." },
+          "sketchGeometry": { "type": "array", "description": "Gap B7: sketch curves machined like picked edges; written only when there are any.", "items": { "type": "object", "required": ["sketch", "entities"], "properties": { "sketch": { "type": "string" }, "entities": { "type": "array", "minItems": 1, "items": { "type": "string" } } } } },
           "params": { "type": "object", "description": "Type-specific; described by the operation type's own schema (IOperationType::paramsSchemaJson)." },
           "template": { "type": "string", "description": "Shop template or rule that made it; empty when made by hand." },
           "suppressed": { "type": "boolean" },

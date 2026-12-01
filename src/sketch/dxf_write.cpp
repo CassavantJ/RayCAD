@@ -472,6 +472,26 @@ void DxfWriter::circle(Vec2 c, double r, std::string_view layer)
     w.bounds_.add({c.x + r, c.y + r});
 }
 
+void DxfWriter::ellipse(Vec2 c, Vec2 majorEnd, double minor, std::string_view layer)
+{
+    Impl& w = *impl_;
+    const Vec2 cs = w.s(c);
+    const Vec2 ms = w.s(majorEnd);
+    const Vec2 axis{ms.x - cs.x, ms.y - cs.y};
+    const double a = std::sqrt(axis.x * axis.x + axis.y * axis.y);
+    w.start("ELLIPSE", layer);
+    w.e_.pair(100, "AcDbEllipse");
+    w.xy(10, cs);
+    w.e_.num(11, axis.x);
+    w.e_.num(21, axis.y);
+    w.e_.num(31, 0.0);
+    w.e_.num(40, a > 0 ? minor * w.scale_ / a : 1.0);
+    w.e_.num(41, 0.0);
+    w.e_.num(42, 2 * std::numbers::pi);
+    w.bounds_.add({cs.x - a, cs.y - a});
+    w.bounds_.add({cs.x + a, cs.y + a});
+}
+
 void DxfWriter::point(Vec2 p, std::string_view layer)
 {
     Impl& w = *impl_;
@@ -637,6 +657,8 @@ Result<std::string> writeDxf(const Sketch& input, UnitSystem units)
             used.insert(sp->controlPoints.begin(), sp->controlPoints.end());
         } else if (const auto* sl = std::get_if<Slot>(&e.geom)) {
             used.insert({sl->a, sl->b});
+        } else if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
+            used.insert({el->center, el->majorEnd});
         }
     }
     const auto pt = [&](SketchEntId id) {
@@ -677,6 +699,8 @@ Result<std::string> writeDxf(const Sketch& input, UnitSystem units)
             arc(w, B, B - n, B + n, true, layer);
             w.line(B + n, A + n, layer);
             arc(w, A, A + n, A - n, true, layer);
+        } else if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
+            w.ellipse(pt(el->center), pt(el->majorEnd), el->minorRadius, layer);
         }
     }
     return w.document(units, "RayCAD sketch export");

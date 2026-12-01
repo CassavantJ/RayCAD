@@ -7,6 +7,7 @@ add_library(ray_post STATIC
     engine_host.h engine_host.cpp
     engine_out.cpp
     engine_program.h engine_program.cpp
+    engine_subprograms.cpp # feature B14 item 2: repeated work as subprograms
     engine_motion.h engine_motion.cpp
     engine_thread.cpp
     output.h output.cpp output_fs.cpp # T-047: file names, overwrite rules, atomic writes (writeProgram)

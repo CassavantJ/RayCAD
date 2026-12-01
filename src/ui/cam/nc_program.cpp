@@ -16,6 +16,7 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QSaveFile>
 #include <QtCore/QStringDecoder>
+#include <QtGui/QTextDocument>
 
 #include <algorithm>
 #include <cmath>
@@ -319,6 +320,15 @@ void NcProgramModel::textEdited(const QString& text)
     text_ = text;
     setModified(text_ != savedText_);
     scheduleRead(400);
+}
+
+void NcProgramModel::documentEdited(QQuickTextDocument* document)
+{
+    if (document == nullptr || document->textDocument() == nullptr)
+        return;
+    QString text = document->textDocument()->toRawText();
+    text.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+    textEdited(text);
 }
 
 bool NcProgramModel::writeTo(const QString& path)

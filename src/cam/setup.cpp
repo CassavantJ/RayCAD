@@ -691,6 +691,60 @@ Result<ResolvedGeometry> resolveSetupGeometry(const GeometryRequest& request, Jo
                 geom.selectedShapeIndex.push_back(static_cast<int>(part - setup.partBodies.begin()));
             }
         }
+        // Gap B7: sketch curves, each reference one more shape of free edges (cam.h resolveSetupGeometry).
+        if (!request.op.sketchGeometry.empty()) {
+            auto profiles = detail::sketchProfiles(snapshot, request.op);
+            if (!profiles) {
+                return tl::unexpected(profiles.error());
+            }
+            if (request.op.geometry.empty()) {
+                // Only sketch curves: no body is the finished part here (cam.h resolveSetupGeometry).
+                geom.partShapes.clear();
+                geom.partNames.clear();
+            }
+            geom.sketchShapesFrom = geom.partShapes.size();
+            for (std::size_t i = 0; i < profiles->size(); ++i) {
+                const detail::SketchRefGeometry& sg = (*profiles)[i];
+                // Places to drill, in the WCS (the sketch plane's point there).
+                for (const auto& [p, diameter] : sg.holes) {
+                    const kernel::Plane& pl = sg.profile.plane;
+                    const double nx = pl.normal.x, ny = pl.normal.y, nz = pl.normal.z;
+                    const double nl = dmath::sqrt(nx * nx + ny * ny + nz * nz);
+                    Vec3 n{nx / nl, ny / nl, nz / nl};
+                    Vec3 x = pl.xDir;
+                    const double xn = x.x * n.x + x.y * n.y + x.z * n.z;
+                    x = Vec3{x.x - xn * n.x, x.y - xn * n.y, x.z - xn * n.z};
+                    const double xl = dmath::sqrt(x.x * x.x + x.y * x.y + x.z * x.z);
+                    x = Vec3{x.x / xl, x.y / xl, x.z / xl};
+                    const Vec3 y{n.y * x.z - n.z * x.y, n.z * x.x - n.x * x.z, n.x * x.y - n.y * x.x};
+                    const Vec3 model{pl.origin.x + x.x * p.x + y.x * p.y, pl.origin.y + x.y * p.x + y.y * p.y,
+                                     pl.origin.z + x.z * p.x + y.z * p.y};
+                    const double* w = geom.wcsFromModel.m;
+                    const Vec3 inWcs{w[0] * model.x + w[1] * model.y + w[2] * model.z + w[3],
+                                     w[4] * model.x + w[5] * model.y + w[6] * model.z + w[7],
+                                     w[8] * model.x + w[9] * model.y + w[10] * model.z + w[11]};
+                    geom.sketchHoles.push_back(ResolvedGeometry::SketchHole{inWcs, diameter});
+                }
+                if (sg.profile.loops.empty()) {
+                    continue; // only points
+                }
+                auto edges = kernel::profileEdges(sg.profile);
+                if (!edges) {
+                    return failure(edges.error().code == ErrorCode::KernelFailure ? ErrorCode::KernelFailure
+                                                                                  : ErrorCode::ReferenceBroken,
+                                   "Sketch curves " + std::to_string(i + 1) + " of " + label(request.op) + ": " +
+                                       edges.error().message);
+                }
+                const int index = static_cast<int>(geom.partShapes.size());
+                const auto curves = static_cast<std::uint32_t>(sg.profile.loops.front().curves.size());
+                geom.partShapes.push_back(*edges);
+                geom.partNames.emplace_back();
+                for (std::uint32_t k = 0; k < curves; ++k) {
+                    geom.selected.push_back(kernel::SubId{kernel::SubKind::Edge, k});
+                    geom.selectedShapeIndex.push_back(index);
+                }
+            }
+        }
         return geom;
     } catch (const std::bad_alloc&) {
         return failure(ErrorCode::Internal, "Out of memory while resolving a setup");

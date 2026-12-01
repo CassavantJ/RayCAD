@@ -5,6 +5,10 @@
 //         "extent"?: "distance" | "through_all",     "distance" when absent (every feature made before it existed)
 //         "distance": <length> (not with through_all), "direction"?: "normal" | "reverse", "symmetric"?: false,
 //         "draft"?: <angle, 0>, "operation": "new" | "join" | "cut" | "intersect", "target": "<body id>"}
+// Feature gap B9 (additive): "extent" also "up_to_face" | "offset_from_face" (with "to": a planar face, and "offset":
+// how far short of it) | "up_to_vertex" ("to": a vertex) | "up_to_next" (cut: the first run of the target's material
+// along the direction; join: the free space from the sketch to the target); "distance2": a second length on the
+// other side of the sketch (two directions). extrude_feature.cpp buildUpTo has the rules.
 //
 // THROUGH ALL. The extent is stored, not a length: every rebuild works out the length from the target body as it is
 // just before the feature (its bounding box along the sketch normal, plus a margin), so the cut or join still goes

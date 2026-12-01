@@ -15,10 +15,13 @@ struct Arc     { SketchEntId center, start, end; bool ccw; };
 struct Circle  { SketchEntId center; double radius; };
 struct Spline  { std::vector<SketchEntId> controlPoints; int degree; bool closed; };
 struct Slot    { SketchEntId a, b; double width; };         // sugar: expands to 2 lines + 2 arcs on solve
+// Added (feature gap A3, sketching): a whole ellipse. majorEnd is the Point at the end of its positive major semi-axis
+// (it sets the major radius and the rotation); a Radius or Diameter dimension on an ellipse is its minor one.
+struct Ellipse { SketchEntId center, majorEnd; double minorRadius; };
 
 struct Entity {
     SketchEntId id;
-    std::variant<Point, Line, Arc, Circle, Spline, Slot> geom;
+    std::variant<Point, Line, Arc, Circle, Spline, Slot, Ellipse> geom;
     bool construction = false;
 };
 

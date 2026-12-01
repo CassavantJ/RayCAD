@@ -191,6 +191,13 @@ constexpr CommandText kCommandTexts[] = {
     {"feature.split_body.add", "Split Body", "Cuts a body in two along a plane; the far side becomes a new body",
      "Model"},
     {"feature.split_body.edit", "Edit Split Body", "Changes the plane a body is split along", "Model"},
+    // Feature gap B9: reference geometry.
+    {"feature.datum_axis.add", "Datum Axis",
+     "Adds an axis along an edge or a cylinder, through two points, or where two planes meet", "Model"},
+    {"feature.datum_axis.edit", "Edit Datum Axis", "Changes what a datum axis is made from", "Model"},
+    {"feature.datum_point.add", "Datum Point",
+     "Adds a point at a vertex, at coordinates, at the centre of a round edge or the middle of an edge", "Model"},
+    {"feature.datum_point.edit", "Edit Datum Point", "Changes what a datum point is made from", "Model"},
     {"feature.resize_hole.add", "Resize Hole", "Gives a hole a new diameter, by any face of its bore", "Model"},
     {"feature.resize_hole.edit", "Edit Resize Hole", "Changes a hole resize's hole or diameter", "Model"},
     {"sketch.set", "Replace Sketch", "Replaces the whole model of a sketch (and optionally its plane)", "Sketch"},
@@ -212,6 +219,7 @@ constexpr CommandText kCommandTexts[] = {
     {"sketch.offset", "Offset Curves",
      "Copies sketch lines, arcs and circles at a distance to one side; chains stay joined", "Sketch"},
     {"sketch.fillet", "Sketch Fillet", "Rounds the corner of two sketch lines with a tangent arc", "Sketch"},
+    {"sketch.chamfer", "Sketch Chamfer", "Cuts the corner of two sketch lines with a straight line", "Sketch"},
     // T-093
     {"sketch.dimension.place", "Move Dimension Label", "Moves where a sketch dimension's value label is shown",
      "Sketch"},

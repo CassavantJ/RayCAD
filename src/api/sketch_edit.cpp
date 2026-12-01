@@ -4,7 +4,9 @@
 #include <ray_api/feature_edit.h>
 #include <ray_api/sketch_edit.h>
 
+#include "../doc/features/datum_plane_feature.h"
 #include "../doc/features/feature_props.h"
+#include "../doc/features/reference_geometry.h"
 #include "../doc/features/sketch_feature.h"
 #include "../doc/features/sketch_json.h"
 #include "../sketch/dxf.h"
@@ -75,6 +77,8 @@ struct PlaneContext {
     std::unique_ptr<naming::IResolver> resolver;
 };
 
+features::DatumSource datumsOf(PlaneContext& pc, int depth);
+
 Result<kernel::Plane> planeOfRef(PlaneContext& pc, const features::PlaneRef& ref, int depth)
 {
     if (!ref.principal.empty()) {
@@ -105,46 +109,65 @@ Result<kernel::Plane> planeOfRef(PlaneContext& pc, const features::PlaneRef& ref
     if (!ref.datum) {
         return fail(ErrorCode::InvalidArgument, "The plane reference is empty");
     }
-    if (depth > 64) {
-        return fail(ErrorCode::InvalidArgument, "The datum planes are based on each other in a loop");
-    }
-    const doc::Feature* datum = findFeature(pc.state, *ref.datum);
-    if (datum == nullptr || datum->type != "datum_plane") {
-        return fail(ErrorCode::ReferenceBroken,
-                    "The datum plane " + ref.datum->value.toString() + " is not in the document any more");
-    }
-    const std::string where = features::featureLabel(*datum);
-    auto root = features::PropsReader::parse(where, datum->propsJson);
-    if (!root) {
-        return tl::unexpected(root.error());
-    }
-    const features::PropsReader r(where, *root);
-    auto base = features::readPlaneRef(r, "base", "base");
-    if (!base) {
-        return tl::unexpected(base.error());
-    }
-    auto offsetValue = r.numeric("offset", "offset", json::Value::number(0.0));
-    if (!offsetValue) {
-        return tl::unexpected(offsetValue.error());
-    }
-    auto offset = features::evaluateNumeric(*offsetValue, pc.params, doc::Parameter::Kind::Length, where, "offset");
-    if (!offset) {
-        return tl::unexpected(offset.error());
-    }
-    auto flip = r.optBool("flip", "flip", false);
-    if (!flip) {
-        return tl::unexpected(flip.error());
-    }
-    auto plane = planeOfRef(pc, *base, depth + 1);
-    if (!plane) {
-        return plane;
-    }
-    kernel::Plane out = *plane;
-    out.origin = features::vadd(plane->origin, features::vmul(plane->normal, *offset));
-    if (*flip) {
-        out.normal = features::vmul(plane->normal, -1.0);
-        out.xDir = features::vmul(plane->xDir, -1.0);
-    }
+    return datumsOf(pc, depth).plane(*ref.datum);
+}
+
+// Datum planes, axes and points evaluated from their props on the latest build (feature gap B9: reference_geometry.h),
+// each datum they are based on in turn.
+features::DatumSource datumsOf(PlaneContext& pc, int depth)
+{
+    const auto datum = [&pc, depth](const FeatureId& id, std::string_view type,
+                                    const char* noun) -> Result<const doc::Feature*> {
+        if (depth > 64) {
+            return fail(ErrorCode::InvalidArgument, "The datums are based on each other in a loop");
+        }
+        const doc::Feature* f = findFeature(pc.state, id);
+        if (f == nullptr || f->type != type) {
+            return fail(ErrorCode::ReferenceBroken,
+                        std::string("The ") + noun + " " + id.value.toString() + " is not in the document any more");
+        }
+        if (!pc.resolver) {
+            std::vector<naming::ResolverBody> bodies;
+            if (pc.build != nullptr) {
+                for (const auto& [bid, body] : pc.build->bodies) {
+                    if (!body.shape.isNull()) {
+                        bodies.push_back(naming::ResolverBody{bid, body.map, body.shape});
+                    }
+                }
+            }
+            pc.resolver = naming::makeResolver(std::move(bodies));
+            if (!pc.resolver) {
+                return fail(ErrorCode::Internal, "Out of memory");
+            }
+        }
+        return f;
+    };
+    static const doc::BuildResult kNoBuild{};
+    features::DatumSource out;
+    out.plane = [&pc, depth, datum](const FeatureId& id) -> Result<kernel::Plane> {
+        auto f = datum(id, features::kDatumPlaneType, "datum plane");
+        if (!f) {
+            return tl::unexpected(f.error());
+        }
+        LatestBuild ctx(pc.state, pc.params, *pc.resolver, pc.job, pc.build != nullptr ? *pc.build : kNoBuild);
+        return features::evaluateDatumPlane(**f, ctx, datumsOf(pc, depth + 1));
+    };
+    out.axis = [&pc, depth, datum](const FeatureId& id) -> Result<features::AxisLine> {
+        auto f = datum(id, features::kDatumAxisType, "datum axis");
+        if (!f) {
+            return tl::unexpected(f.error());
+        }
+        LatestBuild ctx(pc.state, pc.params, *pc.resolver, pc.job, pc.build != nullptr ? *pc.build : kNoBuild);
+        return features::evaluateDatumAxis(**f, ctx, datumsOf(pc, depth + 1));
+    };
+    out.point = [&pc, depth, datum](const FeatureId& id) -> Result<Vec3> {
+        auto f = datum(id, features::kDatumPointType, "datum point");
+        if (!f) {
+            return tl::unexpected(f.error());
+        }
+        LatestBuild ctx(pc.state, pc.params, *pc.resolver, pc.job, pc.build != nullptr ? *pc.build : kNoBuild);
+        return features::evaluateDatumPoint(**f, ctx, datumsOf(pc, depth + 1));
+    };
     return out;
 }
 
@@ -218,6 +241,42 @@ Result<kernel::Plane> resolvePlane(const doc::DocState& state, const doc::BuildR
             pc.params = std::move(*params);
         }
         return planeOfRef(pc, *ref, 0);
+    } catch (const std::bad_alloc&) {
+        return fail(ErrorCode::Internal, "Out of memory");
+    } catch (const std::exception& e) {
+        return fail(ErrorCode::Internal, std::string("Unexpected failure: ") + e.what());
+    }
+}
+
+Result<std::pair<Vec3, Vec3>> resolveDatumAxis(const doc::DocState& state, const doc::BuildResult* build,
+                                               const FeatureId& id, JobContext& ctx)
+{
+    try {
+        PlaneContext pc{state, build, {}, ctx, nullptr};
+        if (auto params = doc::evaluateParameters(state.parameters)) {
+            pc.params = std::move(*params);
+        }
+        auto axis = datumsOf(pc, 0).axis(id);
+        if (!axis) {
+            return tl::unexpected(axis.error());
+        }
+        return std::pair<Vec3, Vec3>(axis->origin, axis->dir);
+    } catch (const std::bad_alloc&) {
+        return fail(ErrorCode::Internal, "Out of memory");
+    } catch (const std::exception& e) {
+        return fail(ErrorCode::Internal, std::string("Unexpected failure: ") + e.what());
+    }
+}
+
+Result<Vec3> resolveDatumPoint(const doc::DocState& state, const doc::BuildResult* build, const FeatureId& id,
+                               JobContext& ctx)
+{
+    try {
+        PlaneContext pc{state, build, {}, ctx, nullptr};
+        if (auto params = doc::evaluateParameters(state.parameters)) {
+            pc.params = std::move(*params);
+        }
+        return datumsOf(pc, 0).point(id);
     } catch (const std::bad_alloc&) {
         return fail(ErrorCode::Internal, "Out of memory");
     } catch (const std::exception& e) {
@@ -441,6 +500,9 @@ Result<DxfRead> readDxf(const std::string& utf8Path, UnitSystem assumeIfUnitless
                         map(g.end);
                     } else if constexpr (std::is_same_v<T, sketch::Circle>) {
                         map(g.center);
+                    } else if constexpr (std::is_same_v<T, sketch::Ellipse>) {
+                        map(g.center);
+                        map(g.majorEnd);
                     } else if constexpr (std::is_same_v<T, sketch::Spline>) {
                         for (SketchEntId& p : g.controlPoints) {
                             map(p);

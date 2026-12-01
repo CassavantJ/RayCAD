@@ -50,7 +50,9 @@ interface PostDefinition {
   };
   properties?: Record<string, PropertySpec>;     // default {}; the host also reads lineEnding ("crlf" | "lf", default "crlf")
                                                  // and includeDate (bool, default false), and declares them if the
-                                                 // post does not
+                                                 // post does not; feature B14 added subprograms (bool, default
+                                                 // false): an operation repeated at several parts is written once
+                                                 // as a subprogram (M98 P / O..M99; Haas M97 P / N..M99) and called
 
   // Every handler is optional; one that is given must be a function. Without onProgramStart, onSectionStart,
   // onSectionEnd, onProgramEnd or onCycleEnd nothing is written at that point. Without onRapid, onLinear, onArc,

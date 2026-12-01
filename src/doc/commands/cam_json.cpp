@@ -846,6 +846,52 @@ Result<cam::Embedded<lib::MachineDef>> readMachine(const Value& value, const Sou
     return itemFromValue<cam::Embedded<lib::MachineDef>>(value, source, field, &cam::embeddedMachineFromJson);
 }
 
+// ---------- Sketch curves (gap B7) ----------
+
+Value toJson(const std::vector<cam::SketchChainRef>& refs)
+{
+    Value::Array out;
+    for (const cam::SketchChainRef& r : refs) {
+        Value::Array entities;
+        for (const Uuid& e : r.entities) {
+            entities.push_back(idValue(e));
+        }
+        out.push_back(
+            Value::object({{"entities", Value::array(std::move(entities))}, {"sketch", idValue(r.sketch.value)}}));
+    }
+    return Value::array(std::move(out));
+}
+
+Result<std::vector<cam::SketchChainRef>> readSketchGeometry(const Value& value, const Source& source,
+                                                            std::string_view field)
+{
+    if (!value.isArray()) {
+        return source.error(field, "must be an array of {sketch, entities}");
+    }
+    std::vector<cam::SketchChainRef> out;
+    for (std::size_t i = 0; i < value.asArray().size(); ++i) {
+        const std::string where = std::string(field) + "[" + std::to_string(i) + "]";
+        RAY_CAMJSON_TRY(o, Obj::of(value.asArray()[i], source, where));
+        RAY_CAMJSON_CHECK(o->only({"entities", "sketch"}));
+        cam::SketchChainRef r;
+        RAY_CAMJSON_TRY(sketch, o->uuid("sketch"));
+        r.sketch = FeatureId{*sketch};
+        const Value* entities = o->get("entities");
+        if (entities == nullptr || !entities->isArray() || entities->asArray().empty()) {
+            return o->error("entities", "must list at least one curve of the sketch");
+        }
+        for (std::size_t k = 0; k < entities->asArray().size(); ++k) {
+            RAY_CAMJSON_TRY(e, o->uuidOf(entities->asArray()[k], o->path("entities[" + std::to_string(k) + "]")));
+            if (std::find(r.entities.begin(), r.entities.end(), *e) != r.entities.end()) {
+                return o->error("entities", "lists curve " + e->toString() + " twice");
+            }
+            r.entities.push_back(*e);
+        }
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
 // ---------- Several parts per setup (gap 6) ----------
 
 namespace {
@@ -1032,6 +1078,10 @@ Value toJson(const cam::Operation& op)
     if (op.calculated) {
         members.push_back({"calculatedFeeds", toJson(*op.calculated)});
     }
+    // Gap B7: written only when there are sketch curves, so every other operation keeps its bytes.
+    if (!op.sketchGeometry.empty()) {
+        members.push_back({"sketchGeometry", toJson(op.sketchGeometry)});
+    }
     Value known = Value::object(std::move(members));
     return withExtras(std::move(known), op.extraJson);
 }
@@ -1074,6 +1124,10 @@ Result<cam::Operation> readOperation(const Value& value, const Source& source)
     if (const Value* calculated = o->get("calculatedFeeds"); calculated != nullptr && !calculated->isNull()) {
         RAY_CAMJSON_TRY(read, readCalculatedFeeds(*calculated, source, "calculatedFeeds"));
         op.calculated = std::move(*read);
+    }
+    if (const Value* sketches = o->get("sketchGeometry")) { // gap B7
+        RAY_CAMJSON_TRY(readS, readSketchGeometry(*sketches, source, "sketchGeometry"));
+        op.sketchGeometry = std::move(*readS);
     }
     op.extraJson = extrasOf(value, toJson(op));
     return op;

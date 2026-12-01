@@ -281,6 +281,31 @@ Result<SourceSet> collectSources(const Sketch& s)
             addArc(set, e.id, tag, pt(a->center), pt(a->start), pt(a->end), a->ccw);
         } else if (const auto* c = std::get_if<Circle>(&e.geom)) {
             addCircle(set, e.id, tag, pt(c->center), c->radius);
+        } else if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
+            // A periodic uniform cubic spline through the ellipse: 64 control points on the ellipse scaled by
+            // 3 / (2 + cos h) (h the step), so the curve passes through the ellipse at every knot and stays within
+            // about 1e-7 of its size in between (an affine image of the same construction for a circle).
+            const Vec2 ec = pt(el->center);
+            const Vec2 u = pt(el->majorEnd) - ec;
+            const double ea = std::sqrt(u.x * u.x + u.y * u.y);
+            const double b = el->minorRadius;
+            if (!(ea > kTol) || !(b > kTol)) {
+                set.open.push_back({e.id, OpenCurve::Why::Degenerate});
+                continue;
+            }
+            const Vec2 ux{u.x / ea, u.y / ea};
+            const Vec2 uy{-ux.y, ux.x};
+            constexpr int n = 64;
+            const double h = 2 * std::numbers::pi / n;
+            const double k = 3.0 / (2.0 + std::cos(h));
+            std::vector<Vec2> poles;
+            for (int i = 0; i < n; ++i) {
+                const double t = i * h;
+                const double x = k * ea * std::cos(t);
+                const double y = k * b * std::sin(t);
+                poles.push_back(Vec2{ec.x + ux.x * x + uy.x * y, ec.y + ux.y * x + uy.y * y});
+            }
+            addSpline(set, e.id, tag, poles, 3, true);
         } else if (const auto* sp = std::get_if<Spline>(&e.geom)) {
             std::vector<Vec2> poles;
             for (SketchEntId p : sp->controlPoints) {

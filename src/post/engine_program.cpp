@@ -339,7 +339,7 @@ private:
 } // namespace
 
 Result<PostOutput> runProgram(Session& s, const Declaration& decl, const PostJob& job, JobContext& jobCtx,
-                              const ProgramPlan& plan)
+                              const ProgramPlan& plan, std::vector<BodyLines>* bodies)
 {
     JSContext* c = s.context();
     const Units& u = plan.units;
@@ -477,8 +477,16 @@ Result<PostOutput> runProgram(Session& s, const Declaration& decl, const PostJob
         if (!started) {
             return failed();
         }
+        // Feature B14 item 2: a body that does not lean on what came before it, and where it is.
+        if (plan.subprograms) {
+            s.writer().resetAll();
+        }
+        const std::uint32_t bodyFirst = s.writer().lineCount();
         ScriptSink sink(s, u, source, jobCtx, movesBefore, plan.totalMoves);
         const Result<bool> moved = expandSection(*ps.toolpath, job.machine, decl.motion, sink);
+        if (bodies != nullptr) {
+            bodies->push_back(BodyLines{bodyFirst, s.writer().lineCount()});
+        }
         if (!moved) {
             Error e = moved.error();
             e.message = s.scriptName() + ": section " + std::to_string(source) + " (" + ps.op->name + "): " + e.message;

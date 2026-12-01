@@ -682,6 +682,22 @@ DeclaredProperty hostIncludeDate()
     return p;
 }
 
+DeclaredProperty hostSubprograms()
+{
+    DeclaredProperty p;
+    p.info = PostProperty{std::string(kPropSubprograms),
+                          "Repeated work as subprograms",
+                          "An operation repeated at several parts (work offsets) is written once as a subprogram and "
+                          "called for each part (FANUC, Mazak and generic ISO: M98 P / O ... M99; Haas: M97 P / N ... "
+                          "M99, a local subroutine). Off: every part written out in full.",
+                          "Output",
+                          PostProperty::Type::Bool,
+                          "false",
+                          {}};
+    p.defaultValue = false;
+    return p;
+}
+
 } // namespace
 
 Result<Declaration> Session::readDeclaration()
@@ -882,6 +898,13 @@ Result<Declaration> Session::readDeclaration()
         }
     } else {
         d.properties.push_back(hostIncludeDate());
+    }
+    if (const DeclaredProperty* p = declared(kPropSubprograms)) {
+        if (p->info.type != PostProperty::Type::Bool) {
+            r.fail("properties.subprograms is read by the host and must be a bool");
+        }
+    } else {
+        d.properties.push_back(hostSubprograms());
     }
 
     for (int h = 0; h < kHandlerCount && !r.problem; ++h) {

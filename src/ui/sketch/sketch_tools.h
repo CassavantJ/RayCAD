@@ -43,7 +43,12 @@ enum class ToolKind {
     Extend,
     Offset,
     Fillet,
-    Polygon // feature gap A3: centre, then a corner (inscribed) or the middle of a side (circumscribed)
+    Polygon,    // feature gap A3: centre, then a corner (inscribed) or the middle of a side (circumscribed)
+    Chamfer,    // the corner of two lines (sketch.chamfer): typed "distance" and optionally "distance2"
+    SlotCenter, // straight slot from its centre, one end centre, then the width
+    SlotArc,    // arc slot: the centre arc's centre, start and end, then the width
+    Text,       // where the text goes: the sketch mode's options panel makes the outline (sketch_text.h)
+    Ellipse     // centre, the end of the major semi-axis, then a point giving the minor radius
 };
 
 // "line", "rectangle", ...; ToolKind::Select for an unknown name.
@@ -107,7 +112,7 @@ struct Draft {
 
 // A value the user can type while drawing (Tab moves between them, Enter commits).
 struct FieldSpec {
-    std::string key;    // "length", "angle", "width", "height", "diameter", "radius", "distance"
+    std::string key;    // "length", "angle", "width", "height", "diameter", "radius", "distance", "distance2"
     std::string label;  // English, translated by the caller
     bool angle = false; // degrees on screen, radians here
     double value = 0;   // live value from the pointer (mm or rad)
@@ -127,6 +132,7 @@ public:
     bool polygonInscribed() const { return polygonInscribed_; }
     // A drawing operation is under way (a point placed, a chain going): Esc first ends it.
     bool busy() const;
+    std::size_t placed() const { return placed_.size(); } // points placed in this operation
     // Esc: ends the chain / drops the points placed. False if there was nothing to end.
     bool cancel();
     // The model changed under the tool (undo, another edit): forgets references that are gone.
@@ -146,6 +152,13 @@ public:
     const std::map<std::string, double>& typed() const { return typed_; }
     // The fillet radius and offset distance carry over between clicks.
     double filletRadius() const { return filletRadius_; }
+    // The chamfer distances carry over too; distance2 is nullopt for an equal-distance chamfer.
+    double chamferDistance() const { return chamferDistance_; }
+    std::optional<double> chamferDistance2() const { return chamferDistance2_; }
+
+    // Text: where the text goes (the last click), and the outline shown there (relative to that point, mm).
+    std::optional<Vec2> textAnchor() const;
+    void setTextPreview(std::vector<std::vector<Vec2>> outline) { textPreview_ = std::move(outline); }
 
     const Draft& draft() const { return draft_; }
     const Snap& snap() const { return snap_; }
@@ -185,11 +198,23 @@ private:
     std::vector<SketchEntId> offsetChain_;
     double offsetDistance_ = 0;
     double filletRadius_ = 2;
+    double chamferDistance_ = 1;
+    std::optional<double> chamferDistance2_;
+    std::vector<std::vector<Vec2>> textPreview_;
     int polygonSides_ = 6;
     bool polygonInscribed_ = true;
     std::map<std::string, double> typed_;
     Draft draft_;
 };
+
+// An arc slot round the centre arc from `start` (at s) to `end` (at e) about `center` (at c), `ccw` as an Arc's: the
+// construction centre arc, the outer and inner arcs on its centre, and the two end caps centred on its ends, the
+// joints shared points, Tangent at the four joints. No Equal between the caps: with tangency at both ends of the
+// concentric arcs each cap's radius is half the outer radius minus the inner already, and PlaneGCS reports an Equal
+// as redundant (over-constrained). Six degrees of freedom: centre, radius, two angles, width. The three given points
+// are not added.
+Batch arcSlotBatch(const SketchEntId& center, Vec2 c, const SketchEntId& start, Vec2 s, const SketchEntId& end, Vec2 e,
+                   bool ccw, double halfWidth, bool construction);
 
 // The chain of curves joined end to end through `seed` (lines and arcs; a circle alone).
 std::vector<SketchEntId> connectedChain(const SketchView& view, const SketchEntId& seed);

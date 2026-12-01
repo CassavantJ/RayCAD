@@ -31,6 +31,7 @@ add_library(ray_doc STATIC
     features/mirror_feature.cpp # feature gap 7
     features/offset_face_feature.cpp # T-082
     features/pattern_feature.cpp # feature gap 7
+    features/reference_geometry.cpp # feature gap B9: datum axes and points, datum plane modes
     features/replicate.cpp # feature gap 7: mirror and pattern
     features/resize_hole_feature.cpp # T-082
     features/revolve_feature.cpp

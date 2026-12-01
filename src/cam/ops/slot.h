@@ -89,8 +89,10 @@ struct SlotShape {
 Result<SlotShape> recognizeSlot(const kernel::Shape& shape, kernel::SubId face, const Xform& frame, JobContext& ctx);
 // The same for a slot given by its outline (slotFrom "edges", after T-104): `floor` is the outline's interior at
 // height `z` (the edges' height plus the bottom offset), its walls probed in the part's slice just above `z`.
+// Gap B7: with outlineIsWall every span of the outline counts as a wall without looking at shape (a slot drawn as
+// sketch curves, which have no wall beside them).
 Result<SlotShape> recognizeSlotOutline(const kernel::Shape& shape, const geom2d::Region& floor, geom2d::Coord z,
-                                       const Xform& frame, JobContext& ctx);
+                                       const Xform& frame, JobContext& ctx, bool outlineIsWall = false);
 // The centre line extended straight past each open end by `runOut`.
 geom2d::Path extendOpenEnds(const SlotShape& slot, geom2d::Coord runOut);
 // The pass depths from the slot top z0 down to the floor level f (f < z0), at most stepDown apart (LEVELS above).

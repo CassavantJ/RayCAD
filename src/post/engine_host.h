@@ -65,6 +65,8 @@ struct Declaration {
 // The host properties every post has, declared by the host unless the post declares them itself.
 constexpr std::string_view kPropLineEnding = "lineEnding";   // enum "crlf" | "lf", default "crlf"
 constexpr std::string_view kPropIncludeDate = "includeDate"; // bool, default false
+// Feature B14 item 2: repeated work (the same operation at several parts) written once as a subprogram and called.
+constexpr std::string_view kPropSubprograms = "subprograms"; // bool, default false
 
 class Session {
 public:

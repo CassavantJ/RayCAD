@@ -141,6 +141,9 @@ Measure measure(const Sketch& s)
             used.insert(c->center);
         } else if (const auto* sp = std::get_if<Spline>(&e.geom)) {
             used.insert(sp->controlPoints.begin(), sp->controlPoints.end());
+        } else if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
+            // Feature gap A3: whole ellipses import as ellipses now; the oracle's figures leave them out.
+            used.insert({el->center, el->majorEnd});
         }
     }
     for (const Entity& e : s.entities) {
@@ -575,7 +578,7 @@ TEST_CASE("dxf: ellipses, layers, ignored entities and paper space", "[dxf]")
                                            {8, "0"}})));
     CHECK(all<Circle>(r.sketch).size() == 1);
     REQUIRE(all<Arc>(r.sketch).size() == 1);
-    CHECK(warned(r, "ELLIPSE entities that are not circles"));
+    CHECK(all<Ellipse>(r.sketch).size() == 1); // feature gap A3: a whole ellipse is an ellipse
     int construction = 0;
     for (const Entity& e : r.sketch.entities) {
         if (std::holds_alternative<Line>(e.geom)) {
