@@ -245,6 +245,20 @@ void moveRules(const CheckInput& in, const Motion& mo, Sink& sink)
                 sink.add(Finding{"arc", k, at, chord, 1000,
                                  "the arc's start and end are closer than 1 um but not equal: a full turn or "
                                  "nothing (nm)"});
+            } else if (chord == 0) {
+                // An arc to its own start is a whole turn (cam.h, and every control). Only the operation types that
+                // document whole turns as moves of their own make them (Claims::fullTurns, claimsFor); anywhere else
+                // it is a piece of path a few nanometres long that the control would cut as a whole circle.
+                const Nm normalStart = m.plane == ArcPlane::XZ ? y : m.plane == ArcPlane::YZ ? x : z;
+                const Nm normalEnd = m.plane == ArcPlane::XZ ? m.y : m.plane == ArcPlane::YZ ? m.x : m.z;
+                const bool helical = normalStart != normalEnd;
+                const bool allowed = helical ? c.fullTurns.helical : c.fullTurns.flat;
+                if (!allowed) {
+                    sink.add(Finding{"fullCircle", k, at, 360, 0,
+                                     std::string("an arc ends where it starts: a whole ") +
+                                         (helical ? "helical turn" : "flat circle") +
+                                         " the operation type does not make (degrees)"});
+                }
             }
         }
         if (m.compensation <= 2) {

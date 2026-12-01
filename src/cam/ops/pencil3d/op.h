@@ -60,7 +60,11 @@
 // at most `sampleStep` between samples, tolerance / 2 for the chords; every point and chord proven). So the tool runs
 // exactly at D along the corner: touching both faces, never into either.
 // FIXTURES and REACH: drape.h's, with their warnings ("of the corners").
-// LINKING (finishing.h LINKING): stay-down links only where proven clear, else a retract.
+// LEADS (`leads` none, arc, line or vertical, `leadRadius`; both "x-storeDefault": false, off by default): finishing.h
+// LEADS, added to every pass after the drape, where proven; an arc tried on the left of travel first. Along a corner
+// the tool touches both faces at the pass's own end, so a lead is proven only where the proof's growth can shrink below
+// what the pass's height leaves (often a vertical lead, whose last pieces rise as they leave the pass). LINKING
+// (finishing.h LINKING): stay-down links only where proven clear, else a retract.
 //
 // CHECKS (finishing.h checkFinishing, then: a ball or bull nose end mill; the sample and grid steps at least 1 um, the
 // stepover too when there are offset passes; the grid at most kPencilMaxNodes). VALIDATE and CHECK run the checks only

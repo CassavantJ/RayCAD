@@ -36,6 +36,7 @@ struct Params {
     double minAngle = 30, stepover = 0.5, sampleStep = 0.1, gridStep = 0.25, boundaryOffset = 0;
     std::int64_t passes = 0;
     s3::FinishParams finish;
+    s3::LeadParams leads; // finishing.h LEADS
 };
 
 const OpSchema* schema()
@@ -67,6 +68,8 @@ Result<Params> readParams(std::string_view json)
     out.finish.tolerance = p->number("tolerance");
     out.finish.radial = p->number("stockToLeaveRadial");
     out.finish.axial = p->number("stockToLeaveAxial");
+    out.leads.kind = s3::leadKindOf(p->text("leads"));
+    out.leads.radius = toNm(p->number("leadRadius"));
     return out;
 }
 
@@ -183,6 +186,18 @@ public:
         drape.warnings(plan_.warnings, "the corners");
         plan_.drops += drape.drops();
         plan_.staircases = drape.staircases();
+        // finishing.h LEADS.
+        {
+            s3::LeadParams leads = p_.leads;
+            leads.preferLeft = true;
+            s3::LeadCount count;
+            for (s3::FinishPass& pass : plan_.passes) {
+                s3::addLeads(pass, leads, plan_.setup, *surf_, count);
+            }
+            if (std::string w = s3::leadWarning(leads, count); !w.empty()) {
+                plan_.warnings.push_back(std::move(w));
+            }
+        }
         if (plan_.chains.empty()) {
             plan_.warnings.push_back("Nothing to finish: no corner sharper than " + s3::mmText(p_.minAngle) +
                                      " degrees where the tool touches the part at two points lies within the boundary");

@@ -64,10 +64,14 @@ struct Pt {
 };
 enum class SpanKind : std::uint8_t { Line, ArcCCW, ArcCW };
 // One piece of a path. It starts where the previous span ended (or at Path::start) and ends at `end`.
-// Arcs: `centre` and `radius` are exact (an offset arc's radius is the source radius plus the offset, exactly); the
-// endpoints are rounded points and lie within 1 nm of the circle (fitArcs: within 1.25 nm, see there). An arc whose end
-// equals its start is a whole circle (sweep 360 degrees); every other arc sweeps less than 360 degrees in its
-// direction.
+// Arcs: `centre` and `radius` are exact (an offset arc's radius is the source radius plus the offset, exactly, except
+// where a junction of nearly tangent curves missed the circle: see offset); the endpoints are rounded points and lie
+// within 1 nm of the circle (fitArcs and arcs the offsets centred again: within 1.25 nm, see there; the toolpath IR
+// allows 2). An arc whose end equals its start is a whole circle (sweep 360 degrees). geom2d writes one only as the one
+// span of a closed path (Path::circle, a region's circle): its offsets, booleans, subPath and startAt never leave one
+// inside a path of more spans (where it would be a few nanometres of arc read as a whole turn), and canonicalize drops
+// one it is given there. A caller may build one there on purpose (engrave's strokes of two whole circles, a figure
+// eight); appendMoves writes it as a whole circle. Every other arc sweeps less than 360 degrees in its direction.
 struct Span {
     SpanKind kind = SpanKind::Line;
     Pt end;
@@ -210,6 +214,10 @@ Regions regionsByNesting(std::span<const Path> closed, const Nesting&);
 // radius, ending at the exact intersection of its neighbours, rounded to the nanometre. So an offset is exact to
 // 1 nm (an arc of radius r offset by d has radius r + d exactly), and only the topology is decided at kOffsetSag.
 // A piece of a result curve that Clipper2 keeps shorter than kOffsetSag may be dropped or kept by that decision.
+// Where two exact curves meet nearly tangentially, or miss each other by a few nanometres (the rebuild then takes their
+// closest approach), the junction is settled so every arc end lies within 1.25 nm of its circle (geom2d.cpp "Arc
+// ends"): a junction with a line moves onto the arc's circle (the line takes the miss), and an arc whose ends still
+// miss its circle is centred again through them, moving by no more than the miss. No span of a result goes nowhere.
 //
 // Regions grown (delta > 0) or shrunk (delta < 0) by |delta| with round joins: the set of points within |delta| of
 // the region (grow) or the points of the region at least |delta| from its outside (shrink). Shrinking a pocket by the
@@ -267,9 +275,12 @@ Pt pointAt(const Path&, double s); // the point at arc length s (clamped to [0, 
 // The unit tangent at arc length s in the direction of travel (at a corner: of the span that starts there).
 Vec2 tangentAt(const Path&, double s);
 // The part of a path between arc lengths s0 < s1 (for a closed path s may wrap past the length: s1 - s0 <= length).
+// A cut within half a nanometre of arc length from a vertex is at the vertex (no piece of a span shorter than that is
+// made); a split point is on the span (an arc's within 0.71 nm of its circle). Pieces as short as the caller cuts them
+// are the caller's to avoid (link.h: kMinArcChord from an arc's ends).
 Path subPath(const Path&, double s0, double s1);
 // A closed path started at arc length s (for choosing an entry point). The point is rounded; the path is otherwise
-// unchanged (a span is split there).
+// unchanged (a span is split there, or none within half a nanometre of a vertex); it ends exactly at its start.
 Path startAt(const Path& closed, double s);
 
 // ---------- Canonical form ----------
@@ -283,6 +294,9 @@ Regions canonicalize(Regions);
 // ---------- Moves ----------
 // Appends the spans of `p` as Linear / ArcCW / ArcCCW moves at height z (XY arcs, centre absolute in i, j; k = z),
 // role and feed as given, arcs longer than kMaxMoveSweep split into equal parts (each end rounded on the circle).
+// An arc of at most kMaxMoveSweep whose chord is under kMinArcChord is written as the line to its end (a post rounds
+// its ends to one point, which a control reads as a whole circle; the line is within chord^2 / 8 r of the arc, 12.5 nm
+// at 1 mm radius). A whole circle is written in parts like any arc over kMaxMoveSweep, so no move ends where it starts.
 // The first move goes from wherever the tool is to... nothing: the caller positions the tool at p.start first.
 void appendMoves(const Path& p, Coord z, MoveRole role, std::int32_t feedMicronPerMin, std::vector<Move>& out);
 

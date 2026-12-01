@@ -137,6 +137,25 @@ the Release build; `ci` does what CI does on Windows: vcpkg install, then Debug 
 checkout's path is too long for OpenCASCADE's build tree. The Debug tests take several times as long as
 Release ones (unoptimised OpenCASCADE); their CTest timeouts are four times longer (`tests/CMakeLists.txt`).
 
+A known MSVC fault, not a flake: it happens every time. With the Visual Studio 2026 toolset 14.51.36231 (`cl`
+19.51.36260), Release (`/O2 /Ob2`), the compiler stops with `fatal error C1001: Internal compiler error` (in its
+optimiser, `p2\main.cpp` line 262, reported at a Catch2 `catch_message.hpp` line) on a test that binds a temporary
+`lib::Tool` to the reference member of `invariants::CheckInput` in brace initialisation, inside a test case with
+`INFO` messages in scope:
+
+```cpp
+const auto found = invariants::check(invariants::CheckInput{run.path, g, ct::endMill(6, 30), nullptr, &m, k});
+```
+
+Seen in `tests/unit/cam/finish3d_more_test.cpp` (the flat-area overhang case) and reproduced there on purpose; the same
+binding in a small file of its own, with or without RAII objects in scope, compiles, so the fault depends on the
+surrounding function. The workaround is a named local, which the tests use:
+
+```cpp
+const lib::Tool tool = ct::endMill(6, 30);
+const auto found = invariants::check(invariants::CheckInput{run.path, g, tool, nullptr, &m, k});
+```
+
 ### Linux and macOS
 
 ```sh
