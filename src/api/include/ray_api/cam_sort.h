@@ -3,11 +3,11 @@
 // often than it needs to.
 //
 // What is kept, for every two operations a, b with a before b in the setup (they never swap):
-//   - either works the whole part: face, the 3D operations (adaptive3d, parallel3d, waterline3d), or any other type
-//     with no geometry picked that is not a hole operation;
+//   - either works the whole part: face, the 3D operations (adaptive3d and the finishing types), or any other type
+//     with no geometry picked (on the model or in a sketch) that is not a hole operation;
 //   - both are hole operations (drill, threadmill, helicalbore): spot before drill before tap, ream or bore, and a
 //     hole operation without picks works every hole;
-//   - they share a geometry reference (the same face, edge or hole);
+//   - they share a geometry reference (the same face, edge or hole, or the same sketch curve or point);
 //   - either takes rest material from the operations before it (restMachining "previous"): what comes before it is its
 //     input;
 //   - a is a roughing type (adaptive2d, pocket2d, slot) and b is not: roughing before finishing;
