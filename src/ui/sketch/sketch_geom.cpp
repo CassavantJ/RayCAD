@@ -356,6 +356,35 @@ SketchView::Hit SketchView::hit(Vec2 q, double tol, const std::set<SketchEntId>&
     return p.kind != Hit::Kind::None ? p : hitCurve(q, tol, exclude);
 }
 
+// ---------- the sketch grid ----------
+std::optional<GridSpacing> gridSpacing(double mmPerPx, double unitMm, double minPx)
+{
+    const double wanted = minPx * mmPerPx / unitMm; // in the display unit
+    if (!(wanted > 0) || !std::isfinite(wanted) || !(unitMm > 0))
+        return std::nullopt;
+    const double decade = std::pow(10.0, std::floor(std::log10(wanted)));
+    double step = decade * 10;
+    for (const double f : {1.0, 2.0, 5.0}) {
+        if (decade * f >= wanted * (1 - 1e-12)) {
+            step = decade * f;
+            break;
+        }
+    }
+    const double major = std::pow(10.0, std::floor(std::log10(step) + 1e-9) + 1.0);
+    GridSpacing g;
+    g.minor = step * unitMm;
+    g.major = major * unitMm;
+    g.majorEvery = std::llround(major / step);
+    return g;
+}
+
+Vec2 nearestGridPoint(Vec2 q, double step)
+{
+    if (!(step > 0))
+        return q;
+    return {std::round(q.x / step) * step, std::round(q.y / step) * step};
+}
+
 // ---------- curves ----------
 namespace {
 
