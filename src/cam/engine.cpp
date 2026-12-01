@@ -49,6 +49,7 @@
 #include "pattern.h"
 #include "state.h"
 #include "stock.h"
+#include "toolpath_edit.h"
 
 #include <algorithm>
 #include <chrono>
@@ -469,6 +470,14 @@ Result<ToolpathPtr> runGenerator(const CamSnapshot& snap, const naming::IResolve
             return tl::unexpected(patterned.error());
         }
         made = std::move(*patterned);
+    }
+    // Feature gap B16: the operation's toolpath edits, after the pattern, so they apply again after every generation
+    // (toolpath_edit.h).
+    if (auto edited = trim::applyOperationEdits(*made, trim::Context{input.op, input.tool, input.geom}, genCtx);
+        !edited) {
+        return tl::unexpected(edited.error());
+    } else {
+        made = std::move(*edited);
     }
     made->operation = id;
     made->inputHash = hash;
