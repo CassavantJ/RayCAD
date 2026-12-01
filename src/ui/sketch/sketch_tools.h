@@ -42,7 +42,8 @@ enum class ToolKind {
     Trim,
     Extend,
     Offset,
-    Fillet
+    Fillet,
+    Polygon // feature gap A3: centre, then a corner (inscribed) or the middle of a side (circumscribed)
 };
 
 // "line", "rectangle", ...; ToolKind::Select for an unknown name.
@@ -120,6 +121,10 @@ public:
     void setConstruction(bool on) { construction_ = on; }
     // Snap to Grid: the minor step in mm, or nullopt when off (SnapOptions::grid).
     void setGrid(std::optional<double> step) { grid_ = step; }
+    // The polygon tool's side count (3 to 64) and whether its second point is a corner (inscribed) or a side's middle.
+    void setPolygon(int sides, bool inscribed);
+    int polygonSides() const { return polygonSides_; }
+    bool polygonInscribed() const { return polygonInscribed_; }
     // A drawing operation is under way (a point placed, a chain going): Esc first ends it.
     bool busy() const;
     // Esc: ends the chain / drops the points placed. False if there was nothing to end.
@@ -180,6 +185,8 @@ private:
     std::vector<SketchEntId> offsetChain_;
     double offsetDistance_ = 0;
     double filletRadius_ = 2;
+    int polygonSides_ = 6;
+    bool polygonInscribed_ = true;
     std::map<std::string, double> typed_;
     Draft draft_;
 };

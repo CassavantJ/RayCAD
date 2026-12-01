@@ -30,6 +30,8 @@ add_library(ray_ui STATIC
     sketch/sketch_geom.cpp
     sketch/sketch_tools.h
     sketch/sketch_tools.cpp
+    sketch/sketch_pattern.h
+    sketch/sketch_pattern.cpp
     sketch/sketch_drag.h
     sketch/sketch_drag.cpp
     sketch/dimensions.h

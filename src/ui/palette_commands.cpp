@@ -272,6 +272,10 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"model", "sketch.mode.finish", 0},
     {"model", "sketch.file.importDxf", 0}, // feature gap A1
     {"model", "sketch.file.exportDxf", 0},
+    {"model", "sketch.tool.polygon", 0}, // feature gap A3
+    {"model", "sketch.tool.mirror", 0},
+    {"model", "sketch.tool.linearPattern", 0},
+    {"model", "sketch.tool.circularPattern", 0},
     {"model", "model.tool.extrude", 1},
     {"model", "model.tool.revolve", 1},
     {"model", "model.tool.fillet", 1},

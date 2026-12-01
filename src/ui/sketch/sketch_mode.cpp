@@ -1,5 +1,7 @@
 #include "sketch_mode.h"
 
+#include "sketch_pattern.h"
+
 #include "../app_context.h"
 #include "../files.h"
 #include "../model/feature_tree.h"
@@ -89,6 +91,18 @@ constexpr UiCommand kSketchCommands[] = {
     {"sketch.file.exportDxf", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Export DXF"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Writes the sketch being edited, or the selected sketch, as a DXF drawing"), "", CommandContext::Global, ""},
+    {"sketch.tool.polygon", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Polygon"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Draws a regular polygon from its centre and a corner or the middle of a side"), "", CommandContext::Sketch, ""},
+    {"sketch.tool.mirror", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Mirror"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Mirrors the selection about the X or Y axis or a construction line, kept symmetric"), "", CommandContext::Sketch, ""},
+    {"sketch.tool.linearPattern", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Linear Pattern"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copies the selection in a row at a spacing you can dimension later"), "", CommandContext::Sketch, ""},
+    {"sketch.tool.circularPattern", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Circular Pattern"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copies the selection round a centre, such as a bolt circle of points"), "", CommandContext::Sketch, ""},
     {"sketch.tool.fillet", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Fillet"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Rounds the corner of two lines"), "Shift+C", CommandContext::Sketch, "sketch.fillet"},
@@ -804,6 +818,10 @@ void SketchModel::enter(FeatureId id, QString name, std::string planeJson, kerne
 void SketchModel::leave()
 {
     const bool was = active_;
+    if (!operation_.isEmpty()) {
+        operation_.clear();
+        emit operationChanged();
+    }
     drag_.reset();
     dragging_ = false;
     dragSketch_.reset();
@@ -1238,6 +1256,89 @@ QStringList SketchModel::selection() const
 }
 
 // ---------- tools ----------
+void SketchModel::openOperation(const QString& name)
+{
+    if (!active_)
+        return;
+    if (engine_.kind() != su::ToolKind::Select)
+        setTool(QStringLiteral("select")); // the operation acts on the selection
+    if (name == operation_)
+        return;
+    operation_ = name;
+    emit operationChanged();
+}
+
+void SketchModel::cancelOperation()
+{
+    if (operation_.isEmpty())
+        return;
+    operation_.clear();
+    emit operationChanged();
+}
+
+QString SketchModel::applyOperation(const QVariantMap& options)
+{
+    if (!active_ || operation_.isEmpty())
+        return trs("Open a sketch first (New Sketch)");
+    if (pending_ || model_.entities.empty())
+        return trs("Draw something to copy first");
+    if (selected_.empty())
+        return trs("Select the geometry first");
+    const sketch::Sketch shape = shownSolved().value_or(model_);
+    const SketchEntId origin = api::sketch_edit::originIdOf(feature_);
+    const int count = options.value(QStringLiteral("count"), 2).toInt();
+    su::PatternResult result;
+    if (operation_ == QLatin1String("mirror")) {
+        result =
+            su::mirrorSelection(shape, selected_, origin,
+                                options.value(QStringLiteral("axis"), QStringLiteral("y")).toString().toStdString());
+    } else if (operation_ == QLatin1String("linearPattern")) {
+        const QString text = options.value(QStringLiteral("spacing")).toString();
+        const double spacing = units_ ? units_->parseLength(text) : text.toDouble();
+        if (!std::isfinite(spacing))
+            return trs("The spacing '%1' is not a length").arg(text);
+        result = su::linearPattern(
+            shape, selected_, origin,
+            options.value(QStringLiteral("direction"), QStringLiteral("x")).toString().toStdString(), count, spacing);
+    } else if (operation_ == QLatin1String("circularPattern")) {
+        const double degrees = options.value(QStringLiteral("angle"), 360.0).toDouble();
+        result = su::circularPattern(
+            shape, selected_, origin,
+            options.value(QStringLiteral("center"), QStringLiteral("origin")).toString().toStdString(), count,
+            degrees * su::kPi / 180.0);
+    } else {
+        return trs("Unknown sketch operation");
+    }
+    if (!result.error.empty())
+        return trs(result.error.c_str());
+    su::Action add;
+    add.kind = su::Action::Kind::Add;
+    add.batch = std::move(result.batch);
+    add.label = result.label;
+    apply(add);
+    operation_.clear();
+    emit operationChanged();
+    return {};
+}
+
+void SketchModel::setPolygonSides(int sides)
+{
+    if (sides == engine_.polygonSides())
+        return;
+    engine_.setPolygon(sides, engine_.polygonInscribed());
+    emit toolChanged();
+    updateOverlay();
+}
+
+void SketchModel::setPolygonInscribed(bool on)
+{
+    if (on == engine_.polygonInscribed())
+        return;
+    engine_.setPolygon(engine_.polygonSides(), on);
+    emit toolChanged();
+    updateOverlay();
+}
+
 QString SketchModel::tool() const
 {
     return qs(su::toolName(engine_.kind()));
@@ -1314,6 +1415,10 @@ QString SketchModel::hint() const
                                              : trs("Click on the side to offset to, or type the distance");
     case su::ToolKind::Fillet:
         return trs("Click the corner of two lines; type the radius first to change it");
+    case su::ToolKind::Polygon:
+        return started
+                   ? trs("Click a corner (inscribed) or the middle of a side (circumscribed), or type the diameter")
+                   : trs("Click the polygon's centre; the side count and inscribed or circumscribed are in the panel");
     }
     return {};
 }
@@ -2033,7 +2138,13 @@ bool SketchModel::runCommand(const QString& id)
         toggleConstruction();
         return true;
     }
+    if (id == QLatin1String("sketch.tool.mirror") || id == QLatin1String("sketch.tool.linearPattern") ||
+        id == QLatin1String("sketch.tool.circularPattern")) {
+        openOperation(id.mid(12));
+        return true;
+    }
     if (id.startsWith(QLatin1String("sketch.tool."))) {
+        cancelOperation(); // a drawing tool closes the mirror / pattern options
         setTool(id.mid(12));
         return true;
     }

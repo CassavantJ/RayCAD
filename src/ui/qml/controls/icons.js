@@ -68,6 +68,10 @@ var paths = {
     "extend": { d: "M 2 8 H 8 M 9.5 8 H 10.5 M 12 8 H 12.5 M 14 2.5 V 13.5 M 9 5.5 L 11.5 8 L 9 10.5" },
     "offset": { d: "M 2 13 V 6 A 3 3 0 0 1 5 3 H 13 M 5 13 V 7.5 A 1.5 1.5 0 0 1 6.5 6 H 13" },
     "fillet": { d: "M 2.5 13.5 V 9 A 6 6 0 0 1 8.5 3 H 13.5" },
+    "polygon": { d: "M 14 8 L 11 13.2 L 5 13.2 L 2 8 L 5 2.8 L 11 2.8 Z" },
+    "mirror": { d: "M 8 1.5 V 3.5 M 8 6 V 10 M 8 12.5 V 14.5 M 6 4 L 2 12 H 6 Z M 10 4 L 14 12 H 10 Z" },
+    "linearPattern": { d: "M 1.5 6.5 H 4.5 V 9.5 H 1.5 Z M 6.5 6.5 H 9.5 V 9.5 H 6.5 Z M 11.5 6.5 H 14.5 V 9.5 H 11.5 Z" },
+    "circularPattern": { d: "M 9.5 3 A 1.5 1.5 0 1 1 6.5 3 A 1.5 1.5 0 1 1 9.5 3 Z M 9.5 13 A 1.5 1.5 0 1 1 6.5 13 A 1.5 1.5 0 1 1 9.5 13 Z M 4.5 8 A 1.5 1.5 0 1 1 1.5 8 A 1.5 1.5 0 1 1 4.5 8 Z M 14.5 8 A 1.5 1.5 0 1 1 11.5 8 A 1.5 1.5 0 1 1 14.5 8 Z M 8 7.25 V 8.75 M 7.25 8 H 8.75" },
     "finish": { d: "M 3.5 8.5 L 6.5 11.25 L 12.5 4.75" },
     // T-098: the feature tools (a profile pushed along an arrow; a profile turned about an axis; a cut corner; a drilled
     // hole seen from above; a plane drawn in perspective) and the feature tree (parameters, a warning, delete).

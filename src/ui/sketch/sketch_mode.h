@@ -129,6 +129,11 @@ class SketchModel : public QObject {
     Q_PROPERTY(QStringList selection READ selection NOTIFY selectionChanged)
     // The ViewportItem the sketch lies in (SketchLayer.qml sets it).
     Q_PROPERTY(QObject* view READ view WRITE setView NOTIFY viewChanged)
+    // Feature gap A3: the operation whose options panel is open ("mirror", "linearPattern", "circularPattern" or ""),
+    // and the polygon tool's options.
+    Q_PROPERTY(QString operation READ operation NOTIFY operationChanged)
+    Q_PROPERTY(int polygonSides READ polygonSides WRITE setPolygonSides NOTIFY toolChanged)
+    Q_PROPERTY(bool polygonInscribed READ polygonInscribed WRITE setPolygonInscribed NOTIFY toolChanged)
 
 public:
     SketchModel(SceneController* scene, SelectionModel* selection, Session* session, AppContext* context,
@@ -190,6 +195,18 @@ public:
     Q_INVOKABLE void toggleConstruction(); // the selection's flag, or the drawing mode without a selection
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE QPointF mapToView(double u, double v) const; // a sketch point in view coordinates (T-093 seam)
+
+    // ---- mirror, patterns, polygon (feature gap A3: sketch_pattern.h) ----
+    QString operation() const { return operation_; }
+    Q_INVOKABLE void openOperation(const QString& name); // "mirror", "linearPattern", "circularPattern"
+    Q_INVOKABLE void cancelOperation();
+    // Applies the open operation to the selection: options {axis, direction, center, count, spacing (text, display
+    // units), angle (degrees)}. Returns "" when done (one undo step), else why not.
+    Q_INVOKABLE QString applyOperation(const QVariantMap& options);
+    int polygonSides() const { return engine_.polygonSides(); }
+    void setPolygonSides(int sides);
+    bool polygonInscribed() const { return engine_.polygonInscribed(); }
+    void setPolygonInscribed(bool on);
 
     // ---- input from the overlay (view item coordinates) ----
     void pointerMove(QPointF pos, Qt::KeyboardModifiers mods);
@@ -257,6 +274,7 @@ signals:
     void fieldsChanged();
     void selectionChanged();
     void viewChanged();
+    void operationChanged();
     // T-093: a double-click on an entity that carries a dimension (the dimension editor hooks in here).
     void constraintEditRequested(const QString& constraintId);
     // T-093: a solve of the model finished (currentSolve() has its diagnosis), or failed.
@@ -350,6 +368,7 @@ private:
     Pending press_;
     sketchui::SketchView::Hit hover_;
     std::set<SketchEntId> selected_;
+    QString operation_;
 
     // Dragging.
     std::unique_ptr<sketchui::SketchDrag> drag_;

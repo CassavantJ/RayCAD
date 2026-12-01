@@ -119,12 +119,17 @@ Item {
         height: Math.min(parent.height, toolColumn.implicitHeight + 2 * Theme.spacingXs)
         clip: true
 
-        Column {
+        // A second column when the tools do not fit the view's height (a short window, the UI scaled up).
+        Grid {
             id: toolColumn
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.top: parent.top
             anchors.topMargin: Theme.spacingXs
-            spacing: Theme.spacingXs / 2
+            flow: Grid.TopToBottom
+            rowSpacing: Theme.spacingXs / 2
+            columnSpacing: Theme.spacingXs / 2
+            rows: Math.max(4, Math.floor((toolbar.parent.height - 2 * Theme.spacingXs + rowSpacing)
+                                         / (Theme.controlHeight + rowSpacing)))
 
             Repeater {
                 model: [
@@ -141,14 +146,20 @@ Item {
                     { name: "trim", icon: "trim", title: qsTr("Trim") },
                     { name: "extend", icon: "extend", title: qsTr("Extend") },
                     { name: "offset", icon: "offset", title: qsTr("Offset") },
-                    { name: "fillet", icon: "fillet", title: qsTr("Fillet corner") }
+                    { name: "fillet", icon: "fillet", title: qsTr("Fillet corner") },
+                    // Feature gap A3: the polygon is a drawing tool; the others open their options panel.
+                    { name: "polygon", icon: "polygon", title: qsTr("Polygon") },
+                    { name: "mirror", icon: "mirror", title: qsTr("Mirror the selection") },
+                    { name: "linearPattern", icon: "linearPattern", title: qsTr("Linear pattern of the selection") },
+                    { name: "circularPattern", icon: "circularPattern", title: qsTr("Circular pattern of the selection") }
                 ]
                 delegate: ToolButton {
                     required property var modelData
                     objectName: "sketchTool." + modelData.name
                     iconName: modelData.icon
-                    checked: SketchTool.tool === modelData.name
-                             && !(modelData.name === "select" && SketchConstraints.dimensionTool) // T-093
+                    checked: (SketchTool.tool === modelData.name && SketchTool.operation === ""
+                              && !(modelData.name === "select" && SketchConstraints.dimensionTool)) // T-093
+                             || SketchTool.operation === modelData.name
                     toolTipText: modelData.title + root.shortcut("sketch.tool." + modelData.name, hovered)
                     Accessible.checkable: true
                     Accessible.checked: checked
@@ -156,9 +167,8 @@ Item {
                 }
             }
             Rectangle {
-                width: Theme.controlHeightSmall
+                width: Theme.controlHeight
                 height: Theme.borderWidth
-                anchors.horizontalCenter: parent.horizontalCenter
                 color: Theme.panelBorder
             }
             ToolButton {
@@ -265,6 +275,163 @@ Item {
             }
         }
     }
+    // ---------- mirror, patterns and the polygon's options (feature gap A3) ----------
+    PanelBase {
+        id: operationPanel
+        objectName: "sketchOperationPanel"
+        readonly property string op: SketchTool.operation
+        readonly property bool polygon: op === "" && SketchTool.tool === "polygon"
+        visible: SketchTool.active && (op !== "" || polygon)
+        x: toolbar.x + toolbar.width + Theme.panelGap
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Theme.spacingL
+        width: operationColumn.implicitWidth + 2 * Theme.spacingM
+        height: operationColumn.implicitHeight + 2 * Theme.spacingM
+
+        function apply() {
+            const why = SketchTool.applyOperation({
+                axis: ["x", "y", "line"][axisChoice.currentIndex],
+                direction: ["x", "y", "line"][directionChoice.currentIndex],
+                center: ["origin", "point"][centerChoice.currentIndex],
+                count: Number(countField.text),
+                spacing: spacingField.text,
+                angle: Number(angleField.text)
+            })
+            operationError.text = why
+        }
+        onOpChanged: operationError.text = ""
+
+        Column {
+            id: operationColumn
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.margins: Theme.spacingM
+            spacing: Theme.spacingS
+
+            Label {
+                font: Theme.strongFont
+                text: operationPanel.polygon ? qsTr("Polygon")
+                      : operationPanel.op === "mirror" ? qsTr("Mirror")
+                      : operationPanel.op === "linearPattern" ? qsTr("Linear pattern")
+                      : qsTr("Circular pattern")
+            }
+            Label {
+                secondary: true
+                font: Theme.smallFont
+                visible: !operationPanel.polygon
+                text: operationPanel.op === "mirror"
+                      ? qsTr("Select what to mirror (and the construction line to mirror about), then Apply")
+                      : operationPanel.op === "linearPattern"
+                        ? qsTr("Select what to copy (and a construction line for the direction), then Apply")
+                        : qsTr("Select what to copy (and a construction point as the centre), then Apply")
+            }
+            // Polygon
+            Row {
+                visible: operationPanel.polygon
+                spacing: Theme.spacingS
+                Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Sides") }
+                TextField {
+                    objectName: "sketchPolygonSides"
+                    width: Theme.controlHeight * 2
+                    text: String(SketchTool.polygonSides)
+                    Accessible.name: qsTr("Number of sides")
+                    onEditingFinished: SketchTool.polygonSides = Math.max(3, Math.min(64, Number(text) || 6))
+                }
+                ComboBox {
+                    objectName: "sketchPolygonKind"
+                    model: [qsTr("Inscribed (to a corner)"), qsTr("Circumscribed (to a side)")]
+                    currentIndex: SketchTool.polygonInscribed ? 0 : 1
+                    Accessible.name: qsTr("Inscribed or circumscribed")
+                    onActivated: index => SketchTool.polygonInscribed = index === 0
+                }
+            }
+            // Mirror
+            Row {
+                visible: operationPanel.op === "mirror"
+                spacing: Theme.spacingS
+                Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("About") }
+                ComboBox {
+                    id: axisChoice
+                    objectName: "sketchMirrorAxis"
+                    currentIndex: 1
+                    model: [qsTr("X axis"), qsTr("Y axis"), qsTr("Selected construction line")]
+                    Accessible.name: qsTr("Mirror about")
+                }
+            }
+            // Patterns
+            Row {
+                visible: operationPanel.op === "linearPattern" || operationPanel.op === "circularPattern"
+                spacing: Theme.spacingS
+                Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Count") }
+                TextField {
+                    id: countField
+                    objectName: "sketchPatternCount"
+                    width: Theme.controlHeight * 2
+                    text: "4"
+                    Accessible.name: qsTr("Number of instances, the selection included")
+                }
+            }
+            Row {
+                visible: operationPanel.op === "linearPattern"
+                spacing: Theme.spacingS
+                Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Spacing") }
+                TextField {
+                    id: spacingField
+                    objectName: "sketchPatternSpacing"
+                    width: Theme.controlHeight * 4
+                    text: Units.system === "inch" ? "0.5 in" : "10 mm"
+                    Accessible.name: qsTr("Spacing between instances")
+                }
+                ComboBox {
+                    id: directionChoice
+                    objectName: "sketchPatternDirection"
+                    model: [qsTr("Along X"), qsTr("Along Y"), qsTr("Along the selected construction line")]
+                    Accessible.name: qsTr("Direction")
+                }
+            }
+            Row {
+                visible: operationPanel.op === "circularPattern"
+                spacing: Theme.spacingS
+                Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Angle") }
+                TextField {
+                    id: angleField
+                    objectName: "sketchPatternAngle"
+                    width: Theme.controlHeight * 3
+                    text: "360"
+                    Accessible.name: qsTr("Total angle in degrees (360: all the way round)")
+                }
+                ComboBox {
+                    id: centerChoice
+                    objectName: "sketchPatternCenter"
+                    model: [qsTr("About the origin"), qsTr("About the selected construction point")]
+                    Accessible.name: qsTr("Centre")
+                }
+            }
+            Label {
+                id: operationError
+                objectName: "sketchOperationError"
+                visible: text !== ""
+                color: Theme.sketchConflict
+                wrapMode: Text.WordWrap
+                width: Math.min(implicitWidth, Theme.controlHeight * 14)
+            }
+            Row {
+                visible: !operationPanel.polygon
+                spacing: Theme.spacingS
+                Button {
+                    objectName: "sketchOperationApply"
+                    text: qsTr("Apply")
+                    onClicked: operationPanel.apply()
+                }
+                Button {
+                    objectName: "sketchOperationCancel"
+                    text: qsTr("Cancel")
+                    onClicked: SketchTool.cancelOperation()
+                }
+            }
+        }
+    }
+
     // T-093: the constraint toolbar and the list of conflicting constraints (ConstraintsPanel.qml).
     ConstraintsPanel {
         anchors.fill: parent
