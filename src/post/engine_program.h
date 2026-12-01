@@ -31,6 +31,9 @@ struct ProgramPlan {
     std::vector<SectionStats> stats; // per section
     std::size_t totalMoves = 0;
     std::vector<std::string> warnings; // host warnings, put first in PostOutput::warnings
+    // Per section of the job runProgram is given: its index in the PostJob the caller gave (sections without moves are
+    // left out before, engine.cpp runSource), for the output's line map and messages.
+    std::vector<std::uint32_t> sourceSection;
 };
 
 Result<PostOutput> runProgram(Session& s, const Declaration& decl, const PostJob& job, JobContext& jobCtx,

@@ -120,11 +120,19 @@ public:
         }
         surf_ = plan_.surface.get();
         const s3::FinishSetup& s = plan_.setup;
-        const double grow = s.R + p_.finish.radial + s3::kReachMarginMm + p_.boundaryOffset;
+        // op.h THE BOUNDARY: picked faces, their outline grown by the tool's reach; none, the part's silhouette itself.
+        const double reach = s.R + p_.finish.radial + s3::kReachMarginMm;
+        const double grow = (in_.geom.selected.empty() ? 0.0 : reach) + p_.boundaryOffset;
         auto b = geom2d::offset(surf_->outline(), toNm(grow), ctx_);
         if (!b) {
             return tl::unexpected(b.error());
         }
+        // THE GRID covers the outline grown by the tool's reach at least, so its edge stays free (CONTOURS).
+        auto g = geom2d::offset(surf_->outline(), toNm(reach + std::max(0.0, p_.boundaryOffset)), ctx_);
+        if (!g) {
+            return tl::unexpected(g.error());
+        }
+        gridArea_ = std::move(*g);
         if (b->empty()) {
             return failure(ErrorCode::InvalidArgument,
                            "The boundary offset (" + s3::mmText(p_.boundaryOffset) +
@@ -156,6 +164,12 @@ public:
                                      s3::atText(w.at) + " Z" + s3::mmText(w.z) +
                                      "): use a longer tool, or pick the faces it reaches");
         }
+        if (fixturePoints_ > 0) {
+            plan_.warnings.push_back(
+                std::to_string(fixturePoints_) + " contour point" + (fixturePoints_ == 1 ? "" : "s") +
+                " left out where a fixture, not the part, holds the tool (the first near " + s3::atText(fixtureAt_) +
+                " Z" + s3::mmText(fixtureZ_) + "): the contours do not run along fixtures");
+        }
         if (chordFails_ > 0) {
             plan_.warnings.push_back(std::to_string(chordFails_) + " short stretch" + (chordFails_ == 1 ? "" : "es") +
                                      " of contour left out where no free way was found between two points (the "
@@ -184,7 +198,7 @@ private:
     Status grid(Progress& progress)
     {
         geom2d::Bounds bb;
-        for (const geom2d::Region& r : plan_.boundary) {
+        for (const geom2d::Region& r : gridArea_) {
             const geom2d::Bounds rb = geom2d::bounds(r);
             if (rb.empty) {
                 continue;
@@ -619,6 +633,20 @@ private:
                 keep[k] = 0;
             }
         }
+        // FIXTURES (op.h): kept only where the part holds the tool (its D, the cutter grown to cover the not-free
+        // point the bisection found and the push-out, is above the level).
+        if (surf_->hasFixtures()) {
+            const Nm grow = 2 * mu_ + 2 * kBisectNm + 1'000;
+            for (std::size_t k = 0; k < n; ++k) {
+                if (keep[k] != 0 && surf_->partTipAt(loop.pts[k], grow) <= z) {
+                    keep[k] = 0;
+                    if (fixturePoints_++ == 0) {
+                        fixtureAt_ = loop.pts[k];
+                        fixtureZ_ = z;
+                    }
+                }
+            }
+        }
         // REACH.
         geom2d::Bounds bb;
         bb.empty = false;
@@ -773,6 +801,91 @@ private:
         return out;
     }
 
+    // op.h REACH of the emitted path (finishing.h REACH, a MOVE): tested along it at most kReachSampleNm apart; the
+    // stretches between clear tested points kept (a closed path wholly clear stays whole), the rest left out.
+    void reachStretches(Path path, Nm z, std::vector<Path>& out)
+    {
+        const std::vector<Pt> poly = geom2d::polygonize(path, 100);
+        geom2d::Bounds bb;
+        bb.empty = false;
+        bb.min = bb.max = path.start;
+        for (const Pt& q : poly) {
+            bb.min = Pt{std::min(bb.min.x, q.x), std::min(bb.min.y, q.y)};
+            bb.max = Pt{std::max(bb.max.x, q.x), std::max(bb.max.y, q.y)};
+        }
+        // The arcs bulge at most 100 nm beyond their chords' points: the box grown by a little more.
+        bb.min = Pt{bb.min.x - 1000, bb.min.y - 1000};
+        bb.max = Pt{bb.max.x + 1000, bb.max.y + 1000};
+        if (surf_->reachClear(bb, z)) {
+            out.push_back(std::move(path));
+            return;
+        }
+        const double length = geom2d::length(path);
+        if (!(length > 0)) {
+            return;
+        }
+        const auto n = std::max<std::size_t>(
+            2, static_cast<std::size_t>(std::ceil(length / static_cast<double>(s3::kReachSampleNm))));
+        const double step = length / static_cast<double>(n);
+        // Points 0..n (n: the end; for a closed path the same point as 0).
+        std::vector<char> clear(n + 1, 1);
+        for (std::size_t i = 0; i <= n; ++i) {
+            if (path.closed && i == n) {
+                clear[i] = clear[0];
+                continue;
+            }
+            const Pt q = geom2d::pointAt(path, step * static_cast<double>(i));
+            if (const s3::FinishSurface::Zone* zone = surf_->blocked(q, z); zone != nullptr) {
+                clear[i] = 0;
+                Blocked& w = blocked_[zone->what];
+                if (w.count++ == 0) {
+                    w.at = q;
+                    w.z = z;
+                }
+            }
+        }
+        if (std::all_of(clear.begin(), clear.end(), [](char c) { return c != 0; })) {
+            out.push_back(std::move(path));
+            return;
+        }
+        // Gaps i (from point i to i + 1) kept when both ends are clear; runs of kept gaps. A closed path is walked from
+        // a blocked point, so no run wraps past its end.
+        std::size_t first = 0;
+        if (path.closed) {
+            while (clear[first] != 0) {
+                ++first;
+            }
+        }
+        std::size_t k = 0;
+        while (k < n) {
+            const std::size_t g = (first + k) % n;
+            if (clear[g] == 0 || clear[g + 1] == 0) {
+                ++k;
+                continue;
+            }
+            std::size_t last = k;
+            while (last + 1 < n) {
+                const std::size_t h = (first + last + 1) % n;
+                if (clear[h] == 0 || clear[h + 1] == 0) {
+                    break;
+                }
+                ++last;
+            }
+            double s0 = step * static_cast<double>(first + k);
+            double s1 = step * static_cast<double>(first + last + 1);
+            if (path.closed) {
+                if (first + k >= n) {
+                    s0 -= length;
+                    s1 -= length;
+                }
+                out.push_back(geom2d::subPath(path, s0, s1));
+            } else {
+                out.push_back(geom2d::subPath(path, s0, std::min(s1, length)));
+            }
+            k = last + 1;
+        }
+    }
+
     Status level(Nm z)
     {
         std::vector<Run> loops;
@@ -821,7 +934,11 @@ private:
                 std::rotate(r.pts.begin(), r.pts.begin() + static_cast<std::ptrdiff_t>(bestAt), r.pts.end());
             }
             rep.points += r.pts.size();
-            for (const Path& path : pathsOf(r, z)) {
+            std::vector<Path> reached;
+            for (Path& path : pathsOf(r, z)) {
+                reachStretches(std::move(path), z, reached);
+            }
+            for (const Path& path : reached) {
                 s3::FinishPass pass;
                 pass.start = link::Pt3{path.start.x, path.start.y, z};
                 geom2d::appendMoves(path, z, MoveRole::Cut, plan_.setup.feedCut, pass.moves);
@@ -846,6 +963,7 @@ private:
     double tanMin_ = 0;
     Nm x0_ = 0, y0_ = 0;
     std::int64_t nx_ = 0, ny_ = 0;
+    geom2d::Regions gridArea_; // THE GRID's extent
     std::vector<Nm> d_;
     std::vector<char> inB_;
     std::vector<Nm> levels_;
@@ -853,6 +971,9 @@ private:
     std::vector<std::size_t> touched_;
     std::vector<Crossing> cross_;
     std::map<std::string, Blocked> blocked_;
+    std::size_t fixturePoints_ = 0; // op.h FIXTURES
+    Pt fixtureAt_;
+    Nm fixtureZ_ = 0;
     std::size_t chordFails_ = 0;
     Pt chordFailAt_;
     Nm chordFailZ_ = 0;

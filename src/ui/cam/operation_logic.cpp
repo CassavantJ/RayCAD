@@ -162,8 +162,8 @@ QStringList orderedTypeNames(const QStringList& names)
                                       QStringLiteral("contour2d"),  QStringLiteral("pocket2d"),
                                       QStringLiteral("adaptive2d"), // T-061
                                       QStringLiteral("slot"),       QStringLiteral("chamfer2d"),
-                                      QStringLiteral("engrave"),    QStringLiteral("threadmill"),
-                                      QStringLiteral("helicalbore")}; // feature gap 10
+                                      QStringLiteral("engrave"),    QStringLiteral("threadmill")};
+    // Types added after the nine of M3 and M4 (helicalbore, the 3D types) follow in name order.
     QStringList out;
     for (const QString& n : fixed) {
         if (names.contains(n))

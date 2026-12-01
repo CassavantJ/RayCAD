@@ -7,7 +7,10 @@
 //   feed         a cycle without a feed
 //   levels       not  z < cycleTop <= cycleRetract <= cycleClearance
 //   return       cycleReturn is neither RPlane nor Initial
-//   peck         cyclePeck < 0, or a peck depth on a kind that does not peck (only CyclePeck, CycleChipBreak)
+//   peck         cyclePeck < 0, or a peck depth on a kind that does not peck (only CyclePeck, CycleChipBreak; the
+//                shift of CycleFineBore and CycleBackBore travels there too, feature gap 10)
+//   shift        CycleFineBore or CycleBackBore without a positive shift (cyclePeck)
+//   backBore     CycleBackBore whose cycleRetract is not its cycleClearance, or that does not return to Initial
 //   peckClear    cyclePeckClearance < 0
 //   dwell        cycleDwellMs < 0
 //   leftHand     cycleLeftHand other than 0 or 1, or 1 on a kind other than CycleTap
@@ -39,7 +42,8 @@ struct Violation {
 inline bool isCycle(MoveKind k)
 {
     return k == MoveKind::CycleDrill || k == MoveKind::CyclePeck || k == MoveKind::CycleChipBreak ||
-           k == MoveKind::CycleTap || k == MoveKind::CycleBore || k == MoveKind::CycleReam;
+           k == MoveKind::CycleTap || k == MoveKind::CycleBore || k == MoveKind::CycleReam ||
+           k == MoveKind::CycleFineBore || k == MoveKind::CycleBackBore; // feature gap 10
 }
 
 // a / b rounded half to even, b > 0.
@@ -94,8 +98,17 @@ inline std::vector<Violation> checkCycles(const Toolpath& path, std::optional<do
             fail("return");
         }
         const bool pecks = m.kind == MoveKind::CyclePeck || m.kind == MoveKind::CycleChipBreak;
-        if (m.cyclePeck < 0 || (!pecks && m.cyclePeck != 0)) {
+        // Feature gap 10: fine and back boring carry their shift Q in cyclePeck, and it must be given.
+        const bool shifts = m.kind == MoveKind::CycleFineBore || m.kind == MoveKind::CycleBackBore;
+        if (m.cyclePeck < 0 || (!pecks && !shifts && m.cyclePeck != 0)) {
             fail("peck");
+        }
+        if (shifts && m.cyclePeck <= 0) {
+            fail("shift");
+        }
+        if (m.kind == MoveKind::CycleBackBore &&
+            (m.cycleRetract != m.cycleClearance || m.cycleReturn != CycleReturn::Initial)) {
+            fail("backBore");
         }
         if (m.cyclePeckClearance < 0) {
             fail("peckClear");

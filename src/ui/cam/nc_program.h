@@ -79,6 +79,12 @@ class NcProgramModel : public QObject {
     Q_PROPERTY(bool blockDelete READ blockDelete WRITE setBlockDelete NOTIFY optionsChanged)
     Q_PROPERTY(bool leastIncrement READ leastIncrement WRITE setLeastIncrement NOTIFY optionsChanged)
     Q_PROPERTY(QObject* view READ view WRITE setView NOTIFY viewChanged)
+    // Whether the text is in the editor (editable). A file over kEditLimitBytes opens read-only in a line list instead
+    // (`lines`): the Qt Quick text editor lays out the whole text on the UI thread (measured: about 6 s for 5 MB), and
+    // the list shows any length at once. editLarge() puts it into the editor anyway, at that cost, when asked.
+    Q_PROPERTY(bool editable READ editable NOTIFY editableChanged)
+    Q_PROPERTY(QObject* lines READ lines CONSTANT)
+    Q_PROPERTY(int lineCount READ lineCount NOTIFY fileChanged)
 
 public:
     NcProgramModel(SceneController* scene, SelectionModel* selection, AppContext* context, QObject* parent = nullptr);
@@ -114,6 +120,10 @@ public:
     void setLeastIncrement(bool on);
     QObject* view() const;
     void setView(QObject* view);
+    bool editable() const { return editable_; }
+    QObject* lines() const;
+    int lineCount() const { return static_cast<int>(lineStarts_.size()); }
+    static constexpr qsizetype kEditLimitBytes = 512 * 1024;
 
     // ---- QML ----
     Q_INVOKABLE void chooseFile(); // asks the view for the open dialog (fileDialogRequested)
@@ -129,6 +139,10 @@ public:
     Q_INVOKABLE void stepMove(int delta);
     Q_INVOKABLE void togglePlay();
     Q_INVOKABLE void frame(); // frames the backplot in the view
+    // The text the editor shows after textLoaded: the file as opened when editable, else nothing (the list shows it).
+    Q_INVOKABLE QString editorText() const { return editable_ ? text_ : QString(); }
+    Q_INVOKABLE void editLarge(); // a large file into the editor after all
+    QString lineText(int line) const;
 
     // ---- C++ (tests) ----
     const api::nc_program::Reading* reading() const { return reading_.get(); }
@@ -145,8 +159,9 @@ signals:
     void timelineChanged();
     void optionsChanged();
     void viewChanged();
-    // The editor should show this text (a file was opened); it resets the editor's undo history.
-    void textLoaded(const QString& text);
+    void editableChanged();
+    // An opened file is ready: the editor takes editorText() (empty for a large file, which the line list shows).
+    void textLoaded();
     // The editor should make `line` current and bring it into sight (a move was picked or the timeline moved).
     void lineRequested(int line);
     void fileDialogRequested(const QUrl& folder);
@@ -165,6 +180,8 @@ private:
     void onPathPicked(const render::PickHit& hit);
     void setMessage(const QString& text);
     void setModified(bool on);
+    void fillEditor();
+    void computeLineStarts();
     bool writeTo(const QString& path);
     render::IRenderViewport* viewport() const;
     QString commandReason(const QString& id) const;
@@ -185,7 +202,7 @@ private:
     bool modified_ = false;
     QString message_;
     std::shared_ptr<const api::nc_program::Reading> reading_;
-    std::vector<int> lineStarts_; // of text_ as last read
+    std::vector<int> lineStarts_; // of text_ (as opened, and after each read)
     JobHandle<std::shared_ptr<const api::nc_program::Reading>> job_;
     std::uint64_t serial_ = 0;
     QTimer readTimer_;
@@ -200,6 +217,9 @@ private:
     render::IRenderViewport* itemsViewport_ = nullptr;
     render::ItemId item_ = 0;
     render::ItemId marker_ = 0;
+    bool editable_ = true;
+    class Lines;
+    Lines* lines_ = nullptr; // a child QObject
 };
 
 } // namespace ray::ui

@@ -52,6 +52,9 @@ Item {
             width: root.labelWidth
             anchors.verticalCenter: parent.verticalCenter
             secondary: true
+            // A long name ("Second direction") goes on to a second line rather than being cut.
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
             text: fieldRow.label
         }
         TextField {
@@ -89,6 +92,9 @@ Item {
             width: root.labelWidth
             anchors.verticalCenter: parent.verticalCenter
             secondary: true
+            // A long name ("Second direction") goes on to a second line rather than being cut.
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
             text: choiceRow.label
         }
         ComboBox {

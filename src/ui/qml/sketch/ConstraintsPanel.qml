@@ -15,6 +15,8 @@ Item {
 
     // T-103: width kept free on the left (the sketch tools' column): the toolbar is centred in the rest.
     property real leftReserve: 0
+    // The constraint toolbar's height along the bottom (0 when hidden): the sketch's other panels stay above it.
+    readonly property real toolbarHeight: toolbar.visible ? toolbar.height : 0
 
     function shortcut(id, hovered) {
         if (!hovered)

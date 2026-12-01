@@ -31,6 +31,7 @@ add_executable(ray_cam_invariants_tests
     checker_geometry_test.cpp
     checker_moves_test.cpp
     checker_reference_test.cpp
+    checker_steep_test.cpp # long steep moves (the gouge bound split in the parameter)
     checker_test_util.h
     property_drill_test.cpp
     property_engrave_test.cpp    # T-056

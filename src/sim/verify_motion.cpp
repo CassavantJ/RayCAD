@@ -71,6 +71,9 @@ public:
 
     void run()
     {
+        if (tp_.moves.empty()) {
+            return; // a toolpath without moves is left out of the program (the post): no tool standing at its start
+        }
         cur_ = {tp_.startX, tp_.startY, tp_.startZ};
         // The tool standing at the start (where the post's tool change and approach leave it): a zero-length rapid of
         // move 0, so a start inside material is reported.

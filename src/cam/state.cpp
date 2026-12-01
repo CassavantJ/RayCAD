@@ -431,6 +431,35 @@ void putHoleThreads(Hasher& h, const CamSnapshot& snapshot, const BodyId& id)
 // of the operations before it, which may take theirs; without this the work would double with each operation).
 using HashMemo = std::map<OperationId, Hash256>;
 
+// Feature gap 10, hash compatibility: the drilling operation's schema gained shift, backBoreDepth and backBoreBelow
+// with defaults, which cam.operation.add stores on every new drill operation. They change nothing unless the cycle is
+// fineBore or backBore, so for any other cycle they are left out of the params hashed: a drill operation saved before
+// they existed and the same operation made today hash alike, and a document opened from before is not out of date.
+// The params stay as stored; without those keys they are hashed exactly as before (the stored text).
+std::string hashedParams(const Operation& op)
+{
+    if (op.type != "drill") {
+        return op.paramsJson;
+    }
+    auto value = json::parse(op.paramsJson);
+    if (!value || !value->isObject()) {
+        return op.paramsJson;
+    }
+    const json::Value* cycle = value->find("cycle");
+    if (cycle != nullptr && cycle->isString() && (cycle->asString() == "fineBore" || cycle->asString() == "backBore")) {
+        return op.paramsJson;
+    }
+    bool dropped = false;
+    json::Value::Object kept;
+    for (const json::Member& m : value->asObject()) {
+        if (m.key == "shift" || m.key == "backBoreDepth" || m.key == "backBoreBelow") {
+            dropped = true;
+        } else {
+            kept.push_back(m);
+        }
+    }
+    return dropped ? json::write(json::Value::object(std::move(kept))) : op.paramsJson;
+}
 Result<Hash256> operationHash(const CamSnapshot& snapshot, const naming::IResolver& resolver, const OperationId& id,
                               int depth, HashMemo* memo = nullptr);
 Status putSetup(Hasher& h, const CamSnapshot& snapshot, const naming::IResolver& resolver, const Setup& setup,
@@ -589,7 +618,7 @@ Result<Hash256> operationHash(const CamSnapshot& snapshot, const naming::IResolv
     Hasher h;
     h.str("raycad.cam.operation-input.v3"); // v3 (T-035): the hole threads of each part body
     h.str(op.type);
-    h.str(op.paramsJson);
+    h.str(hashedParams(op)); // feature gap 10: see hashedParams
     // Tool: what it is, how far it sticks out, and what holds it (tool number and offset registers are G-code only).
     const auto tool = cam.tools.find(op.tool.tool);
     if (tool == cam.tools.end()) {

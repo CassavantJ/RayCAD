@@ -464,9 +464,12 @@ Result<PostOutput> runProgram(Session& s, const Declaration& decl, const PostJob
         // Lines of onSectionStart map to the section's first move, those of onSectionEnd to its last (a tool change
         // or a move to the start point is where that section begins); program start and end lines are not mapped.
         const std::size_t moveCount = ps.toolpath->moves.size();
+        // The section's index in the caller's job (ProgramPlan::sourceSection): the line map's and the messages'.
+        const std::uint32_t source =
+            i < plan.sourceSection.size() ? plan.sourceSection[i] : static_cast<std::uint32_t>(i);
         s.writer().setToolChangeBlockPending(plan.toolChanged[i]);
         if (moveCount > 0) {
-            s.writer().enterMove(static_cast<std::uint32_t>(i), 0);
+            s.writer().enterMove(source, 0);
         }
         const bool started = s.call(kOnSectionStart, 3, argv, false);
         s.writer().leaveMove();
@@ -474,11 +477,11 @@ Result<PostOutput> runProgram(Session& s, const Declaration& decl, const PostJob
         if (!started) {
             return failed();
         }
-        ScriptSink sink(s, u, static_cast<std::uint32_t>(i), jobCtx, movesBefore, plan.totalMoves);
+        ScriptSink sink(s, u, source, jobCtx, movesBefore, plan.totalMoves);
         const Result<bool> moved = expandSection(*ps.toolpath, job.machine, decl.motion, sink);
         if (!moved) {
             Error e = moved.error();
-            e.message = s.scriptName() + ": section " + std::to_string(i) + " (" + ps.op->name + "): " + e.message;
+            e.message = s.scriptName() + ": section " + std::to_string(source) + " (" + ps.op->name + "): " + e.message;
             return tl::unexpected(std::move(e));
         }
         if (!*moved) {
@@ -486,7 +489,7 @@ Result<PostOutput> runProgram(Session& s, const Declaration& decl, const PostJob
         }
         movesBefore += moveCount;
         if (moveCount > 0) {
-            s.writer().enterMove(static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(moveCount - 1));
+            s.writer().enterMove(source, static_cast<std::uint32_t>(moveCount - 1));
         }
         const bool ended = s.call(kOnSectionEnd, 3, argv, false);
         s.writer().leaveMove();

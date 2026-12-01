@@ -29,21 +29,56 @@ Item {
         visible: Session.hasDocument && !SketchTool.active && !SketchTool.placing
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
+        // Centred on the view, clear of the selection filter's row above (and as far from the bottom): when the tools
+        // are taller than that (a short window, the UI scaled up) the column scrolls.
+        readonly property real topReserve: Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap
         width: modelColumn.implicitWidth + 2 * Theme.spacingXs
-        height: modelColumn.implicitHeight + 2 * Theme.spacingXs
+        height: Math.min(modelColumn.implicitHeight + 2 * Theme.spacingXs,
+                         Math.max(3 * Theme.controlHeight, parent.height - 2 * topReserve))
 
-        Column {
-            id: modelColumn
-            anchors.centerIn: parent
-            spacing: Theme.spacingXs / 2
-            ToolButton {
-                objectName: "newSketchButton"
-                iconName: "sketch"
-                enabled: !Session.readOnly
-                toolTipText: qsTr("New sketch") + root.shortcut("sketch.mode.new", hovered)
-                onClicked: Commands.trigger("sketch.mode.new")
+        Flickable {
+            id: modelScroll
+            objectName: "modelToolsScroll"
+            anchors.fill: parent
+            anchors.margins: Theme.spacingXs
+            contentWidth: modelColumn.implicitWidth
+            contentHeight: modelColumn.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+
+            // A tool reached with Tab while scrolled out of sight comes into view.
+            Connections {
+                target: modelScroll.Window.window
+                function onActiveFocusItemChanged() {
+                    const item = modelScroll.Window.activeFocusItem
+                    if (!item || !modelScroll.interactive)
+                        return
+                    let p = item
+                    while (p && p !== modelColumn)
+                        p = p.parent
+                    if (!p)
+                        return
+                    const y = item.mapToItem(modelColumn, 0, 0).y
+                    if (y < modelScroll.contentY)
+                        modelScroll.contentY = y
+                    else if (y + item.height > modelScroll.contentY + modelScroll.height)
+                        modelScroll.contentY = y + item.height - modelScroll.height
+                }
             }
-            ModelToolButtons {} // T-098: the feature tools
+
+            Column {
+                id: modelColumn
+                spacing: Theme.spacingXs / 2
+                ToolButton {
+                    objectName: "newSketchButton"
+                    iconName: "sketch"
+                    enabled: !Session.readOnly
+                    toolTipText: qsTr("New sketch") + root.shortcut("sketch.mode.new", hovered)
+                    onClicked: Commands.trigger("sketch.mode.new")
+                }
+                ModelToolButtons {} // T-098: the feature tools
+            }
         }
     }
 
@@ -285,8 +320,10 @@ Item {
         visible: SketchTool.active && (op !== "" || polygon)
         x: toolbar.x + toolbar.width + Theme.panelGap
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: Theme.spacingL
-        width: operationColumn.implicitWidth + 2 * Theme.spacingM
+        // Above the constraint toolbar along the bottom.
+        anchors.bottomMargin: constraintsPanel.toolbarHeight + Theme.panelGap
+        // As wide as it needs, but within the view (a large scale): the hints wrap and the rows flow.
+        width: Math.max(Theme.controlHeight * 4, Math.min(Theme.controlHeight * 12, parent.width - x - Theme.spacingL))
         height: operationColumn.implicitHeight + 2 * Theme.spacingM
 
         function apply() {
@@ -307,9 +344,13 @@ Item {
             anchors.left: parent.left
             anchors.top: parent.top
             anchors.margins: Theme.spacingM
+            width: operationPanel.width - 2 * Theme.spacingM
             spacing: Theme.spacingS
 
             Label {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                elide: Text.ElideNone
                 font: Theme.strongFont
                 text: operationPanel.polygon ? qsTr("Polygon")
                       : operationPanel.op === "mirror" ? qsTr("Mirror")
@@ -318,6 +359,9 @@ Item {
                       : qsTr("Circular pattern")
             }
             Label {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                elide: Text.ElideNone
                 secondary: true
                 font: Theme.smallFont
                 visible: !operationPanel.polygon
@@ -331,10 +375,11 @@ Item {
                         : qsTr("Select what to copy (and a construction point as the centre), then Apply")
             }
             // Polygon
-            Row {
+            Flow {
+                width: parent.width
                 visible: operationPanel.polygon
                 spacing: Theme.spacingS
-                Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Sides") }
+                Label { height: Theme.controlHeight; verticalAlignment: Text.AlignVCenter; text: qsTr("Sides") }
                 TextField {
                     objectName: "sketchPolygonSides"
                     width: Theme.controlHeight * 2
@@ -343,6 +388,7 @@ Item {
                     onEditingFinished: SketchTool.polygonSides = Math.max(3, Math.min(64, Number(text) || 6))
                 }
                 ComboBox {
+                    width: Math.min(implicitWidth, operationColumn.width)
                     objectName: "sketchPolygonKind"
                     model: [qsTr("Inscribed (to a corner)"), qsTr("Circumscribed (to a side)")]
                     currentIndex: SketchTool.polygonInscribed ? 0 : 1
@@ -351,11 +397,13 @@ Item {
                 }
             }
             // Mirror
-            Row {
+            Flow {
+                width: parent.width
                 visible: operationPanel.op === "mirror"
                 spacing: Theme.spacingS
-                Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("About") }
+                Label { height: Theme.controlHeight; verticalAlignment: Text.AlignVCenter; text: qsTr("About") }
                 ComboBox {
+                    width: Math.min(implicitWidth, operationColumn.width)
                     id: axisChoice
                     objectName: "sketchMirrorAxis"
                     currentIndex: 1
@@ -364,10 +412,11 @@ Item {
                 }
             }
             // Patterns
-            Row {
+            Flow {
+                width: parent.width
                 visible: operationPanel.op === "linearPattern" || operationPanel.op === "circularPattern"
                 spacing: Theme.spacingS
-                Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Count") }
+                Label { height: Theme.controlHeight; verticalAlignment: Text.AlignVCenter; text: qsTr("Count") }
                 TextField {
                     id: countField
                     objectName: "sketchPatternCount"
@@ -376,10 +425,11 @@ Item {
                     Accessible.name: qsTr("Number of instances, the selection included")
                 }
             }
-            Row {
+            Flow {
+                width: parent.width
                 visible: operationPanel.op === "linearPattern"
                 spacing: Theme.spacingS
-                Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Spacing") }
+                Label { height: Theme.controlHeight; verticalAlignment: Text.AlignVCenter; text: qsTr("Spacing") }
                 TextField {
                     id: spacingField
                     objectName: "sketchPatternSpacing"
@@ -388,16 +438,18 @@ Item {
                     Accessible.name: qsTr("Spacing between instances")
                 }
                 ComboBox {
+                    width: Math.min(implicitWidth, operationColumn.width)
                     id: directionChoice
                     objectName: "sketchPatternDirection"
                     model: [qsTr("Along X"), qsTr("Along Y"), qsTr("Along the selected construction line")]
                     Accessible.name: qsTr("Direction")
                 }
             }
-            Row {
+            Flow {
+                width: parent.width
                 visible: operationPanel.op === "circularPattern"
                 spacing: Theme.spacingS
-                Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Angle") }
+                Label { height: Theme.controlHeight; verticalAlignment: Text.AlignVCenter; text: qsTr("Angle") }
                 TextField {
                     id: angleField
                     objectName: "sketchPatternAngle"
@@ -406,6 +458,7 @@ Item {
                     Accessible.name: qsTr("Total angle in degrees (360: all the way round)")
                 }
                 ComboBox {
+                    width: Math.min(implicitWidth, operationColumn.width)
                     id: centerChoice
                     objectName: "sketchPatternCenter"
                     model: [qsTr("About the origin"), qsTr("About the selected construction point")]
@@ -418,9 +471,10 @@ Item {
                 visible: text !== ""
                 color: Theme.sketchConflict
                 wrapMode: Text.WordWrap
-                width: Math.min(implicitWidth, Theme.controlHeight * 14)
+                width: parent.width
             }
-            Row {
+            Flow {
+                width: parent.width
                 visible: !operationPanel.polygon
                 spacing: Theme.spacingS
                 Button {
@@ -439,6 +493,7 @@ Item {
 
     // T-093: the constraint toolbar and the list of conflicting constraints (ConstraintsPanel.qml).
     ConstraintsPanel {
+        id: constraintsPanel
         anchors.fill: parent
         leftReserve: toolbar.visible ? toolbar.width + Theme.panelGap : 0 // T-103: clear of the sketch tools
     }

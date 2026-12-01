@@ -13,6 +13,7 @@ add_executable(ray_api_tests
     features_test.cpp
     hole_actions_test.cpp
     measure_test.cpp
+    project_into_test.cpp # feature gap A4: projecting into a sketch earlier in the history
     recovery_test.cpp
     references_test.cpp # T-083: the reference review's listing and commands
     replace_import_test.cpp # T-084: replacing an imported part with a new revision

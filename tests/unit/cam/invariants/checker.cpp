@@ -20,6 +20,9 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kStockEps = 0.001; // a stock contact must be deeper than this (1 um) to count
 constexpr double kNmPerMm = 1e6;
+// A piece is split in its parameter (PartCheck::along) until the tip's Z range over the positions within reach of a
+// square is at most this times CheckOptions::minCell.
+constexpr double kPieceSpan = 0.1;
 
 std::string num(double v)
 {
@@ -162,7 +165,7 @@ void moveRules(const CheckInput& in, const Motion& mo, Sink& sink)
     // enum
     for (std::size_t k = 0; k < n; ++k) {
         const Move& m = path.moves[k];
-        const bool bad = static_cast<int>(m.kind) > static_cast<int>(MoveKind::CycleCancel) ||
+        const bool bad = static_cast<int>(m.kind) > static_cast<int>(MoveKind::CycleBackBore) || // feature gap 10
                          static_cast<int>(m.role) > static_cast<int>(MoveRole::Approach) ||
                          static_cast<int>(m.plane) > static_cast<int>(ArcPlane::YZ) || m.compensation > 2 ||
                          static_cast<int>(m.cycleReturn) > static_cast<int>(CycleReturn::Initial);
@@ -460,7 +463,31 @@ struct PartCheck {
         if (zs.empty()) {
             return;
         }
-        const auto zr = p.zRange(qx, qy, rz + hd + p.inflate, n);
+        // Only the positions within reach of the square can touch it.
+        const auto [t0, t1] = p.reach(qx, qy, rz + hd + p.inflate, n);
+        if (t0 > 0 || t1 < 1) {
+            along(p.part(t0, t1), zone, w, f, limit, rz, i, j, qx, qy, s, zs, wholeBelow, res);
+        } else {
+            along(p, zone, w, f, limit, rz, i, j, qx, qy, s, zs, wholeBelow, res);
+        }
+    }
+
+    // The bounds of piece p (or a part of it) against the square of half side s at (qx, qy), whose Z-set is zs. The
+    // upper bound pairs the lowest tip within reach of the square with its nearest distance to p: on a long steep piece
+    // those come from positions far apart, so an undecided piece that is not vertical is split in its parameter (T-058,
+    // after the 3D finishing types) while the tip's Z range is larger than the square's diagonal, else the square in
+    // four, until the bounds decide or both are at their limits (the square at minCell, the tip's Z range within
+    // minCell / 10); undecided there, the upper bound is reported, on the side of safety.
+    void along(const Piece& p, Zone zone, double w, double f, double limit, double rz, int i, int j, double qx,
+               double qy, double s, const std::vector<Iv>& zs, double wholeBelow, Result& res) const
+    {
+        const double hd = s * std::sqrt(2.0);
+        const Piece::Near n = p.nearest(qx, qy);
+        if (n.d - hd - p.inflate > rz) {
+            return;
+        }
+        const double rho = rz + hd + p.inflate;
+        const auto zr = p.zRange(qx, qy, rho, n);
         const double dUp = n.d - hd - p.inflate - w;
         const double dLo = n.d + hd + p.inflate - w;
         PenBounds best;
@@ -483,18 +510,32 @@ struct PartCheck {
         if (best.up <= limit) {
             return; // no contact beyond the limit anywhere over this square
         }
-        if (res.found && best.up <= res.measured) {
-            return; // cannot change the verdict or the worst value already found
+        if (res.found && best.up <= 1.1 * res.measured) {
+            // Cannot change the verdict, nor the worst value already found by more than the tenth it is measured to.
+            return;
         }
+        const bool squareAtLimit = s * 2 <= minCell;
+        const double span = zr.second - zr.first - 2 * p.inflate; // the tip's Z range over the positions within reach
+        const bool pieceAtLimit = span <= kPieceSpan * minCell;
         if (best.lo > limit) {
             // A real contact. Refined further only to measure it (until the bounds are within a tenth of it).
             record(res, best.lo, Vec3{qx, qy, best.zUp});
-            if (best.up - best.lo <= 0.1 * best.lo || s * 2 <= minCell) {
+            if (best.up - best.lo <= 0.1 * best.lo || (squareAtLimit && pieceAtLimit)) {
                 return;
             }
-        } else if (s * 2 <= minCell) {
-            // Undecided at the finest square: reported, on the side of safety.
+        } else if (squareAtLimit && pieceAtLimit) {
+            // Undecided at the finest square and piece: reported, on the side of safety.
             record(res, best.up, Vec3{qx, qy, best.zUp});
+            return;
+        }
+        // A vertical piece's positions share their XY, so its bound pairs nothing taken at different positions and
+        // splitting it does not tighten the bound (it is split only to reach its limit).
+        const bool splitPiece = !pieceAtLimit && (squareAtLimit || (span > 2 * hd && !p.vertical()));
+        if (splitPiece) {
+            const auto [t0, t1] = p.reach(qx, qy, rho, n);
+            const double tm = (t0 + t1) / 2;
+            along(p.part(t0, tm), zone, w, f, limit, rz, i, j, qx, qy, s, zs, wholeBelow, res);
+            along(p.part(tm, t1), zone, w, f, limit, rz, i, j, qx, qy, s, zs, wholeBelow, res);
             return;
         }
         const double c = s / 2;
@@ -1203,7 +1244,7 @@ ErrorBounds errorBounds(const CheckOptions& o, const Box3& stock)
     ErrorBounds e;
     const double longer = std::max(stock.max.x - stock.min.x, stock.max.y - stock.min.y);
     e.stockCell = o.stockCell > 0 ? o.stockCell : std::max(0.1, longer / 1500);
-    e.partBelow = o.minCell * std::sqrt(2.0) + o.chord + kChordSagittaMm;
+    e.partBelow = o.minCell * std::sqrt(2.0) + kPieceSpan * o.minCell + o.chord + kChordSagittaMm;
     e.partAbove = o.chord + kChordSagittaMm;
     e.stockMiss = e.stockCell * std::sqrt(2.0);
     return e;

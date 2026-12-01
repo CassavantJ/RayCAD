@@ -16,12 +16,16 @@
 //
 // PART CONTACTS (gouge, shank, holder against the part, rapidPart) are conservative with refinement: each grid square
 // gets a lower and an upper bound of the largest penetration (part_model.h, conservative Z-sets; the square's nearest
-// and farthest distance to the tool's path). Upper bound <= allowed: no contact there (pass). Lower bound > allowed:
-// a real contact (fail). Otherwise the square is split in four, down to CheckOptions::minCell; a square still undecided
-// there is reported (on the side of safety). So a pass means the true penetration into the meshed part is at most the
-// allowed value, and a fail means it exceeds allowed - minCell * sqrt(2). The mesh lies within the chord tolerance
-// of the true surface, so against the real part: pass => at most allowed + chord, fail => more than
-// allowed - minCell * sqrt(2) - chord. Chorded XZ/YZ arcs add their sagitta (0.1 um) to both.
+// and farthest distance to the tool's path, the tip's Z range over the positions within reach of the square). Upper
+// bound <= allowed: no contact there (pass). Lower bound > allowed: a real contact (fail). Otherwise the square is
+// split in four, down to CheckOptions::minCell, or the piece in two in its parameter, down to a tip Z range of
+// minCell / 10 within reach (the piece while that range is larger than the square's diagonal and the piece is not
+// vertical: a long steep piece's bound pairs its lowest tip with a distance taken at another position, and only
+// splitting the piece settles it); undecided at both limits, it is reported (on the side of safety). So a pass means
+// the true penetration into the meshed part is at most the allowed value, and a fail means it exceeds
+// allowed - minCell * (sqrt(2) + 0.1). The mesh lies within the chord tolerance of the true surface, so against the
+// real part: pass => at most allowed + chord, fail => more than allowed - minCell * (sqrt(2) + 0.1) - chord. Chorded
+// XZ/YZ arcs add their sagitta (0.1 um) to both. A contact is measured to a tenth (README.md, "Part contacts").
 //
 // STOCK CONTACTS (fluteLength, holder against stock, rapidStock, plunge, rampAngle, helix, engagement, coverage,
 // stockLeft) are point samples on the stock grid (stock_grid.h): every report is real at a sample point; a contact

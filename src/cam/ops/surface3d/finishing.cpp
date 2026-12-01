@@ -294,6 +294,26 @@ Result<std::unique_ptr<FinishSurface>> FinishSurface::build(const GenerateInput&
     }
     out->bvh_ = std::move(*bvh);
     out->drop_ = std::make_unique<DropCutter>(out->mesh_, out->bvh_);
+    if (!g.fixtureShapes.empty()) {
+        // FIXTURES: the part's triangles alone.
+        for (const Triangle& t : out->mesh_.triangles) {
+            if (t.shape >= g.partShapes.size()) {
+                continue;
+            }
+            Triangle c = t;
+            for (std::size_t j = 0; j < 3; ++j) {
+                c.v[j] = static_cast<std::uint32_t>(out->partMesh_.vertices.size());
+                out->partMesh_.vertices.push_back(out->mesh_.vertices[t.v[j]]);
+            }
+            out->partMesh_.triangles.push_back(c);
+        }
+        auto partBvh = Bvh::build(out->partMesh_, ctx);
+        if (!partBvh) {
+            return tl::unexpected(partBvh.error());
+        }
+        out->partBvh_ = std::move(*partBvh);
+        out->partDrop_ = std::make_unique<DropCutter>(out->partMesh_, out->partBvh_);
+    }
     out->cutter_ = Cutter{s.flat + s.params.radial, s.corner};
     out->axial_ = s.params.axial;
     out->chordMm_ = s.chordMm;
@@ -409,6 +429,17 @@ Nm FinishSurface::tipAtGrown(geom2d::Pt p, Nm by) const
     return std::max(floor_, ceilNm(z));
 }
 
+Nm FinishSurface::partTipAt(geom2d::Pt p, Nm by) const
+{
+    if (partDrop_ == nullptr) {
+        return tipAtGrown(p, by);
+    }
+    const Cutter grown{cutter_.flat + mmOf(by), cutter_.corner};
+    const double c = partDrop_->drop(grown, mmOf(p.x), mmOf(p.y));
+    const double z = c == kNoContact ? floorMm_ : std::max(floorMm_, c + axial_ + raiseMm_);
+    return std::max(floor_, ceilNm(z));
+}
+
 Nm FinishSurface::segmentHeight(geom2d::Pt a, geom2d::Pt b, Nm spacing, const Cutter* cutter) const
 {
     const double dx = static_cast<double>(b.x - a.x), dy = static_cast<double>(b.y - a.y);
@@ -462,6 +493,34 @@ bool FinishSurface::reachClear(const geom2d::Bounds& b, Nm minZ) const
     return top == kNoContact || top + chordMm_ <= mmOf(minZ) + lowestStart;
 }
 
+bool FinishSurface::moveClear(geom2d::Pt a, geom2d::Pt b, Nm z, const Zone** zone, geom2d::Pt* at) const
+{
+    geom2d::Bounds box;
+    box.empty = false;
+    box.min = geom2d::Pt{std::min(a.x, b.x), std::min(a.y, b.y)};
+    box.max = geom2d::Pt{std::max(a.x, b.x), std::max(a.y, b.y)};
+    if (reachClear(box, z)) {
+        return true;
+    }
+    const double dx = static_cast<double>(b.x - a.x), dy = static_cast<double>(b.y - a.y);
+    const double len = std::sqrt(dx * dx + dy * dy);
+    const auto n = std::max<std::int64_t>(1, static_cast<std::int64_t>(std::ceil(len / kReachSampleNm)));
+    for (std::int64_t i = 0; i <= n; ++i) {
+        const double f = static_cast<double>(i) / static_cast<double>(n);
+        const geom2d::Pt q{a.x + geom2d::roundNm(dx * f), a.y + geom2d::roundNm(dy * f)};
+        if (const Zone* hit = blocked(q, z); hit != nullptr) {
+            if (zone != nullptr) {
+                *zone = hit;
+            }
+            if (at != nullptr) {
+                *at = q;
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
 // ---------- Linking ----------
 
 Result<Toolpath> linkFinishing(const std::vector<FinishPass>& passes, const FinishSetup& s,
@@ -480,6 +539,7 @@ Result<Toolpath> linkFinishing(const std::vector<FinishPass>& passes, const Fini
     const Cutter wide{surface.widest(), 0};
     std::size_t aboveClearance = 0;
     geom2d::Pt aboveAt{};
+    Nm aboveZ = 0;
     const auto approach = [&](const link::Pt3& st) {
         const Nm zr = std::min(em.cur.z, std::max(r0, st.z + kApproachGapNm));
         em.rapid(link::Pt3{st.x, st.y, zr}, MoveRole::Approach);
@@ -492,16 +552,23 @@ Result<Toolpath> linkFinishing(const std::vector<FinishPass>& passes, const Fini
         const FinishPass& pass = passes[k];
         const link::Pt3& st = pass.start;
         if (k == 0) {
+            // Never below the first pass's start (a fixture or the part reaching above the clearance height there):
+            // the tool above it at its XY is free (finishing.h THE SURFACE).
+            const Nm startZ = std::max(s.clearance, st.z);
+            if (startZ > s.clearance && aboveClearance++ == 0) {
+                aboveAt = geom2d::Pt{st.x, st.y};
+                aboveZ = startZ;
+            }
             path.startX = st.x;
             path.startY = st.y;
-            path.startZ = s.clearance;
-            em.cur = link::Pt3{st.x, st.y, s.clearance};
+            path.startZ = startZ;
+            em.cur = link::Pt3{st.x, st.y, startZ};
             Move m{};
             m.kind = MoveKind::Rapid;
             m.role = MoveRole::Approach;
             m.x = st.x;
             m.y = st.y;
-            m.z = s.clearance;
+            m.z = startZ;
             em.out.push_back(m);
             approach(st);
         } else {
@@ -511,7 +578,7 @@ Result<Toolpath> linkFinishing(const std::vector<FinishPass>& passes, const Fini
             bool stayed = false;
             if (std::sqrt(dx * dx + dy * dy) <= maxStay) {
                 const Nm h = std::max({e.z, st.z, surface.segmentHeight(exy, sxy, kLinkSampleNm)});
-                if (h <= r0) {
+                if (h <= r0 && surface.moveClear(exy, sxy, h)) {
                     em.feed(link::Pt3{e.x, e.y, h}, MoveRole::Link, s.feedCut);
                     em.feed(link::Pt3{st.x, st.y, h}, MoveRole::Link, s.feedCut);
                     em.feed(st, MoveRole::Link, s.feedPlunge);
@@ -526,8 +593,14 @@ Result<Toolpath> linkFinishing(const std::vector<FinishPass>& passes, const Fini
                 const Nm need = surface.segmentHeight(exy, sxy, kRapidSampleNm, &wide);
                 if (need > s.retract) {
                     travel = s.clearance;
-                    if (need > s.clearance && aboveClearance++ == 0) {
-                        aboveAt = exy;
+                    if (need > s.clearance) {
+                        // Never through material: above it, with a warning (LINKING).
+                        travel = need;
+                        if (aboveClearance++ == 0) {
+                            aboveAt = exy;
+                            aboveZ = need;
+                        }
+                        aboveZ = std::max(aboveZ, need);
                     }
                 }
                 travel = std::max(travel, em.cur.z);
@@ -545,7 +618,8 @@ Result<Toolpath> linkFinishing(const std::vector<FinishPass>& passes, const Fini
     if (aboveClearance > 0) {
         warnings.push_back("The part or a fixture reaches above the clearance height on " +
                            std::to_string(aboveClearance) + " rapid" + (aboveClearance == 1 ? "" : "s") +
-                           " between passes (the first from " + atText(aboveAt) + "): raise the clearance height");
+                           " (the first from " + atText(aboveAt) + "); those rapids go up to Z" + mmText(aboveZ) +
+                           ", above it: raise the clearance height");
     }
     path.moves = std::move(em.out);
     const link::Lengths lengths = link::lengthsOf(path.moves, link::Pt3{path.startX, path.startY, path.startZ});

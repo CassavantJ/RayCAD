@@ -9,6 +9,7 @@
 
 #include <ray_render/viewport.h>
 
+#include <QtCore/QAbstractListModel>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -66,6 +67,38 @@ QString duration(double seconds)
 }
 
 } // namespace
+
+// The read-only line list of a large file (nc_program.h, editable): one row per line, made as it scrolls into view.
+class NcProgramModel::Lines final : public QAbstractListModel {
+public:
+    explicit Lines(NcProgramModel* owner) : QAbstractListModel(owner), owner_(owner) {}
+    void reset()
+    {
+        beginResetModel();
+        endResetModel();
+    }
+    int rowCount(const QModelIndex& parent = QModelIndex()) const override
+    {
+        return parent.isValid() || owner_->editable() ? 0 : owner_->lineCount();
+    }
+    QVariant data(const QModelIndex& index, int role) const override
+    {
+        if (!index.isValid())
+            return {};
+        if (role == Qt::UserRole + 1)
+            return index.row() + 1;
+        if (role == Qt::UserRole + 2)
+            return owner_->lineText(index.row());
+        return {};
+    }
+    QHash<int, QByteArray> roleNames() const override
+    {
+        return {{Qt::UserRole + 1, "lineNumber"}, {Qt::UserRole + 2, "lineText"}};
+    }
+
+private:
+    NcProgramModel* owner_;
+};
 
 std::span<const UiCommand> ncUiCommands()
 {
@@ -261,8 +294,17 @@ bool NcProgramModel::openFile(const QVariant& pathOrUrl)
     }
     if (selection_)
         selection_->setPathPicking(true);
+    computeLineStarts();
+    if (lines_ != nullptr)
+        lines_->reset();
     emit fileChanged();
-    emit textLoaded(text_);
+    // A large file opens read-only in the line list (nc_program.h, editable); others go into the editor.
+    const bool editable = text_.size() <= kEditLimitBytes;
+    if (editable != editable_) {
+        editable_ = editable;
+        emit editableChanged();
+    }
+    fillEditor();
     emit currentChanged();
     emit timelineChanged();
     frameOnRead_ = true;
@@ -272,7 +314,7 @@ bool NcProgramModel::openFile(const QVariant& pathOrUrl)
 
 void NcProgramModel::textEdited(const QString& text)
 {
-    if (text == text_)
+    if (!editable_ || text == text_)
         return;
     text_ = text;
     setModified(text_ != savedText_);
@@ -490,11 +532,7 @@ void NcProgramModel::setReading(std::shared_ptr<const api::nc_program::Reading> 
 {
     reading_ = std::move(reading);
     // The editor's line starts (UTF-16 positions) of the text as read, to scroll to a line.
-    lineStarts_.assign(1, 0);
-    const QString& t = text_;
-    for (qsizetype i = 0; i < t.size(); ++i)
-        if (t[i] == QLatin1Char('\n') && i + 1 < t.size())
-            lineStarts_.push_back(static_cast<int>(i + 1));
+    computeLineStarts();
     if (currentMove_ >= moveCount())
         currentMove_ = -1;
     showBackplot();
@@ -549,6 +587,48 @@ std::optional<render::ItemId> NcProgramModel::backplotItem() const
     return item_ != 0 ? std::optional<render::ItemId>(item_) : std::nullopt;
 }
 
+void NcProgramModel::fillEditor()
+{
+    emit textLoaded(); // the view puts editorText() into its editor (setting it there clears the undo history)
+}
+
+void NcProgramModel::editLarge()
+{
+    if (editable_ || !open_)
+        return;
+    editable_ = true;
+    emit editableChanged();
+    if (lines_ != nullptr)
+        lines_->reset();
+    fillEditor();
+}
+
+void NcProgramModel::computeLineStarts()
+{
+    lineStarts_.assign(1, 0);
+    const QString& t = text_;
+    for (qsizetype i = 0; i < t.size(); ++i)
+        if (t[i] == QLatin1Char('\n') && i + 1 < t.size())
+            lineStarts_.push_back(static_cast<int>(i + 1));
+}
+
+QString NcProgramModel::lineText(int line) const
+{
+    if (line < 0 || static_cast<std::size_t>(line) >= lineStarts_.size())
+        return {};
+    const qsizetype start = lineStarts_[static_cast<std::size_t>(line)];
+    const qsizetype end = static_cast<std::size_t>(line) + 1 < lineStarts_.size()
+                              ? lineStarts_[static_cast<std::size_t>(line) + 1] - 1
+                              : text_.size() - (text_.endsWith(QLatin1Char('\n')) ? 1 : 0);
+    return text_.mid(start, std::max<qsizetype>(0, end - start));
+}
+
+QObject* NcProgramModel::lines() const
+{
+    if (lines_ == nullptr)
+        const_cast<NcProgramModel*>(this)->lines_ = new Lines(const_cast<NcProgramModel*>(this));
+    return lines_;
+}
 void NcProgramModel::frame()
 {
     if (!view_ || !reading_ || !reading_->backplot || reading_->backplot->lineVertices.empty())

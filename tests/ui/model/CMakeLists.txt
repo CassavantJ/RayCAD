@@ -18,6 +18,7 @@ target_link_libraries(ray_ui_model_tests PRIVATE ray_kernel)
 target_include_directories(ray_ui_model_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/ui" "${CMAKE_SOURCE_DIR}/tests/unit/cam"
                                                       "${CMAKE_SOURCE_DIR}/src/kernel")
 target_compile_definitions(ray_ui_model_tests PRIVATE RAY_CORPUS_DIR="${CMAKE_SOURCE_DIR}/tests/corpus/files"
+    RAY_KERNEL_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/unit/kernel/data"
                                                       RAY_CORPUS_ROOT_DIR="${CMAKE_SOURCE_DIR}/tests/corpus")
 set_property(TARGET ray_ui_model_tests PROPERTY FOLDER "tests")
 

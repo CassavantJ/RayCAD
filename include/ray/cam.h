@@ -69,7 +69,9 @@
 // and Tool::centreCutting, which geometryHash (so the input hash) covers; its comment said neither.
 // Amended by feature gap 10 (hole-making extras; also in docs/interfaces/cam.h; additions only): MoveKind::CycleFineBore
 // (G76) and MoveKind::CycleBackBore (G87, Haas G77), appended after CycleCancel so every stored value keeps its meaning;
-// their motion and levels in "Canned cycles". RCTP stays version 2: older readers refuse the new values as out of range.
+// their motion and levels in "Canned cycles". kToolpathFormatVersionMax (3): a toolpath with one of them is written as
+// RCTP version 3, every other toolpath as version 2 with the same bytes as before; a reader of before gap 10 refuses a
+// version 3 file as FormatTooNew instead of misreading it.
 // Amended for several parts per setup (gap 6; also in docs/interfaces/cam.h; additions only): PartCopy, PartInstances
 // and Setup::parts (last member, single() by default); PartInstance, partInstances, programOrder and translatedToolpath
 // (inline, after Toolpath). No input hash reads them.
@@ -341,6 +343,10 @@ struct Move {
 };
 static_assert(sizeof(Move) == 112, "Move is the 112-byte RCTP record; see the layout above");
 inline constexpr std::uint32_t kToolpathFormatVersion = 2;   // RCTP version (1: the plan draft's record, never written)
+// Feature gap 10: version 3 is version 2 plus the move kinds CycleFineBore and CycleBackBore. serialize writes 3 only
+// when a move has one of them (so every other toolpath, and its hash, is unchanged); deserialize reads 2 and 3 and
+// refuses those kinds in a version 2 record.
+inline constexpr std::uint32_t kToolpathFormatVersionMax = 3;
 
 // The peck clearance an expansion into plain moves uses for `m`: its own value, else the machine definition's
 // (lib::MachineDef::peckClearance, mm), else kDefaultPeckClearanceNm. `machine` may be null.

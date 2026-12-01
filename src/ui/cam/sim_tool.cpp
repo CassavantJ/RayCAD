@@ -1,5 +1,7 @@
 #include "sim_tool.h"
 
+#include <ray_api/cam_parts.h>
+
 #include "../app_context.h"
 #include "../model/model_util.h"
 #include "../palette_commands.h"
@@ -592,6 +594,8 @@ void SimToolModel::updateOutOfDate()
             }
             if (ops != ran) {
                 reason = trs("The setup's operations changed since this simulation ran.");
+            } else if (!api::cam_parts::sameParts(setup->parts, resultParts_)) {
+                reason = trs("The setup's parts changed since this simulation ran.");
             } else {
                 for (std::size_t n = 0; n < ops.size() && reason.isEmpty(); ++n) {
                     const std::size_t i = first[n];
@@ -644,6 +648,7 @@ bool SimToolModel::run()
     request.state = state;
     request.build = build;
     request.setup = setup->id;
+    requestedParts_ = setup->parts; // gap 6: the parts the run is of
     for (const OperationId& id : setup->operations) {
         const auto op = state->cam->operations.find(id);
         if (op == state->cam->operations.end() || op->second.suppressed)
@@ -804,6 +809,7 @@ void SimToolModel::install(std::shared_ptr<cs::SimSession> session, std::shared_
     result->first.mesh.reset(); // the result keeps its numbers, not a second copy of the mesh
     sim_ = std::move(session);
     result_ = std::move(result);
+    resultParts_ = requestedParts_;
     outOfDateReason_.clear();
     currentEvent_ = -1;
     shownVersion_ = 0;

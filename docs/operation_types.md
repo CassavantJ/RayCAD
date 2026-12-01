@@ -81,24 +81,32 @@ slope with an upper bound returned, or in closed form for a ball), over the mesh
 tip follows, which is the drop of the tool grown by the radial stock (a wider flat) plus the axial stock, raised by the
 mesh's chord and 1 um, never below the part's lowest point plus the axial stock; the boundary (the picked faces'
 outline seen from above, or the part's); the reach of the tool's body and holder (the part above the flutes beside the
-tool, a shank or neck wider than the cut, the holder: such points are left uncut with a warning); and linking: rapids
+tool, a shank or neck wider than the cut, the holder: tested along every move, not only at its ends, and the stretches
+that reach one are left uncut with a warning); the fixtures (kept off like the part, but a pass is not run where only a
+fixture holds the tool up, along its top or its walls: left out with a warning); and linking: rapids
 only at or above the stock top (the feed plane or the stock top, whichever is higher), a descent to each pass at the
 plunge feed (a vertical move ending at or above D is free, as the tool is a cylinder upward), stay-down links of at most
 two tool diameters only where the tool grown by half the sample spacing is clear all along at the link's height (so the
-whole link is proven clear, not sampled), else a retract to the retract height (the clearance height when the rapid
-across is not proven clear there). `parallel3d` keeps the tool's centre within the outline grown by its boundary offset,
+whole link is proven clear, not sampled) and its move across is clear of the body and holder, else a retract to the
+retract height (the clearance height when the rapid across is not proven clear there, and above it, with a warning,
+when a fixture or the part reaches above the clearance height: never through it). `parallel3d` keeps the tool's centre within the outline grown by its boundary offset,
 samples each pass every sample step, inserts mid-points where the chord would cut below D or leave more than half the
 tolerance, makes a vertical wall or sharp edge a staircase proven by the grown tool, and merges points only while the
 merged move stays within the window at every point checked; its passes stay lines. `waterline3d` finds each level's
 contours by marching squares on a grid of drop-cutter heights, then places every point exactly on its grid edge with
 the drop-cutter, pushes it half the tolerance into the free side, measures the slope across the contour, keeps the
-steep points inside the outline grown by the tool's radius, and checks every move (fitted arcs, else the lines between
+steep points inside the outline (picked faces: grown by the tool's radius; none: the part's own outline, so not round
+its outer walls or down its through holes unless the boundary offset grows it), and checks every move (fitted arcs, else the lines between
 points, pushed out where a check fails) against the drop-cutter at most a quarter of the sample step apart; levels are
 a constant stepdown (not a constant scallop). The rules are in `src/cam/ops/parallel3d/op.h` and
 `src/cam/ops/waterline3d/op.h`; the test (`tests/unit/cam/finish3d_test.cpp`) checks the drop-cutter against analytic
 planes, edges, vertices, a meshed sphere and cylinder and brute force, and runs both types with flat, ball and bull nose
 end mills, with and without stock to leave, on adaptive3d's part through the invariant checker and a second analytic
-check of every move, with the surface's finish measured on a flat face, the sphere cap and the boss's drafted walls.
+check of every move, with the surface's finish measured on a flat face, the sphere cap and the boss's drafted walls
+(those in the slow tier, `ray_cam_finish3d_slow`); and, in the quick tier, a light gouge case, the reach of the flutes,
+a neck, a shank and a holder beside a pillar, a fixture above the retract and the clearance heights, the directions and
+the cross pass, picked faces with a boundary offset, a through hole, and the waterline's chords pushed out and left
+out.
 
 Known limits of the types as they are: `pocket2d` takes the walls as vertical (the footprint at the floor);
 `chamfer2d` and `engrave` take edges only (their generators refuse faces); geometry is picked on model faces and

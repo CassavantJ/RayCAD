@@ -6,6 +6,7 @@
 // To write the programs out (for docs/post_review): set RAYCAD_PARTS_PRODUCED=<dir> and run "[parts]".
 #include "engine.h"
 #include "post_test_util.h"
+#include "setupsheet.h"
 #include "shipped_matrix.h"
 
 #include <ray/cam.h>
@@ -210,6 +211,18 @@ TEST_CASE("several work offsets, whole program per part; a pattern moves the pro
             CHECK(changes == 2);
         }
     }
+}
+
+TEST_CASE("the setup sheet writes work offsets as the setup's post does", "[post][parts]")
+{
+    CHECK(sheet::workOffsetCode(2) == "G55");
+    CHECK(sheet::workOffsetCode(8) == "G54.1 P2"); // no post known: FANUC's form, as before
+    CHECK(sheet::workOffsetCode(8, "fanuc") == "G54.1 P2");
+    CHECK(sheet::workOffsetCode(8, "mazak-smooth") == "G54.1 P2");
+    CHECK(sheet::workOffsetCode(7, "haas-ngc") == "G110");
+    CHECK(sheet::workOffsetCode(26, "haas-classic") == "G129");
+    CHECK(sheet::workOffsetCode(27, "haas-ngc") == "G154 P21");
+    CHECK(sheet::workOffsetCode(9, "generic-iso") == "G59.3");
 }
 
 TEST_CASE("the program order of several parts", "[post][parts]")

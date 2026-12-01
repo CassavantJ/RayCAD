@@ -10,11 +10,16 @@
 // with the stock to leave, raised for the mesh). Its boundary is the waterline: the tool at z on it touches the part
 // (with its stock) and is free of it.
 //
-// THE BOUNDARY. B = the outline (finishing.h) grown by R + radial + kReachMarginMm + `boundaryOffset`: the contours
-// whose tool reaches the picked faces (or the part) from beside them. Contour points outside B are left out.
+// THE BOUNDARY. Faces picked: B = their outline (finishing.h) grown by R + radial + kReachMarginMm + `boundaryOffset`:
+// the contours whose tool reaches the picked faces from beside them. None picked: B = the part's silhouette from above
+// grown by `boundaryOffset` alone (as parallel3d's), so the tool's centre stays over the part: the contours round its
+// outer walls and down the bores of its through holes, which lie outside the silhouette, are left out (they would run
+// the outer walls down to the part's bottom, usually into the vise); a boundary offset of R + radial + 0.05 brings them
+// back. Contour points outside B are left out.
 //
-// THE GRID. Nodes `sampleStep` apart over B's box grown by two steps; D at every node (the drop-cutter, exact). The
-// grid only finds where contours are: no emitted point and no chord relies on it for safety.
+// THE GRID. Nodes `sampleStep` apart over the box of the outline grown by R + radial + kReachMarginMm (and a positive
+// boundary offset), grown by two steps, whatever B is (so its edge stays free); D at every node (the drop-cutter,
+// exact). The grid only finds where contours are: no emitted point and no chord relies on it for safety.
 //
 // LEVELS (constant stepdown, not constant scallop). Top: the highest D at a node inside B. Bottom: the part's lowest
 // point plus the axial stock (finishing.h FLOOR). z_i = top - i stepdown while above the bottom, then the bottom.
@@ -32,13 +37,15 @@
 //   PUSH-OUT. Each point is moved mu = tolerance / 2 farther into the free area along the loop's left normal when D
 //     there is still <= z (else it stays where the bisection put it): chords between neighbours then stay out of a
 //     round obstacle's boundary (a chord of length l on a circle of radius rho sinks l^2 / (8 rho) into it).
-//   SLOPE. At each point, with n the left normal and h = sampleStep / 2: the larger of (D(p - h n) - z) / h (towards
-//   the
-//     part) and (z - D(p + h n)) / h (away from it), as an angle; steep when at least `minSlope`. One shallow point
-//     between steep ones counts as steep.
-//   KEPT: steep, inside B, and not blocked (finishing.h REACH; a loop whose box is reachClear is not tested point by
-//     point). Runs of kept points of at least 3 points (a whole loop when every point is kept) become passes; blocked
-//     points are counted in a warning per zone kind.
+//   SLOPE. At each point, with n the left normal and h = sampleStep / 2: the larger of (D(p - h n) - z) / h
+//     (towards the part) and (z - D(p + h n)) / h (away from it), as an angle; steep when at least `minSlope`. One
+//     shallow point between steep ones counts as steep.
+//   FIXTURES (finishing.h FIXTURES): with fixture bodies, a point is kept only where the part holds the tool: D over
+//     the part alone, the cutter grown by 2 mu + 2 kBisectNm + 1 um (which covers the not-free point its bisection
+//     found and its push-out), is above z. A contour only a fixture's wall shapes is left out, counted in a warning.
+//   KEPT: steep, inside B, held by the part, and not blocked (finishing.h REACH; a loop whose box is reachClear is
+//     not tested point by point). Runs of kept points of at least 3 points (a whole loop when every point is kept)
+//     become passes; blocked points are counted in a warning per zone kind.
 //   ORDER. Levels top down; in a level, from where the tool is, the nearest run next (a closed loop is started at its
 //     point nearest the tool), ties by index.
 //   ARCS. Each run (3 points or more) is fitted with geom2d::fitArcs at mu / 2 (a closed loop as closed; arcs and
@@ -49,6 +56,9 @@
 //     free area, out to at most 2 sampleStep, plus mu when that is free) and inserted, and both new chords are checked
 //     again, at most 10 deep. A sample that cannot be pushed out ends the run there (the chord is left out), counted
 //     in a warning. The run is then lines.
+//   REACH OF THE PATH: each path (fitted, or the checked chords) whose box is not reachClear is tested along its
+//     length at points at most kReachSampleNm apart (finishing.h REACH, a MOVE) and split there: the stretches between
+//     clear points kept (a closed path wholly clear stays closed), the blocked points counted in the warning.
 //   So every emitted point has D <= z, and every move was checked against the exact drop-cutter at most sigma apart;
 //   nothing is inferred from the grid. NOT PROVEN between those samples: an obstacle narrower than sigma (a round
 //   obstacle's sagitta over sigma: sigma^2 / (8 rho), 0.06 um for sigma 0.0625 mm and rho 4 mm); stated, not checked.

@@ -23,6 +23,11 @@
 // tipAtGrown(p, g): D of the cutter grown sideways by g more (flat + radial + g); since the tool at any q with
 // |q - p| <= g lies inside that grown tool at p, D(q) <= tipAtGrown(p, g) (the PROOF used for links and staircases).
 //
+// FIXTURES. The fixture bodies are in the mesh, so D keeps the tool off them as off the part; but a finishing pass is
+// for the part: where only a fixture holds the tool up (D over the part alone is lower than D), running there would
+// skim the fixture's top or walls at the stock to leave. partTipAt() is D over the part alone; each type leaves such
+// points out (its header says how).
+//
 // THE BOUNDARY (outline). Faces picked: the shadow (shadow.h, the exact union of their mesh triangles' projections) of
 // those faces; none: the shadow of the part's up-facing triangles (its silhouette from above). Each type grows it as
 // it says.
@@ -37,7 +42,11 @@
 //           kReachMarginMm;
 //   holder  with a holder and a stick-out: from the stick-out, its widest segment's radius + kHolderMarginMm.
 // The types leave a blocked point out of their passes, with a warning. reachClear() is the quick test over a box (the
-// highest triangle over the box grown by the widest zone, against the lowest tip in it).
+// highest triangle over the box grown by the widest zone, against the lowest tip in it). A MOVE is tested, not only its
+// ends (a long straight pass beside a tall wall can have both ends clear and its middle blocked): along it at points
+// at most kReachSampleNm apart, ends included, every point of the move then lies within kReachSampleNm / 2 of a tested
+// point, which every zone's margin covers (kReachMarginMm, kHolderMarginMm >= that), so a stretch between two clear
+// tested points is clear (with the tip at the lower of their heights or above: a higher tip is only clearer).
 //
 // LINKING (linkFinishing). Rapids only above the stock top: R0 = max(feed plane, stock top) is the lowest a rapid goes.
 //   First pass: rapid to (start XY, clearance), APPROACH.
@@ -51,7 +60,8 @@
 //     Else RETRACT: feed up to R0 (if below), rapid up to the travel height, rapid across, APPROACH. The travel height
 //     is the retract height when the rapid across is proven clear there (segmentHeight with a flat cutter of the widest
 //     zone radius, samples kRapidSampleNm apart), else the clearance height (a fixture or the part above the retract
-//     plane), else the clearance height with a warning.
+//     plane) when proven clear there, else that proven height above the clearance height (never through material),
+//     with a warning. A stay-down link's move across at H must also be clear of REACH (moveClear), else it retracts.
 //   After the last pass: feed up to R0 (if below), rapid up to the clearance height.
 // Moves shorter than 1 nm are dropped. Statistics as the 2D types: cut length (every feed), rapid length, min and
 // max Z.
@@ -74,9 +84,11 @@
 
 namespace ray::cam::surface3d {
 
-inline constexpr Nm kFinishEpsNm = 1'000;            // the raise beyond the chord; the slack of a chord check
-inline constexpr double kReachMarginMm = 0.05;       // REACH: flutes, neck and shank zones' extra radius
-inline constexpr double kHolderMarginMm = 0.5;       // REACH: the holder's extra radius
+inline constexpr Nm kFinishEpsNm = 1'000;      // the raise beyond the chord; the slack of a chord check
+inline constexpr double kReachMarginMm = 0.05; // REACH: flutes, neck and shank zones' extra radius
+inline constexpr double kHolderMarginMm = 0.5; // REACH: the holder's extra radius
+inline constexpr Nm kReachSampleNm = 100'000;  // REACH: a move is tested at points at most this far apart
+static_assert(static_cast<double>(kReachSampleNm) / 2 <= kReachMarginMm * 1e6, "REACH: the margin covers the gaps");
 inline constexpr Nm kLinkSampleNm = 500'000;         // LINKING: stay-down proof samples at most this far apart
 inline constexpr Nm kRapidSampleNm = 2'000'000;      // LINKING: rapid proof samples
 inline constexpr Nm kApproachGapNm = 1'000'000;      // LINKING: rapids stop this far above a pass start (at the least)
@@ -128,8 +140,16 @@ public:
     const Zone* blocked(geom2d::Pt p, Nm z) const;
     // True when no zone can be reached anywhere over `b` with the tip at minZ or higher.
     bool reachClear(const geom2d::Bounds& b, Nm minZ) const;
+    // REACH, a MOVE: true when the straight XY move a-b with the tip at z (or higher) reaches no zone anywhere; else
+    // false, with the first blocked tested point and its zone when asked for.
+    bool moveClear(geom2d::Pt a, geom2d::Pt b, Nm z, const Zone** zone = nullptr, geom2d::Pt* at = nullptr) const;
     // The widest of the tool and its zones (mm), for the rapids.
     double widest() const { return widest_; }
+
+    // FIXTURES: whether the setup has fixture bodies, and D over the part alone (its mesh without the fixtures'), the
+    // cutter grown sideways by `by` (0: the tool with its stock, as tipAt). Without fixtures it is tipAtGrown.
+    bool hasFixtures() const { return partDrop_ != nullptr; }
+    Nm partTipAt(geom2d::Pt p, Nm by = 0) const;
 
     const DropCutter& dropCutter() const { return *drop_; }
     const Cutter& cutter() const { return cutter_; }
@@ -140,6 +160,9 @@ private:
     TriMesh mesh_;
     Bvh bvh_;
     std::unique_ptr<DropCutter> drop_;
+    TriMesh partMesh_; // FIXTURES: the part's triangles alone, when there are fixtures
+    Bvh partBvh_;
+    std::unique_ptr<DropCutter> partDrop_;
     Cutter cutter_; // the tool grown by the radial stock
     double axial_ = 0, raiseMm_ = 0, chordMm_ = 0, floorMm_ = 0, widest_ = 0;
     Nm floor_ = 0, lowest_ = 0;

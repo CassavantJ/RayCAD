@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <limits>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -201,12 +202,13 @@ struct Run {
     double seconds = 0;
 };
 
-Run generate(const IOperationType& type, const Operation& op, const lib::Tool& tool, const ResolvedGeometry& g)
+Run generate(const IOperationType& type, const Operation& op, const lib::Tool& tool, const ResolvedGeometry& g,
+             const lib::Holder* holder = nullptr)
 {
     const lib::MachineDef m = ct::machine();
     JobContext ctx;
     const auto t0 = std::chrono::steady_clock::now();
-    auto p = type.generate(GenerateInput{op, tool, nullptr, m, g}, ctx);
+    auto p = type.generate(GenerateInput{op, tool, holder, m, g}, ctx);
     const auto t1 = std::chrono::steady_clock::now();
     if (!p) {
         FAIL("generate failed: " << p.error().message);
@@ -268,21 +270,23 @@ std::vector<Pos> positions(const Toolpath& p, double step)
     return out;
 }
 
-// The second, independent gouge check: at tool positions every 0.05 mm along every move, the tool grown by the stock
-// to leave (flat + radial, corner c, tip lowered by axial) against the part's analytic top heights on a polar grid
-// round the axis. Returns the deepest penetration (mm, > 0 is a gouge) and where.
+// The second, independent gouge check: at tool positions every `step` mm (0.05) along every move, the tool grown by
+// the stock to leave (flat + radial, corner c, tip lowered by axial) against the part's analytic top heights on a polar
+// grid round the axis (`rings` rings of `spokes` points). Returns the deepest penetration (mm, > 0 is a gouge) and
+// where. The quick tier's light case samples it coarser.
 struct Deepest {
     double depth = -1e9;
     Pos at{};
 };
-Deepest analyticGouge(const Toolpath& p, double f, double c, double radial, double axial)
+Deepest analyticGouge(const Toolpath& p, double f, double c, double radial, double axial, double step = 0.05,
+                      int rings = 16, int spokes = 48)
 {
     Deepest worst;
     const double fg = f + radial, rg = fg + c;
-    for (const Pos& q : positions(p, 0.05)) {
-        for (int i = 0; i <= 16; ++i) {
-            const double d = rg * i / 16;
-            const int na = i == 0 ? 1 : 48;
+    for (const Pos& q : positions(p, step)) {
+        for (int i = 0; i <= rings; ++i) {
+            const double d = rg * i / rings;
+            const int na = i == 0 ? 1 : spokes;
             for (int a = 0; a < na; ++a) {
                 const double ang = 2 * ct::kPi * a / na;
                 const double top = partTop(q.x + d * std::cos(ang), q.y + d * std::sin(ang));
@@ -325,11 +329,6 @@ invariants::Claims claims(const Operation& op, const ResolvedGeometry& g, double
     k.stockToLeaveFloor = axial;
     k.direction = invariants::Direction::Any;
     k.initialStock = invariants::InitialStock::Part; // finishing: the roughing left the part (and its stock)
-    // 0.02 mm, not the default 0.01: a finishing path touches the part everywhere, where the checker's measure reads
-    // a contact on a ball's flank up to 1 / sin(angle) deeper than it is and, on a sloped piece (splitSteep), reports
-    // its upper bound when undecided (seen: 0.0103 mm on the cap's 45 degree flank). The tight check is the analytic
-    // one (analyticGouge, 0.002 mm).
-    k.tolerance = 0.02;
     return k;
 }
 
@@ -618,46 +617,14 @@ TEST_CASE("finish3d: registered with their schemas, and their refusals", "[cam][
 
 namespace {
 
-// The same motion with every straight, not vertical, feed move that changes Z by more than 0.01 mm cut into pieces
-// that change it by at most that (the points rounded to the nanometre on the line). For the checker: its bound for one
-// piece pairs the piece's lowest tip with its nearest distance to the part, which on a long steep piece beside a wall
-// never meets the lower bound, and at its finest square it then reports the upper bound "on the side of safety"
-// (checker.h): a steep climb past a sloped wall read as a 0.2 mm gouge that a brute-force evaluation of the checker's
-// own measure along the move puts at -0.003 mm. Short pieces let its bounds meet.
-Toolpath splitSteep(const Toolpath& p)
-{
-    Toolpath out = p;
-    out.moves.clear();
-    Nm x = p.startX, y = p.startY, z = p.startZ;
-    for (const Move& m : p.moves) {
-        const Nm dz = m.z - z;
-        if (m.kind == MoveKind::Linear && std::abs(dz) > 10'000 && (m.x != x || m.y != y)) {
-            const auto n = static_cast<int>((std::abs(dz) + 9'999) / 10'000);
-            for (int k = 1; k < n; ++k) {
-                Move piece = m;
-                piece.x = x + static_cast<Nm>(std::llround(static_cast<double>(m.x - x) * k / n));
-                piece.y = y + static_cast<Nm>(std::llround(static_cast<double>(m.y - y) * k / n));
-                piece.z = z + static_cast<Nm>(std::llround(static_cast<double>(dz) * k / n));
-                out.moves.push_back(piece);
-            }
-        }
-        out.moves.push_back(m);
-        x = m.x;
-        y = m.y;
-        z = m.z;
-    }
-    return out;
-}
-
 // The checks every finishing toolpath gets (the gouge tests).
 void checkFinish(const char* what, const Toolpath& p, const Operation& op, const ResolvedGeometry& g,
                  const ToolCase& tc, double radial, double axial, double seconds)
 {
     const lib::MachineDef machine = ct::machine();
     const auto t0 = std::chrono::steady_clock::now();
-    const Toolpath split = splitSteep(p);
     const auto found =
-        invariants::check(invariants::CheckInput{split, g, tc.tool, nullptr, &machine, claims(op, g, radial, axial)});
+        invariants::check(invariants::CheckInput{p, g, tc.tool, nullptr, &machine, claims(op, g, radial, axial)});
     const double checkSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     INFO(invariants::describe(found));
     CHECK(found.empty());
@@ -684,7 +651,7 @@ void checkFinish(const char* what, const Toolpath& p, const Operation& op, const
 } // namespace
 
 TEST_CASE("parallel3d: gouge free on a sphere cap, a drafted boss and a pocket, flat, ball and bull nose",
-          "[cam][finish3d][parallel3d][gouge]")
+          "[cam][finish3d][parallel3d][gouge][slow]")
 {
     const ResolvedGeometry g = ct::geometryOn(gougePart(), {}, 3);
     const auto type = ops::makeParallel3dOperationType();
@@ -705,7 +672,7 @@ TEST_CASE("parallel3d: gouge free on a sphere cap, a drafted boss and a pocket, 
 }
 
 TEST_CASE("waterline3d: gouge free on a sphere cap, a drafted boss and a pocket, flat, ball and bull nose",
-          "[cam][finish3d][waterline3d][gouge]")
+          "[cam][finish3d][waterline3d][gouge][slow]")
 {
     const ResolvedGeometry g = ct::geometryOn(gougePart(), {}, 3);
     const auto type = ops::makeWaterline3dOperationType();
@@ -732,7 +699,45 @@ TEST_CASE("waterline3d: gouge free on a sphere cap, a drafted boss and a pocket,
     }
 }
 
-TEST_CASE("parallel3d: the flat top and the sphere cap are finished", "[cam][finish3d][parallel3d]")
+// The quick tier's gouge case (the full ones above, through the invariant checker, are in the slow tier): both types on
+// the gouge part at a coarse step, stock to leave above 0, checked by the analytic check sampled coarser (0.1 mm
+// along the moves, 8 rings of 32 points), every rapid above the stock top.
+TEST_CASE("finish3d: a light gouge check, a ball and a bull nose at a coarse step", "[cam][finish3d][gouge]")
+{
+    const ResolvedGeometry g = ct::geometryOn(gougePart(), {}, 3);
+    const std::vector<ToolCase> tools = toolCases();
+    struct Light {
+        const char* what;
+        std::unique_ptr<IOperationType> type;
+        std::string params;
+        const ToolCase& tool;
+    };
+    std::vector<Light> cases;
+    cases.push_back(Light{"parallel3d", ops::makeParallel3dOperationType(),
+                          R"({"stepover":2.5,"angle":30,"stockToLeaveRadial":0.3,"stockToLeaveAxial":0.2})", tools[1]});
+    cases.push_back(Light{"waterline3d", ops::makeWaterline3dOperationType(),
+                          R"({"stepdown":2.5,"stockToLeaveRadial":0.3,"stockToLeaveAxial":0.2})", tools[2]});
+    for (const Light& c : cases) {
+        INFO(c.what << " " << c.tool.name);
+        const Operation op = finishOp(c.what, c.params);
+        const Run run = generate(*c.type, op, c.tool.tool, g);
+        CHECK(run.path.moves.size() > 50);
+        CHECK(run.path.warnings.empty());
+        const auto t0 = std::chrono::steady_clock::now();
+        const Deepest deep = analyticGouge(run.path, c.tool.f, c.tool.c, 0.3, 0.2, 0.1, 8, 32);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        INFO("deepest analytic penetration " << deep.depth << " mm at move " << deep.at.move << " (" << deep.at.x
+                                             << ", " << deep.at.y << ", " << deep.at.z << ")");
+        CHECK(deep.depth <= 0.002);
+        CHECK(deep.depth > -1); // the tool touches the part somewhere (the check saw it)
+        CHECK(rapidsBelow(run.path, toNm(g.stockBounds.max.z)) == 0);
+        std::printf("light %s %s: %zu moves, cut %.1f mm, generate %.2f s, check %.2f s, analytic depth %.4f mm\n",
+                    c.what, c.tool.name, run.path.moves.size(), run.path.stats.cutLengthMm, run.seconds, seconds,
+                    deep.depth);
+    }
+}
+
+TEST_CASE("parallel3d: the flat top and the sphere cap are finished", "[cam][finish3d][parallel3d][slow]")
 {
     const ResolvedGeometry g = ct::geometryOn(gougePart(), {}, 3);
     const auto type = ops::makeParallel3dOperationType();
@@ -786,7 +791,7 @@ TEST_CASE("parallel3d: the flat top and the sphere cap are finished", "[cam][fin
     }
 }
 
-TEST_CASE("waterline3d: the drafted boss's walls are finished at every level", "[cam][finish3d][waterline3d]")
+TEST_CASE("waterline3d: the drafted boss's walls are finished at every level", "[cam][finish3d][waterline3d][slow]")
 {
     REQUIRE(draftLeansIn());
     const ResolvedGeometry g = ct::geometryOn(gougePart(), {}, 3);
@@ -842,6 +847,382 @@ TEST_CASE("waterline3d: the drafted boss's walls are finished at every level", "
             }
         }
     }
+}
+
+// ================================== Paths the gouge part does not reach ==================================
+
+namespace {
+
+// A plate x 0..40, y 0..30, Z -5..0 with a pillar x 18..22, y 13..17 up to Z 30: taller than the tools' flutes.
+const kernel::Shape& pillarPart()
+{
+    static const kernel::Shape s =
+        unite(ct::box(Vec3{0, 0, -5}, Vec3{40, 30, 0}), ct::box(Vec3{18, 13, 0}, Vec3{22, 17, 30}));
+    return s;
+}
+
+// The invariant checker with the tool's real body (and holder when given): gouges, the shank and the holder against
+// the part and the fixtures, rapids.
+std::vector<invariants::Finding> checkWith(const Toolpath& p, const Operation& op, const ResolvedGeometry& g,
+                                           const lib::Tool& tool, const lib::Holder* holder, double radial = 0,
+                                           double axial = 0)
+{
+    const lib::MachineDef machine = ct::machine();
+    return invariants::check(invariants::CheckInput{p, g, tool, holder, &machine, claims(op, g, radial, axial)});
+}
+
+bool warns(const Toolpath& p, const std::string& text)
+{
+    return std::any_of(p.warnings.begin(), p.warnings.end(),
+                       [&](const std::string& w) { return w.find(text) != std::string::npos; });
+}
+
+// The sum of the angles the feed moves of role Cut turn through about (cx, cy), for those between radius r0 and r1 of
+// it (radians; positive: counter-clockwise).
+double windingAbout(const Toolpath& p, double cx, double cy, double r0, double r1)
+{
+    double sum = 0;
+    const std::vector<Pos> pos = positions(p, 0.2);
+    for (std::size_t i = 1; i < pos.size(); ++i) {
+        const Pos& a = pos[i - 1];
+        const Pos& b = pos[i];
+        if (a.move != b.move || p.moves[b.move].role != MoveRole::Cut) {
+            continue;
+        }
+        const double ra = std::hypot(a.x - cx, a.y - cy), rb = std::hypot(b.x - cx, b.y - cy);
+        if (ra < r0 || ra > r1 || rb < r0 || rb > r1) {
+            continue;
+        }
+        double d = std::atan2(b.y - cy, b.x - cx) - std::atan2(a.y - cy, a.x - cx);
+        while (d > ct::kPi) {
+            d -= 2 * ct::kPi;
+        }
+        while (d < -ct::kPi) {
+            d += 2 * ct::kPi;
+        }
+        sum += d;
+    }
+    return sum;
+}
+
+std::vector<kernel::SubId> sphereFaces(const kernel::Shape& part)
+{
+    std::vector<kernel::SubId> out;
+    const std::uint32_t n = part.count(kernel::SubKind::Face);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        const kernel::SubId f{kernel::SubKind::Face, i};
+        const auto info = kernel::surfaceInfo(part, f);
+        if (info && info->type == kernel::SurfaceType::Sphere) {
+            out.push_back(f);
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("finish3d: the part above the flutes, a neck, a shank or a holder is left with a warning, never hit",
+          "[cam][finish3d][reach]")
+{
+    const ResolvedGeometry g = ct::geometryOn(pillarPart(), {}, 2);
+    struct Reach {
+        const char* name;
+        lib::Tool tool;
+        double stickOut;
+        bool holder;
+        const char* word;
+    };
+    lib::Tool flutes = ballMill(6, 10); // flutes 10 long beside a pillar 30 high
+    lib::Tool neck = ct::endMill(6, 10);
+    neck.neckDiameter = 10; // wider than the cut, from the flutes to 25 above the tip
+    neck.neckLength = 25;
+    neck.shankDiameter = 10;
+    neck.shoulderLength = 25;
+    lib::Tool shank = ballMill(4, 8);
+    shank.shankDiameter = 6; // wider than the cut, from 8 above the tip
+    const lib::Tool longFlutes = ct::endMill(6, 40);
+    const lib::Holder holder{{}, "ER32", "", {lib::HolderSegment{30, 30, 30}}, 60, "", ""};
+    const std::vector<Reach> cases = {{"flutes", flutes, 60, false, "flutes"},
+                                      {"neck", neck, 60, false, "neck"},
+                                      {"shank", shank, 60, false, "shank"},
+                                      {"holder", longFlutes, 25, true, "holder"}};
+    for (const Reach& rc : cases) {
+        for (const char* typeName : {"parallel3d", "waterline3d"}) {
+            DYNAMIC_SECTION(rc.name << " " << typeName)
+            {
+                const bool parallel = std::string(typeName) == "parallel3d";
+                const auto type = parallel ? ops::makeParallel3dOperationType() : ops::makeWaterline3dOperationType();
+                Operation op = finishOp(typeName, parallel ? R"({"stepover":1})" : R"({"stepdown":2})");
+                op.tool.stickOut = rc.stickOut;
+                const Run run = generate(*type, op, rc.tool, g, rc.holder ? &holder : nullptr);
+                INFO(run.path.warnings.size()
+                     << " warnings; first: " << (run.path.warnings.empty() ? "" : run.path.warnings[0]));
+                CHECK(run.path.moves.size() > 20);
+                // The waterline round the pillar meets the flutes first (zones are tested in order); the parallel
+                // passes beside it meet each zone named.
+                CHECK(warns(run.path, std::string("reaches the tool's ") + (parallel ? rc.word : "")));
+                const auto found = checkWith(run.path, op, g, rc.tool, rc.holder ? &holder : nullptr);
+                INFO(invariants::describe(found));
+                CHECK(found.empty());
+                std::printf("reach %s %s: %zu moves, cut %.1f mm, generate %.2f s, %zu warnings\n", rc.name, typeName,
+                            run.path.moves.size(), run.path.stats.cutLengthMm, run.seconds, run.path.warnings.size());
+            }
+        }
+    }
+}
+
+TEST_CASE("finish3d: a fixture above the retract height, then above the clearance height", "[cam][finish3d][reach]")
+{
+    // Two plates with a stop block between them, standing 4 mm from each (beyond the 6 mm tool's reach): the passes
+    // across both cannot link over it below the retract height (stock top Z 2 + 5).
+    const kernel::Shape a = ct::box(Vec3{0, 0, -5}, Vec3{25, 30, 0});
+    const kernel::Shape b = ct::box(Vec3{35, 0, -5}, Vec3{60, 30, 0});
+    const lib::Tool tool = ballMill(6, 40);
+    for (const double top : {12.0, 25.0}) {
+        DYNAMIC_SECTION("fixture top Z" << top)
+        {
+            ResolvedGeometry g;
+            g.wcsFromModel = Xform::identity();
+            g.partShapes = {a, b};
+            g.fixtureShapes = {ct::box(Vec3{29, -5, -5}, Vec3{31, 35, top})};
+            g.stockBounds = Box3{Vec3{-2, -2, -5}, Vec3{62, 32, 2}};
+            for (const char* typeName : {"parallel3d", "waterline3d"}) {
+                INFO(typeName);
+                const bool parallel = std::string(typeName) == "parallel3d";
+                const auto type = parallel ? ops::makeParallel3dOperationType() : ops::makeWaterline3dOperationType();
+                const Operation op =
+                    finishOp(typeName, parallel ? R"({"stepover":3,"direction":"oneWay"})"
+                                                : R"({"stepdown":2,"boundaryOffset":3.05})"); // round the outer walls
+                const Run run = generate(*type, op, tool, g);
+                CHECK(run.path.moves.size() > 10);
+                // Rapids across the stop block, at the clearance height (Z 17) when it is below that.
+                std::size_t across = 0;
+                double highest = -1e9;
+                Nm x = run.path.startX;
+                for (const Move& m : run.path.moves) {
+                    if (m.kind == MoveKind::Rapid && std::min(x, m.x) < toNm(29.0) && std::max(x, m.x) > toNm(31.0)) {
+                        ++across;
+                        highest = std::max(highest, toMm(m.z));
+                    }
+                    x = m.x;
+                }
+                CHECK(across > 0);
+                if (top < 17) {
+                    CHECK(highest == 17.0);
+                    CHECK_FALSE(warns(run.path, "above the clearance height"));
+                } else {
+                    CHECK(highest > top);
+                    CHECK(warns(run.path, "above the clearance height"));
+                }
+                // Never along the stop block (finishing.h FIXTURES): no cut with the tool within its radius of the
+                // block's sides below its top.
+                std::size_t along = 0;
+                for (const Pos& q : positions(run.path, 0.1)) {
+                    if (q.rapid || run.path.moves[q.move].role != MoveRole::Cut || q.z >= top) {
+                        continue;
+                    }
+                    const double dx = std::max({29 - q.x, q.x - 31, 0.0}), dy = std::max({-5 - q.y, q.y - 35, 0.0});
+                    along += std::hypot(dx, dy) <= 3.01 ? 1 : 0;
+                }
+                CHECK(along == 0);
+                const auto found = checkWith(run.path, op, g, tool, nullptr);
+                INFO(invariants::describe(found));
+                CHECK(found.empty());
+            }
+        }
+    }
+}
+
+TEST_CASE("finish3d: no faces picked: over the part only, not down a through hole or round the outer walls",
+          "[cam][finish3d]")
+{
+    // A plate x 0..40, y 0..30, Z -10..0 with a through hole r 6 at (14, 15) and a boss r 4 at (30, 15) up to Z 6.
+    kernel::Shape s = ct::box(Vec3{0, 0, -10}, Vec3{40, 30, 0});
+    s = ct::cut(s, ct::prism({ct::circleLoop(14, 15, 6)}, -11, 1));
+    s = unite(s, ct::prism({ct::circleLoop(30, 15, 4)}, 0, 6));
+    const ResolvedGeometry g = ct::geometryOn(s, {}, 2);
+    const lib::Tool tool = ballMill(6, 30);
+    // The lowest tool position over the plate (its top Z 0) of every feed move, and of those in the hole.
+    const auto lowest = [](const Toolpath& p, bool inHole) {
+        double low = 1e9;
+        for (const Pos& q : positions(p, 0.2)) {
+            if (q.rapid || (inHole && std::hypot(q.x - 14, q.y - 15) > 6)) {
+                continue;
+            }
+            low = std::min(low, q.z);
+        }
+        return low;
+    };
+    SECTION("parallel3d")
+    {
+        const Operation op = finishOp("parallel3d", R"({"stepover":1})");
+        const Run run = generate(*ops::makeParallel3dOperationType(), op, tool, g);
+        CHECK(run.path.moves.size() > 20);
+        CHECK(lowest(run.path, false) >= -1e-3); // never below the plate's top: not into the hole
+        const auto found = checkWith(run.path, op, g, tool, nullptr);
+        INFO(invariants::describe(found));
+        CHECK(found.empty());
+    }
+    SECTION("waterline3d")
+    {
+        const Operation op = finishOp("waterline3d", R"({"stepdown":1})");
+        const Run run = generate(*ops::makeWaterline3dOperationType(), op, tool, g);
+        CHECK(run.path.moves.size() > 20);       // round the boss
+        CHECK(lowest(run.path, false) >= -1e-3); // not round the plate's walls below its top
+        CHECK(lowest(run.path, true) == 1e9);    // nothing in the hole
+        const auto found = checkWith(run.path, op, g, tool, nullptr);
+        INFO(invariants::describe(found));
+        CHECK(found.empty());
+        // The boundary offset brings the outer walls back.
+        const Operation round = finishOp("waterline3d", R"({"stepdown":1,"boundaryOffset":3.05})");
+        const Run outer = generate(*ops::makeWaterline3dOperationType(), round, tool, g);
+        CHECK(lowest(outer.path, false) < -9);
+    }
+}
+
+TEST_CASE("finish3d: directions: waterline conventional, parallel one way, and the cross pass", "[cam][finish3d]")
+{
+    const ResolvedGeometry g = ct::geometryOn(gougePart(), {}, 3);
+    const ToolCase tc = toolCases()[1]; // ball 8
+    SECTION("waterline3d climbs round the cap clockwise, conventional counter-clockwise")
+    {
+        const auto type = ops::makeWaterline3dOperationType();
+        double winding[2] = {0, 0};
+        for (const int conventional : {0, 1}) {
+            const Operation op =
+                finishOp("waterline3d",
+                         conventional != 0 ? R"({"stepdown":2.5,"direction":"conventional"})" : R"({"stepdown":2.5})");
+            const Run run = generate(*type, op, tc.tool, g);
+            CHECK(run.path.moves.size() > 50);
+            const Deepest deep = analyticGouge(run.path, tc.f, tc.c, 0, 0, 0.2, 6, 24);
+            INFO("conventional " << conventional << ": deepest " << deep.depth << " at move " << deep.at.move);
+            CHECK(deep.depth <= 0.002);
+            winding[conventional] = windingAbout(run.path, 18, 25, 12, 17);
+        }
+        INFO("winding climb " << winding[0] << ", conventional " << winding[1]);
+        CHECK(winding[0] < -2 * ct::kPi);
+        CHECK(winding[1] > 2 * ct::kPi);
+    }
+    SECTION("parallel3d one way: every pass along +X, a retract between them")
+    {
+        const auto type = ops::makeParallel3dOperationType();
+        const Operation op = finishOp("parallel3d", R"({"stepover":2.5,"direction":"oneWay"})");
+        const Run run = generate(*type, op, tc.tool, g);
+        std::size_t back = 0, forward = 0;
+        Nm x = run.path.startX;
+        for (const Move& m : run.path.moves) {
+            if (m.role == MoveRole::Cut && m.x != x) {
+                (m.x > x ? forward : back) += 1;
+            }
+            x = m.x;
+        }
+        CHECK(forward > 100);
+        CHECK(back == 0);
+        CHECK(countKind(run.path, MoveKind::Rapid) > 20);
+        const Deepest deep = analyticGouge(run.path, tc.f, tc.c, 0, 0, 0.2, 6, 24);
+        CHECK(deep.depth <= 0.002);
+    }
+    SECTION("parallel3d cross pass: passes along X, then along Y")
+    {
+        const auto type = ops::makeParallel3dOperationType();
+        const Operation op = finishOp("parallel3d", R"({"stepover":2.5,"crossPass":true})");
+        const Run run = generate(*type, op, tc.tool, g);
+        std::size_t alongX = 0, alongY = 0;
+        Nm x = run.path.startX, y = run.path.startY;
+        for (const Move& m : run.path.moves) {
+            if (m.role == MoveRole::Cut) {
+                alongX += m.y == y && m.x != x ? 1 : 0;
+                alongY += m.x == x && m.y != y ? 1 : 0;
+            }
+            x = m.x;
+            y = m.y;
+        }
+        CHECK(alongX > 50);
+        CHECK(alongY > 50);
+        const Deepest deep = analyticGouge(run.path, tc.f, tc.c, 0, 0, 0.2, 6, 24);
+        CHECK(deep.depth <= 0.002);
+    }
+}
+
+TEST_CASE("finish3d: picked faces with a boundary offset", "[cam][finish3d]")
+{
+    const std::vector<kernel::SubId> cap = sphereFaces(gougePart());
+    REQUIRE(!cap.empty());
+    const ResolvedGeometry g = ct::geometryOn(gougePart(), cap, 3);
+    const ToolCase tc = toolCases()[1]; // ball 8
+    // The cap's outline seen from above: its equator, radius 12 about (18, 25).
+    const auto farthest = [](const Toolpath& p) {
+        double far = 0;
+        for (const Pos& q : positions(p, 0.1)) {
+            if (!q.rapid && p.moves[q.move].role == MoveRole::Cut) {
+                far = std::max(far, std::hypot(q.x - 18, q.y - 25));
+            }
+        }
+        return far;
+    };
+    for (const double offset : {2.0, -3.0}) {
+        DYNAMIC_SECTION("parallel3d offset " << offset)
+        {
+            const Operation op =
+                finishOp("parallel3d", R"({"stepover":1,"boundaryOffset":)" + std::to_string(offset) + "}");
+            const Run run = generate(*ops::makeParallel3dOperationType(), op, tc.tool, g);
+            CHECK(run.path.moves.size() > 20);
+            const double far = farthest(run.path);
+            INFO("farthest cut " << far);
+            CHECK(far <= 12 + offset + 0.01);
+            CHECK(far >= 12 + offset - 1.5); // the last pass is within a stepover of the edge
+            CHECK(analyticGouge(run.path, tc.f, tc.c, 0, 0, 0.2, 6, 24).depth <= 0.002);
+        }
+    }
+    for (const double offset : {1.0, -2.0}) {
+        DYNAMIC_SECTION("waterline3d offset " << offset)
+        {
+            const Operation op =
+                finishOp("waterline3d", R"({"stepdown":1.5,"boundaryOffset":)" + std::to_string(offset) + "}");
+            const Run run = generate(*ops::makeWaterline3dOperationType(), op, tc.tool, g);
+            CHECK(run.path.moves.size() > 20);
+            const double far = farthest(run.path);
+            INFO("farthest cut " << far);
+            // B: the outline grown by the tool's radius, the reach margin and the offset (op.h THE BOUNDARY).
+            CHECK(far <= 12 + 4 + 0.05 + offset + 0.01);
+            CHECK(analyticGouge(run.path, tc.f, tc.c, 0, 0, 0.2, 6, 24).depth <= 0.002);
+        }
+    }
+}
+
+TEST_CASE("waterline3d: chords pushed out, and stretches with no free way left out with a warning",
+          "[cam][finish3d][waterline3d]")
+{
+    // Two pins 1.5 mm apart (the free area round them has a notch the grid's chords cut across) and two walls 6.2 mm
+    // apart (a free strip 0.2 mm wide for a 6 mm tool, narrower than the 1 mm grid), on a plate. At a 1 mm sample step
+    // the arcs are refused, chords are pushed out, and some find no free way: left out with a warning. Every move is
+    // still free (the checker).
+    kernel::Shape s = ct::box(Vec3{0, 0, -5}, Vec3{40, 30, 0});
+    for (const double cx : {15.0, 19.5}) {
+        auto c = kernel::makeCylinder(Vec3{cx, 15, -1}, Vec3{0, 0, 1}, 1.5, 11);
+        REQUIRE(c);
+        s = unite(s, *c);
+    }
+    s = unite(s, ct::box(Vec3{28, 5, 0}, Vec3{30, 25, 8}));
+    s = unite(s, ct::box(Vec3{36.2, 5, 0}, Vec3{38, 25, 8}));
+    const ResolvedGeometry g = ct::geometryOn(s, {}, 2);
+    const lib::MachineDef m = ct::machine();
+    const lib::Tool tool = ballMill(6, 30);
+    const Operation op = finishOp("waterline3d", R"({"stepdown":1,"sampleStep":1})");
+    JobContext ctx;
+    auto plan = ops::planWaterline3d(GenerateInput{op, tool, nullptr, m, g}, ctx);
+    REQUIRE(plan);
+    std::printf("waterline3d pins and strip at a 1 mm step: %zu pushed, %zu fitted, %zu refused, %zu passes\n",
+                plan->pushed, plan->arcsFitted, plan->arcsRefused, plan->passes.size());
+    CHECK(plan->pushed > 100);
+    CHECK(plan->arcsRefused > 0);
+    REQUIRE_FALSE(plan->warnings.empty());
+    CHECK_THAT(plan->warnings.back(), ContainsSubstring("short stretches of contour left out"));
+    const Run run = generate(*ops::makeWaterline3dOperationType(), op, tool, g);
+    CHECK(run.path.moves.size() > 100);
+    const auto found = checkWith(run.path, op, g, tool, nullptr);
+    INFO(invariants::describe(found));
+    CHECK(found.empty());
 }
 
 TEST_CASE("finish3d: a 100 x 100 mm part at a 0.2 mm stepover", "[cam][finish3d][.measure]")

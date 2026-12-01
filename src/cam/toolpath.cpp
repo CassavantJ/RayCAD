@@ -1,6 +1,6 @@
-// Toolpath::serialize, deserialize and hash: the RCTP golden-file format, version 2 (cam.h "Move: the RCTP record",
-// PLAN.md 3.6). Written field by field in little-endian order, so the bytes do not depend on the platform's byte order
-// or on how the compiler lays out Move (which cam.h nevertheless pins to the same 112 bytes).
+// Toolpath::serialize, deserialize and hash: the RCTP golden-file format, versions 2 and 3 (cam.h "Move: the RCTP
+// record", PLAN.md 3.6). Written field by field in little-endian order, so the bytes do not depend on the platform's
+// byte order or on how the compiler lays out Move (which cam.h nevertheless pins to the same 112 bytes).
 #include <ray/cam.h>
 
 #include <algorithm>
@@ -13,8 +13,9 @@ namespace {
 constexpr std::array<std::byte, 4> kMagic = {std::byte{'R'}, std::byte{'C'}, std::byte{'T'}, std::byte{'P'}};
 constexpr std::size_t kHeaderBytes = 88;
 constexpr std::size_t kMoveBytes = 112;
-constexpr std::uint8_t kMoveKindCount =
-    static_cast<std::uint8_t>(MoveKind::CycleBackBore) + 1; // feature gap 10: the last kind
+// Version 2 knows the kinds up to CycleCancel; version 3 (feature gap 10) adds CycleFineBore and CycleBackBore.
+constexpr std::uint8_t kMoveKindCountV2 = static_cast<std::uint8_t>(MoveKind::CycleCancel) + 1;
+constexpr std::uint8_t kMoveKindCount = static_cast<std::uint8_t>(MoveKind::CycleBackBore) + 1;
 constexpr std::uint8_t kMoveRoleCount = static_cast<std::uint8_t>(MoveRole::Approach) + 1;
 constexpr std::uint8_t kArcPlaneCount = static_cast<std::uint8_t>(ArcPlane::YZ) + 1;
 constexpr std::uint8_t kCycleReturnCount = static_cast<std::uint8_t>(CycleReturn::Initial) + 1;
@@ -108,7 +109,10 @@ std::vector<std::byte> Toolpath::serialize() const
     out.reserve(kHeaderBytes + kMoveBytes * moves.size());
     out.insert(out.end(), kMagic.begin(), kMagic.end());
     Writer w(out);
-    w.u32(kToolpathFormatVersion);
+    // Version 3 only when a move needs it (cam.h kToolpathFormatVersionMax), so every other toolpath keeps its bytes.
+    const bool v3 = std::any_of(moves.begin(), moves.end(),
+                                [](const Move& m) { return static_cast<std::uint8_t>(m.kind) >= kMoveKindCountV2; });
+    w.u32(v3 ? kToolpathFormatVersionMax : kToolpathFormatVersion);
     w.raw(operation.value.bytes);
     w.raw(inputHash.bytes);
     w.u64(static_cast<std::uint64_t>(moves.size()));
@@ -128,17 +132,19 @@ Result<Toolpath> Toolpath::deserialize(std::span<const std::byte> bytes)
     }
     Reader r(bytes.subspan(kMagic.size()));
     const std::uint32_t version = r.u32();
-    if (version > kToolpathFormatVersion) {
+    if (version > kToolpathFormatVersionMax) {
         return tl::unexpected(Error{ErrorCode::FormatTooNew,
                                     "toolpath: format version " + std::to_string(version) +
                                         " was written by a newer RayCAD (this one reads version " +
-                                        std::to_string(kToolpathFormatVersion) + ")",
+                                        std::to_string(kToolpathFormatVersionMax) + ")",
                                     {}});
     }
-    if (version != kToolpathFormatVersion) {
-        return formatError("format version " + std::to_string(version) + " is not readable (only version " +
-                           std::to_string(kToolpathFormatVersion) + ")");
+    if (version < kToolpathFormatVersion) {
+        return formatError("format version " + std::to_string(version) + " is not readable (only versions " +
+                           std::to_string(kToolpathFormatVersion) + " to " + std::to_string(kToolpathFormatVersionMax) +
+                           ")");
     }
+    const std::uint8_t kinds = version >= kToolpathFormatVersionMax ? kMoveKindCount : kMoveKindCountV2;
     Toolpath tp{};
     r.raw(tp.operation.value.bytes);
     r.raw(tp.inputHash.bytes);
@@ -162,7 +168,7 @@ Result<Toolpath> Toolpath::deserialize(std::span<const std::byte> bytes)
                       &m.cyclePeckClearance}) {
             *v = r.i64();
         }
-        if (kind >= kMoveKindCount || role >= kMoveRoleCount || plane >= kArcPlaneCount || comp > 2 ||
+        if (kind >= kinds || role >= kMoveRoleCount || plane >= kArcPlaneCount || comp > 2 ||
             ret >= kCycleReturnCount || left > 1 || pad0 != 0 || pad1 != 0) {
             return formatError("move " + std::to_string(n) + " has a value outside its range");
         }
