@@ -153,7 +153,8 @@ public:
         bounds_.add({c.x + r, c.y + r});
     }
     // A whole ellipse: centre, the major semi-axis as a vector, the axis ratio and the full parameter range.
-    void ellipse(Vec2 c, Vec2 majorEnd, double minor, bool construction)
+    void ellipse(Vec2 c, Vec2 majorEnd, double minor, bool construction, double t0 = 0,
+                 double t1 = 2 * std::numbers::pi)
     {
         const Vec2 cs = s(c);
         const Vec2 ms = s(majorEnd);
@@ -166,8 +167,8 @@ public:
         e_.num(21, axis.y);
         e_.num(31, 0.0);
         e_.num(40, a > 0 ? minor * scale_ / a : 1.0);
-        e_.num(41, 0.0);
-        e_.num(42, 2 * std::numbers::pi);
+        e_.num(41, t0);
+        e_.num(42, t1);
         bounds_.add({cs.x - a, cs.y - a});
         bounds_.add({cs.x + a, cs.y + a});
     }
@@ -522,6 +523,8 @@ Result<std::string> writeDxf(const Sketch& input, UnitSystem units)
             used.insert({sl->a, sl->b});
         } else if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
             used.insert({el->center, el->majorEnd});
+        } else if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
+            used.insert({ea->center, ea->majorEnd, ea->start, ea->end});
         }
     }
     const auto pt = [&](SketchEntId id) {
@@ -557,6 +560,21 @@ Result<std::string> writeDxf(const Sketch& input, UnitSystem units)
             w.arc(A, A + n, A - n, true, c);
         } else if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
             w.ellipse(pt(el->center), pt(el->majorEnd), el->minorRadius, c);
+        } else if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
+            // ELLIPSE runs counter-clockwise from parameter 41 to 42 (eccentric angles): a clockwise arc reversed.
+            const Vec2 ec = pt(ea->center), m = pt(ea->majorEnd);
+            const double major = dist(ec, m);
+            const Vec2 ux{(m.x - ec.x) / major, (m.y - ec.y) / major};
+            const auto angle = [&](Vec2 p) {
+                const Vec2 d{p.x - ec.x, p.y - ec.y};
+                return std::atan2((-d.x * ux.y + d.y * ux.x) / ea->minorRadius, (d.x * ux.x + d.y * ux.y) / major);
+            };
+            double t0 = angle(pt(ea->ccw ? ea->start : ea->end));
+            double t1 = angle(pt(ea->ccw ? ea->end : ea->start));
+            while (t1 <= t0) {
+                t1 += 2 * std::numbers::pi;
+            }
+            w.ellipse(ec, m, ea->minorRadius, c, t0, t1);
         }
     }
     return w.document(units);

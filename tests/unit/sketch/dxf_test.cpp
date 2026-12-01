@@ -144,6 +144,8 @@ Measure measure(const Sketch& s)
         } else if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
             // Feature gap A3: whole ellipses import as ellipses now; the oracle's figures leave them out.
             used.insert({el->center, el->majorEnd});
+        } else if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
+            used.insert({ea->center, ea->majorEnd, ea->start, ea->end}); // elliptical arcs too, likewise
         }
     }
     for (const Entity& e : s.entities) {

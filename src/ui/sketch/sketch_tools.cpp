@@ -168,7 +168,8 @@ Snap snapAt(const SketchView& view, Vec2 q, double tol, const SnapOptions& optio
             s.ref = hc.id;
             s.curveConstrains =
                 c != nullptr && (c->kind == ViewCurve::Kind::Line || c->kind == ViewCurve::Kind::Arc ||
-                                 c->kind == ViewCurve::Kind::Circle || c->kind == ViewCurve::Kind::Ellipse);
+                                 c->kind == ViewCurve::Kind::Circle || c->kind == ViewCurve::Kind::Ellipse ||
+                                 c->kind == ViewCurve::Kind::EllipseArc);
             return s;
         }
     }
@@ -584,8 +585,10 @@ void ToolEngine::hover(const SketchView& view, Vec2 q, double tol, bool snapping
             const ViewCurve* c = view.curve(hovered_.id);
             const bool ok = kind_ == ToolKind::Trim
                                 ? (c->kind == ViewCurve::Kind::Line || c->kind == ViewCurve::Kind::Arc ||
-                                   c->kind == ViewCurve::Kind::Circle)
-                                : (c->kind == ViewCurve::Kind::Line || c->kind == ViewCurve::Kind::Arc);
+                                   c->kind == ViewCurve::Kind::Circle || c->kind == ViewCurve::Kind::Ellipse ||
+                                   c->kind == ViewCurve::Kind::EllipseArc)
+                                : (c->kind == ViewCurve::Kind::Line || c->kind == ViewCurve::Kind::Arc ||
+                                   c->kind == ViewCurve::Kind::EllipseArc);
             if (!ok)
                 hovered_ = {};
         }

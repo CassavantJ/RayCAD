@@ -120,6 +120,8 @@ const char* kindName(EntityKind k)
         return "slot";
     case EntityKind::Ellipse:
         return "ellipse";
+    case EntityKind::EllipseArc:
+        return "elliptical arc";
     }
     return "?";
 }
@@ -297,6 +299,20 @@ Status validateSketch(const Sketch& input)
                             return ok;
                         }
                     }
+                } else if constexpr (std::is_same_v<T, EllipseArc>) {
+                    if (!finite(g.minorRadius) || g.minorRadius <= 0) {
+                        return tl::unexpected(invalid("Sketch " + what + " needs a positive minor radius"));
+                    }
+                    if (g.center == g.majorEnd || g.start == g.end || g.center == g.start || g.center == g.end) {
+                        return tl::unexpected(invalid("Sketch " + what +
+                                                      " needs a centre, a major end, a start and "
+                                                      "an end apart"));
+                    }
+                    for (SketchEntId r : {g.center, g.majorEnd, g.start, g.end}) {
+                        if (auto ok = needPoint(e, r); !ok) {
+                            return ok;
+                        }
+                    }
                 } else if constexpr (std::is_same_v<T, Slot>) {
                     if (!finite(g.width) || g.width <= 0) {
                         return tl::unexpected(invalid("Sketch " + what + " needs a positive width"));
@@ -414,6 +430,10 @@ std::optional<double> measureConstraint(const EntityIndex& index, const Constrai
         }
         if (refs.size() == 1 && kind(0) == EntityKind::Ellipse) { // an ellipse's minor radius
             const double r = std::get<Ellipse>(refs[0]->geom).minorRadius;
+            return c.type == ConstraintType::Radius ? r : 2 * r;
+        }
+        if (refs.size() == 1 && kind(0) == EntityKind::EllipseArc) {
+            const double r = std::get<EllipseArc>(refs[0]->geom).minorRadius;
             return c.type == ConstraintType::Radius ? r : 2 * r;
         }
         return std::nullopt;

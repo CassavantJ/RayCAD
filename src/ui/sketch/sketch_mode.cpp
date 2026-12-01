@@ -1502,6 +1502,11 @@ void forEachRef(sketch::Entity& e, Fn&& fn)
             } else if constexpr (std::is_same_v<T, sketch::Ellipse>) {
                 fn(g.center);
                 fn(g.majorEnd);
+            } else if constexpr (std::is_same_v<T, sketch::EllipseArc>) {
+                fn(g.center);
+                fn(g.majorEnd);
+                fn(g.start);
+                fn(g.end);
             } else if constexpr (std::is_same_v<T, sketch::Spline>) {
                 for (SketchEntId& p : g.controlPoints)
                     fn(p);

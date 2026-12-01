@@ -66,6 +66,37 @@ std::vector<Vec2> ellipsePolyline(Vec2 center, Vec2 majorEnd, double minorRadius
     }
     return out;
 }
+std::vector<Vec2> ellipseArcPolyline(Vec2 center, Vec2 majorEnd, double minorRadius, Vec2 start, Vec2 end, bool ccw)
+{
+    const Vec2 u = sub(majorEnd, center);
+    const double a = length(u);
+    std::vector<Vec2> out;
+    if (!(a > 0) || !(minorRadius > 0))
+        return out;
+    const Vec2 ux = mul(u, 1 / a);
+    const Vec2 uy = perpLeft(ux);
+    const auto angle = [&](Vec2 p) {
+        const Vec2 d = sub(p, center);
+        return std::atan2(dot(d, uy) / minorRadius, dot(d, ux) / a);
+    };
+    const double t0 = angle(start);
+    double t1 = angle(end);
+    if (ccw) {
+        while (t1 <= t0)
+            t1 += 2 * kPi;
+    } else {
+        while (t1 >= t0)
+            t1 -= 2 * kPi;
+    }
+    const int n = std::max(8, static_cast<int>(std::ceil(std::abs(t1 - t0) / (2 * kPi) * 128)));
+    for (int i = 0; i <= n; ++i) {
+        const double t = t0 + (t1 - t0) * i / n;
+        out.push_back(add(center, add(mul(ux, a * std::cos(t)), mul(uy, minorRadius * std::sin(t)))));
+    }
+    out.front() = start;
+    out.back() = end;
+    return out;
+}
 std::vector<Vec2> arcPolyline(Vec2 center, double r, double start, double sweep)
 {
     // About 5 degrees a step, at least 4 steps.
@@ -234,11 +265,29 @@ SketchView::SketchView(const sketch::Sketch& model)
             c.kind = ViewCurve::Kind::Ellipse;
             c.c = *ctr;
             c.a = *m;
+            c.majorEnd = *m;
             c.r = el->minorRadius;
             c.points = {el->center, el->majorEnd};
             c.poly = ellipsePolyline(*ctr, *m, el->minorRadius);
             mark(el->center, true);
             mark(el->majorEnd, false);
+        } else if (const auto* ea = std::get_if<sketch::EllipseArc>(&e.geom)) {
+            const auto ctr = at(ea->center), m = at(ea->majorEnd), s = at(ea->start), en = at(ea->end);
+            if (!ctr || !m || !s || !en)
+                continue;
+            c.kind = ViewCurve::Kind::EllipseArc;
+            c.c = *ctr;
+            c.majorEnd = *m;
+            c.a = *s;
+            c.b = *en;
+            c.r = ea->minorRadius;
+            c.ccw = ea->ccw;
+            c.points = {ea->center, ea->majorEnd, ea->start, ea->end};
+            c.poly = ellipseArcPolyline(*ctr, *m, ea->minorRadius, *s, *en, ea->ccw);
+            mark(ea->center, true);
+            mark(ea->majorEnd, false);
+            mark(ea->start, false);
+            mark(ea->end, false);
         } else if (const auto* sl = std::get_if<sketch::Slot>(&e.geom)) {
             const auto a = at(sl->a), b = at(sl->b);
             if (!a || !b)
