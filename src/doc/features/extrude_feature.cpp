@@ -743,9 +743,8 @@ Result<std::vector<SketchEntId>> readIds(const PropsReader& r, const Value& list
 // Extrudes up to a face, the next material, a vertex or short of a face (feature gap B9). The length is worked out
 // for each region from where it stands: square to a parallel face, or through a vertex, it is a distance; a planar
 // face at an angle trims a longer sweep on its plane (trimToPlane), a cylindrical face cuts it where each line meets
-// the cylinder (upToCylinder); "next" sweeps through the target, takes the run of material (cut) or of air (join)
-// that starts at the sketch, and ends where it ends (on a plane square to the direction, through its farthest vertex
-// or round-edge extreme).
+// the cylinder (upToCylinder); "next" sweeps through the target and takes the run of material (cut) or of air (join)
+// that starts at the sketch as the tool, which so ends exactly where that run ends (piecesAsSweep).
 Result<FeatureOutput> buildUpTo(const Feature& f, RebuildContext& ctx, const ExtrudeProps& props,
                                 const kernel::Plane& plane,
                                 const std::vector<std::vector<kernel::ProfileLoop>>& regions, double draftAngle,
@@ -888,7 +887,8 @@ Result<FeatureOutput> buildUpTo(const Feature& f, RebuildContext& ctx, const Ext
                                " on that side of the sketch.");
             }
             // Cut: the first run of material along the direction (it may start past the sketch); join: the free space
-            // that starts at the sketch.
+            // that starts at the sketch. Those pieces are the tool, so it ends exactly where they end, on a curved face
+            // too (it ended on a plane square to the direction through their farthest point before).
             std::vector<std::pair<double, double>> spans;
             double first = 1e300;
             for (std::uint32_t s = 0; s < run->shape.count(kernel::SubKind::Solid); ++s) {
@@ -896,9 +896,12 @@ Result<FeatureOutput> buildUpTo(const Feature& f, RebuildContext& ctx, const Ext
                 first = std::min(first, spans.back().first);
             }
             double end = -1;
-            for (const auto& [lo, hi] : spans) {
+            std::vector<std::uint32_t> pieces;
+            for (std::uint32_t s = 0; s < spans.size(); ++s) {
+                const auto& [lo, hi] = spans[s];
                 if (cut ? lo <= first + 1e-4 : std::abs(lo) <= 1e-4) {
                     end = std::max(end, hi);
+                    pieces.push_back(s);
                 }
             }
             if (!(end > kTiny)) {
@@ -908,7 +911,7 @@ Result<FeatureOutput> buildUpTo(const Feature& f, RebuildContext& ctx, const Ext
             if (!cut && end >= reach + 0.5) {
                 return invalid(where + ": up to next found nothing in the way to stop at on that side of the sketch.");
             }
-            return kernel::extrude(profile, sign * end, draftAngle, job);
+            return piecesAsSweep(*longer, *run, cut ? 1 : 0, pieces, plane.origin, d);
         },
         placement);
 }

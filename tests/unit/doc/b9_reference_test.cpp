@@ -511,3 +511,51 @@ TEST_CASE("the faces of an extrusion up to a cylinder follow an upstream edit", 
         }
     }
 }
+
+TEST_CASE("a cut up to next ends on the curved face its run of material ends at", "[doc][b9][extent]")
+{
+    Model m;
+    // The cylinder (z 20..40 about y = 0), a foot under its far half (x 20..40) and a ledge along y 7..10 up to
+    // z = 22.5, joined through the foot: under the near half (x < 20) the ledge stays clear of the cylinder (its
+    // underside is above z = 22.86 for y >= 7).
+    cylinder(m);
+    m.run(addFeature("sketch", 4, sketchProps(R"({"principal":"xy"})", SketchJson().rect(1, 20, -10, 40, 10))));
+    m.run(addFeature("extrude", 5, extrudeProps(4, "25", "join", 'c')));
+    m.run(addFeature("sketch", 6, sketchProps(R"({"principal":"xy"})", SketchJson().rect(1, 0, 7, 40, 10))));
+    m.run(addFeature("extrude", 7, extrudeProps(6, "22.5", "join", 'c')));
+    m.run(addFeature("datum_plane", 8, R"({"base":{"principal":"xy"},"offset":50})"));
+    const BuildResultPtr before = m.build();
+    INFO(reports(*before));
+    REQUIRE(report(*before, 7).status == FeatureStatus::Ok);
+    const double whole = volumeOf(*before, 'c');
+    // Down from z = 50 over x 5..15, y -9..9: the first run is the cylinder, whose underside reaches z = 20 at y = 0;
+    // the ledge (z up to 22.5) is the next run and keeps its material.
+    m.run(addFeature("sketch", 9, sketchProps(datum(8), SketchJson().rect(1, 5, -9, 15, 9))));
+    m.run(addFeature("extrude", 10,
+                     R"({"sketch":")" + uuid('f', 9) + R"(","operation":"cut","target":")" + uuid('c', 1) +
+                         R"(","direction":"reverse","extent":"up_to_next"})"));
+    const BuildResultPtr b = m.build();
+    INFO(reports(*b));
+    REQUIRE(report(*b, 10).status == FeatureStatus::Ok);
+    CHECK(volumeOf(*b, 'c') == Catch::Approx(whole - 10 * 2 * underArc(10, 9)).epsilon(1e-6));
+    // A wall of the cut follows a wider profile.
+    const auto wall = findFace(bodyOf(*b, 'c').shape, [](const kernel::SurfaceInfo& s) {
+        return s.type == kernel::SurfaceType::Plane && near(s.centroid.x, 5, 1e-6);
+    });
+    REQUIRE(wall);
+    const naming::TopoRef wallRef = refTo(*b, 'c', *wall);
+    m.run(editFeature("sketch", 9, R"({"sketch":)" + SketchJson().rect(1, 3, -9, 15, 9).json() + "}"));
+    const BuildResultPtr after = m.build();
+    INFO(reports(*after));
+    REQUIRE(report(*after, 10).status == FeatureStatus::Ok);
+    CHECK(volumeOf(*after, 'c') == Catch::Approx(whole - 12 * 2 * underArc(10, 9)).epsilon(1e-6));
+    const naming::Resolved got = resolveOn(*after, 'c', wallRef);
+    INFO(static_cast<int>(got.state) << ": " << got.reason);
+    CHECK(got.state == naming::ResolveState::Exact);
+    REQUIRE(got.usable());
+    for (const kernel::SubId& sub : got.elements) {
+        auto info = kernel::surfaceInfo(bodyOf(*after, 'c').shape, sub);
+        REQUIRE(info);
+        CHECK(info->centroid.x == Catch::Approx(3));
+    }
+}
