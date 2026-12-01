@@ -20,6 +20,12 @@
 //              T-045, operationEditRequested) and generate (ICamEngine::generate of an operation, or of every stale
 //              operation of a setup), each one action and, where the document changes, one undo step. Every action
 //              is also a command (cam.tree.*, Cam context) on the current row.
+//   Gap 5      duplicate, copy, cut and paste (cam.tree.duplicate / copy / cut / paste; Ctrl+D, C, X, V while the tree
+//              has the keyboard focus, never in a text field) of the selected operations or of the current setup, with
+//              the application's clipboard (ray_api/cam_clipboard.h; every open document shares it). Ctrl+click adds
+//              a row to the selection or takes it out, Shift+click selects the rows from the current one. Each is one
+//              undo step (a cut is a copy and one cam.batch of removes). Pasted operations go after the current
+//              operation, or at the end of the current setup; a pasted setup after the current setup.
 #pragma once
 
 #include "sim_carried.h"
@@ -62,6 +68,8 @@ class SetupTreeModel : public QAbstractListModel {
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
     // A status run is under way.
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    // Gap 5: the clipboard holds operations or a setup.
+    Q_PROPERTY(bool canPaste READ canPaste NOTIFY clipboardChanged)
 
 public:
     enum Role {
@@ -89,6 +97,7 @@ public:
         // After M3: an up-to-date operation's generator warnings (Toolpath::warnings: a last-resort plunge, an area
         // left uncut, a lead made smaller), one per line; "" for a setup and for any other status.
         WarningsRole,
+        SelectedRole, // gap 5: the row is one of the selected rows (the current row always is)
     };
 
     SetupTreeModel(SceneController* scene, Session* session, AppContext* context, QObject* parent = nullptr);
@@ -132,6 +141,19 @@ public:
     Q_INVOKABLE bool edit(int row);
     Q_INVOKABLE bool generate(int row);
     Q_INVOKABLE void dismissMessage();
+    // ---- gap 5 ----
+    // A click on `row` with these keyboard modifiers (Qt::KeyboardModifiers): plain makes it current and the only
+    // selected row, Ctrl adds or removes it, Shift selects the rows from the current one to it.
+    Q_INVOKABLE void select(int row, int modifiers);
+    Q_INVOKABLE bool copy();
+    Q_INVOKABLE bool cut();
+    Q_INVOKABLE bool paste();
+    Q_INVOKABLE bool duplicate();
+    bool canPaste() const;
+    // The selected operations in program order (the current row's when it is one alone), and whether a setup is
+    // selected (then that setup, the current row's, is what copy and duplicate act on).
+    std::vector<OperationId> selectedOperations() const;
+    std::optional<SetupId> selectedSetup() const;
 
     // ---- the command catalog's hooks (cam.tree.*) ----
     QString commandReason(const QString& id) const;
@@ -175,6 +197,7 @@ signals:
     // T-045: an operation row was opened for editing (double-click, Enter, cam.tree.edit).
     void operationEditRequested(const QString& operationId);
     void renameRequested(int row);
+    void clipboardChanged(); // gap 5
 
 private:
     struct Row {
@@ -242,6 +265,11 @@ private:
     int notices_ = 0;
     QString pendingSelect_;
     bool selectFirst_ = false; // a document was opened: its first setup becomes current once its rows are there
+    // Gap 5: the selected rows by id (besides the current one); cleared by a plain selection.
+    std::set<QString> selected_;
+    QString rowIdOf(const Row& r) const;
+    bool pasteRun(const std::string& command, const std::string& argsJson, const std::vector<std::string>& newIds,
+                  const QString& label);
 
     // T-059: cycle-time estimates.
     void estimateCycleTimes();

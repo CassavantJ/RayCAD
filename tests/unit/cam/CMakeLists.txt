@@ -1,5 +1,6 @@
 # cam unit tests: the CAM state, the cam.* commands and the staleness engine (task T-032).
 add_executable(ray_cam_engine_tests
+    clipboard_test.cpp # duplicate, copy and paste of operations and setups (gap 5)
     engine_api_test.cpp
     engine_directedit_test.cpp # operation references through the direct-edit features (T-082)
     engine_document_test.cpp

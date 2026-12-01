@@ -62,11 +62,13 @@ TEST_CASE("the built-in registry has the seven model commands and document.impor
                                                         "cam.library.embed", // the CAM commands (T-032)
                                                         "cam.operation.add",
                                                         "cam.operation.edit",
+                                                        "cam.operation.paste", // gap 5
                                                         "cam.operation.remove",
                                                         "cam.operation.reorder",
                                                         "cam.operation.suppress",
                                                         "cam.setup.add",
                                                         "cam.setup.edit",
+                                                        "cam.setup.paste",
                                                         "cam.setup.remove",
                                                         "cam.setup.reorder",
                                                         "document.import",

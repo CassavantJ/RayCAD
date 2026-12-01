@@ -32,6 +32,8 @@ add_library(ray_api STATIC
     cam_sim_session.cpp
     include/ray_api/cam_fixtures.h # a library vise placed on a setup's stock (the fixtures panel, after T-077)
     cam_fixtures.cpp
+    include/ray_api/cam_clipboard.h # duplicate, copy and paste of operations and setups (gap 5)
+    cam_clipboard.cpp
     include/ray_api/references.h # every reference of a document and how it resolves, for the reference review (T-083)
     references.cpp
     include/ray_api/replace_import.h # replacing an imported part with a new revision of its file (T-084)

@@ -1,0 +1,194 @@
+// Duplicate, copy and paste of operations and setups (gap 5): cam.operation.paste, cam.setup.paste and the arguments
+// ray_api/cam_clipboard.h makes for them.
+#include "engine_test_util.h"
+
+#include <ray_api/cam_clipboard.h>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+using Catch::Matchers::ContainsSubstring;
+using namespace ray;
+using namespace ray::cam;
+using namespace ray::cam::test;
+namespace cc = ray::api::cam_clipboard;
+
+namespace {
+
+kernel::Shape box(double x, double y, double z)
+{
+    auto shape = kernel::makeBox(Vec3{0, 0, 0}, Vec3{x, y, z});
+    REQUIRE(shape);
+    return *shape;
+}
+
+doc::BuiltBody built(std::uint64_t feature, const kernel::Shape& shape)
+{
+    return doc::BuiltBody{shape, naming::nameImported(FeatureId{Uuid::fromString(id('f', feature))}, shape)};
+}
+
+// Bodies b1 and b2; setup 1 on b1 with operation 1 on b1's top face, setup 2 on b2, setup 3 on b1 and b2.
+struct Fixture {
+    doc::DocStatePtr state = std::make_shared<const doc::DocState>();
+    doc::BuildResultPtr build;
+    std::string topRef;
+    std::uint64_t next = 0x100;
+    std::function<Uuid()> newId = [this] {
+        return Uuid::fromString(id('c', ++next));
+    };
+
+    Fixture()
+    {
+        for (int n = 1; n <= 2; ++n) {
+            state = exec(state, command("body.set", R"({"id":")" + id('b', n) + R"(","name":"Body )" +
+                                                        std::to_string(n) + R"(","role":"part"})"));
+        }
+        auto b = std::make_shared<doc::BuildResult>();
+        b->bodies[body('b', 1)] = built(1, box(40, 20, 10));
+        b->bodies[body('b', 2)] = built(2, box(30, 30, 5));
+        build = b;
+        const auto snap = doc::camSnapshot(state, build);
+        const auto resolver = naming::makeResolver(snap.bodies);
+        const kernel::Shape& a = build->bodies.at(body('b', 1)).shape;
+        const auto top = findFace(a, [](const kernel::SurfaceInfo& s) { return s.centroid.z > 9.99; });
+        topRef = naming::toJson(resolver->makeRef(body('b', 1), top));
+        state = exec(state, command("cam.library.embed", library(toolJson(1), holderJson(1), machineJson(1))));
+        state = exec(state, setupAdd(1, "\"" + id('b', 1) + "\""));
+        state = exec(state, setupAdd(2, "\"" + id('b', 2) + "\""));
+        state = exec(state, setupAdd(3, "\"" + id('b', 1) + "\",\"" + id('b', 2) + "\""));
+        state = exec(state, opAdd(1, 1, 1, "[" + topRef + "]", R"({"mode":"plain","depth":3})", {},
+                                  R"(,"holder":")" + id('e', 1) + "\""));
+    }
+
+    Result<Hash256> hashOf(const OperationId& op) const
+    {
+        const auto snap = doc::camSnapshot(state, build);
+        const auto resolver = naming::makeResolver(snap.bodies);
+        return operationInputHash(snap, *resolver, op);
+    }
+
+    const Setup& setup(std::uint64_t n) const
+    {
+        for (const Setup& s : state->cam->setups) {
+            if (s.id.value == Uuid::fromString(id('a', n))) {
+                return s;
+            }
+        }
+        FAIL("no setup " << n);
+        return state->cam->setups.front();
+    }
+
+    SetupId setupId(std::uint64_t n) const { return SetupId{Uuid::fromString(id('a', n))}; }
+
+    doc::DocStatePtr paste(const cc::Clip& clip, std::uint64_t setupN, std::optional<std::size_t> at)
+    {
+        auto p = cc::pasteOperations(*state, clip, setupId(setupN), at, newId);
+        REQUIRE(p);
+        return exec(state, command(p->command, p->argsJson));
+    }
+};
+
+} // namespace
+
+TEST_CASE("copy names count on", "[cam][clipboard]")
+{
+    CHECK(cc::copyName("Pocket", {}) == "Pocket (2)");
+    CHECK(cc::copyName("Pocket", {"Pocket (2)"}) == "Pocket (3)");
+    CHECK(cc::copyName("Pocket (2)", {"Pocket (2)"}) == "Pocket (3)");
+    CHECK(cc::copyName("Drill (M6)", {}) == "Drill (M6) (2)");
+}
+
+TEST_CASE("an operation duplicated in place is a copy after it with a new id and name", "[cam][clipboard]")
+{
+    Fixture f;
+    const OperationId original = opId(1);
+    auto clip = cc::copyOperations(*f.state, std::vector<OperationId>{original});
+    REQUIRE(clip);
+    f.state = f.paste(*clip, 1, 1);
+    const Setup& s = f.setup(1);
+    REQUIRE(s.operations.size() == 2);
+    CHECK(s.operations[0] == original);
+    const Operation& copy = f.state->cam->operations.at(s.operations[1]);
+    const Operation& op = f.state->cam->operations.at(original);
+    CHECK(copy.id != original);
+    CHECK(copy.name == "Op 1 (2)");
+    CHECK(copy.type == op.type);
+    CHECK(copy.paramsJson == op.paramsJson);
+    CHECK(copy.tool.tool == op.tool.tool);
+    CHECK(copy.tool.holder == op.tool.holder);
+    CHECK(copy.heights.bottom == op.heights.bottom);
+    CHECK(copy.geometry.size() == 1);
+    // Same inputs as the original: the engine generates the same toolpath for it.
+    auto a = f.hashOf(original);
+    auto b = f.hashOf(copy.id);
+    REQUIRE(a);
+    REQUIRE(b);
+    CHECK(*a == *b);
+}
+
+TEST_CASE("operations pasted to a setup of another body keep their references, to select again", "[cam][clipboard]")
+{
+    Fixture f;
+    auto clip = cc::copyOperations(*f.state, std::vector<OperationId>{opId(1)});
+    REQUIRE(clip);
+    // Setup 3 machines b1 too: the reference carries over and resolves.
+    f.state = f.paste(*clip, 3, std::nullopt);
+    const OperationId inThree = f.setup(3).operations.back();
+    CHECK(f.hashOf(inThree));
+    // Setup 2 machines only b2: kept as it is, reported broken (never pointed at other geometry).
+    f.state = f.paste(*clip, 2, std::nullopt);
+    const OperationId inTwo = f.setup(2).operations.back();
+    CHECK(f.state->cam->operations.at(inTwo).name == "Op 1 (3)");
+    auto hash = f.hashOf(inTwo);
+    REQUIRE_FALSE(hash);
+    CHECK(hash.error().code == ErrorCode::ReferenceBroken);
+    CHECK_THAT(hash.error().message, ContainsSubstring("not on a part body"));
+    // Edits that leave the reference alone still work; a new reference on b1 is refused, as for any operation.
+    f.state =
+        exec(f.state, command("cam.operation.edit", R"({"id":")" + inTwo.value.toString() + R"(","name":"Renamed"})"));
+    f.state = exec(f.state, command("cam.setup.edit", R"({"id":")" + id('a', 2) + R"(","name":"Two"})"));
+    (void)applyFails(f.state,
+                     command("cam.operation.add", R"({"id":")" + id('c', 0x900) + R"(","setup":")" + id('a', 2) +
+                                                      R"(","type":"test.op","name":"X","tool":{"tool":")" + id('d', 1) +
+                                                      R"("},"cutting":)" + kCutting + R"(,"heights":)" + kHeights +
+                                                      R"(,"geometry":[)" + f.topRef + "]}"));
+    // Selecting again (no geometry here) makes it generate.
+    f.state =
+        exec(f.state, command("cam.operation.edit", R"({"id":")" + inTwo.value.toString() + R"(","geometry":[]})"));
+    CHECK(f.hashOf(inTwo));
+}
+
+TEST_CASE("a cut operation pasted keeps its name; a pasted id must be new", "[cam][clipboard]")
+{
+    Fixture f;
+    auto clip = cc::copyOperations(*f.state, std::vector<OperationId>{opId(1)});
+    REQUIRE(clip);
+    f.state = exec(f.state, command("cam.operation.remove", R"({"id":")" + id('c', 1) + R"("})"));
+    f.state = f.paste(*clip, 1, std::nullopt);
+    REQUIRE(f.setup(1).operations.size() == 1);
+    CHECK(f.state->cam->operations.at(f.setup(1).operations[0]).name == "Op 1");
+    // The same arguments again: the ids are taken now.
+    auto again = cc::pasteOperations(*f.state, *clip, f.setupId(1), std::nullopt,
+                                     [] { return Uuid::fromString(id('c', 0x101)); });
+    REQUIRE(again);
+    const Error e = applyFails(f.state, command(again->command, again->argsJson));
+    CHECK_THAT(e.message, ContainsSubstring("new operation id"));
+}
+
+TEST_CASE("a setup duplicated comes with copies of its operations", "[cam][clipboard]")
+{
+    Fixture f;
+    auto clip = cc::copySetup(*f.state, f.setupId(1));
+    REQUIRE(clip);
+    auto p = cc::pasteSetup(*f.state, *clip, 1, f.newId);
+    REQUIRE(p);
+    f.state = exec(f.state, command(p->command, p->argsJson));
+    REQUIRE(f.state->cam->setups.size() == 4);
+    const Setup& copy = f.state->cam->setups[1];
+    CHECK(copy.name == "Setup 1 (2)");
+    CHECK(copy.partBodies == f.setup(1).partBodies);
+    REQUIRE(copy.operations.size() == 1);
+    CHECK(copy.operations[0] != opId(1));
+    CHECK(f.state->cam->operations.at(copy.operations[0]).name == "Op 1 (2)");
+    CHECK(f.hashOf(copy.operations[0]));
+}
