@@ -995,6 +995,16 @@ TEST_CASE("section and detail views with the tools and their grips; sheets, a cu
     REQUIRE(drawings->renameSheet(1, QStringLiteral("Details")));
     REQUIRE(QTest::qWaitFor([&] { return drawings->sheetName() == QStringLiteral("Details"); }, kTimeoutMs));
     CHECK(undoIs(QStringLiteral("Rename Sheet 2 to Details")));
+    // Moved before the first; the sheet shown stays the same sheet, through the move and its undo.
+    REQUIRE(drawings->moveSheet(1, 0));
+    REQUIRE(QTest::qWaitFor(
+        [&] { return drawings->sheetIndex() == 0 && drawings->sheetName() == QStringLiteral("Details") && idle(); },
+        kTimeoutMs));
+    CHECK(undoIs(QStringLiteral("Move Details Left")));
+    REQUIRE(w.host->commands()->trigger(QStringLiteral("edit.undo")));
+    REQUIRE(QTest::qWaitFor(
+        [&] { return drawings->sheetIndex() == 1 && drawings->sheetName() == QStringLiteral("Details") && idle(); },
+        kTimeoutMs));
     QTest::qWait(200);
     w.window()->grabWindow().save(QStringLiteral(RAY_SHOTS_DIR "/drawing_sheets.png"));
     // The first sheet's tab, clicked.
