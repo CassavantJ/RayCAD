@@ -8,10 +8,12 @@
 // rebuild, after undo and redo, and after a reload.
 #include "state.h"
 
+#include "json.h"
 #include "stock.h"
 
 #include <algorithm>
 #include <exception>
+#include <map>
 #include <new>
 #include <set>
 #include <utility>
@@ -210,6 +212,34 @@ Result<GenerateItems> itemsOf(const CamState& state, const Setup& setup, const O
     return items;
 }
 
+bool restFromPrevious(std::string_view paramsJson)
+{
+    if (paramsJson.find(kRestParamKey) == std::string_view::npos) {
+        return false; // the common case, without parsing
+    }
+    const auto params = json::parse(paramsJson);
+    if (!params) {
+        return false; // the type refuses unreadable params itself
+    }
+    const json::Value* rest = params->find(kRestParamKey);
+    return rest != nullptr && rest->isString() && rest->asString() == kRestFromPrevious;
+}
+
+std::vector<OperationId> earlierOperations(const CamState& state, const Setup& setup, const OperationId& op)
+{
+    std::vector<OperationId> out;
+    for (const OperationId& id : setup.operations) {
+        if (id == op) {
+            break;
+        }
+        const auto found = state.operations.find(id);
+        if (found != state.operations.end() && !found->second.suppressed) {
+            out.push_back(id);
+        }
+    }
+    return out;
+}
+
 } // namespace detail
 
 // ---------- The input hash ----------
@@ -397,8 +427,12 @@ void putHoleThreads(Hasher& h, const CamSnapshot& snapshot, const BodyId& id)
     }
 }
 
+// The input hashes of operations already worked out within one hash (rest machining: each operation's hash takes those
+// of the operations before it, which may take theirs; without this the work would double with each operation).
+using HashMemo = std::map<OperationId, Hash256>;
+
 Result<Hash256> operationHash(const CamSnapshot& snapshot, const naming::IResolver& resolver, const OperationId& id,
-                              int depth);
+                              int depth, HashMemo* memo = nullptr);
 Status putSetup(Hasher& h, const CamSnapshot& snapshot, const naming::IResolver& resolver, const Setup& setup,
                 std::size_t setupIndex, int depth);
 
@@ -504,8 +538,38 @@ Status putSetup(Hasher& h, const CamSnapshot& snapshot, const naming::IResolver&
     return {};
 }
 
+// Rest machining within a setup (stock.h REST STOCK): the input hash of every operation before `op` in its setup that
+// is not suppressed, in order, with the version of the rule and the cell. This is the rest key's content too
+// (detail::restStockKey). An earlier operation without a hash makes this one fail the same way, naming it.
+Status putRest(Hasher& h, const CamSnapshot& snapshot, const naming::IResolver& resolver, const Setup& setup,
+               const Operation& op, int depth, HashMemo& memo)
+{
+    const CamState& cam = *snapshot.cam;
+    const std::vector<OperationId> earlier = detail::earlierOperations(cam, setup, op.id);
+    h.str("rest-previous");
+    h.i64(detail::kRestStockRulesVersion);
+    h.f64(kCarriedStockCellMm);
+    h.i64(static_cast<std::int64_t>(earlier.size()));
+    for (const OperationId& e : earlier) {
+        if (const auto known = memo.find(e); known != memo.end()) {
+            put(h, known->second);
+            continue;
+        }
+        auto hash = operationHash(snapshot, resolver, e, depth, &memo);
+        if (!hash) {
+            Error err = hash.error();
+            err.message =
+                label(op) + " machines what " + label(cam.operations.at(e)) + " leaves, which cannot: " + err.message;
+            return tl::unexpected(std::move(err));
+        }
+        memo.emplace(e, *hash);
+        put(h, *hash);
+    }
+    return {};
+}
+
 Result<Hash256> operationHash(const CamSnapshot& snapshot, const naming::IResolver& resolver, const OperationId& id,
-                              int depth)
+                              int depth, HashMemo* memo)
 {
     if (!snapshot.cam) {
         return failure(ErrorCode::NotFound, "The document has no CAM state");
@@ -568,6 +632,12 @@ Result<Hash256> operationHash(const CamSnapshot& snapshot, const naming::IResolv
     }
     // The setup it runs in.
     RAY_CAM_TRY(putSetup(h, snapshot, resolver, *setup, setupIndex, depth));
+    // Rest machining within the setup (stock.h REST STOCK): only for an operation that asks for it, so every other
+    // operation keeps the hash it had.
+    if (detail::restFromPrevious(op.paramsJson)) {
+        HashMemo own;
+        RAY_CAM_TRY(putRest(h, snapshot, resolver, *setup, op, depth, memo != nullptr ? *memo : own));
+    }
     return h.finish();
 }
 
@@ -607,6 +677,32 @@ Result<Hash256> carriedStockKey(const CamSnapshot& snapshot, const naming::IReso
         return h.finish();
     } catch (const std::bad_alloc&) {
         return failure(ErrorCode::Internal, "Out of memory while hashing a setup's stock");
+    }
+}
+
+Result<std::optional<Hash256>> restStockKey(const CamSnapshot& snapshot, const naming::IResolver& resolver,
+                                            const OperationId& op)
+{
+    try {
+        if (!snapshot.cam) {
+            return failure(ErrorCode::NotFound, "The document has no CAM state");
+        }
+        const CamState& cam = *snapshot.cam;
+        const auto found = cam.operations.find(op);
+        const Setup* setup = setupOf(cam, op);
+        if (found == cam.operations.end() || setup == nullptr) {
+            return failure(ErrorCode::NotFound, "Operation " + op.value.toString() + " is in no setup");
+        }
+        if (earlierOperations(cam, *setup, op).empty()) {
+            return std::optional<Hash256>{};
+        }
+        Hasher h;
+        h.str("raycad.cam.rest-stock.v1");
+        HashMemo memo;
+        RAY_CAM_TRY(putRest(h, snapshot, resolver, *setup, found->second, 0, memo));
+        return std::optional<Hash256>{h.finish()};
+    } catch (const std::bad_alloc&) {
+        return failure(ErrorCode::Internal, "Out of memory while hashing the material an operation starts from");
     }
 }
 

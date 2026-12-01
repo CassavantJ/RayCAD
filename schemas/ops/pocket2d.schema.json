@@ -9,7 +9,8 @@
   "x-cuttingUsed": ["rpm", "clockwise", "feedCut", "feedPlunge", "feedRamp", "feedLeadIn", "feedLeadOut", "coolant"],
   "x-geometry": { "kind": ["face", "edge"], "count": "oneOrMore", "description": "Click the floor of each pocket, or, with the area bounded by edges, every edge of each closed outline." },
   "x-toolTypes": ["flatEndMill", "bullEndMill"],
-  "x-propertyOrder": ["area", "bottomOffset", "cutMode", "stepover", "stepdown", "stockToLeaveWall", "stockToLeaveFloor", "finishWalls",
+  "x-propertyOrder": ["area", "bottomOffset", "restMachining", "restToolDiameter", "restToolCornerRadius",
+                      "cutMode", "stepover", "stepdown", "stockToLeaveWall", "stockToLeaveFloor", "finishWalls",
                       "wallAllowance", "finishFloor", "floorAllowance", "entry", "helixDiameter", "rampAngle",
                       "preDrillPoints", "preDrillDiameter"],
   "properties": {
@@ -32,6 +33,39 @@
       "default": 0,
       "x-unit": "length",
       "x-relevantWhen": { "area": ["outside"] },
+      "x-storeDefault": false
+    },
+    "restMachining": {
+      "title": "Rest machining",
+      "description": "Cut only the material a larger tool left (corners, narrow parts) instead of the whole area. Off: the whole area, as without it. Earlier operations: what the operations before this one in the setup's order leave, worked out by simulating them (at 0.25 mm, rounded toward more material); they are made first, and an edit, reorder or suppression of one makes this one out of date. A larger tool: what a tool of the diameter and corner radius below leaves when it roughs these areas down to the same floors, leaving no more stock on walls and floors than this operation does; use it only when that is so. Material thinner than 0.5 mm is left for the finishing operation; linking still counts it as material.",
+      "enum": ["off", "previous", "tool"],
+      "x-enumTitles": ["Off", "Earlier operations", "A larger tool"],
+      "x-enumDescriptions": ["Cut the whole area",
+                             "What the operations before this one in the setup leave (simulated)",
+                             "What a tool of the size given below leaves in these areas"],
+      "default": "off",
+      "x-storeDefault": false
+    },
+    "restToolDiameter": {
+      "title": "Earlier tool diameter",
+      "description": "The diameter of the larger tool that roughed these areas before this operation.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1000,
+      "default": 0,
+      "x-unit": "length",
+      "x-relevantWhen": { "restMachining": ["tool"] },
+      "x-storeDefault": false
+    },
+    "restToolCornerRadius": {
+      "title": "Earlier tool corner radius",
+      "description": "The corner radius of that tool: 0 for a flat end mill, half its diameter for a ball end mill. Its corner leaves material at the foot of each wall, which this operation then cuts.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 500,
+      "default": 0,
+      "x-unit": "length",
+      "x-relevantWhen": { "restMachining": ["tool"] },
       "x-storeDefault": false
     },
     "cutMode": {

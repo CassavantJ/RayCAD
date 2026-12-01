@@ -5,6 +5,8 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 // Returns the error of a Status expression.
 #define RAY_CAM_TRY(expr)                                                                                              \
@@ -49,6 +51,16 @@ Result<GeneratorItems> generatorItemsOf(const CamState& state, const Setup& setu
 // part of operationInputHash (state.cpp putCarried), so it changes exactly when that stock may change, and two setups
 // carrying from the same one share it. Errors as operationInputHash; InvalidArgument for a setup of another stock.
 Result<Hash256> carriedStockKey(const CamSnapshot& snapshot, const naming::IResolver& resolver, const Setup& setup);
+
+// Rest machining within a setup (gap A2, docs/reports/feature-gaps.md; src/cam/stock.h REST STOCK says the rule):
+// whether an operation's params ask for the material the operations before it leave ("restMachining": "previous",
+// read generically: the engine knows no operation type), the operations before `op` in its setup that are not
+// suppressed (in order), and the key of the material they leave: the rest part of operationInputHash (state.cpp
+// putRest), nullopt when there is no such operation (the setup's own starting stock is then what is left).
+bool restFromPrevious(std::string_view paramsJson);
+std::vector<OperationId> earlierOperations(const CamState& state, const Setup& setup, const OperationId& op);
+Result<std::optional<Hash256>> restStockKey(const CamSnapshot& snapshot, const naming::IResolver& resolver,
+                                            const OperationId& op);
 
 // "'Rough pocket'" or the id when the name is empty: how messages name an operation or a setup.
 std::string label(const Operation& op);

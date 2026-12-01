@@ -7,6 +7,7 @@
 #include "../op_params.h"
 #include "../plunge_entry.h"
 #include "../pocket2d.h" // parsePointList: the pre-drilled points' grammar, shared with the form
+#include "../rest.h"
 #include "op.h"
 
 #include <algorithm>
@@ -238,6 +239,7 @@ struct Params {
     double rampAngle = 2;
     std::string preDrillPoints;
     double preDrillDiameter = 0;
+    rest::Params rest; // rest machining (rest.h; op.h REST MACHINING)
 };
 
 const OpSchema* adaptiveSchema()
@@ -274,6 +276,11 @@ Result<Params> readParams(std::string_view paramsJson)
     out.rampAngle = p->number("rampAngle");
     out.preDrillPoints = p->text("preDrillPoints");
     out.preDrillDiameter = p->number("preDrillDiameter");
+    auto rest = rest::readParams(*p);
+    if (!rest) {
+        return tl::unexpected(rest.error());
+    }
+    out.rest = *rest;
     return out;
 }
 
@@ -860,35 +867,13 @@ private:
 
     Status stockSlices()
     {
-        const auto& slices = in_.geom.stockSlices;
-        if (!slices || slices->empty()) {
-            return {};
-        }
-        // By Z, highest first; the union of every slice at that Z and above.
-        std::map<Nm, std::vector<kernel::ProfileLoop>, std::greater<>> byZ;
-        for (const auto& [z, loops] : *slices) {
-            if (!std::isfinite(z) || std::abs(z) > 1e6) {
-                return invalid("The in-process stock has a slice at a height that is not a usable number");
-            }
-            auto& into = byZ[toNm(z)];
-            into.insert(into.end(), loops.begin(), loops.end());
-        }
-        Regions above;
-        for (const auto& [z, loops] : byZ) {
-            RAY_A2D_TRY(ctx_.cancel.check());
-            Regions here;
-            RAY_A2D_ASSIGN(here, geom2d::regionsFromLoops(loops, ctx_));
-            if (above.empty()) {
-                above = std::move(here);
-            } else if (!here.empty()) {
-                RAY_A2D_ASSIGN(above, geom2d::unite(above, here, ctx_));
-            }
-            materialAt_.emplace(z, above);
-            Regions free;
-            RAY_A2D_ASSIGN(free, geom2d::subtract(box_, above, ctx_));
-            if (!free.empty()) {
-                plan_.stock.cleared.push_back(link::Cleared{z, std::move(free)});
-            }
+        // By Z, highest first, the union of every slice at that Z and above, and the box less it for linking (the
+        // rule is shared with pocket2d's rest machining: rest.h sliceMaterial).
+        rest::SliceMaterial m;
+        RAY_A2D_ASSIGN(m, rest::sliceMaterial(in_.geom, box_, ctx_));
+        materialAt_ = std::move(m.above);
+        for (link::Cleared& c : m.cleared) {
+            plan_.stock.cleared.push_back(std::move(c));
         }
         return {};
     }
@@ -1081,7 +1066,22 @@ private:
                 // material whatever the slices say (op.h STOCK SLICES).
                 Regions grownPart;
                 RAY_A2D_ASSIGN(grownPart, geom2d::offset(a.material[d], stockWall_ + kAdaptiveFitToleranceNm, ctx_));
-                if (const Regions* m = materialAt(z)) {
+                // Rest machining (op.h REST MACHINING): the material left at this depth, when it is known.
+                std::optional<Regions> left;
+                RAY_A2D_ASSIGN(left, restLeft(a, d));
+                if (left) {
+                    Regions reach, worth, zone;
+                    RAY_A2D_ASSIGN(reach, geom2d::offset(ein.regions, -r_, ctx_));
+                    RAY_A2D_ASSIGN(reach, geom2d::offset(reach, r_, ctx_));
+                    RAY_A2D_ASSIGN(worth, rest::worthCutting(*left, reach, ctx_));
+                    if (worth.empty()) {
+                        continue; // nothing worth cutting at this depth
+                    }
+                    RAY_A2D_ASSIGN(zone, geom2d::offset(worth, 2 * r_ + rest::kThinNm + rest::kKeepMarginNm, ctx_));
+                    RAY_A2D_ASSIGN(ein.regions, geom2d::intersect(ein.regions, zone, ctx_));
+                    RAY_A2D_ASSIGN(ein.stock, geom2d::unite(*left, grownPart, ctx_));
+                    RAY_A2D_ASSIGN(ein.cleared, geom2d::subtract(box_, ein.stock, ctx_));
+                } else if (const Regions* m = materialAt(z)) {
                     RAY_A2D_ASSIGN(ein.stock, geom2d::unite(*m, grownPart, ctx_));
                     RAY_A2D_ASSIGN(ein.cleared, geom2d::subtract(box_, ein.stock, ctx_));
                 } else {
@@ -1092,7 +1092,7 @@ private:
                 ein.stepover = p_.stepoverPercent / 100.0;
                 ein.tolerance = ad::kDefaultTolerance;
                 ein.stockToLeave = 0;
-                ein.finishingPass = true;
+                ein.finishingPass = !left; // rest: the light pass along every wall would run in air
                 ein.helixDiameter = helixD_;
                 ein.helixMinDiameter = std::min(helixMinD_, helixD_);
                 EngineKey key{ein.regions, ein.stock, ein.cleared, entry.preDrills};
@@ -1158,7 +1158,34 @@ private:
             }
             plan_.warnings.push_back("At " + zs + ": " + w.first);
         }
+        if (p_.rest.mode != rest::Mode::Off && plan_.passes.empty()) {
+            plan_.warnings.push_back(std::string("Rest machining: nothing is left for ") + toolText() +
+                                     " to cut (what is left is out of its reach or thinner than " +
+                                     mmText(2 * rest::kThinNm) + " mm); the toolpath is empty");
+        }
         return {};
+    }
+
+    // Rest machining (op.h REST MACHINING, rest.h THE MATERIAL LEFT): the material left at depth d of area a, or
+    // nullopt when nothing is known of it (rest off; "previous" with no slice at or below the depth: the type as
+    // without rest). "tool" also tells linking what the earlier tool cleared there.
+    Result<std::optional<Regions>> restLeft(const Area& a, std::size_t d)
+    {
+        const Nm z = a.depths[d];
+        const Regions* m = materialAt(z);
+        if (p_.rest.mode == rest::Mode::Previous && m != nullptr) {
+            return std::optional<Regions>{*m};
+        }
+        if (p_.rest.mode != rest::Mode::Tool) {
+            return std::optional<Regions>{};
+        }
+        Regions cleared, left;
+        RAY_A2D_ASSIGN(cleared, rest::toolCleared(a.region[d], p_.rest, stockWall_, ctx_));
+        RAY_A2D_ASSIGN(left, geom2d::subtract(m != nullptr ? *m : box_, cleared, ctx_));
+        if (!cleared.empty()) {
+            plan_.stock.cleared.push_back(link::Cleared{z, std::move(cleared)});
+        }
+        return std::optional<Regions>{std::move(left)};
     }
 
     // The areas linking counts as cut after each pass of a depth (op.h PASSES, cut areas): the depth's last pass, the
