@@ -277,6 +277,9 @@ std::vector<SketchEntId> pointsUsed(const Entity& e)
     if (const auto* sl = std::get_if<Slot>(&e.geom)) {
         return {sl->a, sl->b};
     }
+    if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
+        return {el->center, el->majorEnd};
+    }
     return {};
 }
 
@@ -711,6 +714,8 @@ Status takeSolved(const Args& args, Sketch& model, const FeatureId& feature)
             c->radius = std::get<Circle>(it->geom).radius;
         } else if (auto* s = std::get_if<Slot>(&e.geom)) {
             s->width = std::get<Slot>(it->geom).width;
+        } else if (auto* el = std::get_if<Ellipse>(&e.geom)) {
+            el->minorRadius = std::get<Ellipse>(it->geom).minorRadius;
         }
     }
     return {};

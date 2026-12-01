@@ -37,6 +37,7 @@ constexpr NamedTool kTools[] = {
     {ToolKind::Chamfer, "chamfer"},
     {ToolKind::SlotCenter, "slotCenter"},
     {ToolKind::SlotArc, "slotArc"},
+    {ToolKind::Ellipse, "ellipse"},
     {ToolKind::Text, "text"},
 };
 
@@ -165,8 +166,9 @@ Snap snapAt(const SketchView& view, Vec2 q, double tol, const SnapOptions& optio
             s.kind = Snap::Kind::OnCurve;
             s.p = *on;
             s.ref = hc.id;
-            s.curveConstrains = c != nullptr && (c->kind == ViewCurve::Kind::Line || c->kind == ViewCurve::Kind::Arc ||
-                                                 c->kind == ViewCurve::Kind::Circle);
+            s.curveConstrains =
+                c != nullptr && (c->kind == ViewCurve::Kind::Line || c->kind == ViewCurve::Kind::Arc ||
+                                 c->kind == ViewCurve::Kind::Circle || c->kind == ViewCurve::Kind::Ellipse);
             return s;
         }
     }
@@ -420,6 +422,7 @@ Vec2 ToolEngine::target() const
         return lengthAngle();
     case ToolKind::Slot:
     case ToolKind::SlotCenter:
+    case ToolKind::Ellipse:
         return placed_.size() == 1 ? lengthAngle() : cursor_;
     case ToolKind::Rectangle: {
         const auto w = typedValue(typed_, "width");
@@ -499,6 +502,16 @@ std::vector<FieldSpec> ToolEngine::fields() const
             const Vec2 c = placed_[0].snap.p, b = placed_[1].snap.p;
             const double dist = std::abs(cross(unit(sub(b, c)), sub(cursor_, c)));
             out.push_back({"width", "Width", false, w ? *w : 2 * dist});
+        }
+        break;
+    case ToolKind::Ellipse:
+        if (placed_.size() == 1) {
+            out.push_back({"length", "Major radius", false, length(d)});
+            out.push_back({"angle", "Angle", true, angleOf(d)});
+        } else if (placed_.size() == 2) {
+            const auto m = typedValue(typed_, "minor");
+            const Vec2 c = placed_[0].snap.p, e = placed_[1].snap.p;
+            out.push_back({"minor", "Minor radius", false, m ? *m : std::abs(cross(unit(sub(e, c)), sub(cursor_, c)))});
         }
         break;
     case ToolKind::SlotArc:
@@ -604,7 +617,8 @@ void ToolEngine::hover(const SketchView& view, Vec2 q, double tol, bool snapping
         options.grid = grid_;
         if (!placed_.empty() && kind_ != ToolKind::Spline && !(kind_ == ToolKind::Slot && placed_.size() == 2) &&
             !(kind_ == ToolKind::SlotCenter && placed_.size() == 2) &&
-            !(kind_ == ToolKind::Arc3 && placed_.size() == 2) && kind_ != ToolKind::ArcTangent)
+            !(kind_ == ToolKind::Ellipse && placed_.size() == 2) && !(kind_ == ToolKind::Arc3 && placed_.size() == 2) &&
+            kind_ != ToolKind::ArcTangent)
             options.anchor = placed_.back().snap.p;
         if (kind_ == ToolKind::Circle || kind_ == ToolKind::ArcCenter || kind_ == ToolKind::Polygon ||
             kind_ == ToolKind::SlotArc || kind_ == ToolKind::Text)
@@ -790,6 +804,22 @@ void ToolEngine::rebuildDraft(const SketchView& view)
             const double half = w ? *w / 2 : std::abs(cross(unit(sub(pts[1], pts[0])), sub(cursor_, pts[0])));
             if (half > kTiny)
                 d.curves.push_back(slotPolyline(pts[0], pts[1], half));
+            d.guides.emplace_back(pts[0], pts[1]);
+        }
+        d.points.insert(d.points.end(), pts.begin(), pts.end());
+        d.points.push_back(t);
+        d.labelAt = t;
+        break;
+    case ToolKind::Ellipse:
+        snapGlyphs();
+        if (pts.size() == 1) {
+            d.guides.emplace_back(pts[0], t);
+            d.guides.emplace_back(sub(mul(pts[0], 2), t), pts[0]);
+        } else if (pts.size() == 2) {
+            const auto m = typedValue(typed_, "minor");
+            const double minor = m ? *m : std::abs(cross(unit(sub(pts[1], pts[0])), sub(cursor_, pts[0])));
+            if (minor > kTiny)
+                d.curves.push_back(ellipsePolyline(pts[0], pts[1], minor));
             d.guides.emplace_back(pts[0], pts[1]);
         }
         d.points.insert(d.points.end(), pts.begin(), pts.end());
@@ -1128,7 +1158,7 @@ Action ToolEngine::click(const SketchView& view)
     // Rectangle, circle, arcs, slot: points until the last one commits.
     const std::size_t needed = kind_ == ToolKind::SlotArc ? 4
                                : kind_ == ToolKind::Arc3 || kind_ == ToolKind::ArcCenter || kind_ == ToolKind::Slot ||
-                                       kind_ == ToolKind::SlotCenter
+                                       kind_ == ToolKind::SlotCenter || kind_ == ToolKind::Ellipse
                                    ? 3
                                    : 2;
     if (placed_.size() + 1 < needed) {
@@ -1150,7 +1180,8 @@ Action ToolEngine::click(const SketchView& view)
             p.snap = {};
             p.snap.p = e;
         }
-        if (kind_ == ToolKind::SlotCenter && placed_.size() == 1 && distance(p.snap.p, placed_[0].snap.p) < kTiny)
+        if ((kind_ == ToolKind::SlotCenter || kind_ == ToolKind::Ellipse) && placed_.size() == 1 &&
+            distance(p.snap.p, placed_[0].snap.p) < kTiny)
             return {};
         p.id = p.snap.kind == Snap::Kind::Point ? p.snap.ref : SketchEntId{Uuid::generate()};
         if ((kind_ == ToolKind::ArcCenter || kind_ == ToolKind::SlotArc) && placed_.size() == 1) {
@@ -1331,6 +1362,47 @@ Action ToolEngine::commitStep(const SketchView& view)
             addConstraint(b, ConstraintType::Horizontal, {ia, ib});
         if (placed_[1].snap.axis == Snap::Axis::Vertical)
             addConstraint(b, ConstraintType::Vertical, {ia, ib});
+        break;
+    }
+    case ToolKind::Ellipse: {
+        // The ellipse on its centre and the end of its major semi-axis, with the major axis as a construction line
+        // (to dimension its length and angle, or make it horizontal); a third point gives the minor radius. When that
+        // point is farther from the axis than the major radius, the axes swap.
+        if (placed_.size() != 2)
+            return {};
+        const Vec2 pc = placed_[0].snap.p;
+        Vec2 pm = placed_[1].snap.p;
+        const double major = distance(pc, pm);
+        const auto typedMinor = typedValue(typed_, "minor");
+        double minor = typedMinor ? *typedMinor : std::abs(cross(unit(sub(pm, pc)), sub(cursor_, pc)));
+        if (!(major > kTiny) || !(minor > kTiny) || std::abs(major - minor) < kTiny)
+            return {};
+        a.label = "Ellipse";
+        const SketchEntId ic = pointFor(placed_[0], b);
+        SketchEntId im;
+        if (minor > major) { // the minor axis is the long one: it becomes the major axis
+            const Vec2 side = perpLeft(unit(sub(pm, pc)));
+            const double s = cross(unit(sub(pm, pc)), sub(cursor_, pc)) < 0 ? -1.0 : 1.0;
+            pm = add(pc, mul(side, s * minor));
+            minor = major;
+            im = SketchEntId{Uuid::generate()};
+            b.entities.push_back(sketch::Entity{im, sketch::Point{pm}, true});
+        } else {
+            im = pointFor(placed_[1], b);
+            for (sketch::Entity& e : b.entities) {
+                if (e.id == im)
+                    e.construction = true; // a new major end point (an existing one keeps its flag)
+            }
+        }
+        const SketchEntId el = addCurve(b, sketch::Entity{{}, sketch::Ellipse{ic, im, minor}, false});
+        const SketchEntId axis{Uuid::generate()};
+        b.entities.push_back(sketch::Entity{axis, sketch::Line{ic, im}, true});
+        if (placed_[1].snap.axis == Snap::Axis::Horizontal && distance(pm, placed_[1].snap.p) < kTiny)
+            addConstraint(b, ConstraintType::Horizontal, {axis});
+        if (placed_[1].snap.axis == Snap::Axis::Vertical && distance(pm, placed_[1].snap.p) < kTiny)
+            addConstraint(b, ConstraintType::Vertical, {axis});
+        if (typedMinor && *typedMinor > 0)
+            addConstraint(b, ConstraintType::Radius, {el}, minor);
         break;
     }
     case ToolKind::SlotCenter: {

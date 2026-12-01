@@ -122,6 +122,9 @@ constexpr UiCommand kSketchCommands[] = {
     {"sketch.tool.text", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Text"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Writes text in a system font as sketch lines and curves (fixed geometry, for engraving or cutting)"), "", CommandContext::Sketch, ""},
+    {"sketch.tool.ellipse", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Ellipse"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Draws an ellipse from its centre, the end of its major axis and its minor radius"), "", CommandContext::Sketch, ""},
 };
 // clang-format on
 
@@ -1661,6 +1664,10 @@ QString SketchModel::hint() const
         return started ? trs("Set the text, font and height in the panel, then Apply; or click elsewhere to move it. "
                              "The text becomes fixed lines and curves, not editable text")
                        : trs("Click where the text starts (the left end of its baseline)");
+    case su::ToolKind::Ellipse:
+        return engine_.placed() == 0   ? trs("Click the ellipse's centre")
+               : engine_.placed() == 1 ? trs("Click the end of the major axis, or type its radius and angle")
+                                       : trs("Click to set the minor radius, or type it");
     }
     return {};
 }

@@ -152,6 +152,25 @@ public:
         bounds_.add({c.x - r, c.y - r});
         bounds_.add({c.x + r, c.y + r});
     }
+    // A whole ellipse: centre, the major semi-axis as a vector, the axis ratio and the full parameter range.
+    void ellipse(Vec2 c, Vec2 majorEnd, double minor, bool construction)
+    {
+        const Vec2 cs = s(c);
+        const Vec2 ms = s(majorEnd);
+        const Vec2 axis{ms.x - cs.x, ms.y - cs.y};
+        const double a = std::sqrt(axis.x * axis.x + axis.y * axis.y);
+        start("ELLIPSE", construction);
+        e_.pair(100, "AcDbEllipse");
+        xy(10, cs);
+        e_.num(11, axis.x);
+        e_.num(21, axis.y);
+        e_.num(31, 0.0);
+        e_.num(40, a > 0 ? minor * scale_ / a : 1.0);
+        e_.num(41, 0.0);
+        e_.num(42, 2 * std::numbers::pi);
+        bounds_.add({cs.x - a, cs.y - a});
+        bounds_.add({cs.x + a, cs.y + a});
+    }
     void point(Vec2 p, bool construction)
     {
         p = s(p);
@@ -501,6 +520,8 @@ Result<std::string> writeDxf(const Sketch& input, UnitSystem units)
             used.insert(sp->controlPoints.begin(), sp->controlPoints.end());
         } else if (const auto* sl = std::get_if<Slot>(&e.geom)) {
             used.insert({sl->a, sl->b});
+        } else if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
+            used.insert({el->center, el->majorEnd});
         }
     }
     const auto pt = [&](SketchEntId id) {
@@ -534,6 +555,8 @@ Result<std::string> writeDxf(const Sketch& input, UnitSystem units)
             w.arc(B, B - n, B + n, true, c);
             w.line(B + n, A + n, c);
             w.arc(A, A + n, A - n, true, c);
+        } else if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
+            w.ellipse(pt(el->center), pt(el->majorEnd), el->minorRadius, c);
         }
     }
     return w.document(units);

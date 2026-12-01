@@ -47,7 +47,8 @@ enum class ToolKind {
     Chamfer,    // the corner of two lines (sketch.chamfer): typed "distance" and optionally "distance2"
     SlotCenter, // straight slot from its centre, one end centre, then the width
     SlotArc,    // arc slot: the centre arc's centre, start and end, then the width
-    Text        // where the text goes: the sketch mode's options panel makes the outline (sketch_text.h)
+    Text,       // where the text goes: the sketch mode's options panel makes the outline (sketch_text.h)
+    Ellipse     // centre, the end of the major semi-axis, then a point giving the minor radius
 };
 
 // "line", "rectangle", ...; ToolKind::Select for an unknown name.
@@ -131,6 +132,7 @@ public:
     bool polygonInscribed() const { return polygonInscribed_; }
     // A drawing operation is under way (a point placed, a chain going): Esc first ends it.
     bool busy() const;
+    std::size_t placed() const { return placed_.size(); } // points placed in this operation
     // Esc: ends the chain / drops the points placed. False if there was nothing to end.
     bool cancel();
     // The model changed under the tool (undo, another edit): forgets references that are gone.

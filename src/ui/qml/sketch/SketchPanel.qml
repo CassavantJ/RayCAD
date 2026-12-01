@@ -188,6 +188,7 @@ Item {
                     // Feature gap A3: the polygon is a drawing tool; the others open their options panel.
                     { name: "polygon", icon: "polygon", title: qsTr("Polygon") },
                     { name: "text", icon: "text", title: qsTr("Text") },
+                    { name: "ellipse", icon: "ellipse", title: qsTr("Ellipse") },
                     { name: "mirror", icon: "mirror", title: qsTr("Mirror the selection") },
                     { name: "linearPattern", icon: "linearPattern", title: qsTr("Linear pattern of the selection") },
                     { name: "circularPattern", icon: "circularPattern", title: qsTr("Circular pattern of the selection") },
