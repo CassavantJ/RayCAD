@@ -378,3 +378,136 @@ TEST_CASE("revolve mid-plane and up to a face", "[doc][b9][extent]")
         CHECK(volumeOf(*b, 'b') == Catch::Approx(ring / 4).epsilon(1e-6));
     }
 }
+
+namespace {
+
+// A cylinder 'c' of radius `r` along X (x 0..40) about the line y = 0, z = 30 (features 2, 3).
+void cylinder(Model& m, double r = 10)
+{
+    m.run(addFeature("sketch", 2, sketchProps(R"({"principal":"yz"})", SketchJson().circleAt(1, 0, 30, r))));
+    m.run(addFeature("extrude", 3, extrudeProps(2, "40", "new", 'c')));
+}
+
+std::string cylinderFace(const BuildResult& b)
+{
+    const auto face = findFace(bodyOf(b, 'c').shape, [](const kernel::SurfaceInfo& s) {
+        return s.type == kernel::SurfaceType::Cylinder && near(s.origin.y, 0, 1e-6) && near(s.origin.z, 30, 1e-6);
+    });
+    REQUIRE(face);
+    return ref(b, 'c', *face);
+}
+
+// The area under a chord of a circle of radius r, from -h to h across: the integral of sqrt(r^2 - y^2).
+double underArc(double r, double h)
+{
+    return h * std::sqrt(r * r - h * h) + r * r * std::asin(h / r);
+}
+
+} // namespace
+
+TEST_CASE("extrude up to a cylindrical face, from outside, short of it and from inside", "[doc][b9][extent]")
+{
+    Model m;
+    cylinder(m);
+    const BuildResultPtr before = m.build();
+    INFO(reports(*before));
+    const std::string face = cylinderFace(*before);
+    const auto bar = [&](const std::string& plane, const std::string& extent) {
+        m.run(addFeature("sketch", 4, sketchProps(plane, SketchJson().rect(1, 5, -3, 15, 3))));
+        m.run(addFeature("extrude", 5,
+                         R"({"sketch":")" + uuid('f', 4) + R"(","operation":"new","target":")" + uuid('d', 1) +
+                             R"(",)" + extent + R"(,"to":)" + face + "}"));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 5).status == FeatureStatus::Ok);
+        return b;
+    };
+    SECTION("from below, up to the underside")
+    {
+        // A 10 x 6 bar from z = 0 to 30 - sqrt(100 - y^2).
+        const BuildResultPtr b = bar(R"({"principal":"xy"})", R"("extent":"up_to_face")");
+        CHECK(volumeOf(*b, 'd') == Catch::Approx(10 * (6 * 30 - underArc(10, 3))).epsilon(1e-6));
+        // Its end is the cylinder's: a cylindrical face of radius 10.
+        const auto end = findFace(bodyOf(*b, 'd').shape, [](const kernel::SurfaceInfo& s) {
+            return s.type == kernel::SurfaceType::Cylinder && near(s.radius, 10, 1e-6);
+        });
+        CHECK(end);
+    }
+    SECTION("2 mm short of it")
+    {
+        const BuildResultPtr b = bar(R"({"principal":"xy"})", R"("extent":"offset_from_face","offset":2)");
+        CHECK(volumeOf(*b, 'd') == Catch::Approx(10 * (6 * 30 - underArc(12, 3))).epsilon(1e-6));
+    }
+    SECTION("from inside, up to the top")
+    {
+        m.run(addFeature("datum_plane", 6, R"({"base":{"principal":"xy"},"offset":30})"));
+        m.run(addFeature("sketch", 4, sketchProps(datum(6), SketchJson().rect(1, 5, -3, 15, 3))));
+        m.run(addFeature("extrude", 5,
+                         R"({"sketch":")" + uuid('f', 4) + R"(","operation":"new","target":")" + uuid('d', 1) +
+                             R"(","extent":"up_to_face","to":)" + face + "}"));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 5).status == FeatureStatus::Ok);
+        CHECK(volumeOf(*b, 'd') == Catch::Approx(10 * underArc(10, 3)).epsilon(1e-6));
+    }
+    SECTION("a profile wider than the cylinder is refused")
+    {
+        m.run(addFeature("sketch", 4, sketchProps(R"({"principal":"xy"})", SketchJson().rect(1, 5, -15, 15, 15))));
+        m.run(addFeature("extrude", 5,
+                         R"({"sketch":")" + uuid('f', 4) + R"(","operation":"new","target":")" + uuid('d', 1) +
+                             R"(","extent":"up_to_face","to":)" + face + "}"));
+        const BuildResultPtr b = m.build();
+        CHECK(report(*b, 5).status == FeatureStatus::Failed);
+        CHECK(report(*b, 5).message.find("does not stop the whole profile") != std::string::npos);
+    }
+}
+
+TEST_CASE("the faces of an extrusion up to a cylinder follow an upstream edit", "[doc][b9][extent][naming]")
+{
+    Model m;
+    cylinder(m);
+    const BuildResultPtr before = m.build();
+    const std::string face = cylinderFace(*before);
+    m.run(addFeature("sketch", 4, sketchProps(R"({"principal":"xy"})", SketchJson().rect(1, 5, -3, 15, 3))));
+    m.run(addFeature("extrude", 5,
+                     R"({"sketch":")" + uuid('f', 4) + R"(","operation":"new","target":")" + uuid('d', 1) +
+                         R"(","extent":"up_to_face","to":)" + face + "}"));
+    const BuildResultPtr b = m.build();
+    INFO(reports(*b));
+    REQUIRE(report(*b, 5).status == FeatureStatus::Ok);
+    const kernel::Shape& bar = bodyOf(*b, 'd').shape;
+    const auto end =
+        findFace(bar, [](const kernel::SurfaceInfo& s) { return s.type == kernel::SurfaceType::Cylinder; });
+    const auto side = findFace(bar, [](const kernel::SurfaceInfo& s) {
+        return s.type == kernel::SurfaceType::Plane && near(s.centroid.x, 5, 1e-6);
+    });
+    REQUIRE(end);
+    REQUIRE(side);
+    const naming::TopoRef endRef = refTo(*b, 'd', *end);
+    const naming::TopoRef sideRef = refTo(*b, 'd', *side);
+    // The cylinder grows to radius 12 (its sketch edited): the bar's end follows it, its side stays at x = 5.
+    m.run(editFeature("sketch", 2, R"({"sketch":)" + SketchJson().circleAt(1, 0, 30, 12).json() + "}"));
+    const BuildResultPtr after = m.build();
+    INFO(reports(*after));
+    REQUIRE(report(*after, 5).status == FeatureStatus::Ok);
+    CHECK(volumeOf(*after, 'd') == Catch::Approx(10 * (6 * 30 - underArc(12, 3))).epsilon(1e-6));
+    const kernel::Shape& moved = bodyOf(*after, 'd').shape;
+    for (const auto& [r, cylindrical] : {std::pair{endRef, true}, std::pair{sideRef, false}}) {
+        const naming::Resolved got = resolveOn(*after, 'd', r);
+        INFO("cylindrical " << cylindrical);
+        INFO(static_cast<int>(got.state) << ": " << got.reason);
+        CHECK(got.state == naming::ResolveState::Exact);
+        REQUIRE(got.usable());
+        for (const kernel::SubId& sub : got.elements) {
+            auto info = kernel::surfaceInfo(moved, sub);
+            REQUIRE(info);
+            if (cylindrical) {
+                CHECK(info->type == kernel::SurfaceType::Cylinder);
+                CHECK(info->radius == Catch::Approx(12));
+            } else {
+                CHECK(info->type == kernel::SurfaceType::Plane);
+                CHECK(info->centroid.x == Catch::Approx(5));
+            }
+        }
+    }
+}

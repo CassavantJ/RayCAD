@@ -11,7 +11,9 @@
 #include <cmath>
 #include <exception>
 #include <iterator>
+#include <map>
 #include <new>
+#include <numbers>
 #include <set>
 #include <span>
 #include <utility>
@@ -31,9 +33,10 @@ const std::string& schema()
                 R"(,"extent":{"enum":["distance","through_all","up_to_face","up_to_next","up_to_vertex",)"
                 R"("offset_from_face"],"default":"distance","description":"distance: as long as 'distance'; )"
                 R"(through_all: through the whole target body, worked out again at every rebuild (cut, join and )"
-                R"(intersect only); up_to_face: to the planar face 'to'; up_to_next: to where the target's material )"
+                R"(intersect only); up_to_face: to the planar or cylindrical face 'to' (its surface extended); )"
+                R"(up_to_next: to where the target's material )"
                 R"(next ends (cut) or begins (join); up_to_vertex: to the plane through the vertex 'to' square to )"
-                R"(the direction; offset_from_face: 'offset' short of the planar face 'to'"},"to":)" +
+                R"(the direction; offset_from_face: 'offset' short of the planar or cylindrical face 'to'"},"to":)" +
                 topoRefSchema() + R"(,"offset":)" +
                 lengthSchema("offset_from_face: how far short of the face the extrusion ends (negative: past it)") +
                 R"(,"distance2":)" +
@@ -191,8 +194,37 @@ std::pair<double, double> solidSpan(const kernel::Shape& shape, std::uint32_t so
             const auto a = vunit(c->axis);
             const double across = a ? std::sqrt(std::max(0.0, 1 - vdot(*a, d) * vdot(*a, d))) : 1.0;
             const double mid = vdot(vsub(c->center, o), d);
-            lo = std::min(lo, mid - c->radius * across);
-            hi = std::max(hi, mid + c->radius * across);
+            // The circle's extremes along d, where they lie on the arc (feature gap B9: an arc of a curved end face
+            // reaches no further than its ends).
+            const auto onArc = [&](double sense) {
+                if (!a || c->closed || !(c->radius > 0)) {
+                    return true;
+                }
+                const auto e1 = vunit(vsub(c->start, c->center));
+                const auto w = vunit(vsub(d, vmul(*a, vdot(d, *a))));
+                if (!e1 || !w) {
+                    return true;
+                }
+                const Vec3 e2 = vcross(*a, *e1);
+                const auto angle = [&](Vec3 v) {
+                    const double t = std::atan2(vdot(v, e2), vdot(v, *e1));
+                    return t < 0 ? t + 2 * std::numbers::pi : t;
+                };
+                const double toEnd = angle(vsub(c->end, c->center));
+                const double sweep = c->length / c->radius;
+                if (std::abs(toEnd - std::numbers::pi) < 1e-6) {
+                    return true; // a half circle: either way round
+                }
+                const bool ccw = std::abs(sweep - toEnd) < std::abs(sweep - (2 * std::numbers::pi - toEnd));
+                const double at = angle(vmul(*w, sense));
+                return ccw ? at <= toEnd : at >= toEnd;
+            };
+            if (onArc(-1.0)) {
+                lo = std::min(lo, mid - c->radius * across);
+            }
+            if (onArc(1.0)) {
+                hi = std::max(hi, mid + c->radius * across);
+            }
         }
     }
     return {lo, hi};
@@ -263,6 +295,226 @@ Result<kernel::SweepResult> trimToPlane(const kernel::SweepResult& tool, const k
 std::string kernelMessage(const std::string& where, const Error& e)
 {
     return where + ": " + e.message;
+}
+
+// Some solids of `op`, a boolean of the sweep `sweep` (its input `sweepInput`) with another shape, as a sweep tool
+// (feature gap B9: the end of an extrusion up to a curved face, or up to the next material, exactly). The faces from
+// the sweep keep their sweep origins; the other shape's faces are the region's end cap, or its start cap where they lie
+// nearer the start of the pieces along `d` (from `o`) than their end.
+Result<kernel::SweepResult> piecesAsSweep(const kernel::SweepResult& sweep, const kernel::OpResult& op,
+                                          std::int32_t sweepInput, const std::vector<std::uint32_t>& solids, Vec3 o,
+                                          Vec3 d)
+{
+    const bool all = solids.size() == op.shape.count(kernel::SubKind::Solid);
+    kernel::SweepResult out;
+    out.op = op;
+    out.op.warnings.clear(); // they are about the whole boolean ("leaves 2 separate solids"), not the pieces kept
+    std::map<kernel::SubId, std::vector<kernel::SubId>> kept; // a face of `op` to its face in the pieces
+    if (!all) {
+        auto picked = kernel::selectSolids(op.shape, solids);
+        if (!picked) {
+            return tl::unexpected(picked.error());
+        }
+        for (const kernel::HistoryEntry& e : picked->history.entries) {
+            if (e.relation == kernel::HistoryEntry::Relation::Modified && e.source.kind == kernel::SubKind::Face) {
+                kept[e.source] = e.results;
+            }
+        }
+        out.op.shape = picked->shape;
+        out.op.history = picked->history;
+    }
+    const auto into = [&](const kernel::SubId& f) {
+        if (all) {
+            return std::vector<kernel::SubId>{f};
+        }
+        const auto it = kept.find(f);
+        return it == kept.end() ? std::vector<kernel::SubId>{} : it->second;
+    };
+    std::uint64_t loopTag = 0;
+    for (const kernel::SweepFaceOrigin& origin : sweep.origins) {
+        if (origin.role == kernel::SweepFaceOrigin::Role::StartCap) {
+            loopTag = origin.loopTag;
+        }
+    }
+    std::set<kernel::SubId> named;
+    for (const kernel::HistoryEntry& e : op.history.entries) {
+        if (e.relation != kernel::HistoryEntry::Relation::Modified || e.source.kind != kernel::SubKind::Face ||
+            e.inputIndex != sweepInput) {
+            continue;
+        }
+        for (const kernel::SweepFaceOrigin& origin : sweep.origins) {
+            if (origin.face != e.source) {
+                continue;
+            }
+            for (const kernel::SubId& r : e.results) {
+                for (const kernel::SubId& face : into(r)) {
+                    if (named.insert(face).second) {
+                        out.origins.push_back(
+                            kernel::SweepFaceOrigin{face, origin.curveTag, origin.loopTag, origin.role});
+                    }
+                }
+            }
+        }
+    }
+    double lo = 1e300, hi = -1e300;
+    for (std::uint32_t s = 0; s < out.op.shape.count(kernel::SubKind::Solid); ++s) {
+        const auto [a, b] = solidSpan(out.op.shape, s, o, d);
+        lo = std::min(lo, a);
+        hi = std::max(hi, b);
+    }
+    for (const kernel::HistoryEntry& e : op.history.entries) {
+        if (e.relation != kernel::HistoryEntry::Relation::Modified || e.source.kind != kernel::SubKind::Face ||
+            e.inputIndex == sweepInput) {
+            continue;
+        }
+        for (const kernel::SubId& r : e.results) {
+            for (const kernel::SubId& face : into(r)) {
+                if (!named.insert(face).second) {
+                    continue;
+                }
+                auto info = kernel::surfaceInfo(out.op.shape, face);
+                const bool start = info && vdot(vsub(info->centroid, o), d) < (lo + hi) / 2;
+                out.origins.push_back(kernel::SweepFaceOrigin{face, 0, loopTag,
+                                                              start ? kernel::SweepFaceOrigin::Role::StartCap
+                                                                    : kernel::SweepFaceOrigin::Role::EndCap});
+            }
+        }
+    }
+    std::sort(out.origins.begin(), out.origins.end(),
+              [](const kernel::SweepFaceOrigin& a, const kernel::SweepFaceOrigin& b) { return a.face < b.face; });
+    return out;
+}
+
+// A cylindrical face an extrusion ends at (feature gap B9): a point of its axis, the axis and the radius.
+struct Cylinder {
+    Vec3 origin;
+    Vec3 axis;
+    double radius = 0;
+};
+
+// The cylinder of the face `ref` when it is one; nullopt for a planar face (facePlane() takes those) and for a
+// reference that does not resolve (facePlane() says why).
+Result<std::optional<Cylinder>> faceCylinder(const RebuildContext& ctx, const naming::TopoRef& ref,
+                                             const std::string& what)
+{
+    if (ref.kind != kernel::SubKind::Face) {
+        return std::optional<Cylinder>{};
+    }
+    Result<naming::Resolved> answer = ctx.resolver.resolve(ref, ctx.job.cancel);
+    if (!answer) {
+        return tl::unexpected(std::move(answer.error()));
+    }
+    auto shape = ctx.shapeOf(ref.body);
+    if (!answer->usable() || !shape) {
+        return std::optional<Cylinder>{};
+    }
+    std::optional<Cylinder> out;
+    for (const kernel::SubId& face : answer->elements) {
+        auto info = kernel::surfaceInfo(*shape, face);
+        if (!info || info->type == kernel::SurfaceType::Plane) {
+            return std::optional<Cylinder>{};
+        }
+        if (info->type != kernel::SurfaceType::Cylinder) {
+            return invalid(what + ": the face is neither flat nor cylindrical; an extrusion ends at a planar or a "
+                                  "cylindrical face.");
+        }
+        const auto axis = vunit(info->axis);
+        if (!axis || !(info->radius > 0)) {
+            return failed(ErrorCode::KernelFailure, what + ": the cylinder has no usable axis.");
+        }
+        if (!out) {
+            out = Cylinder{info->origin, *axis, info->radius};
+            continue;
+        }
+        const Vec3 v = vsub(info->origin, out->origin);
+        if (std::abs(std::abs(vdot(*axis, out->axis)) - 1) > 1e-9 || std::abs(info->radius - out->radius) > 1e-6 ||
+            vnorm(vsub(v, vmul(out->axis, vdot(v, out->axis)))) > 1e-6) {
+            return failed(ErrorCode::ReferenceBroken, what + ": the face was split into pieces that are no longer on "
+                                                             "one cylinder. Pick the face again.");
+        }
+    }
+    return out;
+}
+
+// An extrusion of `profile` along `d` (sign: `sign` times the plane normal) up to the cylinder `cyl` extended (`offset`
+// short of it): the long sweep is cut by the cylinder as a solid (kept inside it when the profile is inside, else
+// outside it), and the pieces that start at the sketch are the tool. Refused when the cylinder crosses the profile,
+// runs along the direction, or does not stop every line of the sweep.
+Result<kernel::SweepResult> upToCylinder(const kernel::Profile& profile, const Cylinder& cyl, double offset, Vec3 d,
+                                         double sign, double draftAngle, const std::string& where, JobContext& job)
+{
+    constexpr double kTiny = 1e-7;
+    const double sinA = vnorm(vcross(cyl.axis, d));
+    if (sinA < 1e-6) {
+        return invalid(where + ": the face's cylinder runs along the extrusion's direction, so it cannot end it; "
+                               "pick a face across it.");
+    }
+    const auto fromAxis = [&](Vec3 q) {
+        const Vec3 v = vsub(q, cyl.origin);
+        return vnorm(vsub(v, vmul(cyl.axis, vdot(v, cyl.axis))));
+    };
+    const std::vector<Vec3> points = profilePoints(profile);
+    bool inside = false, outside = false;
+    double far = 0, along = 0;
+    for (const Vec3& q : points) {
+        const double r = fromAxis(q);
+        inside = inside || r < cyl.radius - 1e-6;
+        outside = outside || r > cyl.radius + 1e-6;
+        far = std::max(far, r);
+        along = std::max(along, std::abs(vdot(vsub(q, cyl.origin), cyl.axis)));
+    }
+    // Short of the face: a smaller cylinder from inside, a larger one from outside.
+    const double radius = inside ? cyl.radius - offset : cyl.radius + offset;
+    if (inside == outside || !(radius > kTiny) ||
+        std::any_of(points.begin(), points.end(), [&](Vec3 q) { return (fromAxis(q) < radius) != inside; })) {
+        return invalid(where + ": the face's cylinder" + std::string(offset != 0 ? " (with the offset)" : "") +
+                       " crosses the profile; pick a face the whole profile lies inside or outside of.");
+    }
+    // Past where any line of the sweep can leave the cylinder.
+    const double length = (far + radius) / sinA + 1.0;
+    auto longer = kernel::extrude(profile, sign * length, draftAngle, job);
+    if (!longer) {
+        return longer;
+    }
+    // The cylinder as a solid, long enough to hold every line of the sweep.
+    // Its seam on the side the sweep does not reach: behind the axis seen from the profile outside, before the axis
+    // inside (a face across the seam would be two).
+    const double half = along + length + radius + 1.0;
+    const Vec3 x = vmul(vsub(d, vmul(cyl.axis, vdot(d, cyl.axis))), inside ? -1.0 : 1.0);
+    kernel::ProfileLoop circle;
+    circle.curves.push_back(kernel::ProfileCurve{kernel::ProfileCurve::Kind::Circle, {Vec2{0, 0}}, radius, false, 1});
+    const kernel::Plane base{vsub(cyl.origin, vmul(cyl.axis, half)), cyl.axis, *vunit(x)};
+    auto solid = kernel::extrude(kernel::Profile{base, {circle}}, 2 * half, 0.0, job);
+    if (!solid) {
+        return tl::unexpected(solid.error());
+    }
+    auto op = kernel::boolean(inside ? kernel::BoolOp::Intersect : kernel::BoolOp::Cut, longer->op.shape,
+                              solid->op.shape, job);
+    if (!op) {
+        if (op.error().code == ErrorCode::Cancelled) {
+            return tl::unexpected(op.error());
+        }
+        return invalid(where + ": the extrusion does not meet the face's cylinder on that side; reverse the "
+                               "direction or pick another face.");
+    }
+    // The pieces that start at the sketch; one that runs the whole length goes past the cylinder.
+    std::vector<std::uint32_t> keep;
+    for (std::uint32_t s = 0; s < op->shape.count(kernel::SubKind::Solid); ++s) {
+        const auto [lo, hi] = solidSpan(op->shape, s, profile.plane.origin, d);
+        if (std::abs(lo) > 1e-4) {
+            continue;
+        }
+        if (hi > length - 1e-4) {
+            return invalid(where + ": the face's cylinder does not stop the whole profile on that side; pick a face "
+                                   "every line of the extrusion meets.");
+        }
+        keep.push_back(s);
+    }
+    if (keep.empty()) {
+        return invalid(where + ": the extrusion does not meet the face's cylinder on that side; reverse the "
+                               "direction or pick another face.");
+    }
+    return piecesAsSweep(*longer, *op, 0, keep, profile.plane.origin, d);
 }
 
 // A through-all extrude: where the profile starts along the sketch normal (an offset from the sketch plane) and the
@@ -490,9 +742,10 @@ Result<std::vector<SketchEntId>> readIds(const PropsReader& r, const Value& list
 
 // Extrudes up to a face, the next material, a vertex or short of a face (feature gap B9). The length is worked out
 // for each region from where it stands: square to a parallel face, or through a vertex, it is a distance; a planar
-// face at an angle trims a longer sweep on its plane (trimToPlane); "next" sweeps through the target, takes the run of
-// material (cut) or of air (join) that starts at the sketch, and ends where it ends (on a plane square to the
-// direction, through its farthest vertex or round-edge extreme).
+// face at an angle trims a longer sweep on its plane (trimToPlane), a cylindrical face cuts it where each line meets
+// the cylinder (upToCylinder); "next" sweeps through the target, takes the run of material (cut) or of air (join)
+// that starts at the sketch, and ends where it ends (on a plane square to the direction, through its farthest vertex
+// or round-edge extreme).
 Result<FeatureOutput> buildUpTo(const Feature& f, RebuildContext& ctx, const ExtrudeProps& props,
                                 const kernel::Plane& plane,
                                 const std::vector<std::vector<kernel::ProfileLoop>>& regions, double draftAngle,
@@ -521,10 +774,6 @@ Result<FeatureOutput> buildUpTo(const Feature& f, RebuildContext& ctx, const Ext
             return invalid(where + ": the vertex lies behind the sketch on that side; reverse the direction.");
         }
     } else if (props.extent == "up_to_face" || props.extent == "offset_from_face") {
-        auto fp = facePlane(ctx, *props.to, where + ": the face it ends at");
-        if (!fp) {
-            return tl::unexpected(fp.error());
-        }
         double offset = 0;
         if (props.extent == "offset_from_face") {
             auto o = evaluateNumeric(props.offset, ctx.paramValues, Parameter::Kind::Length, where, "offset");
@@ -532,6 +781,24 @@ Result<FeatureOutput> buildUpTo(const Feature& f, RebuildContext& ctx, const Ext
                 return tl::unexpected(o.error());
             }
             offset = *o;
+        }
+        auto cylinder = faceCylinder(ctx, *props.to, where + ": the face it ends at");
+        if (!cylinder) {
+            return tl::unexpected(cylinder.error());
+        }
+        if (*cylinder) {
+            // A cylindrical face (its surface extended): cut where each line of the sweep meets it.
+            const Cylinder cyl = **cylinder;
+            return buildSweep(
+                f, ctx, props.common, plane, regions, "extrude",
+                [&](const kernel::Profile& profile, JobContext& job) -> Result<kernel::SweepResult> {
+                    return upToCylinder(profile, cyl, offset, d, sign, draftAngle, where, job);
+                },
+                placement);
+        }
+        auto fp = facePlane(ctx, *props.to, where + ": the face it ends at");
+        if (!fp) {
+            return tl::unexpected(fp.error());
         }
         const double along = vdot(fp->normal, d);
         if (std::abs(along) < 1e-9) {
