@@ -311,7 +311,8 @@ FocusScope {
             const ws = loader ? loader.item : null
             let left = ws && ws.coverLeft !== undefined ? ws.coverLeft : 0
             if (designShown)
-                left = Math.max(left, featurePanelHost.coverLeft, directEditPanelHost.coverLeft)
+                left = Math.max(left, featurePanelHost.coverLeft, directEditPanelHost.coverLeft,
+                                pasteTargetHost.coverLeft)
             if (sectionPanelItem.visible)
                 left = Math.max(left, sectionPanelItem.x + sectionPanelItem.width + Theme.panelGap)
             if (readOnlyNoticeItem.visible)
@@ -384,6 +385,7 @@ FocusScope {
         // T-098: the open feature tool's property panel and the Extrude offer after a sketch (model/FeaturePanel.qml).
         // B10: which body a pasted cut or join works on (model/PasteTarget.qml).
         PasteTarget {
+            id: pasteTargetHost
             anchors.fill: parent
             visible: viewportArea.designShown
         }
