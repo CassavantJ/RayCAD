@@ -322,9 +322,11 @@ ray_test_runtime_path(ray_cam_adaptive3d_slow)
 set_tests_properties(ray_cam_adaptive3d_slow PROPERTIES TIMEOUT 3600)
 # Feature gap B16: toolpath trimming and pass deletion (src/cam/toolpath_edit.h): passes and regions removed from
 # pocket2d, contour2d and parallel3d toolpaths, each result through the independent invariant checker; edits that no
-# longer match; reapplied after regeneration; canned cycles left alone.
+# longer match; reapplied after regeneration; canned cycles left alone. trim_document_test.cpp: the edits through the
+# document command (undo, redo, save and load), the input hash, the engine and the post.
 add_executable(ray_cam_trim_tests
     toolpath_edit_test.cpp
+    trim_document_test.cpp
 )
 target_link_libraries(ray_cam_trim_tests PRIVATE ray_cam_invariants ray_api ray_store ray_doc ray_cam ray_sim ray_post
     ray_naming ray_kernel ray_lib ray_core Catch2::Catch2WithMain)
