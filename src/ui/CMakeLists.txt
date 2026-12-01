@@ -254,6 +254,7 @@ qt_add_qml_module(ray_ui
         drawing/drawing_model.h # 2D drawings: the open drawing, its views, edits and exports
         drawing/drawing_model.cpp
         drawing/drawing_annotate.cpp # dimensions and annotations: the tools, selection and edits
+        drawing/drawing_views.cpp # section and detail view tools, grips, view labels, sheets
         drawing/sheet_item.h
         drawing/sheet_item.cpp
     QML_FILES ${RAY_UI_QML_FILES}

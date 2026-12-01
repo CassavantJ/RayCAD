@@ -342,4 +342,60 @@ std::string scaleText(Scale s)
     return std::to_string(s.num) + ":" + std::to_string(s.den);
 }
 
+bool labelShown(const View& v)
+{
+    return v.showLabel.value_or(v.kind == ViewKind::Section || v.kind == ViewKind::Detail);
+}
+
+std::string viewCaption(const View& v)
+{
+    if (!v.caption.empty()) {
+        return v.caption;
+    }
+    if (v.kind == ViewKind::Section) {
+        return "SECTION " + v.label + "-" + v.label;
+    }
+    if (v.kind == ViewKind::Detail) {
+        return "DETAIL " + v.label;
+    }
+    std::string s = v.name;
+    for (char& ch : s) {
+        if (ch >= 'a' && ch <= 'z') {
+            ch = static_cast<char>(ch - 'a' + 'A');
+        }
+    }
+    return s;
+}
+
+std::string nextViewLetter(const Drawing& d)
+{
+    std::set<std::string> used;
+    for (const Sheet& s : d.sheets) {
+        for (const View& v : s.views) {
+            if (v.kind == ViewKind::Section || v.kind == ViewKind::Detail) {
+                used.insert(v.label);
+            }
+        }
+    }
+    std::vector<std::string> letters;
+    for (char c = 'A'; c <= 'Z'; ++c) {
+        if (c != 'I' && c != 'O' && c != 'Q') {
+            letters.emplace_back(1, c);
+        }
+    }
+    for (const std::string& l : letters) {
+        if (!used.count(l)) {
+            return l;
+        }
+    }
+    for (const std::string& a : letters) {
+        for (const std::string& b : letters) {
+            if (!used.count(a + b)) {
+                return a + b;
+            }
+        }
+    }
+    return "A";
+}
+
 } // namespace ray::drawing

@@ -238,6 +238,8 @@ struct MenuBarEntry {
 constexpr const char* kSketchTools = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Tools");
 // 2D drawings: the dimension and annotation tools, in one submenu of the Edit menu.
 constexpr const char* kAnnotate = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Dimension and Annotate");
+// 2D drawings: the section and detail view tools and a new sheet, in one submenu of the Edit menu.
+constexpr const char* kDrawingViews = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing Views and Sheets");
 constexpr MenuBarEntry kMenuBar[] = {
     // File (T-019's File menu; Undo and Redo moved to Edit).
     {"file", "file.new", 0},
@@ -254,6 +256,7 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"file", "file.exportStl", 2},
     {"file", "drawings.exportPdf", 2}, // 2D drawings
     {"file", "drawings.exportDxf", 2},
+    {"file", "drawings.exportDxfAll", 2},
     {"file", "drawings.print", 2},
     {"file", "drawings.close", 3},
     {"file", "file.close", 3},
@@ -276,7 +279,11 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"edit", "selection.copyProperties", 3},
     {"edit", "selection.copyCoordinates", 3},
     {"edit", "measure.copyAll", 3},
-    // 2D drawings: the dimension and annotation tools (enabled while a drawing is open).
+    // 2D drawings: the view tools and sheets, then the dimension and annotation tools (enabled while a drawing is
+    // open).
+    {"edit", "drawings.tool.section", 5, kDrawingViews},
+    {"edit", "drawings.tool.detail", 5, kDrawingViews},
+    {"edit", "drawings.sheet.add", 5, kDrawingViews},
     {"edit", "drawings.tool.smart", 5, kAnnotate},
     {"edit", "drawings.tool.horizontal", 5, kAnnotate},
     {"edit", "drawings.tool.vertical", 5, kAnnotate},

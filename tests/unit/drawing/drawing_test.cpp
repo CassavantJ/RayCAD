@@ -420,3 +420,206 @@ TEST_CASE("Section and detail views", "[drawing][section]")
     CHECK(dv.scale == Approx(4));
     CHECK(dv.box.max.x - dv.box.min.x <= 2 * 8 * 4 + 1e-6);
 }
+
+TEST_CASE("View labels: shown by kind, their own text, the scale note; stored only when set", "[drawing][labels]")
+{
+    Drawing d = sampleDrawing();
+    Sheet& s = d.sheets[0];
+    View& front = s.views[0];
+    CHECK_FALSE(labelShown(front));
+    CHECK(viewCaption(front) == "FRONT");
+    View section;
+    section.kind = ViewKind::Section;
+    section.label = "C";
+    CHECK(labelShown(section));
+    CHECK(viewCaption(section) == "SECTION C-C");
+    section.kind = ViewKind::Detail;
+    CHECK(viewCaption(section) == "DETAIL C");
+    section.caption = "ENLARGED";
+    CHECK(viewCaption(section) == "ENLARGED");
+
+    // The next letter skips I, O and Q, and those taken on any sheet.
+    CHECK(nextViewLetter(d) == "A");
+    for (const char* l : {"A", "B", "C", "D", "E", "F", "G", "H"}) {
+        View v;
+        v.id = ViewId{Uuid::generate()};
+        v.kind = ViewKind::Detail;
+        v.parent = front.id;
+        v.label = l;
+        s.views.push_back(v);
+    }
+    CHECK(nextViewLetter(d) == "J");
+    s.views.resize(4);
+
+    // Not stored while they are the defaults: the drawing keeps its bytes.
+    const std::string before = doc::drawingToJson(d);
+    CHECK(before.find("showLabel") == std::string::npos);
+    CHECK(before.find("caption") == std::string::npos);
+    CHECK(before.find("showScale") == std::string::npos);
+    s.views[0].showLabel = true;
+    s.views[0].caption = "MAIN VIEW";
+    s.views[3].showScale = false; // the isometric view (its own scale)
+    const std::string text = doc::drawingToJson(d);
+    CHECK(text.find("\"showLabel\":true") != std::string::npos);
+    CHECK(text.find("\"caption\":\"MAIN VIEW\"") != std::string::npos);
+    CHECK(text.find("\"showScale\":false") != std::string::npos);
+    auto back = doc::drawingFromJson(text);
+    REQUIRE(back);
+    CHECK(doc::drawingToJson(*back) == text);
+    CHECK(back->sheets[0].views[0].showLabel == std::optional<bool>(true));
+    CHECK(back->sheets[0].views[3].showScale == false);
+    std::string bad = text;
+    bad.replace(bad.find("\"showLabel\":true"), 16, "\"showLabel\":\"on\"");
+    CHECK_FALSE(doc::drawingFromJson(bad));
+
+    // On the sheet: the front's own label under it; the isometric view without its scale note.
+    Part p = part();
+    auto set = std::make_shared<DrawingSet>();
+    set->drawings.push_back(d);
+    p.state.drawings = set;
+    JobContext ctx;
+    auto sheet = api::drawing::makeSheet(p.state, p.build, d.id, 0, ctx);
+    REQUIRE(sheet);
+    bool mainLabel = false, scaleNote = false;
+    for (const Prim& prim : sheet->prims) {
+        if (prim.kind != Prim::Kind::Text || !prim.view)
+            continue;
+        mainLabel = mainLabel || (prim.text == "MAIN VIEW" && *prim.view == s.views[0].id &&
+                                  prim.pts[0].y < sheet->views[0].box.min.y);
+        scaleNote = scaleNote || prim.text.rfind("SCALE ", 0) == 0;
+    }
+    CHECK(mainLabel);
+    CHECK_FALSE(scaleNote);
+}
+
+TEST_CASE("A section through a level cut lines up with its parent and looks the way its arrows point",
+          "[drawing][section]")
+{
+    Part p = part();
+    Drawing d = sampleDrawing();
+    Sheet& s = d.sheets[0];
+    const View front = s.views[0];
+    // The front view cut level through the middle of the block's height, looking down (flip: a->b left to right
+    // looks up unflipped), placed above the front view.
+    View section;
+    section.id = ViewId{uuid(60)};
+    section.name = "Section A-A";
+    section.label = "A";
+    section.kind = ViewKind::Section;
+    section.parent = front.id;
+    section.cutA = {-5, 10};
+    section.cutB = {45, 10};
+    section.flip = true;
+    section.position = {12, front.position.y + 120}; // its x is the front view's whatever is stored
+    s.views.push_back(section);
+    CHECK(alignment(s, s.views.back()) == AlignAxis::Y);
+    CHECK(alignedPosition(s, s.views.back()).x == Approx(front.position.x));
+    View slanted = section;
+    slanted.cutB = {45, 30};
+    CHECK(alignment(s, slanted) == AlignAxis::Free);
+    View upright = section;
+    upright.cutA = {20, -5};
+    upright.cutB = {20, 30};
+    CHECK(alignment(s, upright) == AlignAxis::X);
+    auto frames = viewFrames(s);
+    REQUIRE(frames);
+    // Looking down, with the front view's x across.
+    CHECK(near(frames->at(section.id).dir, {0, 0, -1}));
+    CHECK(near(frames->at(section.id).right(), {1, 0, 0}));
+
+    auto set = std::make_shared<DrawingSet>();
+    set->drawings.push_back(d);
+    p.state.drawings = set;
+    JobContext ctx;
+    auto sheet = api::drawing::makeSheet(p.state, p.build, d.id, 0, ctx);
+    REQUIRE(sheet);
+    const PlacedView& fv = sheet->views[0];
+    const PlacedView& sv = sheet->views[4];
+    REQUIRE(sv.error.empty());
+    // Lined up: the section's box spans the front's x.
+    CHECK(sv.box.min.x == Approx(fv.box.min.x).margin(1e-6));
+    CHECK(sv.box.max.x == Approx(fv.box.max.x).margin(1e-6));
+    int hatch = 0;
+    double arrowY = 0;
+    int arrows = 0;
+    const double cutY = fv.position.y + fv.scale * (10 - fv.anchor.y);
+    for (const Prim& prim : sheet->prims) {
+        hatch += prim.pen == Pen::Hatch && prim.view == std::optional<ViewId>(section.id) ? 1 : 0;
+        if (prim.kind == Prim::Kind::Fill && prim.view == std::optional<ViewId>(front.id) && !prim.annotation) {
+            arrowY += prim.pts[0].y - cutY; // the tips
+            ++arrows;
+        }
+    }
+    CHECK(hatch > 5);
+    // The arrows point down (the way it looks), from the ends of the cutting line.
+    REQUIRE(arrows == 2);
+    CHECK(arrowY / arrows < -5);
+}
+
+TEST_CASE("A section shows the bodies beyond the cut whole and leaves out those in front of it", "[drawing][section]")
+{
+    JobContext ctx;
+    auto behind = kernel::makeBox({60, 40, 0}, {70, 50, 20});
+    auto inFront = kernel::makeBox({-50, -20, 0}, {-40, -10, 20});
+    REQUIRE(behind);
+    REQUIRE(inFront);
+    ViewInput in;
+    in.shapes = {blockWithHole(), *behind, *inFront};
+    in.bodies = {BodyId{uuid(1)}, BodyId{uuid(2)}, BodyId{uuid(3)}};
+    in.frame = {{0, 1, 0}, {0, 0, 1}}; // looking along +Y
+    in.kind = ViewKind::Section;
+    in.hidden = false;
+    in.planePoint = {0, 15, 0};
+    in.planeNormal = {0, -1, 0}; // the material between the eye and the plane goes
+    auto g = makeViewGeometry(in, ctx);
+    REQUIRE(g);
+    const Box3 b = (*g)->hlr.bounds;
+    CHECK(b.max.x == Approx(70).margin(1e-6)); // the body behind the plane, whole
+    CHECK(b.min.x == Approx(0).margin(1e-6));  // not the one in front of it
+    CHECK_FALSE((*g)->hatch.empty());
+}
+
+TEST_CASE("A detail of a section shows the cut, its hatching inside its circle", "[drawing][section]")
+{
+    Part p = part();
+    Drawing d = sampleDrawing();
+    Sheet& s = d.sheets[0];
+    View section;
+    section.id = ViewId{uuid(70)};
+    section.name = "Section A-A";
+    section.label = "A";
+    section.kind = ViewKind::Section;
+    section.parent = s.views[0].id;
+    section.cutA = {-5, 10};
+    section.cutB = {45, 10};
+    section.flip = true;
+    section.position = {150, 250};
+    View detail;
+    detail.id = ViewId{uuid(71)};
+    detail.name = "Detail B";
+    detail.label = "B";
+    detail.kind = ViewKind::Detail;
+    detail.parent = section.id;
+    detail.detailCentre = {15, 15}; // the hole's wall in the section, seen from above
+    detail.detailRadius = 4;
+    detail.position = {330, 230};
+    s.views.push_back(section);
+    s.views.push_back(detail);
+    auto set = std::make_shared<DrawingSet>();
+    set->drawings.push_back(d);
+    p.state.drawings = set;
+    JobContext ctx;
+    auto sheet = api::drawing::makeSheet(p.state, p.build, d.id, 0, ctx);
+    REQUIRE(sheet);
+    const PlacedView& dv = sheet->views[5];
+    REQUIRE(dv.error.empty());
+    int hatch = 0;
+    for (const Prim& prim : sheet->prims) {
+        if (prim.pen != Pen::Hatch || prim.view != std::optional<ViewId>(detail.id))
+            continue;
+        ++hatch;
+        for (const Vec2& q : prim.pts)
+            CHECK(std::hypot(q.x - dv.position.x, q.y - dv.position.y) <= 4 * dv.scale + 1e-6);
+    }
+    CHECK(hatch > 0);
+}

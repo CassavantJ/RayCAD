@@ -135,8 +135,13 @@ struct SheetState {
 SheetGraphics composeSheet(const Drawing&, std::size_t sheetIndex, const SheetState&,
                            const TitleTemplate& title = defaultTitleTemplate());
 
-// Where a view's anchor goes once alignment is applied: a projected view keeps its parent's y (Left, Right) or x
-// (Top, Bottom). `position` for every other view.
+// How a view lines up with its parent. X: it moves along x only, keeping its parent's y (a view from the left or
+// the right; a section whose cut is vertical on its parent: the section looks sideways and shows the parent's
+// heights). Y: along y only, keeping its parent's x (a view from the top or bottom; a section through a horizontal
+// cut). Free: anywhere (base and detail views, a section through a slanted cut).
+enum class AlignAxis : std::uint8_t { Free, X, Y };
+AlignAxis alignment(const Sheet&, const View&);
+// Where a view's anchor goes once alignment is applied (above). `position` for a free view.
 Vec2 alignedPosition(const Sheet&, const View&);
 
 // The symbol of the sheet's projection angle (ISO 5456-2: a truncated cone and its end view), `size` mm tall,

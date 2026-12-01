@@ -23,7 +23,8 @@ struct ViewInput {
     ViewFrame frame;
     ViewKind kind = ViewKind::Base;
     bool hidden = false, tangent = true, centres = true;
-    // Section: the cutting plane (a point and the normal pointing at the material removed), in model mm.
+    // Section, and a detail of a section: the cutting plane (a point and the normal pointing at the material
+    // removed), in model mm; zero for other views.
     Vec3 planePoint{}, planeNormal{};
     // Detail: the circle in view coordinates (the parent's frame).
     Vec2 detailCentre{};

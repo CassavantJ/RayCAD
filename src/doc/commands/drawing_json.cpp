@@ -615,9 +615,18 @@ Result<View> readView(const Value& v, const std::string& where, bool args)
         out.detailCentre = {(*centre)[0], (*centre)[1]};
         out.detailRadius = *radius;
     }
-    out.extraJson =
-        extras(v, {"bodies", "centreLines", "cut", "detailCentre", "detailRadius", "dir", "flip", "hidden", "id",
-                   "kind", "label", "name", "orient", "parent", "position", "scale", "side", "tangent", "up"});
+    if (r.find("showLabel") != nullptr) {
+        RAY_DJ_TRY(showLabel, r.flag("showLabel", false));
+        out.showLabel = *showLabel;
+    }
+    RAY_DJ_TRY(caption, r.text("caption", std::string()));
+    RAY_DJ_TRY(showScale, r.flag("showScale", true));
+    out.caption = std::move(*caption);
+    out.showScale = *showScale;
+    out.extraJson = extras(v, {"bodies",    "caption", "centreLines", "cut",      "detailCentre", "detailRadius",
+                               "dir",       "flip",    "hidden",      "id",       "kind",         "label",
+                               "name",      "orient",  "parent",      "position", "scale",        "showLabel",
+                               "showScale", "side",    "tangent",     "up"});
     return out;
 }
 
@@ -658,6 +667,16 @@ Value toJson(const View& v)
     if (v.kind == ViewKind::Detail) {
         m.push_back({"detailCentre", vec2(v.detailCentre)});
         m.push_back({"detailRadius", num(v.detailRadius)});
+    }
+    // The label's settings only when they are not the defaults (a document that never set them keeps its bytes).
+    if (v.showLabel) {
+        m.push_back({"showLabel", Value::boolean(*v.showLabel)});
+    }
+    if (!v.caption.empty()) {
+        m.push_back({"caption", str(v.caption)});
+    }
+    if (!v.showScale) {
+        m.push_back({"showScale", Value::boolean(false)});
     }
     return withExtras(std::move(m), v.extraJson);
 }

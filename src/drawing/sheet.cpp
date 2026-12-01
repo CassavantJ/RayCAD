@@ -141,6 +141,27 @@ std::vector<std::pair<Vec2, Vec2>> hatchLines(const std::vector<Loop>& loops, do
     return out;
 }
 
+// The part of segment a-b inside the circle (c, r), in place; false when none is.
+bool clipToCircle(Vec2& a, Vec2& b, Vec2 c, double r)
+{
+    const double dx = b.x - a.x, dy = b.y - a.y;
+    const double fx = a.x - c.x, fy = a.y - c.y;
+    const double A = dx * dx + dy * dy, B = 2 * (fx * dx + fy * dy), C = fx * fx + fy * fy - r * r;
+    const double disc = B * B - 4 * A * C;
+    if (A <= 0 || disc <= 0) {
+        return false;
+    }
+    const double s = std::sqrt(disc);
+    const double t0 = std::max(0.0, (-B - s) / (2 * A)), t1 = std::min(1.0, (-B + s) / (2 * A));
+    if (t1 <= t0) {
+        return false;
+    }
+    const Vec2 p{a.x + t0 * dx, a.y + t0 * dy}, q{a.x + t1 * dx, a.y + t1 * dy};
+    a = p;
+    b = q;
+    return true;
+}
+
 // The kernel's arc (start and end points, direction) as a sheet arc.
 void addCurve(std::vector<Prim>& out, const kernel::HlrCurve& c, const Placement& at, Pen pen, const ViewId& view,
               Box3& box)
@@ -307,19 +328,45 @@ std::string fieldText(const Drawing& d, std::size_t sheetIndex, const std::strin
     return {};
 }
 
+AlignAxis alignment(const Sheet& sheet, const View& view)
+{
+    if (!view.parent || findView(sheet, *view.parent) == nullptr) {
+        return AlignAxis::Free;
+    }
+    if (view.kind == ViewKind::Projected) {
+        const Side side = placementSide(view.side, sheet.projection);
+        return side == Side::Left || side == Side::Right ? AlignAxis::X : AlignAxis::Y;
+    }
+    if (view.kind == ViewKind::Section) {
+        // Through a horizontal cut the section looks up or down: its x is its parent's (model.cpp's frame keeps the
+        // parent's right); through a vertical one it looks sideways and keeps the parent's up.
+        const double dx = std::abs(view.cutB.x - view.cutA.x), dy = std::abs(view.cutB.y - view.cutA.y);
+        if (dy <= 1e-9 * std::max(dx, 1.0)) {
+            return AlignAxis::Y;
+        }
+        if (dx <= 1e-9 * std::max(dy, 1.0)) {
+            return AlignAxis::X;
+        }
+    }
+    return AlignAxis::Free;
+}
+
 Vec2 alignedPosition(const Sheet& sheet, const View& view)
 {
     Vec2 p = view.position;
-    if (view.kind != ViewKind::Projected || !view.parent) {
+    const AlignAxis axis = alignment(sheet, view);
+    if (axis == AlignAxis::Free) {
         return p;
     }
-    const View* parent = findView(sheet, *view.parent);
-    if (parent == nullptr) {
+    // A cycle of parents has no frames (viewFrames refuses it); the depth guard keeps this from recursing for ever.
+    static thread_local int depth = 0;
+    if (depth > 64) {
         return p;
     }
-    const Vec2 pp = alignedPosition(sheet, *parent);
-    const Side side = placementSide(view.side, sheet.projection);
-    if (side == Side::Left || side == Side::Right) {
+    ++depth;
+    const Vec2 pp = alignedPosition(sheet, *findView(sheet, *view.parent));
+    --depth;
+    if (axis == AlignAxis::X) {
         p.y = pp.y;
     } else {
         p.x = pp.x;
@@ -457,7 +504,11 @@ SheetGraphics composeSheet(const Drawing& drawing, std::size_t sheetIndex, const
                     out.push_back(line(Pen::Centre, a, b, v.id));
                 }
             }
-            for (const auto& [a, b] : hatchLines(geo->hatch, kHatchSpacing / at.scale)) {
+            for (auto [a, b] : hatchLines(geo->hatch, kHatchSpacing / at.scale)) {
+                // A detail of a section: the hatching inside its circle only.
+                if (v.kind == ViewKind::Detail && !clipToCircle(a, b, v.detailCentre, v.detailRadius)) {
+                    continue;
+                }
                 out.push_back(line(Pen::Hatch, at.map(a), at.map(b), v.id));
             }
             if (v.kind == ViewKind::Detail) {
@@ -473,22 +524,25 @@ SheetGraphics composeSheet(const Drawing& drawing, std::size_t sheetIndex, const
                 grow(pv.box, {at.position.x + c.radius, at.position.y + c.radius});
             }
         }
-        // The label under the view: a section's or detail's name, and the scale when it is not the sheet's.
-        std::vector<std::string> lines;
-        if (v.kind == ViewKind::Section) {
-            lines.push_back("SECTION " + v.label + "-" + v.label);
-        } else if (v.kind == ViewKind::Detail) {
-            lines.push_back("DETAIL " + v.label);
+        // The label under the view (a section's or detail's by default, any view's when asked), and the scale when it
+        // is not the sheet's: the same for every kind of view.
+        std::vector<std::pair<std::string, double>> lines; // text, height
+        if (labelShown(v)) {
+            if (const std::string caption = viewCaption(v); !caption.empty()) {
+                lines.emplace_back(caption, kLabelHeight);
+            }
         }
         const Scale vs = viewScale(sheet, v);
-        if (vs != sheet.scale) {
-            lines.push_back("SCALE " + scaleText(vs));
+        if (vs != sheet.scale && v.showScale) {
+            lines.emplace_back("SCALE " + scaleText(vs), lines.empty() ? kLabelHeight : 2.5);
         }
         if (!lines.empty()) {
-            const double below = pv.box.min.x <= pv.box.max.x ? pv.box.min.y - 4 : at.position.y - 10;
-            for (std::size_t i = 0; i < lines.size(); ++i) {
-                out.push_back(text(lines[i], {at.position.x, below - static_cast<double>(i) * (kLabelHeight + 2)},
-                                   i == 0 ? kLabelHeight : 2.5, HAlign::Centre, VAlign::Top, v.id));
+            // Under the box, or under the position before the view has lines.
+            const bool hasBox = pv.box.min.x <= pv.box.max.x;
+            double y = hasBox ? pv.box.min.y - 4 : at.position.y - 10;
+            for (const auto& [s, h] : lines) {
+                out.push_back(text(s, {at.position.x, y}, h, HAlign::Centre, VAlign::Top, v.id));
+                y -= kLabelHeight + 2;
             }
         }
         g.views.push_back(std::move(pv));

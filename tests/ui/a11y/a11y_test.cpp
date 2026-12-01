@@ -751,6 +751,53 @@ void walkFeatures(Window& w, const Check& check)
         5000));
     QTest::qWait(300);
     check(w, "drawing: dimension style");
+    // Views and sheets: the sheet's settings (a second sheet's tab beside the first), the section tool's panel, a
+    // section view placed with it and selected (its panel and its cutting line's grips).
+    REQUIRE(w.run("drawings.sheet.add"));
+    // The new sheet is shown once it is in the document; then the first again.
+    REQUIRE(QTest::qWaitFor(
+        [&] { return drawings->sheetCount() == 2 && drawings->sheetIndex() == 1 && !drawings->busy(); }, kTimeoutMs));
+    drawings->setSheetIndex(0);
+    REQUIRE(QTest::qWaitFor(
+        [&] { return drawings->sheetIndex() == 0 && drawings->views().size() == 4 && !drawings->busy(); }, kTimeoutMs));
+    QMetaObject::invokeMethod(w.find(QStringLiteral("drawingSheetSettings")), "click");
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            QQuickItem* p = w.find(QStringLiteral("drawingSheetPanel"));
+            return p != nullptr && p->isVisible();
+        },
+        5000));
+    QTest::qWait(300);
+    check(w, "drawing: sheet settings and tabs");
+    REQUIRE(w.run("drawings.tool.section"));
+    REQUIRE(QTest::qWaitFor([&] { return drawings->tool() == QStringLiteral("section"); }, 5000));
+    {
+        REQUIRE(drawings->graphics());
+        REQUIRE_FALSE(drawings->graphics()->views.empty());
+        const drawing::PlacedView front = drawings->graphics()->views.front();
+        const auto at = [&](double fx, double fy) {
+            return QPointF(front.box.min.x + fx * (front.box.max.x - front.box.min.x),
+                           front.box.min.y + fy * (front.box.max.y - front.box.min.y));
+        };
+        const auto toolClick = [&](QPointF p) {
+            drawings->toolClick(p.x(), p.y(), 0.01);
+            REQUIRE(QTest::qWaitFor([&] { return !drawings->toolBusy(); }, kTimeoutMs));
+        };
+        toolClick(at(0.5, 0.5)); // the front view
+        toolClick(at(0.1, 0.5)); // the cutting line, level across it
+        toolClick(at(0.9, 0.5));
+        QTest::qWait(300);
+        check(w, "drawing: section tool");
+        toolClick(QPointF(at(0.5, 0.5).x(), front.box.max.y + 60)); // above it
+    }
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            return drawings->views().size() == 5 && drawings->staleCount() == 0 && !drawings->busy() &&
+                   drawings->selected().value(QStringLiteral("kind")).toString() == QStringLiteral("section");
+        },
+        kTimeoutMs));
+    QTest::qWait(300);
+    check(w, "drawing: a section view selected");
     drawings->close();
 }
 

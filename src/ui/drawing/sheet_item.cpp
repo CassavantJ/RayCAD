@@ -162,10 +162,18 @@ QPointF SheetItem::constrained(const QString& id, QPointF delta) const
 {
     const Sheet* s = model_ ? model_->sheet() : nullptr;
     const View* v = s != nullptr ? findView(*s, ViewId{Uuid::fromString(id.toStdString())}) : nullptr;
-    if (v == nullptr || v->kind != ViewKind::Projected)
+    if (v == nullptr)
         return delta;
-    // A projected view keeps its parent's y (left, right) or x (top, bottom).
-    return v->side == Side::Left || v->side == Side::Right ? QPointF(delta.x(), 0) : QPointF(0, delta.y());
+    // A projected view (and a section through a level cut) keeps its parent's y (moves along x) or x (along y).
+    switch (alignment(*s, *v)) {
+    case AlignAxis::X:
+        return QPointF(delta.x(), 0);
+    case AlignAxis::Y:
+        return QPointF(0, delta.y());
+    case AlignAxis::Free:
+        break;
+    }
+    return delta;
 }
 
 std::map<ViewId, QPointF> SheetItem::dragOffsets(QPointF delta) const
@@ -176,17 +184,19 @@ std::map<ViewId, QPointF> SheetItem::dragOffsets(QPointF delta) const
         return out;
     const ViewId moved{Uuid::fromString(dragView_.toStdString())};
     out[moved] = delta;
-    // The views projected from a moved view follow it along their alignment, and theirs from them.
+    // The views lined up with a moved view (projected from it, sections through a level cut of it) follow it along
+    // their alignment, and theirs from them.
     for (bool changed = true; changed;) {
         changed = false;
         for (const View& v : s->views) {
-            if (v.kind != ViewKind::Projected || !v.parent || out.count(v.id))
+            const AlignAxis axis = alignment(*s, v);
+            if (axis == AlignAxis::Free || !v.parent || out.count(v.id))
                 continue;
             auto parent = out.find(*v.parent);
             if (parent == out.end())
                 continue;
-            const QPointF follow = v.side == Side::Left || v.side == Side::Right ? QPointF(0, parent->second.y())
-                                                                                 : QPointF(parent->second.x(), 0);
+            const QPointF follow =
+                axis == AlignAxis::X ? QPointF(0, parent->second.y()) : QPointF(parent->second.x(), 0);
             out[v.id] = follow;
             changed = true;
         }
@@ -290,6 +300,57 @@ void SheetItem::paint(QPainter* p)
     }
     if (toolActive())
         paintSnap(p, t);
+    else
+        paintGrips(p, t);
+}
+
+std::optional<DrawingModel::Grip> SheetItem::gripAt(QPointF itemPoint) const
+{
+    if (!model_ || toolActive())
+        return std::nullopt;
+    const QTransform t = transform();
+    const double reach = std::max(6.0, snapRadius_ * 0.6);
+    std::optional<DrawingModel::Grip> best;
+    double bestDistance = 0;
+    for (const DrawingModel::Grip& g : model_->grips()) {
+        const QPointF at = t.map(QPointF(g.at.x, g.at.y));
+        const double dist = std::hypot(at.x() - itemPoint.x(), at.y() - itemPoint.y());
+        if (dist <= reach && (!best || dist < bestDistance)) {
+            best = g;
+            bestDistance = dist;
+        }
+    }
+    return best;
+}
+
+void SheetItem::paintGrips(QPainter* p, const QTransform& t) const
+{
+    if (!model_)
+        return;
+    p->setRenderHint(QPainter::Antialiasing, true);
+    // While a grip is dragged: what it makes, the cutting line or the circle, in the selection colour.
+    if (drag_ == Drag::Grip && dragGrip_ && dragMoved_) {
+        if (const auto shape = model_->gripPreview(*dragGrip_, {gripTo_.x(), gripTo_.y()}, gripFree_)) {
+            QPen pen(selection_, 2);
+            pen.setStyle(Qt::DashDotLine);
+            p->setPen(pen);
+            p->setBrush(Qt::NoBrush);
+            if (shape->circle) {
+                const QPointF c = t.map(QPointF(shape->centre.x, shape->centre.y));
+                p->drawEllipse(c, shape->radius * scale_, shape->radius * scale_);
+            } else {
+                p->drawLine(t.map(QPointF(shape->a.x, shape->a.y)), t.map(QPointF(shape->b.x, shape->b.y)));
+            }
+        }
+    }
+    const double r = std::max(4.0, snapRadius_ * 0.4);
+    for (const DrawingModel::Grip& g : model_->grips()) {
+        const QPointF at = t.map(QPointF(g.at.x, g.at.y));
+        const bool hot = (hoverGrip_ && hoverGrip_->kind == g.kind) || (dragGrip_ && dragGrip_->kind == g.kind);
+        p->setPen(QPen(selection_, hot ? 2.5 : 1.5));
+        p->setBrush(hot ? QBrush(selection_) : QBrush(paper_));
+        p->drawRect(QRectF(at.x() - r, at.y() - r, 2 * r, 2 * r));
+    }
 }
 
 void SheetItem::paintSnap(QPainter* p, const QTransform& t) const
@@ -373,7 +434,11 @@ void SheetItem::updateCursor()
         setCursor(Qt::OpenHandCursor);
     else if (toolActive())
         setCursor(Qt::CrossCursor);
-    else if (drag_ == Drag::View || drag_ == Drag::Annotation || hoverDraggable_)
+    else if ((drag_ == Drag::Grip && dragGrip_) || (drag_ == Drag::None && hoverGrip_)) {
+        // A grip: a detail's rim resizes its circle (sideways: the grip is at its right); the others move.
+        const auto kind = (drag_ == Drag::Grip ? dragGrip_ : hoverGrip_)->kind;
+        setCursor(kind == DrawingModel::Grip::Kind::DetailRim ? Qt::SizeHorCursor : Qt::SizeAllCursor);
+    } else if (drag_ == Drag::View || drag_ == Drag::Annotation || hoverDraggable_)
         setCursor(Qt::SizeAllCursor);
     else
         setCursor(Qt::ArrowCursor);
@@ -385,6 +450,7 @@ void SheetItem::updateHover(QPointF itemPoint)
         return;
     const QPointF s = toSheet(itemPoint);
     if (toolActive()) {
+        hoverGrip_.reset();
         hoverDraggable_ = false;
         if (!hoverAnnotation_.isEmpty()) {
             hoverAnnotation_.clear();
@@ -394,6 +460,11 @@ void SheetItem::updateHover(QPointF itemPoint)
         model_->toolHover(s.x(), s.y(), snapToleranceMm());
         updateCursor();
         return;
+    }
+    const auto grip = gripAt(itemPoint);
+    if (grip.has_value() != hoverGrip_.has_value() || (grip && grip->kind != hoverGrip_->kind)) {
+        hoverGrip_ = grip;
+        update();
     }
     const QString ann = model_->annotationAt(s.x(), s.y(), 2.0 / std::max(scale_, 1e-9));
     QString tip;
@@ -417,6 +488,8 @@ void SheetItem::updateHover(QPointF itemPoint)
 void SheetItem::hoverMoveEvent(QHoverEvent* e)
 {
     lastItem_ = e->position();
+    if (model_ && toolActive())
+        model_->setToolFree((e->modifiers() & Qt::ControlModifier) != 0);
     updateHover(e->position());
     QQuickPaintedItem::hoverMoveEvent(e);
 }
@@ -424,6 +497,10 @@ void SheetItem::hoverMoveEvent(QHoverEvent* e)
 void SheetItem::hoverLeaveEvent(QHoverEvent* e)
 {
     hoverDraggable_ = false;
+    if (hoverGrip_) {
+        hoverGrip_.reset();
+        update();
+    }
     setHoverTip(QString(), QPointF());
     if (!hoverAnnotation_.isEmpty()) {
         hoverAnnotation_.clear();
@@ -466,8 +543,23 @@ void SheetItem::mousePressEvent(QMouseEvent* e)
     }
     const QPointF s = toSheet(e->position());
     if (toolActive()) {
-        // The tool takes the click: a pick, or where the text goes.
+        // The tool takes the click: a pick, or where the text goes (a detail's centre: a drag from it gives the
+        // radius on release).
+        model_->setToolFree((e->modifiers() & Qt::ControlModifier) != 0);
+        pressStage_ = model_->toolTakesDrag() ? model_->toolStage() : -1;
         model_->toolClick(s.x(), s.y(), snapToleranceMm());
+        e->accept();
+        return;
+    }
+    if (const auto grip = gripAt(e->position())) {
+        // A grip of the selected section or detail view.
+        drag_ = Drag::Grip;
+        dragGrip_ = grip;
+        gripTo_ = s;
+        gripFree_ = (e->modifiers() & Qt::ControlModifier) != 0;
+        emit draggingChanged();
+        updateCursor();
+        update();
         e->accept();
         return;
     }
@@ -514,8 +606,21 @@ void SheetItem::mouseMoveEvent(QMouseEvent* e)
     }
     if (drag_ == Drag::None) {
         // A press the tool took (or none): the pointer still snaps and previews as it moves.
-        if (toolActive() && model_)
+        if (toolActive() && model_) {
+            model_->setToolFree((e->modifiers() & Qt::ControlModifier) != 0);
             updateHover(e->position());
+        }
+        return;
+    }
+    if (drag_ == Drag::Grip) {
+        const QPointF moved = e->position() - pressItem_;
+        if (!dragMoved_ &&
+            std::abs(moved.x()) + std::abs(moved.y()) < QGuiApplication::styleHints()->startDragDistance())
+            return;
+        dragMoved_ = true;
+        gripTo_ = toSheet(e->position());
+        gripFree_ = (e->modifiers() & Qt::ControlModifier) != 0;
+        update();
         return;
     }
     const QPointF moved = e->position() - pressItem_;
@@ -537,6 +642,25 @@ void SheetItem::mouseReleaseEvent(QMouseEvent* e)
 {
     const Drag was = drag_;
     drag_ = Drag::None;
+    if (was == Drag::None && toolActive() && model_ && pressStage_ == 1 && e->button() == Qt::LeftButton) {
+        // A detail's centre pressed and dragged out: the release gives its radius.
+        const QPointF moved = e->position() - pressItem_;
+        if (std::abs(moved.x()) + std::abs(moved.y()) >= QGuiApplication::styleHints()->startDragDistance()) {
+            const QPointF s = toSheet(e->position());
+            model_->toolClick(s.x(), s.y(), snapToleranceMm());
+        }
+    }
+    pressStage_ = -1;
+    if (was == Drag::Grip) {
+        emit draggingChanged();
+        if (model_ && dragGrip_ && dragMoved_)
+            model_->dropGrip(*dragGrip_, {gripTo_.x(), gripTo_.y()}, gripFree_);
+        dragGrip_.reset();
+        updateCursor();
+        update();
+        e->accept();
+        return;
+    }
     if (was == Drag::Annotation) {
         emit draggingChanged();
         if (model_) {
@@ -615,11 +739,13 @@ void SheetItem::nudge(double dx, double dy)
 
 namespace {
 
-bool claims(const QKeyEvent* e, bool hasSelection, bool tool)
+bool claims(const QKeyEvent* e, bool hasSelection, bool tool, bool canFlip)
 {
     const Qt::KeyboardModifiers mods = e->modifiers() & ~(Qt::KeypadModifier | Qt::ShiftModifier);
     if (mods != Qt::NoModifier)
         return false;
+    if (e->key() == Qt::Key_F && (e->modifiers() & Qt::ShiftModifier) && canFlip)
+        return true; // Shift+F: the section looks the other way
     switch (e->key()) {
     case Qt::Key_Left:
     case Qt::Key_Right:
@@ -649,7 +775,7 @@ bool SheetItem::event(QEvent* e)
 {
     if (e->type() == QEvent::ShortcutOverride) {
         auto* k = static_cast<QKeyEvent*>(e);
-        if (claims(k, hasSelection(), toolActive())) {
+        if (claims(k, hasSelection(), toolActive(), model_ && model_->canFlip())) {
             e->accept();
             return true;
         }
@@ -659,7 +785,7 @@ bool SheetItem::event(QEvent* e)
 
 void SheetItem::keyPressEvent(QKeyEvent* e)
 {
-    if (!claims(e, hasSelection(), toolActive())) {
+    if (!claims(e, hasSelection(), toolActive(), model_ && model_->canFlip())) {
         e->ignore();
         return;
     }
@@ -693,7 +819,10 @@ void SheetItem::keyPressEvent(QKeyEvent* e)
             model_->finishTool();
         break;
     case Qt::Key_F:
-        fitToSheet();
+        if ((e->modifiers() & Qt::ShiftModifier) && model_ && model_->canFlip())
+            model_->flip();
+        else
+            fitToSheet();
         break;
     case Qt::Key_Plus:
     case Qt::Key_Equal:

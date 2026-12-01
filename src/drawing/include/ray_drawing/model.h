@@ -72,7 +72,9 @@ struct View {
     std::optional<ViewId> parent;
     Side side = Side::Right; // Projected: which side of the parent it shows
     // Where the view is: the sheet point the view's anchor lands on (the projection of the centre of the bodies'
-    // box). A projected view keeps the parent's y (Left, Right) or x (Top, Bottom) whatever is stored.
+    // box). A projected view keeps the parent's y (Left, Right) or x (Top, Bottom) whatever is stored; so does a
+    // section view whose cut is vertical (its parent's y) or horizontal (its parent's x) on the parent (sheet.h
+    // alignment).
     Vec2 position{};
     // The view's own scale; nullopt: the sheet's (a projected or section view: its parent's).
     std::optional<Scale> scale;
@@ -88,6 +90,12 @@ struct View {
     // Detail: the circle on the parent view (parent view coordinates, model mm).
     Vec2 detailCentre{};
     double detailRadius = 10;
+    // The label under the view (viewCaption): shown or not (nullopt: a section's and a detail's are, other views'
+    // are not), its text (empty: "SECTION A-A", "DETAIL B" or the view's name in capitals), and the scale note under
+    // it when the view's scale is not the sheet's ("SCALE 2:1"; showScale false leaves it out).
+    std::optional<bool> showLabel;
+    std::string caption;
+    bool showScale = true;
     std::string extraJson;
 };
 
@@ -271,5 +279,12 @@ const View* findView(const Sheet&, const ViewId&);
 const Annotation* findAnnotation(const Sheet&, const AnnotationId&);
 // "1:2", "2:1", "1:1".
 std::string scaleText(Scale);
+// Whether the view's label is drawn (View::showLabel, else on for section and detail views), and its text
+// (View::caption, else "SECTION A-A", "DETAIL B", or the view's name in capitals).
+bool labelShown(const View&);
+std::string viewCaption(const View&);
+// The first letter no section or detail view of the drawing uses (any sheet), from A to Z without I, O and Q (they
+// read as numbers); then AA, AB, ...
+std::string nextViewLetter(const Drawing&);
 
 } // namespace ray::drawing

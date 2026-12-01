@@ -13,7 +13,8 @@
 //            "orient"?:"front"|"back"|"top"|"bottom"|"left"|"right"|"iso"|"custom" (base),
 //            "dir"?:[x,y,z],"up"?:[x,y,z] (custom), "parent"?:"<uuid>" (all but base),
 //            "side"?:"right"|"left"|"top"|"bottom" (projected), "scale"?:[num,den],
-//            "cut"?:[[x,y],[x,y]],"flip"?:false (section), "detailCentre"?:[x,y],"detailRadius"? (detail)}
+//            "cut"?:[[x,y],[x,y]],"flip"?:false (section), "detailCentre"?:[x,y],"detailRadius"? (detail),
+//            and only when not the default: "showLabel":true|false, "caption":"<text>", "showScale":false}
 //   Drawing also "dimStyle"?: {"angleDecimals":1,"arrow":"filled"|"open"|"oblique"|"dot","arrowLength":3,
 //            "baselineSpacing":7,"decimals":2,"extensionGap":1,"extensionOvershoot":2,"placement":"above"|"inline",
 //            "standard":"iso"|"asme","textHeight":3.5,"unidirectional":false} (written only when not the default

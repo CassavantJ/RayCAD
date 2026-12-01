@@ -1,18 +1,24 @@
 // The 2D drawing view (feature-gaps.md 2.4; Drawings, drawing/drawing_model.h): the open drawing's sheet over the
 // whole view area. Opened by File > New Drawing from Part (drawings.new) or Open Drawing... (drawings.open).
-//   Toolbar   sheet size, sheet scale, projection angle, add a projected view of the selected view (choose the side),
-//             add an isometric view, delete the selected view, fit, export PDF, export DXF, print, close; then the
-//             dimension and annotation tools (Drawings.tools, drawings.tool.*: their keys work while the drawing is
-//             open) and the dimension style.
+//   Toolbar   sheet size, sheet scale, projection angle, the sheet's settings, add a projected view of the selected
+//             view (choose the side), add an isometric view, delete the selected view, fit, export PDF, export DXF
+//             (the sheet shown, or every sheet to its own file), print, close; then the section and detail view
+//             tools, the dimension and annotation tools (Drawings.tools, drawings.tool.*: their keys work while the
+//             drawing is open) and the dimension style.
+//   Sheets    a tab per sheet under the sheet (a click shows it, a double-click opens its settings to rename it) and a
+//             button that adds one.
 //   Status    what the view is doing, what the tool in use asks for, and how many dimensions need attention (Show
 //             selects the next of them).
 //   Sheet     SheetItem (drawing/sheet_item.h): wheel zooms, middle or right drag (or Space + drag) pans; a click
 //             selects a view or an annotation, a drag moves it (one undo step); arrows nudge it, Delete removes it,
 //             F fits. With a tool: the pointer snaps, a click picks or places, Enter finishes, Esc steps back.
-//   Panel     the tool's options (the note's text, the finish, the datum letter, the feature control frame), else the
-//             selected annotation's fields (value, prefix, suffix, tolerance, the note's text, the frame, the datum,
-//             the finish; a broken one: why, Re-attach and Delete), else the selected view (its scale and switches),
-//             else the dimension style when its toolbar button is on.
+//   Panel     the tool's options (the note's text, the finish, the datum letter, the feature control frame; a section:
+//             look the other way), else the selected annotation's fields (value, prefix, suffix, tolerance, the
+//             note's text, the frame, the datum, the finish; a broken one: why, Re-attach and Delete), else the
+//             selected view (its name, letter, label, scale and switches; a section's direction, a detail's radius,
+//             the sheet a base view is on), else the dimension style or the sheet's settings (name, size,
+//             orientation, custom width and height, scale, projection, its place among the sheets, delete) when their
+//             toolbar button is on.
 // Views whose lines are being made again after a model change keep their old lines with a dashed outline, and the
 // status line says "Updating views...". Exports wait for nothing: they make any view that is out of date first.
 import QtQuick
@@ -30,13 +36,16 @@ Item {
     readonly property bool hasAnnotation: ann.id !== undefined
     readonly property bool toolOn: Drawings.tool !== ""
     property bool styleOpen: false
+    property bool sheetOpen: false
     readonly property var opts: Drawings.toolOptions
+    readonly property bool viewTool: Drawings.tool === "section" || Drawings.tool === "detail"
     readonly property bool panelShown: toolOn || hasAnnotation || Drawings.selectedAnnotations.length > 1
-                                       || hasSelection || styleOpen
+                                       || hasSelection || styleOpen || sheetOpen
     // The side panel: wide enough for its fields' text (never cut), up to half the view.
     readonly property real panelWidth: Math.min(width * 0.5,
                                                 Math.max(Theme.controlHeight * 9, hiddenSwitch.implicitWidth,
-                                                         tangentSwitch.implicitWidth, centresSwitch.implicitWidth))
+                                                         tangentSwitch.implicitWidth, centresSwitch.implicitWidth,
+                                                         labelSwitch.implicitWidth, scaleNoteSwitch.implicitWidth))
 
     // The key of a command, for a tooltip (read only while hovered: the shortcut map loads on first use).
     function shortcut(id, hovered) {
@@ -44,6 +53,20 @@ Item {
             return ""
         const s = Shortcuts.revision >= 0 ? Shortcuts.shortcutText(id) : ""
         return s !== "" ? " (" + s + ")" : ""
+    }
+    // A view's sheet names, for the panel's "Sheet" choice.
+    function sheetNames() {
+        const out = []
+        for (const sh of Drawings.sheets)
+            out.push(sh.name)
+        return out
+    }
+    function openSheetSettings(focusName) {
+        root.styleOpen = false
+        root.sheetOpen = true
+        Drawings.clearSelection()
+        if (focusName)
+            Qt.callLater(() => sheetNameField.forceActiveFocus())
     }
     function toolIcon(id) {
         for (const t of Drawings.tools) {
@@ -85,15 +108,17 @@ Item {
             FileDialog {
                 objectName: "drawingExportDialog"
                 property string kind: "pdf"
-                title: kind === "pdf" ? qsTr("Export drawing as PDF") : qsTr("Export drawing sheet as DXF")
+                title: kind === "pdf" ? qsTr("Export drawing as PDF")
+                       : kind === "dxfAll" ? qsTr("Export every sheet as DXF (one file each, -Sheet1, -Sheet2, ...)")
+                       : qsTr("Export drawing sheet as DXF")
                 fileMode: FileDialog.SaveFile
                 nameFilters: kind === "pdf" ? [qsTr("PDF documents (*.pdf)")] : [qsTr("DXF drawings (*.dxf)")]
-                defaultSuffix: kind
+                defaultSuffix: kind === "pdf" ? "pdf" : "dxf"
                 onAccepted: {
                     if (kind === "pdf")
                         Drawings.exportPdf(selectedFile)
                     else
-                        Drawings.exportDxf(selectedFile)
+                        Drawings.exportDxf(selectedFile, kind === "dxfAll")
                 }
             }
         }
@@ -154,6 +179,20 @@ Item {
                     currentIndex: Drawings.projection === "first" ? 1 : 0
                     accessibleLabel: qsTr("Projection angle")
                     onActivated: index => Drawings.setProjection(index === 1 ? "first" : "third")
+                }
+                ToolButton {
+                    objectName: "drawingSheetSettings"
+                    iconName: "sheet-size"
+                    checked: root.sheetOpen
+                    toolTipText: qsTr("Sheet settings: name, size (or your own), orientation, scale, projection, order")
+                    Accessible.checkable: true
+                    Accessible.checked: checked
+                    onClicked: {
+                        if (root.sheetOpen)
+                            root.sheetOpen = false
+                        else
+                            root.openSheetSettings(false)
+                    }
                 }
                 ToolButton {
                     id: addProjected
@@ -227,12 +266,43 @@ Item {
                     onClicked: Drawings.chooseExportPdf()
                 }
                 Button {
+                    id: dxfButton
                     objectName: "drawingExportDxf"
                     iconName: "export"
                     text: qsTr("DXF…")
                     enabled: !Drawings.exporting
-                    toolTipText: qsTr("Export the sheet shown as DXF, one layer per line type")
-                    onClicked: Drawings.chooseExportDxf()
+                    toolTipText: Drawings.sheetCount > 1
+                                 ? qsTr("Export as DXF: the sheet shown, or every sheet to its own file")
+                                 : qsTr("Export the sheet shown as DXF, one layer per line type")
+                    onClicked: {
+                        if (Drawings.sheetCount > 1)
+                            dxfMenuLoader.open()
+                        else
+                            Drawings.chooseExportDxf(false)
+                    }
+                    Loader {
+                        id: dxfMenuLoader
+                        active: false
+                        function open() {
+                            active = true
+                            item.popup(dxfButton, 0, dxfButton.height)
+                        }
+                        sourceComponent: Component {
+                            Menu {
+                                objectName: "drawingDxfMenu"
+                                MenuItem {
+                                    objectName: "drawingDxf.sheet"
+                                    text: qsTr("The sheet shown…")
+                                    onTriggered: Drawings.chooseExportDxf(false)
+                                }
+                                MenuItem {
+                                    objectName: "drawingDxf.all"
+                                    text: qsTr("Every sheet, one file each…")
+                                    onTriggered: Drawings.chooseExportDxf(true)
+                                }
+                            }
+                        }
+                    }
                 }
                 ToolButton {
                     objectName: "drawingPrint"
@@ -277,7 +347,11 @@ Item {
                     toolTipText: qsTr("Dimension style: standard, decimals, text height and arrow size")
                     Accessible.checkable: true
                     Accessible.checked: checked
-                    onClicked: root.styleOpen = !root.styleOpen
+                    onClicked: {
+                        root.styleOpen = !root.styleOpen
+                        if (root.styleOpen)
+                            root.sheetOpen = false
+                    }
                 }
             }
 
@@ -301,8 +375,8 @@ Item {
                     text: Drawings.exporting ? qsTr("Exporting the drawing…")
                           : Drawings.statusText !== "" ? Drawings.statusText
                           : root.toolOn ? qsTr("%1: %2").arg(Drawings.toolTitle).arg(Drawings.toolPrompt)
-                          : qsTr("%1, scale %2. Drag a view or a dimension to move it; arrows nudge it, Delete removes it.")
-                                .arg(Drawings.sheetSizeName).arg(Drawings.sheetScale)
+                          : qsTr("%1, %2, scale %3. Drag a view or a dimension to move it; arrows nudge it, Delete removes it.")
+                                .arg(Drawings.sheetName).arg(Drawings.sheetSizeName).arg(Drawings.sheetScale)
                 }
                 Label {
                     objectName: "drawingBroken"
@@ -331,7 +405,8 @@ Item {
                 anchors.rightMargin: sidePanel.visible ? Theme.spacingS : 0
                 anchors.top: status.bottom
                 anchors.topMargin: Theme.spacingXs
-                anchors.bottom: parent.bottom
+                anchors.bottom: sheetTabs.top
+                anchors.bottomMargin: Theme.spacingXs
                 model: Drawings
                 backgroundColor: Theme.windowBg
                 paperColor: Theme.panelBg
@@ -362,6 +437,68 @@ Item {
                 }
             }
 
+            // ---- the sheet tabs ----
+            Row {
+                id: sheetTabs
+                objectName: "drawingSheetTabs"
+                anchors.left: parent.left
+                anchors.right: sheetItem.right
+                anchors.bottom: parent.bottom
+                height: Theme.controlHeight
+                spacing: Theme.spacingXs
+                Accessible.role: Accessible.PageTabList
+                Accessible.name: qsTr("Sheets")
+
+                ListView {
+                    id: sheetTabList
+                    objectName: "drawingSheetTabList"
+                    width: Math.min(contentWidth, sheetTabs.width - addSheet.width - sheetTabs.spacing)
+                    height: parent.height
+                    orientation: ListView.Horizontal
+                    spacing: Theme.spacingXs
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: Drawings.sheets
+                    currentIndex: Drawings.sheetIndex
+                    onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+                    delegate: ToolButton {
+                        id: sheetTab
+                        required property var modelData
+                        required property int index
+                        objectName: "drawingSheetTab." + index
+                        height: sheetTabList.height
+                        width: Math.min(implicitWidth, Theme.controlHeight * 8)
+                        text: modelData.name
+                        checkable: true
+                        checked: index === Drawings.sheetIndex
+                        toolTipText: qsTr("%1: double-click for its settings").arg(modelData.name)
+                        Accessible.role: Accessible.PageTab
+                        Accessible.name: qsTr("Sheet %1").arg(modelData.name)
+                        onClicked: {
+                            Drawings.sheetIndex = index
+                            checked = Qt.binding(() => index === Drawings.sheetIndex)
+                        }
+                        onDoubleClicked: {
+                            Drawings.sheetIndex = index
+                            root.openSheetSettings(true)
+                        }
+                        HoverHandler {
+                            cursorShape: Qt.PointingHandCursor
+                        }
+                    }
+                }
+                ToolButton {
+                    id: addSheet
+                    objectName: "drawingAddSheet"
+                    iconName: "plus"
+                    toolTipText: qsTr("Add a sheet") + root.shortcut("drawings.sheet.add", hovered)
+                    onClicked: Drawings.addSheet()
+                    HoverHandler {
+                        cursorShape: Qt.PointingHandCursor
+                    }
+                }
+            }
+
             Item {
                 id: sidePanel
                 objectName: "drawingViewPanel"
@@ -375,7 +512,8 @@ Item {
                 Accessible.name: root.toolOn ? Drawings.toolTitle
                                  : root.hasAnnotation ? root.ann.title
                                  : root.hasSelection ? qsTr("View %1").arg(root.sel.name)
-                                 : qsTr("Dimension style")
+                                 : root.styleOpen ? qsTr("Dimension style")
+                                 : qsTr("Sheet %1").arg(Drawings.sheetName)
 
                 Flickable {
                     id: sideFlick
@@ -407,6 +545,15 @@ Item {
                                 width: parent.width
                                 wrapMode: Text.Wrap
                                 text: Drawings.toolPrompt
+                            }
+                            // A section being placed: which way it looks.
+                            Button {
+                                objectName: "drawingToolFlip"
+                                visible: Drawings.tool === "section" && Drawings.toolStage === 3
+                                iconName: "flip"
+                                text: qsTr("Look the other way")
+                                toolTipText: qsTr("The section looks the other way (Shift+F)")
+                                onClicked: Drawings.flip()
                             }
                             // A note: its text (Enter adds it, Shift+Enter starts a new line).
                             Label {
@@ -517,6 +664,7 @@ Item {
                                 spacing: Theme.spacingXs
                                 Button {
                                     objectName: "drawingToolFinish"
+                                    visible: !root.viewTool
                                     text: qsTr("Finish")
                                     enabled: Drawings.toolCanFinish
                                     toolTipText: qsTr("Finish (Enter)")
@@ -587,13 +735,93 @@ Item {
                                       : root.sel.error !== "" ? qsTr("Could not be made: %1").arg(root.sel.error)
                                       : root.sel.stale || root.sel.missing ? qsTr("Updating from the model…")
                                       : root.sel.kind === "projected" ? qsTr("Projected view, aligned with its parent")
+                                      : root.sel.kind === "section" ? (root.sel.axis !== "free"
+                                            ? qsTr("Section view, aligned with its parent: drag the cutting line's ends on the parent")
+                                            : qsTr("Section view: drag the cutting line's ends on the parent"))
+                                      : root.sel.kind === "detail" ? qsTr("Detail view: drag its circle on the parent, or its rim to resize it")
                                       : root.sel.kind === "base" ? qsTr("Base view") : ""
+                            }
+                            // Its name, and a section's or detail's letter.
+                            Label {
+                                width: parent.width
+                                secondary: true
+                                text: qsTr("Name")
+                            }
+                            TextField {
+                                id: viewNameField
+                                objectName: "drawingViewName"
+                                width: parent.width
+                                text: root.hasSelection ? root.sel.name : ""
+                                Accessible.name: qsTr("View name")
+                                onEditingFinished: if (root.hasSelection && text.trim() !== root.sel.name)
+                                                       Drawings.setViewName(root.sel.id, text)
+                            }
+                            Label {
+                                visible: root.hasSelection && (root.sel.kind === "section" || root.sel.kind === "detail")
+                                width: parent.width
+                                secondary: true
+                                text: qsTr("Letter")
+                            }
+                            TextField {
+                                id: viewLetterField
+                                objectName: "drawingViewLetter"
+                                visible: root.hasSelection && (root.sel.kind === "section" || root.sel.kind === "detail")
+                                width: parent.width
+                                text: root.hasSelection && root.sel.letter !== undefined ? root.sel.letter : ""
+                                maximumLength: 3
+                                Accessible.name: qsTr("Letter")
+                                onEditingFinished: if (root.hasSelection && text.trim().toUpperCase() !== root.sel.letter)
+                                                       Drawings.setViewLetter(root.sel.id, text)
+                            }
+                            Connections {
+                                target: root
+                                // Another view selected (or this one changed): the fields show it, unless being typed in.
+                                function onSelChanged() {
+                                    if (!root.hasSelection)
+                                        return
+                                    if (!viewNameField.activeFocus)
+                                        viewNameField.text = root.sel.name
+                                    if (!viewLetterField.activeFocus)
+                                        viewLetterField.text = root.sel.letter !== undefined ? root.sel.letter : ""
+                                    if (!captionField.activeFocus)
+                                        captionField.text = root.sel.caption !== undefined ? root.sel.caption : ""
+                                }
+                            }
+                            Button {
+                                objectName: "drawingViewFlip"
+                                visible: root.hasSelection && root.sel.kind === "section"
+                                iconName: "flip"
+                                text: qsTr("Look the other way")
+                                toolTipText: qsTr("The section looks the other way (Shift+F)")
+                                onClicked: Drawings.flipSection(root.sel.id)
+                            }
+                            Label {
+                                visible: root.hasSelection && root.sel.kind === "detail"
+                                width: parent.width
+                                secondary: true
+                                text: qsTr("Circle radius")
+                            }
+                            NumberField {
+                                objectName: "drawingViewRadius"
+                                visible: root.hasSelection && root.sel.kind === "detail"
+                                width: parent.width
+                                label: qsTr("Circle radius")
+                                unit: Drawings.unit
+                                decimals: Drawings.unit === "in" ? 3 : 2
+                                from: 0.01
+                                to: 10000
+                                stepSize: Drawings.unit === "in" ? 0.05 : 1
+                                value: root.hasSelection && root.sel.radius !== undefined ? root.sel.radius : 10
+                                onValueModified: v => Drawings.setDetailRadius(root.sel.id, v)
                             }
                             ComboBox {
                                 objectName: "drawingViewScale"
                                 width: parent.width
                                 readonly property var choices: [""].concat(Drawings.scaleChoices)
-                                model: [qsTr("Sheet scale (%1)").arg(Drawings.sheetScale)].concat(Drawings.scaleChoices)
+                                model: [!root.hasSelection || root.sel.kind === "base"
+                                        ? qsTr("Sheet scale (%1)").arg(Drawings.sheetScale)
+                                        : root.sel.kind === "detail" ? qsTr("Twice its parent's (%1)").arg(root.sel.defaultScale)
+                                        : qsTr("Its parent's (%1)").arg(root.sel.defaultScale)].concat(Drawings.scaleChoices)
                                 currentIndex: !root.hasSelection || !root.sel.ownScale ? 0
                                               : Math.max(0, Drawings.scaleChoices.indexOf(root.sel.scale) + 1)
                                 accessibleLabel: qsTr("View scale")
@@ -622,6 +850,49 @@ Item {
                                 text: qsTr("Centre lines")
                                 checked: root.hasSelection && root.sel.showCentreLines
                                 onToggled: Drawings.setViewOption(root.sel.id, "centreLines", checked)
+                            }
+                            // The label under it and its scale note.
+                            Switch {
+                                id: labelSwitch
+                                objectName: "drawingViewLabel"
+                                width: parent.width
+                                text: qsTr("Label under the view")
+                                checked: root.hasSelection && root.sel.showLabel === true
+                                onToggled: Drawings.setViewOption(root.sel.id, "label", checked)
+                            }
+                            TextField {
+                                id: captionField
+                                objectName: "drawingViewCaption"
+                                visible: root.hasSelection && root.sel.showLabel === true
+                                width: parent.width
+                                text: root.hasSelection && root.sel.caption !== undefined ? root.sel.caption : ""
+                                placeholderText: root.hasSelection && root.sel.defaultCaption !== undefined
+                                                 ? root.sel.defaultCaption : ""
+                                Accessible.name: qsTr("Label text")
+                                Accessible.description: qsTr("Empty: %1").arg(placeholderText)
+                                onEditingFinished: if (root.hasSelection && text.trim() !== root.sel.caption)
+                                                       Drawings.setViewCaption(root.sel.id, text)
+                            }
+                            Switch {
+                                id: scaleNoteSwitch
+                                objectName: "drawingViewScaleNote"
+                                width: parent.width
+                                text: qsTr("Scale under it when not the sheet's")
+                                checked: root.hasSelection && root.sel.showScale === true
+                                onToggled: Drawings.setViewOption(root.sel.id, "scaleNote", checked)
+                            }
+                            // A base view (and the views made from it) can go to another sheet.
+                            ComboBox {
+                                objectName: "drawingViewSheet"
+                                visible: root.hasSelection && root.sel.canMove === true && Drawings.sheetCount > 1
+                                width: parent.width
+                                model: root.sheetNames()
+                                currentIndex: Drawings.sheetIndex
+                                accessibleLabel: qsTr("Sheet")
+                                onActivated: index => {
+                                    if (index !== Drawings.sheetIndex)
+                                        Drawings.moveViewToSheet(root.sel.id, index)
+                                }
                             }
                         }
 
@@ -695,6 +966,140 @@ Item {
                                 stepSize: 0.5
                                 value: Drawings.dimStyle.arrowLength !== undefined ? Drawings.dimStyle.arrowLength : 3
                                 onValueModified: v => Drawings.setDimStyle("arrowLength", v)
+                            }
+                        }
+
+                        // ---- the sheet's settings ----
+                        Column {
+                            objectName: "drawingSheetPanel"
+                            visible: root.sheetOpen && !root.styleOpen && !root.toolOn && !root.hasAnnotation
+                                     && !root.hasSelection && Drawings.selectedAnnotations.length === 0
+                            width: parent.width
+                            spacing: Theme.spacingXs
+                            PanelHeader {
+                                width: parent.width
+                                title: qsTr("Sheet %1 of %2").arg(Drawings.sheetIndex + 1).arg(Drawings.sheetCount)
+                                iconName: "sheet-size"
+                                ToolButton {
+                                    objectName: "drawingSheetClose"
+                                    iconName: "close"
+                                    compact: true
+                                    toolTipText: qsTr("Close the sheet settings")
+                                    onClicked: root.sheetOpen = false
+                                }
+                            }
+                            Label {
+                                width: parent.width
+                                secondary: true
+                                text: qsTr("Name")
+                            }
+                            TextField {
+                                id: sheetNameField
+                                objectName: "drawingSheetName"
+                                width: parent.width
+                                text: Drawings.sheetName
+                                Accessible.name: qsTr("Sheet name")
+                                onEditingFinished: if (text.trim() !== "" && text.trim() !== Drawings.sheetName)
+                                                       Drawings.renameSheet(Drawings.sheetIndex, text)
+                                Connections {
+                                    target: Drawings
+                                    function onDrawingChanged() {
+                                        if (!sheetNameField.activeFocus)
+                                            sheetNameField.text = Drawings.sheetName
+                                    }
+                                }
+                            }
+                            ComboBox {
+                                objectName: "drawingSheetPanelSize"
+                                width: parent.width
+                                model: Drawings.sheetSizeNames
+                                currentIndex: Drawings.sheetSizeNames.indexOf(Drawings.sheetSizeName)
+                                accessibleLabel: qsTr("Sheet size")
+                                onActivated: index => Drawings.setSheetSize(Drawings.sheetSizeNames[index])
+                            }
+                            ComboBox {
+                                objectName: "drawingSheetOrientation"
+                                width: parent.width
+                                model: [qsTr("Landscape"), qsTr("Portrait")]
+                                currentIndex: Drawings.sheetOrientation === "portrait" ? 1 : 0
+                                accessibleLabel: qsTr("Orientation")
+                                onActivated: index => Drawings.setSheetOrientation(index === 1 ? "portrait" : "landscape")
+                            }
+                            Label {
+                                visible: Drawings.sheetSizeName === "Custom"
+                                width: parent.width
+                                secondary: true
+                                text: qsTr("Width and height")
+                            }
+                            NumberField {
+                                id: sheetWidthField
+                                objectName: "drawingSheetWidth"
+                                visible: Drawings.sheetSizeName === "Custom"
+                                width: parent.width
+                                label: qsTr("Width")
+                                unit: Drawings.unit
+                                decimals: Drawings.unit === "in" ? 2 : 1
+                                from: Drawings.unit === "in" ? 0.4 : 10
+                                to: Drawings.unit === "in" ? 393 : 10000
+                                value: Drawings.sheetWidth
+                                onValueModified: v => Drawings.setSheetCustomSize(v, Drawings.sheetHeight)
+                            }
+                            NumberField {
+                                objectName: "drawingSheetHeight"
+                                visible: Drawings.sheetSizeName === "Custom"
+                                width: parent.width
+                                label: qsTr("Height")
+                                unit: Drawings.unit
+                                decimals: Drawings.unit === "in" ? 2 : 1
+                                from: Drawings.unit === "in" ? 0.4 : 10
+                                to: Drawings.unit === "in" ? 393 : 10000
+                                value: Drawings.sheetHeight
+                                onValueModified: v => Drawings.setSheetCustomSize(Drawings.sheetWidth, v)
+                            }
+                            ComboBox {
+                                objectName: "drawingSheetPanelScale"
+                                width: parent.width
+                                model: Drawings.scaleChoices
+                                currentIndex: Drawings.scaleChoices.indexOf(Drawings.sheetScale)
+                                displayText: qsTr("Scale %1").arg(Drawings.sheetScale)
+                                accessibleLabel: qsTr("Sheet scale")
+                                onActivated: index => Drawings.setSheetScale(Drawings.scaleChoices[index])
+                            }
+                            ComboBox {
+                                objectName: "drawingSheetPanelProjection"
+                                width: parent.width
+                                model: [qsTr("Third angle"), qsTr("First angle")]
+                                currentIndex: Drawings.projection === "first" ? 1 : 0
+                                accessibleLabel: qsTr("Projection angle")
+                                onActivated: index => Drawings.setProjection(index === 1 ? "first" : "third")
+                            }
+                            Flow {
+                                width: parent.width
+                                spacing: Theme.spacingXs
+                                ToolButton {
+                                    objectName: "drawingSheetLeft"
+                                    iconName: "chevron-left"
+                                    enabled: Drawings.sheetIndex > 0
+                                    toolTipText: qsTr("Move the sheet before the one on its left")
+                                    onClicked: Drawings.moveSheet(Drawings.sheetIndex, Drawings.sheetIndex - 1)
+                                }
+                                ToolButton {
+                                    objectName: "drawingSheetRight"
+                                    iconName: "chevron-right"
+                                    enabled: Drawings.sheetIndex + 1 < Drawings.sheetCount
+                                    toolTipText: qsTr("Move the sheet after the one on its right")
+                                    onClicked: Drawings.moveSheet(Drawings.sheetIndex, Drawings.sheetIndex + 1)
+                                }
+                                Button {
+                                    objectName: "drawingSheetDelete"
+                                    iconName: "trash"
+                                    text: qsTr("Delete sheet")
+                                    enabled: Drawings.sheetCount > 1
+                                    toolTipText: Drawings.sheetCount > 1
+                                                 ? qsTr("Delete %1 with its views and annotations").arg(Drawings.sheetName)
+                                                 : qsTr("A drawing keeps at least one sheet")
+                                    onClicked: Drawings.removeSheet(Drawings.sheetIndex)
+                                }
                             }
                         }
                     }

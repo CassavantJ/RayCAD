@@ -738,6 +738,319 @@ TEST_CASE("dimensions and annotations placed with the mouse: snapped, previewed,
     CHECK(w.host->warnings().isEmpty());
 }
 
+namespace {
+
+const drawing::View* viewNamed(const DrawingModel* m, const std::string& name)
+{
+    const drawing::Sheet* s = m->sheet();
+    if (s == nullptr)
+        return nullptr;
+    for (const drawing::View& v : s->views) {
+        if (v.name == name)
+            return &v;
+    }
+    return nullptr;
+}
+
+int pdfPages(const QByteArray& pdf)
+{
+    return static_cast<int>(
+        QString::fromLatin1(pdf).count(QRegularExpression(QStringLiteral("/Type\\s*/Page(?![s\\w])"))));
+}
+
+} // namespace
+
+TEST_CASE("section and detail views with the tools and their grips; sheets, a custom size, multi-sheet exports",
+          "[drawing][views]")
+{
+    Window w;
+    makePart(w);
+    addHole(w);
+    auto* drawings = w.singleton<DrawingModel>("Drawings");
+    REQUIRE(w.host->commands()->trigger(QStringLiteral("drawings.new")));
+    REQUIRE(QTest::qWaitFor([&] { return viewsReady(drawings, 4); }, kTimeoutMs));
+    auto* sheet = qobject_cast<ui::SheetItem*>(w.find(QStringLiteral("drawingSheet")));
+    REQUIRE(sheet != nullptr);
+    REQUIRE(QTest::qWaitFor([&] { return sheet->width() > 100 && sheet->zoom() > 0.5; }, 5000));
+    REQUIRE(ray::test::focusWindow(w.window()));
+    auto* session = w.host->session();
+    const auto idle = [&] {
+        return !drawings->toolBusy() && !drawings->busy();
+    };
+    const auto hover = [&](Vec2 at) {
+        QTest::mouseMove(w.window(), screen(sheet, at));
+        QTest::qWait(30);
+    };
+    const auto click = [&](Vec2 at) {
+        QTest::mouseClick(w.window(), Qt::LeftButton, Qt::NoModifier, screen(sheet, at));
+        REQUIRE(QTest::qWaitFor(idle, kTimeoutMs));
+    };
+    const auto drag = [&](Vec2 from, Vec2 to) {
+        const QPoint a = screen(sheet, from), b = screen(sheet, to);
+        QTest::mousePress(w.window(), Qt::LeftButton, Qt::NoModifier, a);
+        for (int i = 1; i <= 10; ++i)
+            QTest::mouseMove(w.window(), a + (b - a) * i / 10, 10);
+        QTest::mouseRelease(w.window(), Qt::LeftButton, Qt::NoModifier, b, 10);
+        REQUIRE(QTest::qWaitFor(idle, kTimeoutMs));
+    };
+    const auto undoIs = [&](const QString& text) {
+        const bool ok = QTest::qWaitFor([&] { return session->undoText() == text; }, 10000);
+        if (!ok)
+            UNSCOPED_INFO("undo text: " << session->undoText().toStdString());
+        return ok;
+    };
+    QDir().mkpath(QStringLiteral(RAY_SHOTS_DIR));
+    // A smaller scale than the one laid out, for room between the views.
+    REQUIRE(drawings->setSheetScale(QStringLiteral("2:1")));
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            const drawing::PlacedView* f = placed(drawings, "Front");
+            return viewsReady(drawings, 4) && f != nullptr && std::abs(f->scale - 2) < 1e-9;
+        },
+        kTimeoutMs));
+
+    // ---- Section View: the front view, a level cutting line through its middle, the section above it ----
+    const drawing::PlacedView* front = placed(drawings, "Front");
+    REQUIRE(front != nullptr);
+    const drawing::PlacedView frontAt = *front;
+    REQUIRE(w.host->commands()->trigger(QStringLiteral("drawings.tool.section")));
+    CHECK(drawings->tool() == QStringLiteral("section"));
+    CHECK(drawings->toolStage() == 0);
+    click(onSheet(frontAt, {20, 3}));
+    REQUIRE(drawings->toolStage() == 1);
+    // The first end snaps to the left edge's midpoint (0, 5); the second, clicked off level, stays level with it.
+    const Vec2 leftMid = onSheet(frontAt, {0, 5});
+    hover({leftMid.x - 1.0 / sheet->zoom(), leftMid.y + 1.0 / sheet->zoom()});
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            const auto& s = drawings->snap();
+            return s && std::hypot(s->at.x - leftMid.x, s->at.y - leftMid.y) < 0.01;
+        },
+        10000));
+    click({leftMid.x - 1.0 / sheet->zoom(), leftMid.y + 1.0 / sheet->zoom()});
+    REQUIRE(drawings->toolStage() == 2);
+    hover(onSheet(frontAt, {30, 4}));
+    REQUIRE(QTest::qWaitFor([&] { return drawings->preview() && !drawings->preview()->prims.empty(); }, 10000));
+    click(onSheet(frontAt, {30, 4}));
+    REQUIRE(drawings->toolStage() == 3);
+    // Placed above the front view: third angle, it looks down (its arrows point down).
+    const Vec2 sectionAt{frontAt.position.x + 7, frontAt.box.max.y + 40};
+    hover(sectionAt);
+    REQUIRE(QTest::qWaitFor([&] { return drawings->preview() && !drawings->preview()->prims.empty(); }, 10000));
+    w.window()->grabWindow().save(QStringLiteral(RAY_SHOTS_DIR "/drawing_section_placing.png"));
+    click(sectionAt);
+    REQUIRE(QTest::qWaitFor([&] { return viewsReady(drawings, 5) && drawings->tool().isEmpty(); }, kTimeoutMs));
+    CHECK(undoIs(QStringLiteral("Add View Section A-A")));
+    const drawing::View* section = viewNamed(drawings, "Section A-A");
+    REQUIRE(section != nullptr);
+    const drawing::ViewId sectionId = section->id;
+    CHECK(section->kind == drawing::ViewKind::Section);
+    CHECK(section->label == "A");
+    CHECK(section->parent == frontAt.id);
+    CHECK(section->cutA.x == Approx(0).margin(1e-6));
+    CHECK(section->cutA.y == Approx(5).margin(1e-6));
+    CHECK(section->cutB.y == section->cutA.y); // kept level
+    CHECK(section->cutB.x == Approx(30).margin(0.5));
+    CHECK(section->flip);
+    // Lined up with the front view, hatched, the cutting line drawn on the front view; selected once added.
+    {
+        const drawing::PlacedView* sv = placed(drawings, "Section A-A");
+        REQUIRE(sv != nullptr);
+        CHECK(sv->box.min.x == Approx(placed(drawings, "Front")->box.min.x).margin(1e-6));
+        CHECK(sv->box.min.y > frontAt.box.max.y);
+        int hatch = 0, cutting = 0;
+        bool label = false;
+        for (const drawing::Prim& p : drawings->graphics()->prims) {
+            hatch += p.pen == drawing::Pen::Hatch && p.view == std::optional<drawing::ViewId>(sectionId) ? 1 : 0;
+            cutting += p.pen == drawing::Pen::Cutting && p.view == std::optional<drawing::ViewId>(frontAt.id) ? 1 : 0;
+            label = label || p.text == "SECTION A-A";
+        }
+        CHECK(hatch > 5);
+        CHECK(cutting == 1);
+        CHECK(label);
+    }
+    REQUIRE(QTest::qWaitFor(
+        [&] { return drawings->selectedView() == QString::fromStdString(sectionId.value.toString()); }, 10000));
+    QTest::qWait(200);
+    w.window()->grabWindow().save(QStringLiteral(RAY_SHOTS_DIR "/drawing_section.png"));
+
+    // ---- Its cutting line's end dragged by its grip (kept level), one step; Shift+F turns it round ----
+    std::vector<DrawingModel::Grip> grips = drawings->grips();
+    REQUIRE(grips.size() == 2);
+    CHECK(grips[1].kind == DrawingModel::Grip::Kind::CutB);
+    drag(grips[1].at, onSheet(frontAt, {36, 6}));
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            const drawing::View* v = drawing::findView(*drawings->sheet(), sectionId);
+            return v != nullptr && std::abs(v->cutB.x - 36) < 0.5 && viewsReady(drawings, 5);
+        },
+        kTimeoutMs));
+    CHECK(drawing::findView(*drawings->sheet(), sectionId)->cutB.y == Approx(5).margin(1e-9));
+    CHECK(undoIs(QStringLiteral("Move Cutting Line A-A")));
+    sheet->forceActiveFocus();
+    QTest::keyClick(w.window(), Qt::Key_F, Qt::ShiftModifier);
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            const drawing::View* v = drawing::findView(*drawings->sheet(), sectionId);
+            return v != nullptr && !v->flip && viewsReady(drawings, 5);
+        },
+        kTimeoutMs));
+    CHECK(undoIs(QStringLiteral("Flip Section A-A")));
+    // Its label and name from the panel's model calls.
+    REQUIRE(
+        drawings->setViewOption(QString::fromStdString(sectionId.value.toString()), QStringLiteral("label"), false));
+    CHECK(undoIs(QStringLiteral("Hide Label of Section A-A")));
+    REQUIRE(w.host->commands()->trigger(QStringLiteral("edit.undo")));
+    REQUIRE(QTest::qWaitFor([&] { return viewsReady(drawings, 5) && idle(); }, kTimeoutMs));
+    CHECK(drawing::labelShown(*drawing::findView(*drawings->sheet(), sectionId)));
+
+    // ---- Detail View: the top view, its circle on the hole (the centre snapped, the radius dragged out) ----
+    drawings->clearSelection();
+    const drawing::PlacedView topAt = *placed(drawings, "Top");
+    REQUIRE(w.host->commands()->trigger(QStringLiteral("drawings.tool.detail")));
+    click(onSheet(topAt, {5, 5}));
+    REQUIRE(drawings->toolStage() == 1);
+    const Vec2 holeCentre = onSheet(topAt, {20, 12.5});
+    hover(holeCentre);
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            const auto& s = drawings->snap();
+            return s && std::hypot(s->at.x - holeCentre.x, s->at.y - holeCentre.y) < 0.01;
+        },
+        10000));
+    drag(holeCentre, onSheet(topAt, {26, 12.5}));
+    REQUIRE(drawings->toolStage() == 3);
+    const Vec2 detailAt{60, 70};
+    hover(detailAt);
+    REQUIRE(QTest::qWaitFor([&] { return drawings->preview() && !drawings->preview()->prims.empty(); }, 10000));
+    click(detailAt);
+    REQUIRE(QTest::qWaitFor([&] { return viewsReady(drawings, 6) && drawings->tool().isEmpty(); }, kTimeoutMs));
+    CHECK(undoIs(QStringLiteral("Add View Detail B")));
+    const drawing::View* detail = viewNamed(drawings, "Detail B");
+    REQUIRE(detail != nullptr);
+    const drawing::ViewId detailId = detail->id;
+    CHECK(detail->kind == drawing::ViewKind::Detail);
+    CHECK(detail->label == "B");
+    CHECK(detail->detailCentre.x == Approx(20).margin(1e-6));
+    CHECK(detail->detailCentre.y == Approx(12.5).margin(1e-6));
+    CHECK(detail->detailRadius == Approx(6).margin(0.3));
+    CHECK_FALSE(detail->scale.has_value());
+    CHECK(placed(drawings, "Detail B")->scale == Approx(2 * topAt.scale)); // twice its parent's
+    // Its rim grip dragged out: the circle grows, one step.
+    REQUIRE(QTest::qWaitFor(
+        [&] { return drawings->selectedView() == QString::fromStdString(detailId.value.toString()); }, 10000));
+    grips = drawings->grips();
+    REQUIRE(grips.size() == 2);
+    CHECK(grips[1].kind == DrawingModel::Grip::Kind::DetailRim);
+    drag(grips[1].at, onSheet(topAt, {32, 12.5}));
+    const bool resized = QTest::qWaitFor(
+        [&] {
+            const drawing::View* v = drawing::findView(*drawings->sheet(), detailId);
+            return v != nullptr && std::abs(v->detailRadius - 12) < 0.3 && viewsReady(drawings, 6);
+        },
+        kTimeoutMs / 4);
+    INFO("radius " << drawing::findView(*drawings->sheet(), detailId)->detailRadius << ", grip at " << grips[1].at.x
+                   << ", " << grips[1].at.y << ", to " << onSheet(topAt, {32, 12.5}).x << "; undo "
+                   << session->undoText().toStdString() << "; selected " << drawings->selectedView().toStdString());
+    w.window()->grabWindow().save(QStringLiteral(RAY_SHOTS_DIR "/drawing_detail_grip.png"));
+    REQUIRE(resized);
+    CHECK(undoIs(QStringLiteral("Resize Detail Circle B")));
+    QTest::qWait(200);
+    w.window()->grabWindow().save(QStringLiteral(RAY_SHOTS_DIR "/drawing_detail.png"));
+
+    // ---- A second sheet: added (and shown), a view put on it, a custom size; a tab clicked ----
+    drawings->clearSelection();
+    REQUIRE(w.host->commands()->trigger(QStringLiteral("drawings.sheet.add")));
+    REQUIRE(QTest::qWaitFor([&] { return drawings->sheetCount() == 2 && drawings->sheetIndex() == 1 && idle(); },
+                            kTimeoutMs));
+    CHECK(undoIs(QStringLiteral("Add Sheet 2")));
+    CHECK(drawings->views().isEmpty());
+    REQUIRE(drawings->addIsoView());
+    REQUIRE(QTest::qWaitFor([&] { return viewsReady(drawings, 1); }, kTimeoutMs));
+    const QSizeF landscape = drawings->sheetSize(); // the first sheet's (A3 or ANSI B by the document's units)
+    CHECK(landscape.width() > landscape.height());
+    REQUIRE(drawings->setSheetOrientation(QStringLiteral("portrait")));
+    const bool portrait =
+        QTest::qWaitFor([&] { return drawings->sheetSize() == landscape.transposed() && idle(); }, kTimeoutMs / 4);
+    INFO("sheet " << drawings->sheetIndex() << " " << drawings->sheetSize().width() << " x "
+                  << drawings->sheetSize().height() << " " << drawings->sheetOrientation().toStdString() << "; "
+                  << w.host->context()->message().toStdString());
+    REQUIRE(portrait);
+    CHECK(undoIs(QStringLiteral("Make Sheet 2 Portrait")));
+    REQUIRE(drawings->setSheetSize(QStringLiteral("Custom")));
+    REQUIRE(
+        QTest::qWaitFor([&] { return drawings->sheetSizeName() == QStringLiteral("Custom") && idle(); }, kTimeoutMs));
+    // In the drawing's units: 500 x 300 mm, or 20 x 12 in.
+    const bool inch = drawings->unit() == QStringLiteral("in");
+    const double customW = inch ? 20 : 500, customH = inch ? 12 : 300, perUnit = inch ? 25.4 : 1;
+    REQUIRE(drawings->setSheetCustomSize(customW, customH));
+    REQUIRE(QTest::qWaitFor(
+        [&] { return drawings->sheetSize() == QSizeF(customW * perUnit, customH * perUnit) && idle(); }, kTimeoutMs));
+    CHECK(undoIs(QStringLiteral("Sheet Size %1 x %2 %3").arg(customW).arg(customH).arg(drawings->unit())));
+    CHECK(drawings->sheetWidth() == Approx(customW));
+    REQUIRE(QTest::qWaitFor(
+        [&] { return drawings->graphics() && std::abs(drawings->graphics()->size.x - customW * perUnit) < 1e-9; },
+        kTimeoutMs));
+    CHECK_FALSE(drawings->setSheetCustomSize(customW, 0.01)); // too small: refused
+    REQUIRE(drawings->renameSheet(1, QStringLiteral("Details")));
+    REQUIRE(QTest::qWaitFor([&] { return drawings->sheetName() == QStringLiteral("Details"); }, kTimeoutMs));
+    CHECK(undoIs(QStringLiteral("Rename Sheet 2 to Details")));
+    QTest::qWait(200);
+    w.window()->grabWindow().save(QStringLiteral(RAY_SHOTS_DIR "/drawing_sheets.png"));
+    // The first sheet's tab, clicked.
+    QQuickItem* tab = w.find(QStringLiteral("drawingSheetTab.0"));
+    REQUIRE(tab != nullptr);
+    QTest::mouseClick(w.window(), Qt::LeftButton, Qt::NoModifier,
+                      tab->mapToScene(QPointF(tab->width() / 2, tab->height() / 2)).toPoint());
+    REQUIRE(QTest::qWaitFor([&] { return drawings->sheetIndex() == 0 && viewsReady(drawings, 6); }, kTimeoutMs));
+    // The isometric view of the first sheet moved to the second (it shows the second, the view selected).
+    const QString isoId = QString::fromStdString(placed(drawings, "Isometric")->id.value.toString());
+    REQUIRE(drawings->moveViewToSheet(isoId, 1));
+    REQUIRE(QTest::qWaitFor([&] { return drawings->sheetIndex() == 1 && viewsReady(drawings, 2); }, kTimeoutMs));
+    CHECK(undoIs(QStringLiteral("Move View Isometric to Details")));
+
+    // ---- Exports: the PDF has a page per sheet; DXF the sheet shown, or every sheet to its own file ----
+    QTemporaryDir dir;
+    REQUIRE(dir.isValid());
+    QSignalSpy finished(drawings, &DrawingModel::exportFinished);
+    const QString pdf = dir.filePath(QStringLiteral("two.pdf"));
+    REQUIRE(drawings->exportPdf(pdf));
+    REQUIRE(QTest::qWaitFor([&] { return finished.count() == 1; }, kTimeoutMs));
+    CHECK(finished.at(0).at(0).toBool());
+    CHECK(pdfPages(readFile(pdf)) == 2);
+    const QString one = dir.filePath(QStringLiteral("shown.dxf"));
+    REQUIRE(drawings->exportDxf(one, false));
+    REQUIRE(QTest::qWaitFor([&] { return finished.count() == 2; }, kTimeoutMs));
+    CHECK(readFile(one).contains("ENTITIES"));
+    const QString all = dir.filePath(QStringLiteral("all.dxf"));
+    const QStringList files = drawings->dxfSheetPaths(all);
+    REQUIRE(files.size() == 2);
+    CHECK(files[0].endsWith(QStringLiteral("all-Sheet1.dxf")));
+    REQUIRE(drawings->exportDxf(all, true));
+    REQUIRE(QTest::qWaitFor([&] { return finished.count() == 3; }, kTimeoutMs));
+    CHECK(finished.at(2).at(0).toBool());
+    CHECK_FALSE(QFile::exists(all));
+    const QByteArray first = readFile(files[0]), second = readFile(files[1]);
+    CHECK(first.contains("ENTITIES"));
+    CHECK(second.contains("ENTITIES"));
+    CHECK(first.contains("SECTION A-A")); // the first sheet's section label
+    CHECK_FALSE(second.contains("SECTION A-A"));
+    CHECK(second == readFile(one)); // the sheet shown is the second
+
+    // ---- The second sheet deleted with its views; Undo brings it back ----
+    REQUIRE(drawings->removeSheet(1));
+    REQUIRE(QTest::qWaitFor([&] { return drawings->sheetCount() == 1 && drawings->sheetIndex() == 0 && idle(); },
+                            kTimeoutMs));
+    CHECK(undoIs(QStringLiteral("Delete Details")));
+    CHECK_FALSE(drawings->removeSheet(0)); // the last one stays
+    REQUIRE(w.host->commands()->trigger(QStringLiteral("edit.undo")));
+    REQUIRE(QTest::qWaitFor([&] { return drawings->sheetCount() == 2 && idle(); }, kTimeoutMs));
+
+    for (const QString& warning : w.host->warnings())
+        UNSCOPED_INFO(warning.toStdString());
+    CHECK(w.host->warnings().isEmpty());
+}
+
 int main(int argc, char** argv)
 {
     // The real user profile is never touched.
