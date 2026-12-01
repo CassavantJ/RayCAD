@@ -788,21 +788,94 @@ bool FeatureToolModel::pasteFeatures()
 {
     api::IApp* a = app();
     const std::vector<ClipFeature>& clip = featureClipboard();
+    if (a == nullptr || clip.empty() || a->active() == nullptr || !a->active()->document)
+        return false;
+    // A pasted feature that cuts or joins a body the destination does not have (nor one of the pasted features
+    // makes) needs a body of this document: the only one, or the one the person picks (pasteBodies, pasteInto).
+    const doc::DocStatePtr state = a->active()->document->state();
+    std::set<std::string> made;
+    bool needsTarget = false;
+    for (const ClipFeature& f : clip) {
+        const QJsonObject props = QJsonDocument::fromJson(QByteArray::fromStdString(f.propsJson)).object();
+        const std::string target = props.value(QStringLiteral("target")).toString().toStdString();
+        if (target.empty())
+            continue;
+        if (props.value(QStringLiteral("operation")).toString() == QLatin1String("new")) {
+            made.insert(target);
+            continue;
+        }
+        const bool here = std::any_of(state->bodies.begin(), state->bodies.end(),
+                                      [&](const doc::Body& b) { return b.id.value.toString() == target; });
+        if (!here && made.count(target) == 0)
+            needsTarget = true;
+    }
+    if (!needsTarget)
+        return runPaste({});
+    std::vector<const doc::Body*> parts;
+    for (const doc::Body& b : state->bodies) {
+        if (b.role == doc::Body::Role::Part)
+            parts.push_back(&b);
+    }
+    if (parts.empty()) {
+        if (context_)
+            context_->showMessage(trf("The copied feature cuts or joins a body, and this document has none: paste "
+                                      "its sketch (copy the sketch alone) and make the feature here"),
+                                  true);
+        return false;
+    }
+    if (parts.size() == 1)
+        return runPaste(parts.front()->id.value.toString());
+    pasteBodies_.clear();
+    for (const doc::Body* b : parts) {
+        pasteBodies_.push_back(
+            QVariantMap{{QStringLiteral("id"), qs(b->id.value.toString())}, {QStringLiteral("name"), qs(b->name)}});
+    }
+    emit pasteChanged(); // the paste panel asks which body (PasteTarget.qml)
+    return true;
+}
+
+void FeatureToolModel::pasteInto(const QString& bodyId)
+{
+    if (pasteBodies_.isEmpty())
+        return;
+    pasteBodies_.clear();
+    emit pasteChanged();
+    runPaste(bodyId.toStdString());
+}
+
+void FeatureToolModel::cancelPaste()
+{
+    if (pasteBodies_.isEmpty())
+        return;
+    pasteBodies_.clear();
+    emit pasteChanged();
+}
+
+bool FeatureToolModel::runPaste(const std::string& targetBody)
+{
+    api::IApp* a = app();
+    const std::vector<ClipFeature>& clip = featureClipboard();
     if (a == nullptr || clip.empty() || a->active() == nullptr)
         return false;
-    // New ids for the features, and for the bodies they make ("operation": "new" with its "target"); every other
-    // reference is kept (into another document, a face or edge picked in the first one shows in the reference review).
+    // New ids for the features, and for the bodies they make ("operation": "new" with its "target"); a body cut or
+    // joined that the destination lacks becomes `targetBody`; every other reference is kept (into another document,
+    // a face or edge picked in the first one shows in the reference review).
+    const doc::DocStatePtr state = a->active()->document->state();
     std::map<std::string, std::string> ids;
     for (const ClipFeature& f : clip) {
         ids[f.id] = Uuid::generate().toString();
         const QJsonObject props = QJsonDocument::fromJson(QByteArray::fromStdString(f.propsJson)).object();
+        const std::string target = props.value(QStringLiteral("target")).toString().toStdString();
+        if (target.empty() || ids.count(target) != 0)
+            continue;
         if (props.value(QStringLiteral("operation")).toString() == QLatin1String("new")) {
-            const std::string target = props.value(QStringLiteral("target")).toString().toStdString();
-            if (!target.empty())
-                ids[target] = Uuid::generate().toString();
+            ids[target] = Uuid::generate().toString();
+        } else if (!targetBody.empty() &&
+                   std::none_of(state->bodies.begin(), state->bodies.end(),
+                                [&](const doc::Body& b) { return b.id.value.toString() == target; })) {
+            ids[target] = targetBody;
         }
     }
-    const std::string documentId = a->active()->id;
     QPointer<FeatureToolModel> self(this);
     for (const ClipFeature& f : clip) {
         std::string props = f.propsJson;
@@ -818,10 +891,8 @@ bool FeatureToolModel::pasteFeatures()
                 self->context_->showMessage(trf("Paste %1 failed: %2").arg(type, qs(r.error().message)), true);
         });
     }
-    (void)documentId;
     return true;
 }
-
 bool FeatureToolModel::start(const QString& type)
 {
     if (toolOfType(type) == nullptr)

@@ -141,6 +141,7 @@ set(RAY_UI_QML_FILES
     qml/sketch/ConstraintsPanel.qml
     qml/model/ModelToolButtons.qml
     qml/model/FeaturePanel.qml
+    qml/model/PasteTarget.qml
     qml/model/FeatureLayer.qml
     qml/model/FeatureRow.qml
     qml/model/ParameterTable.qml

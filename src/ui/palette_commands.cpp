@@ -897,7 +897,9 @@ QString CommandCatalog::uiReason(const QString& id) const
     }
     if (id == QLatin1String("document.next") || id == QLatin1String("document.previous")) { // B10
         api::IApp* app = context_ ? context_->app() : nullptr;
-        return app != nullptr && app->documents().size() >= 2 ? QString() : trc("Only one document is open");
+        if (app == nullptr || app->documents().size() < 2)
+            return trc("Only one document is open");
+        return context_->documentSwitchBlocked();
     }
     const int count = selection_ ? selection_->count() : 0;
     if (SectionModel::handles(id)) { // T-023

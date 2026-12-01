@@ -20,6 +20,7 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QEvent>
+#include <QtCore/QPointer>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QTimer>
 #include <QtGui/QGuiApplication>
@@ -281,6 +282,40 @@ bool AppHost::load()
     }
     shortcuts_->attach(window_);
     commands_->attachWindow(window_);
+    // B10: a tool open on the document shown (its panel, the sketch mode, a simulation) keeps the document from being
+    // switched for another tab: it works on this one. The tab strip, Next Document and Session::activate ask here.
+    context_->setDocumentSwitchGuard([engine = QPointer<QQmlEngine>(engine_.get())]() -> QString {
+        if (!engine)
+            return {};
+        struct Check {
+            const char* singleton;
+            const char* property;
+            const char* what;
+        };
+        static constexpr Check kChecks[] = {
+            {"SketchTool", "active", QT_TRANSLATE_NOOP("ray::ui::AppHost", "the sketch")},
+            {"SketchTool", "placing", QT_TRANSLATE_NOOP("ray::ui::AppHost", "the new sketch")},
+            {"FeatureTool", "active", QT_TRANSLATE_NOOP("ray::ui::AppHost", "the feature panel")},
+            {"DirectEdit", "active", QT_TRANSLATE_NOOP("ray::ui::AppHost", "the direct edit")},
+            {"CamOperation", "active", QT_TRANSLATE_NOOP("ray::ui::AppHost", "the operation panel")},
+            {"CamSetup", "active", QT_TRANSLATE_NOOP("ray::ui::AppHost", "the setup panel")},
+            {"CamPost", "active", QT_TRANSLATE_NOOP("ray::ui::AppHost", "the post panel")},
+            {"CamSheet", "active", QT_TRANSLATE_NOOP("ray::ui::AppHost", "the setup sheet")},
+            {"CamSim", "running", QT_TRANSLATE_NOOP("ray::ui::AppHost", "the simulation")},
+            {"CamFixtures", "shown", QT_TRANSLATE_NOOP("ray::ui::AppHost", "the fixtures panel")},
+            {"Replacement", "shown", QT_TRANSLATE_NOOP("ray::ui::AppHost", "Replace Import")},
+        };
+        for (const Check& c : kChecks) {
+            QObject* o =
+                engine->singletonInstance<QObject*>(QStringLiteral("RayCad.Ui"), QString::fromLatin1(c.singleton));
+            if (o != nullptr && o->property(c.property).toBool())
+                return QCoreApplication::translate("ray::ui::AppHost",
+                                                   "Finish or close %1 first: it works on the document "
+                                                   "shown")
+                    .arg(QCoreApplication::translate("ray::ui::AppHost", c.what));
+        }
+        return {};
+    });
 
     // Before the window is exposed for the first time (Main.qml starts hidden).
     QQuickGraphicsConfiguration config = window_->graphicsConfiguration();
