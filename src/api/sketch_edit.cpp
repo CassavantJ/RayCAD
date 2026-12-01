@@ -6,11 +6,16 @@
 #include "../doc/features/feature_props.h"
 #include "../doc/features/sketch_feature.h"
 #include "../doc/features/sketch_json.h"
+#include "../sketch/dxf.h"
 
 #include <algorithm>
+#include <cmath>
 #include <exception>
+#include <map>
 #include <new>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace ray::api::sketch_edit {
 namespace {
@@ -387,6 +392,86 @@ sketch::Sketch withoutUnusedOrigin(sketch::Sketch model, const FeatureId& sketch
         return std::find(c.refs.begin(), c.refs.end(), origin) != c.refs.end();
     });
     return model;
+}
+
+Result<DxfRead> readDxf(const std::string& utf8Path, UnitSystem assumeIfUnitless, bool freshIds)
+{
+    auto read = sketch::importDxfFile(utf8Path, assumeIfUnitless);
+    if (!read) {
+        return tl::unexpected<Error>(read.error());
+    }
+    DxfRead out;
+    out.warnings = read->warnings;
+    if (read->unitSource != "assumed") {
+        if (std::abs(read->mmPerUnit - 25.4) < 1e-9) {
+            out.declaredUnits = UnitSystem::Inch;
+        } else if (std::abs(read->mmPerUnit - 1.0) < 1e-12) {
+            out.declaredUnits = UnitSystem::Metric;
+        }
+    }
+    if (read->unitSource == "assumed") {
+        out.warnings.push_back(std::string("The file names no unit: read as ") +
+                               (assumeIfUnitless == UnitSystem::Inch ? "inches" : "millimetres"));
+    }
+    out.sketch = std::move(read->sketch);
+    if (freshIds) {
+        std::map<SketchEntId, SketchEntId> ids;
+        for (sketch::Entity& e : out.sketch.entities) {
+            const SketchEntId fresh{Uuid::generate()};
+            ids[e.id] = fresh;
+            e.id = fresh;
+        }
+        const auto map = [&](SketchEntId& id) {
+            const auto it = ids.find(id);
+            if (it != ids.end()) {
+                id = it->second;
+            }
+        };
+        for (sketch::Entity& e : out.sketch.entities) {
+            std::visit(
+                [&](auto& g) {
+                    using T = std::decay_t<decltype(g)>;
+                    if constexpr (std::is_same_v<T, sketch::Line> || std::is_same_v<T, sketch::Slot>) {
+                        map(g.a);
+                        map(g.b);
+                    } else if constexpr (std::is_same_v<T, sketch::Arc>) {
+                        map(g.center);
+                        map(g.start);
+                        map(g.end);
+                    } else if constexpr (std::is_same_v<T, sketch::Circle>) {
+                        map(g.center);
+                    } else if constexpr (std::is_same_v<T, sketch::Spline>) {
+                        for (SketchEntId& p : g.controlPoints) {
+                            map(p);
+                        }
+                    }
+                },
+                e.geom);
+        }
+        for (sketch::Constraint& c : out.sketch.constraints) {
+            c.id = Uuid::generate();
+            for (SketchEntId& r : c.refs) {
+                map(r);
+            }
+        }
+        std::sort(out.sketch.entities.begin(), out.sketch.entities.end(),
+                  [](const sketch::Entity& a, const sketch::Entity& b) { return a.id < b.id; });
+    }
+    return out;
+}
+
+Status writeDxf(const doc::DocState& state, const FeatureId& sketchId, const std::string& utf8Path)
+{
+    auto model = modelOf(state, sketchId);
+    if (!model) {
+        return tl::unexpected<Error>(model.error());
+    }
+    const SketchEntId origin = features::sketchOriginId(sketchId);
+    std::erase_if(model->entities, [&](const sketch::Entity& e) { return e.id == origin; });
+    std::erase_if(model->constraints, [&](const sketch::Constraint& c) {
+        return std::find(c.refs.begin(), c.refs.end(), origin) != c.refs.end();
+    });
+    return sketch::exportDxf(utf8Path, *model, state.settings.units);
 }
 
 std::unique_ptr<sketch::ISketchSolver> makeSolver()

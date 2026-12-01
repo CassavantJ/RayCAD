@@ -12,6 +12,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -75,6 +76,20 @@ sketch::Sketch withOriginIfUsed(sketch::Sketch model, const FeatureId& sketch);
 // `model` without the origin and its Fix when nothing else refers to it (what to send as a whole model, so a sketch
 // that never used its origin is stored as it was).
 sketch::Sketch withoutUnusedOrigin(sketch::Sketch model, const FeatureId& sketch);
+
+// ---------- DXF (feature gap A1) ----------
+// A DXF file read into sketch geometry (sketch.h importDxf, with what the reader reports): mm, end points that meet
+// shared (the coincidence the reader infers), entities on a layer named CONSTRUCTION as construction geometry. With
+// `freshIds` every entity gets a new random id (the reader derives ids from the file's bytes: the same file imported
+// twice into one sketch would clash).
+struct DxfRead {
+    sketch::Sketch sketch;
+    std::vector<std::string> warnings;       // what was left out or changed (the reader's lines), and the unit used
+    std::optional<UnitSystem> declaredUnits; // the unit the file declares ($INSUNITS / $MEASUREMENT) when mm or inch
+};
+Result<DxfRead> readDxf(const std::string& utf8Path, UnitSystem assumeIfUnitless, bool freshIds);
+// Writes sketch feature `sketch` of `state` as DXF (R2000) in the document's unit; the sketch's origin is left out.
+Status writeDxf(const doc::DocState& state, const FeatureId& sketch, const std::string& utf8Path);
 
 // ---------- Solving ----------
 // The sketch solver (PlaneGCS): full solves and drag sessions. Both run on workers (sketch.h).

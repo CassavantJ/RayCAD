@@ -15,6 +15,7 @@
 #include "cam_template_actions.h"
 
 #include <ray_api/recent_files.h>
+#include <ray_api/sketch_edit.h>
 
 #include <algorithm>
 #include <atomic>
@@ -621,7 +622,7 @@ Result<OpenDocument*> AppImpl::openWork(const std::string& path, JobContext& ctx
         return fail(ErrorCode::InvalidArgument, "No file name given");
     }
     const std::string ext = lowerExtension(path);
-    if (isImportExtension(ext)) {
+    if (isImportExtension(ext) || ext == ".dxf") {
         auto id = importWork(std::nullopt, path, ImportOptions{}, ctx);
         if (!id) {
             return tl::unexpected<Error>(id.error());
@@ -636,12 +637,9 @@ Result<OpenDocument*> AppImpl::openWork(const std::string& path, JobContext& ctx
             },
             ctx.cancel);
     }
-    if (ext == ".dxf") {
-        return fail(ErrorCode::InvalidArgument, "DXF files open into a sketch, which is not available yet", path);
-    }
     if (ext != std::string(store::kFileExtension)) {
         return fail(ErrorCode::InvalidArgument,
-                    "RayCAD opens .raycad documents and STEP or IGES files, not '" + fileName(path) + "'", path);
+                    "RayCAD opens .raycad documents and STEP, IGES or DXF files, not '" + fileName(path) + "'", path);
     }
     // A document this app has open already is only made active.
     const std::string key = pathKey(path);
@@ -767,6 +765,70 @@ Result<std::string> AppImpl::importWork(std::optional<std::string> documentId, c
         return tl::unexpected<Error>(target.error());
     }
     std::shared_ptr<BusyGuard> guard = *target;
+
+    // A DXF file becomes a sketch on the XY plane (feature gap A1): in the document, or in a new document in the unit
+    // the file declares. What the reader leaves out goes to the log.
+    if (lowerExtension(path) == ".dxf") {
+        const UserSettings user = settings_->get();
+        UnitSystem assumed = user.newDocumentUnits;
+        if (DocEntry* existing = guard->get()) {
+            assumed = existing->od.document->state()->settings.units;
+        }
+        auto read = sketch_edit::readDxf(path, assumed, true);
+        if (!read) {
+            return withContext(read.error(), "importing " + path);
+        }
+        for (const std::string& w : read->warnings) {
+            log(LogLevel::Warn, "api", fileName(path) + ": " + w);
+        }
+        if (read->sketch.entities.empty()) {
+            return fail(ErrorCode::InvalidArgument,
+                        "'" + fileName(path) + "' holds no lines, arcs, circles or splines RayCAD can read", path);
+        }
+        const FeatureId feature{Uuid::generate()};
+        const std::string name = options.name.empty() ? fileStem(path) : options.name;
+        doc::Command command{"feature.sketch.add",
+                             sketch_edit::sketchAddArgs(feature, name, R"({"principal":"xy"})", read->sketch),
+                             "Import " + fileName(path)};
+        doc::DocStatePtr initial;
+        auto slot = std::make_shared<JournalSlot>();
+        if (guard->get() == nullptr) {
+            initial = newDocumentState();
+            if (read->declaredUnits && *read->declaredUnits != initial->settings.units) {
+                auto adopted = std::make_shared<doc::DocState>(*initial);
+                adopted->settings.units = *read->declaredUnits;
+                adopted->settings.decimals = user.decimalsFor(*read->declaredUnits);
+                initial = std::move(adopted);
+            }
+            if (journaling()) {
+                *slot = startUnsavedJournal(initial);
+            }
+        }
+        return bridge_->call<std::string>(
+            [this, guard, command, path, slot, initial, &ctx]() -> Result<std::string> {
+                if (!pointOfNoReturn(ctx.cancel)) {
+                    return fail(ErrorCode::Cancelled, "Cancelled");
+                }
+                DocEntry* entry = guard->get();
+                if (entry == nullptr) {
+                    NewEntry e;
+                    e.title = fileStem(path);
+                    e.initial = initial;
+                    e.journal = std::move(*slot);
+                    auto created = addEntry(std::move(e));
+                    if (!created) {
+                        return tl::unexpected<Error>(created.error());
+                    }
+                    entry = *created;
+                }
+                auto executed = execute(*entry, command);
+                if (!executed) {
+                    return tl::unexpected<Error>(executed.error());
+                }
+                return entry->od.id;
+            },
+            ctx.cancel);
+    }
 
     doc::ImportRequest request;
     request.feature = FeatureId{Uuid::generate()};

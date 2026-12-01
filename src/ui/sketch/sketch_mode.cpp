@@ -1,6 +1,8 @@
 #include "sketch_mode.h"
 
 #include "../app_context.h"
+#include "../files.h"
+#include "../model/feature_tree.h"
 #include "../palette_commands.h"
 #include "../scene_controller.h"
 #include "../selection_model.h"
@@ -16,6 +18,7 @@
 #include <ray_render/viewport.h>
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QFileInfo>
 #include <QtCore/QVariantMap>
 #include <QtGui/QKeyEvent>
 
@@ -80,6 +83,12 @@ constexpr UiCommand kSketchCommands[] = {
     {"sketch.tool.offset", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Offset"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copies a chain of curves at a distance"), "O", CommandContext::Sketch, "sketch.offset"},
+    {"sketch.file.importDxf", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Import DXF"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Reads a DXF drawing into the sketch being edited, or into a new sketch on the XY plane"), "", CommandContext::Global, ""},
+    {"sketch.file.exportDxf", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Export DXF"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Writes the sketch being edited, or the selected sketch, as a DXF drawing"), "", CommandContext::Global, ""},
     {"sketch.tool.fillet", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Fillet"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Rounds the corner of two lines"), "Shift+C", CommandContext::Sketch, "sketch.fillet"},
@@ -200,10 +209,13 @@ SketchModel::SketchModel(SceneController* scene, SelectionModel* selection, Sess
 SketchModel::~SketchModel()
 {
     if (commands_) {
-        for (const char* prefix : {"sketch.tool.", "sketch.mode.", "feature.sketch.add", "view.toggleSketchGrid"})
+        for (const char* prefix :
+             {"sketch.tool.", "sketch.mode.", "sketch.file.", "feature.sketch.add", "view.toggleSketchGrid"})
             commands_->setUiHandler(QString::fromLatin1(prefix), {});
         commands_->setContextProbe({});
     }
+    if (files_)
+        files_->setSketchHooks({}, {});
     drag_.reset();
     unsubscribe();
 }
@@ -218,6 +230,7 @@ SketchModel* SketchModel::create(QQmlEngine* qml, QJSEngine*)
     UnitsObject* units = nullptr;
     ThemeObject* theme = nullptr;
     SettingsObject* settings = nullptr;
+    Files* files = nullptr;
     if (qml != nullptr) {
         const QString uri = QStringLiteral("RayCad.Ui");
         scene = qml->singletonInstance<SceneController*>(uri, QStringLiteral("Scene"));
@@ -228,13 +241,90 @@ SketchModel* SketchModel::create(QQmlEngine* qml, QJSEngine*)
         units = qml->singletonInstance<UnitsObject*>(uri, QStringLiteral("Units"));
         theme = qml->singletonInstance<ThemeObject*>(uri, QStringLiteral("Theme"));
         settings = qml->singletonInstance<SettingsObject*>(uri, QStringLiteral("AppSettings"));
+        files = qml->singletonInstance<Files*>(uri, QStringLiteral("Files"));
     }
     auto* model = new SketchModel(scene, selection, session, context);
     model->setCommands(commands);
     model->setUnits(units);
     model->setTheme(theme);
     model->setSettings(settings);
+    model->setFiles(files, qml);
     return model; // owned by the engine
+}
+
+void SketchModel::setFiles(Files* files, QQmlEngine* engine)
+{
+    if (files_)
+        files_->setSketchHooks({}, {});
+    files_ = files;
+    engine_qml_ = engine;
+    if (!files_)
+        return;
+    QPointer<SketchModel> self(this);
+    files_->setSketchHooks([self](const QString& path) { return self && self->importDxf(path); },
+                           [self]() { return self ? self->sketchToExport() : std::nullopt; });
+}
+
+bool SketchModel::importDxf(const QString& path)
+{
+    if (!active_)
+        return false;
+    api::OpenDocument* od = document();
+    const UnitSystem unit = od != nullptr ? od->document->state()->settings.units : UnitSystem::Metric;
+    auto read = api::sketch_edit::readDxf(path.toStdString(), unit, true);
+    if (!read) {
+        if (context_)
+            context_->showMessage(
+                trs("Could not read %1: %2").arg(QFileInfo(path).fileName(), qs(read.error().message)), true);
+        return true;
+    }
+    if (read->sketch.entities.empty()) {
+        if (context_)
+            context_->showMessage(
+                trs("%1 holds no lines, arcs, circles or splines RayCAD can read").arg(QFileInfo(path).fileName()),
+                true);
+        return true;
+    }
+    su::Action add;
+    add.kind = su::Action::Kind::Add;
+    add.batch.entities = std::move(read->sketch.entities);
+    add.batch.constraints = std::move(read->sketch.constraints);
+    add.label = "Import " + QFileInfo(path).fileName().toStdString();
+    apply(add);
+    if (context_) {
+        QString text = trs("Imported %1").arg(QFileInfo(path).fileName());
+        if (!read->warnings.empty())
+            text += QStringLiteral(" (") + qs(read->warnings.front()) +
+                    (read->warnings.size() > 1 ? trs("; %1 more notes in the log").arg(read->warnings.size() - 1)
+                                               : QString()) +
+                    QStringLiteral(")");
+        for (const std::string& w : read->warnings)
+            ray::log(LogLevel::Warn, "ui", QFileInfo(path).fileName().toStdString() + ": " + w);
+        context_->showMessage(text, !read->warnings.empty());
+    }
+    return true;
+}
+
+std::optional<FeatureId> SketchModel::sketchToExport() const
+{
+    if (active_ && !pending_)
+        return feature_;
+    if (active_)
+        return std::nullopt; // a new sketch with nothing in it yet
+    auto* tree = engine_qml_ ? engine_qml_->singletonInstance<FeatureTreeModel*>(QStringLiteral("RayCad.Ui"),
+                                                                                 QStringLiteral("FeatureTree"))
+                             : nullptr;
+    api::OpenDocument* od = document();
+    if (tree == nullptr || od == nullptr)
+        return std::nullopt;
+    const std::optional<FeatureId> id = tree->featureAt(tree->currentIndex());
+    if (!id)
+        return std::nullopt;
+    for (const doc::Feature& f : od->document->state()->features) {
+        if (f.id == *id && f.type == "sketch")
+            return id;
+    }
+    return std::nullopt;
 }
 
 void SketchModel::setUnits(UnitsObject* units)
@@ -309,7 +399,8 @@ void SketchModel::setCommands(CommandCatalog* commands)
                                                             : trs("The sketch tools are not available");
                                             },
                                             [self](const QString& id) { return self && self->runCommand(id); }};
-    for (const char* prefix : {"sketch.tool.", "sketch.mode.", "feature.sketch.add", "view.toggleSketchGrid"})
+    for (const char* prefix :
+         {"sketch.tool.", "sketch.mode.", "sketch.file.", "feature.sketch.add", "view.toggleSketchGrid"})
         commands_->setUiHandler(QString::fromLatin1(prefix), handler);
     // Which shortcuts work: the sketch tools' while a sketch is edited, the model tools' otherwise (ui_commands.h).
     commands_->setContextProbe(
@@ -1870,6 +1961,19 @@ QString SketchModel::commandReason(const QString& id) const
     if (id.startsWith(QLatin1String("view.toggleSketchGrid"))) // the grid and Snap to Grid
         return active_ ? QString() : trs("Open a sketch first (New Sketch)");
     api::IApp* a = app();
+    if (id == QLatin1String("sketch.file.importDxf") || id == QLatin1String("sketch.file.exportDxf")) {
+        if (files_ == nullptr || a == nullptr)
+            return trs("There is no session");
+        api::OpenDocument* od = a->active();
+        if (id == QLatin1String("sketch.file.exportDxf")) {
+            if (od == nullptr)
+                return trs("Open or create a document first");
+            return sketchToExport() ? QString() : trs("Edit or select a sketch first");
+        }
+        if (od != nullptr && od->readOnly)
+            return trs("The document is read-only");
+        return {};
+    }
     if (id == QLatin1String("feature.sketch.add") || id == QLatin1String("sketch.mode.new")) {
         if (a == nullptr)
             return trs("There is no session");
@@ -1911,6 +2015,18 @@ bool SketchModel::runCommand(const QString& id)
     }
     if (id == QLatin1String("sketch.mode.finish")) {
         finish();
+        return true;
+    }
+    if (id == QLatin1String("sketch.file.importDxf")) {
+        if (!files_)
+            return false;
+        files_->requestImport();
+        return true;
+    }
+    if (id == QLatin1String("sketch.file.exportDxf")) {
+        if (!files_)
+            return false;
+        files_->requestExport(QStringLiteral("dxf"));
         return true;
     }
     if (id == QLatin1String("sketch.tool.construction")) {

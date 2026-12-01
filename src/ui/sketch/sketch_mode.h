@@ -59,6 +59,7 @@ namespace ray::ui {
 
 class AppContext;
 class CommandCatalog;
+class Files;
 class SceneController;
 class SelectionModel;
 class Session;
@@ -145,6 +146,13 @@ public:
     bool gridSnapOn() const;
     // The grid's spacing at the middle of the view now (what is drawn and snapped to); nullopt without a view.
     std::optional<sketchui::GridSpacing> gridNow() const;
+    // Feature gap A1: DXF files go into the sketch being edited (Files' hooks), and Export DXF writes it (or the
+    // sketch selected in the tree). `tree` is looked up in `engine` when it is needed.
+    void setFiles(Files* files, QQmlEngine* engine);
+    // Adds the DXF file's geometry to the sketch being edited (one undo step); false when no sketch is edited.
+    bool importDxf(const QString& path);
+    // The sketch a DXF export writes: the one being edited, else the feature tree's current row when a sketch.
+    std::optional<FeatureId> sketchToExport() const;
 
     bool active() const { return active_; }
     bool placing() const { return placing_; }
@@ -304,6 +312,8 @@ private:
     QPointer<UnitsObject> units_;
     QPointer<ThemeObject> theme_;
     QPointer<SettingsObject> settings_;
+    QPointer<Files> files_;
+    QPointer<QQmlEngine> engine_qml_;
     bool gridDrawn_ = false; // what the overlay last drew (a change of another setting redraws nothing)
     QPointer<ViewportItem> view_;
     QList<QMetaObject::Connection> viewConnections_;

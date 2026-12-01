@@ -45,7 +45,8 @@ setup's WCS is the origin that matters there. In a sketch, the sketch's own orig
 start a line or a shape on it, or dimension from it, and that geometry is tied to the origin. **View > Sketch Grid**
 (or the grid button on the sketch toolbar) shows a grid behind the sketch; its spacing follows the zoom. **View > Snap
 to Grid** (the button beside it) sends points to the grid's crossings when nothing else is snapped to; hold **Alt**
-not to snap.
+not to snap. A DXF drawing opens as a sketch on the XY plane (File > Open or Import), or goes into the sketch being
+edited (Model > Import DXF); **Model > Export DXF** writes the sketch being edited, or the one selected in the tree.
 
 Every command is in the menus at the top left (**File**, **Edit**, **View**, the workspace's own menu and **Help**;
 **Alt** with the underlined letter opens one) and in the command palette (**Ctrl+K**, or **Search commands**).

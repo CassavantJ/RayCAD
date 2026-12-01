@@ -270,6 +270,8 @@ constexpr MenuBarEntry kMenuBar[] = {
     // Model: the Design workspace's menu (sketch, the feature tools, the direct edits, the model tree's feature).
     {"model", "sketch.mode.new", 0},
     {"model", "sketch.mode.finish", 0},
+    {"model", "sketch.file.importDxf", 0}, // feature gap A1
+    {"model", "sketch.file.exportDxf", 0},
     {"model", "model.tool.extrude", 1},
     {"model", "model.tool.revolve", 1},
     {"model", "model.tool.fillet", 1},
