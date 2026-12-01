@@ -24,6 +24,7 @@ add_executable(ray_doc_tests
     sketch_dimension_commands_test.cpp
     sketch_origin_test.cpp
     sketch_projection_test.cpp # feature gap A4
+    sketch_ellipse_test.cpp # feature gap A3
     sketch_solved_store_test.cpp
     state_test.cpp
     transform_body_test.cpp # T-077
