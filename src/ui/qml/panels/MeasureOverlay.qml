@@ -72,10 +72,11 @@ Item {
             required property bool pinned
             required property int index
             objectName: "measureLabel." + index
-            // The border (thicker, in the accent colour, while the label is live) stays clear of the text: the text sits
-            // on the panel colour only, whatever the border's width.
-            width: chipText.implicitWidth + 2 * Theme.spacingS + 2 * border.width
-            height: chipText.implicitHeight + Theme.spacingXs + 2 * border.width
+            // While a feature tool is open, the selection serves the tool: the live result would sit under its panel
+            // (peeking out beside it, unreadable); pinned results stay.
+            visible: pinned || !FeatureTool.active
+            width: chipText.implicitWidth + 2 * Theme.spacingS
+            height: chipText.implicitHeight + Theme.spacingXs
             // Just above and centred on its point, kept inside the view.
             x: Math.max(0, Math.min(root.width - width, px - width / 2))
             y: Math.max(0, Math.min(root.height - height, py - height - Theme.spacingXs))
