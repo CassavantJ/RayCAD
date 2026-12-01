@@ -9,7 +9,8 @@
 //              or top-level keyword the form cannot edit is a row saying so (FormField::Kind::Unsupported, or
 //              FormSchema::problems), never a crash or a missing field; such a property's stored value is kept.
 //   Relevance  x-relevantWhen, transitive: a field that is not relevant is hidden and not validated, and keeps its
-//   value. Numbers    text as the feature panels take it: a bare number in the display unit, a number with a unit, an
+//              value. A condition on "@name" reads a fact the host gives (setContext), not a field.
+//   Numbers    text as the feature panels take it: a bare number in the display unit, a number with a unit, an
 //              expression, parameter names, read through an ExprFn (the document's expressions; ray_api
 //              cam_operation::evaluate in the app). The value is in the schema's units (mm, degrees, seconds).
 //              Text left as loaded keeps the stored value exactly (no round trip through the display unit).
@@ -161,6 +162,10 @@ public:
     QStringList pointKeys() const;
     std::vector<std::pair<double, double>> pointsOf(const QString& key) const;
     bool isRelevant(const QString& key) const;
+    // A fact about the operation that x-relevantWhen may name as "@key" (gap B7: "sketchCurves", true when the
+    // operation has sketch curves). A field that depends on a fact not given is hidden. Changing one updates the
+    // fields.
+    void setContext(const QString& key, const QJsonValue& value);
     // The first relevant field whose text does not read or is out of range, and why.
     std::optional<std::pair<QString, QString>> firstError() const;
     // A message from outside (the API's check), shown beside `key` until the field changes or clearExternal().
@@ -201,6 +206,7 @@ private:
     std::map<QString, Entry> entries_;
     QJsonObject kept_; // loaded values of properties the form cannot edit
     std::map<QString, QString> external_;
+    std::map<QString, QJsonValue> context_; // setContext
     // A points field's coordinates typed that do not read, by key and index * 2 + axis (the stored point keeps its
     // value until they do).
     std::map<QString, std::map<int, QString>> pointEdits_;

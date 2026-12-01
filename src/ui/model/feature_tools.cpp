@@ -102,6 +102,16 @@ constexpr UiCommand kModelCommands[] = {
     {"model.tool.datumPoint", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Datum Point…"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the Datum Point panel: a point at a vertex, at coordinates, or at the centre or middle of an edge"), "", CommandContext::Model, "feature.datum_point.add"},
+    // Rib, sweep and loft.
+    {"model.tool.rib", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Rib…"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the Rib panel: sketch lines grown into walls until they meet the body"), "", CommandContext::Model, "feature.rib.add"},
+    {"model.tool.sweep", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sweep…"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the Sweep panel: a sketch's regions moved along another sketch's path"), "", CommandContext::Model, "feature.sweep.add"},
+    {"model.tool.loft", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Loft…"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the Loft panel: a solid through the regions of two or three sketches"), "", CommandContext::Model, "feature.loft.add"},
     {"model.feature.edit", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Edit Feature"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the feature selected in the model tree for editing"), "", CommandContext::Global, "feature.edit"},
@@ -171,6 +181,9 @@ constexpr ToolType kTools[] = {
     {"split_body", "splitBody", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Split Body")},
     {"datum_axis", "datumAxis", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Datum Axis")}, // feature gap B9
     {"datum_point", "datumPoint", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Datum Point")},
+    {"rib", "rib", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Rib")},
+    {"sweep", "sweep", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Sweep")},
+    {"loft", "loft", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Loft")},
 };
 
 const ToolType* toolOfType(const QString& type)
@@ -214,6 +227,12 @@ bool blendType(const QString& t)
 bool usesSketch(const QString& t)
 {
     return sweepType(t) || t == QLatin1String("hole");
+}
+
+// Rib, sweep and loft: made from sketches (their whole lines or regions; nothing is picked in the view).
+bool pathType(const QString& t)
+{
+    return t == QLatin1String("rib") || t == QLatin1String("sweep") || t == QLatin1String("loft");
 }
 
 // Feature gap 7: mirror and the patterns copy features or bodies; shell, draft and split change a body.
@@ -696,8 +715,10 @@ QString FeatureToolModel::commandReason(const QString& id) const
     const doc::DocStatePtr state = od->document->state();
     const bool hasSketch = std::any_of(state->features.begin(), state->features.end(),
                                        [](const doc::Feature& f) { return f.type == "sketch"; });
-    if (usesSketch(type) && !hasSketch)
+    if ((usesSketch(type) || pathType(type)) && !hasSketch)
         return trf("Draw a sketch first");
+    if (type == QLatin1String("rib") && state->bodies.empty())
+        return trf("There is no body yet");
     if ((blendType(type) || type == QLatin1String("hole") || gapType(type)) && state->bodies.empty())
         return trf("There is no body yet");
     return {};
@@ -1195,6 +1216,29 @@ void FeatureToolModel::defaults()
     }
     if (type_ == QLatin1String("mirror"))
         values_[QStringLiteral("plane")] = QStringLiteral("yz");
+    if (pathType(type_)) {
+        // The last sketch, and the one before it (a sweep's path, a loft's first section).
+        QString last, before;
+        for (std::size_t i = 0; i < state->features.size() && i < limit; ++i) {
+            if (state->features[i].type == "sketch" && !state->features[i].suppressed) {
+                before = last;
+                last = idText(state->features[i].id.value);
+            }
+        }
+        if (type_ == QLatin1String("rib")) {
+            values_[QStringLiteral("thickness")] = inch ? QStringLiteral("0.08 in") : QStringLiteral("2 mm");
+            values_[QStringLiteral("sides")] = QStringLiteral("both");
+            values_[QStringLiteral("flip")] = false;
+        } else if (type_ == QLatin1String("sweep")) {
+            values_[QStringLiteral("sketch")] = before.isEmpty() ? last : before;
+            values_[QStringLiteral("pathSketch")] = last;
+        } else {
+            values_[QStringLiteral("sketch")] = before.isEmpty() ? last : before;
+            values_[QStringLiteral("sketch2")] = last;
+            values_[QStringLiteral("sketch3")] = QString();
+            values_[QStringLiteral("ruled")] = false;
+        }
+    }
     if (type_ == QLatin1String("linear_pattern")) {
         values_[QStringLiteral("direction")] = QStringLiteral("x");
         values_[QStringLiteral("count")] = QStringLiteral("3");
@@ -1454,6 +1498,23 @@ void FeatureToolModel::loadFeature(const doc::Feature& f)
     }
     if (type_ == QLatin1String("mirror"))
         values_[QStringLiteral("plane")] = planeValue(p.value(QStringLiteral("plane")).toObject(), &faceRef_);
+    if (type_ == QLatin1String("rib")) {
+        values_[QStringLiteral("thickness")] = storedText(p.value(QStringLiteral("thickness")), false);
+        values_[QStringLiteral("sides")] = str("sides").isEmpty() ? QStringLiteral("both") : str("sides");
+        values_[QStringLiteral("flip")] = p.value(QStringLiteral("flip")).toBool();
+        entityPicks_ = p.value(QStringLiteral("entities")).toArray();
+    } else if (type_ == QLatin1String("sweep")) {
+        values_[QStringLiteral("pathSketch")] =
+            p.value(QStringLiteral("path")).toObject().value(QStringLiteral("sketch")).toString();
+        pathEdges_ = p.value(QStringLiteral("path")).toObject().value(QStringLiteral("edges")).toArray();
+    } else if (type_ == QLatin1String("loft")) {
+        const QJsonArray sections = p.value(QStringLiteral("sections")).toArray();
+        const char* keys[] = {"sketch", "sketch2", "sketch3"};
+        for (int i = 0; i < 3; ++i)
+            values_[QLatin1String(keys[i])] =
+                i < sections.size() ? sections.at(i).toObject().value(QStringLiteral("sketch")).toString() : QString();
+        values_[QStringLiteral("ruled")] = p.value(QStringLiteral("ruled")).toBool();
+    }
     // A pattern's direction or axis: a model axis, or the picked edge (face) kept in faceRef_.
     const auto dirValue = [&](const char* key, const char* pick) {
         const QJsonObject d = p.value(QLatin1String(key)).toObject();
@@ -2430,6 +2491,50 @@ Result<std::string> FeatureToolModel::propsJson() const
                 if (!merge)
                     p.insert(QStringLiteral("newBodies"), QJsonArray{idText(newBody_.value)});
             }
+        }
+    }
+    if (pathType(type_)) {
+        const QString body = operation == QLatin1String("new") ? idText(newBody_.value) : target;
+        if (sketch.isEmpty())
+            return fail(trf("Pick a sketch"));
+        if (type_ == QLatin1String("rib")) {
+            if (target.isEmpty())
+                return fail(trf("Pick the body the rib joins"));
+            p.insert(QStringLiteral("sketch"), sketch);
+            if (!entityPicks_.isEmpty())
+                p.insert(QStringLiteral("entities"), entityPicks_);
+            if (!setExpr(p, "thickness", QStringLiteral("thickness"), false))
+                return fail(trf("'thickness' is empty: give a length"));
+            p.insert(QStringLiteral("sides"), values_.value(QStringLiteral("sides")).toString());
+            p.insert(QStringLiteral("flip"), values_.value(QStringLiteral("flip")).toBool());
+            p.insert(QStringLiteral("target"), target);
+        } else {
+            if (operation != QLatin1String("new") && target.isEmpty())
+                return fail(trf("Pick the body to %1").arg(operation));
+            if (type_ == QLatin1String("sweep")) {
+                const QString path = values_.value(QStringLiteral("pathSketch")).toString();
+                if (!pathEdges_.isEmpty()) {
+                    p.insert(QStringLiteral("path"), QJsonObject{{QStringLiteral("edges"), pathEdges_}});
+                } else {
+                    if (path.isEmpty() || path == sketch)
+                        return fail(trf("Pick the sketch of the path (another sketch than the profile's)"));
+                    p.insert(QStringLiteral("path"), QJsonObject{{QStringLiteral("sketch"), path}});
+                }
+                p.insert(QStringLiteral("sketch"), sketch);
+            } else {
+                QJsonArray sections;
+                for (const char* key : {"sketch", "sketch2", "sketch3"}) {
+                    const QString s = values_.value(QLatin1String(key)).toString();
+                    if (!s.isEmpty())
+                        sections.append(QJsonObject{{QStringLiteral("sketch"), s}});
+                }
+                if (sections.size() < 2)
+                    return fail(trf("Pick two section sketches or more"));
+                p.insert(QStringLiteral("sections"), sections);
+                p.insert(QStringLiteral("ruled"), values_.value(QStringLiteral("ruled")).toBool());
+            }
+            p.insert(QStringLiteral("operation"), operation);
+            p.insert(QStringLiteral("target"), body);
         }
     }
     if (type_ == QLatin1String("mirror")) {

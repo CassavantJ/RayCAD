@@ -2162,6 +2162,11 @@ TEST_CASE("a pattern of an operation from the panel: previewed, added, edited aw
     REQUIRE(QTest::qWaitFor([&] { return w.op()->active(); }, kTimeoutMs));
     CHECK(pattern->valueOf(QStringLiteral("mode")).toString() == QStringLiteral("linear"));
     CHECK(pattern->valueOf(QStringLiteral("countX")).toInt() == 2);
+    // Mirror offers its axis and plane, not the grid's fields.
+    pattern->setValue(QStringLiteral("mode"), QStringLiteral("mirror"));
+    CHECK(pattern->isRelevant(QStringLiteral("axis")));
+    CHECK(pattern->isRelevant(QStringLiteral("at")));
+    CHECK_FALSE(pattern->isRelevant(QStringLiteral("countX")));
     pattern->setValue(QStringLiteral("mode"), QStringLiteral("none"));
     REQUIRE(QTest::qWaitFor([&] { return w.op()->canCommit(); }, kTimeoutMs));
     REQUIRE(w.op()->commit());
@@ -3134,10 +3139,23 @@ TEST_CASE("the operation panel's sketch row: a whole sketch, then curves picked 
     INFO("hover: " << w.op()->sketchHoverText().toStdString());
     CHECK(w.op()->sketchHoverText().contains(QStringLiteral("a line")));
     CHECK(w.find(QStringLiteral("operationSketchHint"))->property("text").toString() == w.op()->sketchHoverText());
+    // Seen from above, the sketch (on the plate's bottom, Z 0) is behind the plate: the first click says so and takes
+    // nothing, a second click in the same place takes it.
+    const auto look = [&](const char* view) {
+        REQUIRE(w.view()->setStandardView(QString::fromLatin1(view)));
+        w.view()->setCamera(w.view()->framed(w.view()->camera(), Box3{{0, 0, 0}, {40, 30, 10}}));
+        w.settle();
+    };
+    look("top");
+    w.clickScene(placeOf(0));
+    REQUIRE(
+        QTest::qWaitFor([&] { return w.op()->sketchHoverText().contains(QStringLiteral("behind the model")); }, 5000));
+    CHECK(w.op()->sketchPicks().isEmpty());
     w.clickScene(placeOf(0));
     REQUIRE(QTest::qWaitFor([&] { return w.op()->sketchPicks().size() == 1; }, 5000));
     CHECK(w.op()->sketchPicks().front().toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("1")));
-    // Shift+click on the next: the rest of the chain.
+    // From below it is in front: one click takes it. Shift+click on the next: the rest of the chain.
+    look("bottom");
     const QPointF next = placeOf(1);
     for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
         QMouseEvent e(type, next, w.window()->mapToGlobal(next), Qt::LeftButton,
@@ -3145,7 +3163,17 @@ TEST_CASE("the operation panel's sketch row: a whole sketch, then curves picked 
         QGuiApplication::sendEvent(w.window(), &e);
     }
     QCoreApplication::processEvents();
-    CHECK(w.op()->sketchPicks().front().toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("4")));
+    CHECK(QTest::qWaitFor(
+        [&] {
+            return w.op()
+                ->sketchPicks()
+                .front()
+                .toMap()
+                .value(QStringLiteral("text"))
+                .toString()
+                .contains(QStringLiteral("4"));
+        },
+        5000));
     w.shot(QStringLiteral("b7_sketch_curves_picked"));
     // The point, by its marker: in, then out again.
     QQuickItem* marker = w.shown(QStringLiteral("operationSketchMarker.4"));

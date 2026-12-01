@@ -28,9 +28,16 @@ Kind kindOf(const QString& path)
     if (suffix == QLatin1String("raycad"))
         return Kind::Document;
     if (suffix == QLatin1String("step") || suffix == QLatin1String("stp") || suffix == QLatin1String("p21") ||
-        suffix == QLatin1String("iges") || suffix == QLatin1String("igs") || suffix == QLatin1String("dxf"))
+        suffix == QLatin1String("iges") || suffix == QLatin1String("igs") || suffix == QLatin1String("dxf") ||
+        suffix == QLatin1String("stl"))
         return Kind::Import;
     return Kind::Unknown;
+}
+
+// An STL mesh (feature gap B17): it has no units, so the user is asked for them.
+bool isStl(const QString& path)
+{
+    return QFileInfo(path).suffix().compare(QLatin1String("stl"), Qt::CaseInsensitive) == 0;
 }
 
 QString fromUtf8(const std::string& s)
@@ -123,18 +130,19 @@ bool Files::available() const
 
 QStringList Files::openFilters() const
 {
-    return {tr("RayCAD, STEP, IGES and DXF files (*.raycad *.step *.stp *.p21 *.iges *.igs *.dxf)"),
+    return {tr("RayCAD, STEP, IGES, STL and DXF files (*.raycad *.step *.stp *.p21 *.iges *.igs *.stl *.dxf)"),
             tr("RayCAD documents (*.raycad)"),
             tr("STEP files (*.step *.stp *.p21)"),
             tr("IGES files (*.iges *.igs)"),
+            tr("STL meshes (*.stl)"),
             tr("DXF drawings (*.dxf)"),
             tr("All files (*)")};
 }
 
 QStringList Files::importFilters() const
 {
-    return {tr("STEP, IGES and DXF files (*.step *.stp *.p21 *.iges *.igs *.dxf)"), tr("DXF drawings (*.dxf)"),
-            tr("All files (*)")};
+    return {tr("STEP, IGES, STL and DXF files (*.step *.stp *.p21 *.iges *.igs *.stl *.dxf)"), tr("STL meshes (*.stl)"),
+            tr("DXF drawings (*.dxf)"), tr("All files (*)")};
 }
 
 QStringList Files::documentFilters() const
@@ -252,7 +260,7 @@ bool Files::handleAction(const QString& actionId, const QString& argsJson)
         if (path.isEmpty())
             requestImport();
         else
-            importFile(path);
+            importFile(path, args.value(QStringLiteral("units")).toString());
     } else if (actionId.startsWith(QLatin1String("file.export"))) {
         const QString kind = actionId == QLatin1String("file.exportIges")  ? QStringLiteral("iges")
                              : actionId == QLatin1String("file.exportStl") ? QStringLiteral("stl")
@@ -376,24 +384,104 @@ bool Files::openPaths(const QStringList& rawPaths)
     }
     if (first.isEmpty()) {
         const QString name = QFileInfo(paths.constFirst()).fileName();
-        showError(paths.size() == 1 ? tr("%1 is not a RayCAD, STEP or IGES file.").arg(name)
-                                    : tr("None of these files is a RayCAD, STEP or IGES file."));
+        showError(paths.size() == 1 ? tr("%1 is not a RayCAD, STEP, IGES or STL file.").arg(name)
+                                    : tr("None of these files is a RayCAD, STEP, IGES or STL file."));
         return false;
     }
     if (context_)
         context_->dismissMessage();
     if (!skipped.isEmpty())
-        showError(
-            tr("Not opened (open RayCAD documents one at a time; STEP and IGES files are imported into the first): "
-               "%1")
-                .arg(skipped.join(QStringLiteral(", "))));
-    // B10: the file opens in a tab of its own; the documents already open stay open.
-    startOpen(first, imports, {});
+        showError(tr("Not opened (open RayCAD documents one at a time; STEP, IGES and STL files are imported into the "
+                     "first): %1")
+                      .arg(skipped.join(QStringLiteral(", "))));
+    // B10: the file opens in a tab of its own; the documents already open stay open. STL files have no units: asked
+    // first (B17).
+    withStlUnits(QStringList{first} + imports, [this, first, imports](const QString& units) {
+        if (isStl(first))
+            startStlOpen(first, imports, {}, units);
+        else
+            startOpen(first, imports, {}, {}, {}, units);
+    });
     return true;
 }
 
+void Files::withStlUnits(const QStringList& paths, std::function<void(const QString&)> then)
+{
+    QStringList names;
+    for (const QString& p : paths) {
+        if (isStl(p))
+            names << QFileInfo(p).fileName();
+    }
+    if (names.isEmpty()) {
+        then(QString());
+        return;
+    }
+    stlPrompt_ = StlPrompt{names.join(QStringLiteral(", ")), std::move(then)};
+    emit stlUnitsPromptChanged();
+}
+
+void Files::answerStlUnits(const QString& units)
+{
+    if (!stlPrompt_)
+        return;
+    StlPrompt p = std::move(*stlPrompt_);
+    stlPrompt_.reset();
+    emit stlUnitsPromptChanged();
+    if (units == QLatin1String("mm") || units == QLatin1String("inch"))
+        p.then(units);
+    else
+        setStatus(tr("Import cancelled"));
+}
+
+void Files::startStlOpen(const QString& path, QStringList importAfter, std::string replaceId, QString units)
+{
+    api::IApp* a = app();
+    if (a == nullptr)
+        return;
+    const QString name = QFileInfo(path).fileName();
+    QJsonObject args;
+    args.insert(QStringLiteral("path"), path);
+    args.insert(QStringLiteral("units"), units == QLatin1String("inch") ? units : QStringLiteral("mm"));
+    args.insert(QStringLiteral("newDocument"), true);
+    const QByteArray json = QJsonDocument(args).toJson(QJsonDocument::Compact);
+    JobHandle<api::ActionResult> job = a->actions().invoke(
+        "file.import", std::string_view(json.constData(), static_cast<std::size_t>(json.size())), api::Caller::User);
+    setStatus(tr("Opening %1…").arg(name));
+    session_->refreshJobs();
+    QPointer<Files> self(this);
+    job.then([self, name, importAfter, replaceId, units](Result<api::ActionResult> done) {
+        if (!self)
+            return;
+        if (!done) {
+            if (done.error().code == ErrorCode::Cancelled) {
+                self->setStatus(tr("Opening cancelled"));
+                return;
+            }
+            const QString message = tr("Could not open %1: %2").arg(name, errorText(done.error()));
+            self->showError(message);
+            emit self->openFailed(message);
+            return;
+        }
+        const QJsonObject result = QJsonDocument::fromJson(QByteArray::fromStdString(done->resultJson)).object();
+        api::IApp* a = self->app();
+        api::OpenDocument* od =
+            a != nullptr ? a->findDocument(toUtf8(result.value(QStringLiteral("document")).toString())) : nullptr;
+        if (od == nullptr)
+            return;
+        if (self->session_)
+            self->session_->noteInStatus(od->id, units == QLatin1String("inch")
+                                                     ? tr("inches, the unit chosen for %1").arg(name)
+                                                     : tr("millimetres, the unit chosen for %1").arg(name));
+        if (!replaceId.empty() && replaceId != od->id)
+            self->closeDocument(replaceId);
+        if (!importAfter.isEmpty())
+            self->importChain(od->id, importAfter, units);
+        emit self->opened(fromUtf8(od->title));
+    });
+}
+
 void Files::startOpen(const QString& path, QStringList importAfter, std::string replaceId, Opened onOpened,
-                      MakeJob make)
+                      MakeJob make, QString stlUnits)
 {
     api::IApp* a = app();
     if (a == nullptr)
@@ -416,47 +504,47 @@ void Files::startOpen(const QString& path, QStringList importAfter, std::string 
     emit busyChanged();
     QPointer<Files> self(this);
     const bool recovering = static_cast<bool>(make);
-    openJob_.then(
-        [self, serial, name, path, recovering, importAfter, replaceId, onOpened](Result<api::OpenDocument*> result) {
-            if (!self || serial != self->openSerial_)
-                return; // cancelled (Esc) or superseded: the late result is dropped
-            self->openFinished();
-            if (!result) {
-                if (result.error().code == ErrorCode::Cancelled) {
-                    self->setStatus(tr("Opening cancelled"));
-                    return;
-                }
-                // A file with journalled changes from a session that ended unexpectedly opens only after they were
-                // recovered or discarded: offer exactly that.
-                if (!recovering && result.error().code == ErrorCode::Locked && self->session_ &&
-                    self->session_->offerRecoveryFor(path)) {
-                    self->setStatus(tr("%1 has unsaved changes from a session that ended unexpectedly").arg(name));
-                    return;
-                }
-                const QString message = recovering ? tr("Could not recover %1: %2").arg(name, errorText(result.error()))
-                                                   : tr("Could not open %1: %2").arg(name, errorText(result.error()));
-                self->showError(message);
-                emit self->openFailed(message);
+    openJob_.then([self, serial, name, path, recovering, importAfter, replaceId, onOpened,
+                   stlUnits](Result<api::OpenDocument*> result) {
+        if (!self || serial != self->openSerial_)
+            return; // cancelled (Esc) or superseded: the late result is dropped
+        self->openFinished();
+        if (!result) {
+            if (result.error().code == ErrorCode::Cancelled) {
+                self->setStatus(tr("Opening cancelled"));
                 return;
             }
-            api::OpenDocument* od = *result;
-            // A STEP or IGES file opened as a new document takes the length unit it declares (IApp::open), which may
-            // not be the default for new documents: the status line says which.
-            if (!recovering && kindOf(path) == Kind::Import && od->document && self->session_) {
-                const bool metric = od->document->state()->settings.units == UnitSystem::Metric;
-                self->session_->noteInStatus(od->id, metric ? tr("millimetres, the unit %1 declares").arg(name)
-                                                            : tr("inches, the unit %1 declares").arg(name));
+            // A file with journalled changes from a session that ended unexpectedly opens only after they were
+            // recovered or discarded: offer exactly that.
+            if (!recovering && result.error().code == ErrorCode::Locked && self->session_ &&
+                self->session_->offerRecoveryFor(path)) {
+                self->setStatus(tr("%1 has unsaved changes from a session that ended unexpectedly").arg(name));
+                return;
             }
-            // The shell shows one document: the one this open replaces goes now that the new one is there.
-            if (!replaceId.empty() && replaceId != od->id)
-                self->closeDocument(replaceId);
-            if (!importAfter.isEmpty())
-                self->importChain(od->id, importAfter);
-            const QString title = fromUtf8(od->title);
-            emit self->opened(title);
-            if (onOpened)
-                onOpened(od);
-        });
+            const QString message = recovering ? tr("Could not recover %1: %2").arg(name, errorText(result.error()))
+                                               : tr("Could not open %1: %2").arg(name, errorText(result.error()));
+            self->showError(message);
+            emit self->openFailed(message);
+            return;
+        }
+        api::OpenDocument* od = *result;
+        // A STEP or IGES file opened as a new document takes the length unit it declares (IApp::open), which may
+        // not be the default for new documents: the status line says which.
+        if (!recovering && kindOf(path) == Kind::Import && od->document && self->session_) {
+            const bool metric = od->document->state()->settings.units == UnitSystem::Metric;
+            self->session_->noteInStatus(od->id, metric ? tr("millimetres, the unit %1 declares").arg(name)
+                                                        : tr("inches, the unit %1 declares").arg(name));
+        }
+        // The shell shows one document: the one this open replaces goes now that the new one is there.
+        if (!replaceId.empty() && replaceId != od->id)
+            self->closeDocument(replaceId);
+        if (!importAfter.isEmpty())
+            self->importChain(od->id, importAfter, stlUnits);
+        const QString title = fromUtf8(od->title);
+        emit self->opened(title);
+        if (onOpened)
+            onOpened(od);
+    });
 }
 
 void Files::openFinished()
@@ -476,7 +564,7 @@ void Files::onJobAbandoned(qint64 id)
     setStatus(tr("Opening cancelled"));
 }
 
-void Files::importChain(std::string documentId, QStringList paths)
+void Files::importChain(std::string documentId, QStringList paths, QString stlUnits)
 {
     api::IApp* a = app();
     api::OpenDocument* od = a != nullptr ? a->findDocument(documentId) : nullptr;
@@ -484,19 +572,35 @@ void Files::importChain(std::string documentId, QStringList paths)
         return;
     const QString path = paths.takeFirst();
     const QString name = QFileInfo(path).fileName();
-    JobHandle<std::monostate> job = a->importFile(*od, toUtf8(path));
-    session_->refreshJobs();
     QPointer<Files> self(this);
-    job.then([self, documentId, paths, name](Result<std::monostate> done) {
+    auto finish = [self, documentId, paths, name, stlUnits](const Error* error) {
         if (!self)
             return;
-        if (!done && done.error().code != ErrorCode::Cancelled)
-            self->showError(tr("Could not import %1: %2").arg(name, errorText(done.error())));
-        else if (done)
-            self->setStatus(tr("Imported %1").arg(name));
-        if (done)
-            self->importChain(documentId, paths);
-    });
+        if (error != nullptr) {
+            if (error->code != ErrorCode::Cancelled)
+                self->showError(tr("Could not import %1: %2").arg(name, errorText(*error)));
+            return;
+        }
+        self->setStatus(tr("Imported %1").arg(name));
+        self->importChain(documentId, paths, stlUnits);
+    };
+    if (isStl(path)) {
+        // An STL file goes through the file.import action, which takes its unit (B17).
+        QJsonObject args;
+        args.insert(QStringLiteral("path"), path);
+        args.insert(QStringLiteral("document"), fromUtf8(documentId));
+        args.insert(QStringLiteral("units"), stlUnits == QLatin1String("inch") ? stlUnits : QStringLiteral("mm"));
+        const QByteArray json = QJsonDocument(args).toJson(QJsonDocument::Compact);
+        JobHandle<api::ActionResult> job = a->actions().invoke(
+            "file.import", std::string_view(json.constData(), static_cast<std::size_t>(json.size())),
+            api::Caller::User);
+        session_->refreshJobs();
+        job.then([finish](Result<api::ActionResult> done) { finish(done ? nullptr : &done.error()); });
+        return;
+    }
+    JobHandle<std::monostate> job = a->importFile(*od, toUtf8(path));
+    session_->refreshJobs();
+    job.then([finish](Result<std::monostate> done) { finish(done ? nullptr : &done.error()); });
 }
 
 // ---------- the current document ----------
@@ -587,7 +691,7 @@ void Files::requestImport()
         emit importDialogRequested();
 }
 
-void Files::importFile(const QString& pathOrUrl)
+void Files::importFile(const QString& pathOrUrl, const QString& stlUnits)
 {
     const QString path = localPath(pathOrUrl);
     api::OpenDocument* od = session_ ? session_->activeDocument() : nullptr;
@@ -596,7 +700,16 @@ void Files::importFile(const QString& pathOrUrl)
         return;
     }
     if (kindOf(path) != Kind::Import) {
-        showError(tr("%1 is not a STEP, IGES or DXF file.").arg(QFileInfo(path).fileName()));
+        showError(tr("%1 is not a STEP, IGES, STL or DXF file.").arg(QFileInfo(path).fileName()));
+        return;
+    }
+    if (isStl(path)) {
+        const std::string id = od->id;
+        if (stlUnits == QLatin1String("mm") || stlUnits == QLatin1String("inch")) {
+            importChain(id, {path}, stlUnits); // the caller (the palette, a script) gave the unit
+            return;
+        }
+        withStlUnits({path}, [this, id, path](const QString& units) { importChain(id, {path}, units); });
         return;
     }
     // A DXF drawing goes into the sketch being edited; otherwise it becomes a new sketch on the XY plane.

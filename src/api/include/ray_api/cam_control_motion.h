@@ -31,6 +31,7 @@
 #include <ray/api.h>
 
 #include <array>
+#include <cstdint>
 #include <string_view>
 #include <vector>
 
@@ -44,7 +45,10 @@ CornerStyle cornerStyleOf(std::string_view dialect);
 // `path` with cutter compensation by `radius` (mm) applied to its compensated runs (see the header). radius <= 0, or no
 // move with compensation: the path as it is. Moves keep their kind, role, feed and flags; corner moves added are copies
 // of the move before the corner with their own end.
-cam::Toolpath compensate(const cam::Toolpath& path, double radiusMm, CornerStyle style);
+// `source` (optional): for every move of the result, the index of the move of `path` it comes from (a corner's added
+// moves: the move after the corner); left empty when the result is `path` itself.
+cam::Toolpath compensate(const cam::Toolpath& path, double radiusMm, CornerStyle style,
+                         std::vector<std::uint32_t>* source = nullptr);
 
 enum class RapidMode { Straight, Dogleg };
 // The machine's rapid mode (MachineDef::rapidMode "straight" or "dogleg"); `known` is false when it says nothing (then
@@ -55,6 +59,8 @@ RapidMode rapidModeOf(const lib::MachineDef& machine, bool* known = nullptr);
 std::vector<std::array<double, 3>> rapidPath(const std::array<double, 3>& from, const std::array<double, 3>& to,
                                              const lib::MachineDef& machine, RapidMode mode);
 // `path` with every Rapid move split at the corners of its dogleg (mode Dogleg); Straight: the path as it is.
-cam::Toolpath expandRapids(const cam::Toolpath& path, const lib::MachineDef& machine, RapidMode mode);
+// `source` as compensate's (a rapid's pieces: that rapid).
+cam::Toolpath expandRapids(const cam::Toolpath& path, const lib::MachineDef& machine, RapidMode mode,
+                           std::vector<std::uint32_t>* source = nullptr);
 
 } // namespace ray::api::cam_control

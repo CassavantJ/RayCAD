@@ -108,7 +108,7 @@ Repository paths are relative to the root.
 | Cosmetic or modelled threads | Y (cosmetic) | Y (both) | NC | Partial: spec stored; thread not modelled; no thread display found | `hole_feature.h` |
 | Shell, draft | Y | Y | NC-b | Absent. Deliberately v1.x. A draft angle exists on extrude only. | `PLAN.md` 0.2 row 3 |
 | Linear and circular pattern, mirror feature | Y | Y | NC | Absent. Deliberately v1.x. | `PLAN.md` 0.2 row 3, 12 |
-| Rib, loft, sweep | Y | Y | NC-b | Absent. Not planned; surfacing is a brief non-goal. | `BRIEF.md` |
+| Rib, loft, sweep | Y | Y | NC-b | Being built: solid rib, sweep along a path and loft between sections (join, cut, intersect, new body). These are solid features, not surfacing; the brief's non-goal is industrial-design surfacing only, and the owner asked for them. | `BRIEF.md` (non-goals), `src/doc/features/sweep_features.h` |
 | Datum planes | Y | Y | NC | Partial: offset from a principal plane, datum or face, with flip. No angled, three-point or mid-plane planes; no datum axes or points. | `src/doc/features/datum_plane_feature.h` |
 | Parameters and expressions | Y | NC-b | N-b | Present: parameter table, expressions in dimensions, features and operation fields | `model.parameters`, `src/doc/expr.cpp`, `docs/operation_types.md` |
 | Configurations or design tables | Y | NC-b | N-b | Absent. Deliberately v2. | `BRIEF.md` CAD table |
@@ -224,7 +224,7 @@ operation types exist in `src/cam/ops/`.
 | Smoothing codes in the post | NC | NC | NC | Present: a property in every shipped post (Haas G187, Mazak G61.1 or G05 P2, FANUC G05.1 Q1 or G08 P1, generic ISO G64 with an optional P tolerance, or G61); all unverified on a control | `resources/library/posts/*.post.js` |
 | Operation order | NC-b | P (hole templates group by tool) | NC-b | Present: move up and down, sort by tool with a warning on avoidable tool changes (gap B6) | `cam.tree.sortByTool`, `src/api/cam_sort.cpp` |
 | Duplicate, copy and paste an operation | NC-b | NC-b | NC-b | Present (gap 5): operations and setups, one undo step each | `cam.operation.paste`, `cam.setup.paste` |
-| Pattern or transform of operations | NC-b | NC-b | NC-b | Present: an operation's toolpath repeated on a grid or round a centre (the Repeat section of the operation panel); no mirror | `OpPattern` in `include/ray/cam.h`, `src/cam/pattern.h` |
+| Pattern or transform of operations | NC-b | NC-b | NC-b | Present: an operation's toolpath repeated on a grid or round a centre, or mirrored (a second toolpath the operation generates on the reflected geometry, cut the same way round); the Repeat section of the operation panel | `OpPattern` in `include/ray/cam.h`, `src/cam/pattern.h` |
 | Toolpath trim or edit | NC | P (Ext) | Y | Absent | none found |
 | Rest material within a setup | Y | Y | Y | Partial: only stock from an earlier setup is known; operations in one setup do not see each other's cuts. Rest machining is v2 in the brief. | `docs/operation_types.md` "Known limits", `src/cam/ops/adaptive2d/engine.h` |
 | Feed optimisation by material removal | P | P (Ext) | Y | Absent. Deliberately Later. | `BRIEF.md` |

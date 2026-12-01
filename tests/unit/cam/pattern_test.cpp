@@ -271,3 +271,70 @@ TEST_CASE("a pattern is stored with the operation, in its hash, and made by the 
                                     R"({"id":")" + id('c', 1) + R"(","pattern":{"mode":"linear","countX":2}})"));
     CHECK_THAT(refused.message, ContainsSubstring("pitchX"));
 }
+
+// Mirror: the type generates the second toolpath on the reflected geometry, so it cuts the mirrored rectangle in the
+// same direction as the first (a reflected toolpath would run the other way round).
+TEST_CASE("a mirror pattern: the type generates the mirrored copy, cut the same way round", "[cam][pattern]")
+{
+    Env e;
+    auto plain = e.generate();
+    REQUIRE(plain);
+    const std::size_t one = (*plain)->moves.size();
+    // The box is 100 wide: mirrored across X at 50 the rectangle from (10, 10) to (30, 20) goes to (70..90, 10..20).
+    e.state = exec(e.state, command("cam.operation.edit", R"({"id":")" + id('c', 1) +
+                                                              R"(","pattern":{"mode":"mirror","axis":"x","at":50}})"));
+    const Operation& op = e.state->cam->operations.at(opId(1));
+    REQUIRE(op.pattern.has_value());
+    CHECK(op.pattern->mode == OpPattern::Mode::Mirror);
+    CHECK(op.pattern->mirrorAt == 50);
+    auto back = doc::camjson::readOperation(doc::camjson::toJson(op),
+                                            doc::camjson::Source{doc::camjson::Source::Kind::Stored, "test"});
+    REQUIRE(back);
+    REQUIRE(back->pattern.has_value());
+    CHECK(back->pattern->mode == OpPattern::Mode::Mirror);
+    CHECK(back->pattern->mirrorAt == 50);
+    auto made = e.generate();
+    REQUIRE(made);
+    CHECK((*made)->inputHash != (*plain)->inputHash);
+    const auto& all = (*made)->moves;
+    REQUIRE(all.size() > one);
+    // The signed area the cutting moves sweep round (shoelace over their end points), per half.
+    const auto turning = [](const std::vector<Move>& moves, std::size_t from, std::size_t to, double* minX,
+                            double* maxX) {
+        double area = 0;
+        bool have = false;
+        double px = 0, py = 0;
+        *minX = 1e9;
+        *maxX = -1e9;
+        for (std::size_t k = from; k < to; ++k) {
+            const Move& m = moves[k];
+            if (m.role != MoveRole::Cut)
+                continue;
+            const double x = toMm(m.x), y = toMm(m.y);
+            *minX = std::min(*minX, x);
+            *maxX = std::max(*maxX, x);
+            if (have)
+                area += px * y - x * py;
+            px = x;
+            py = y;
+            have = true;
+        }
+        return area;
+    };
+    double lo1 = 0, hi1 = 0, lo2 = 0, hi2 = 0;
+    const double a1 = turning(all, 0, one, &lo1, &hi1);
+    const double a2 = turning(all, one, all.size(), &lo2, &hi2);
+    CHECK(hi1 < 50);
+    CHECK(lo2 > 50);
+    CHECK(lo2 == Catch::Approx(100 - hi1).margin(1e-3));
+    CHECK(a1 != 0);
+    CHECK((a1 > 0) == (a2 > 0)); // the same way round: climb stays climb
+    // The first half is the toolpath as generated alone.
+    for (std::size_t k = 0; k < one; ++k)
+        CHECK(
+            (all[k].x == (*plain)->moves[k].x && all[k].y == (*plain)->moves[k].y && all[k].z == (*plain)->moves[k].z));
+    bool warned = false;
+    for (const std::string& w : (*made)->warnings)
+        warned = warned || w.find("mirrored copy") != std::string::npos;
+    CHECK(warned);
+}

@@ -252,7 +252,8 @@ Item {
 
                 // Sketch and picks.
                 ChoiceRow {
-                    visible: root.sweep || root.type === "hole"
+                    visible: root.sweep || root.type === "hole" || root.type === "rib" || root.type === "sweep"
+                             || root.type === "loft"
                     key: "sketch"
                     label: qsTr("Sketch")
                     choices: FeatureTool.active ? root.sketchChoices() : []
@@ -263,9 +264,54 @@ Item {
                                  || (root.type === "datum_plane" && root.values["base"] === "face"))
                 }
 
+                // Rib, sweep and loft.
+                ChoiceRow {
+                    visible: root.type === "sweep"
+                    key: "pathSketch"
+                    label: qsTr("Path sketch")
+                    choices: root.type === "sweep" ? root.sketchChoices() : []
+                }
+                ChoiceRow {
+                    visible: root.type === "loft"
+                    key: "sketch2"
+                    label: qsTr("Next section")
+                    choices: root.type === "loft" ? root.sketchChoices() : []
+                }
+                ChoiceRow {
+                    visible: root.type === "loft"
+                    key: "sketch3"
+                    label: qsTr("Last section")
+                    choices: root.type === "loft" ? [{ value: "", text: qsTr("None") }].concat(root.sketchChoices()) : []
+                }
+                SwitchRow {
+                    visible: root.type === "loft"
+                    key: "ruled"
+                    text: qsTr("Straight between sections")
+                }
+                FieldRow {
+                    visible: root.type === "rib"
+                    key: "thickness"
+                    label: qsTr("Thickness")
+                }
+                ChoiceRow {
+                    visible: root.type === "rib"
+                    key: "sides"
+                    label: qsTr("Sides")
+                    choices: [
+                        { value: "both", text: qsTr("Both sides of the sketch") },
+                        { value: "first", text: qsTr("First side") },
+                        { value: "second", text: qsTr("Second side") }
+                    ]
+                }
+                SwitchRow {
+                    visible: root.type === "rib"
+                    key: "flip"
+                    text: qsTr("Grow the other way")
+                }
+
                 // Extrude and revolve.
                 ChoiceRow {
-                    visible: root.sweep
+                    visible: root.sweep || root.type === "sweep" || root.type === "loft"
                     key: "operation"
                     label: qsTr("Operation")
                     choices: [
@@ -276,8 +322,9 @@ Item {
                     ]
                 }
                 ChoiceRow {
-                    visible: (root.sweep && root.values["operation"] !== "new") || root.type === "hole"
-                             || root.type === "split_body"
+                    visible: ((root.sweep || root.type === "sweep" || root.type === "loft")
+                              && root.values["operation"] !== "new") || root.type === "hole"
+                             || root.type === "split_body" || root.type === "rib"
                     key: "target"
                     label: qsTr("Body")
                     choices: FeatureTool.active ? root.bodyChoices() : []

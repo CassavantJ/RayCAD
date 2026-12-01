@@ -321,6 +321,8 @@ private:
     QJsonArray edges_;             // TopoRef JSON objects: the stored ones kept (editing), then the selected ones
     std::vector<Vec3> edgePoints_; // where each selected edge was picked (for the radius handle)
     QJsonObject faceRef_;          // datum plane on a face
+    QJsonArray entityPicks_;       // a rib's lines (kept from its props; empty: every line of the sketch)
+    QJsonArray pathEdges_;         // a sweep's path of model edges (kept from its props)
     std::uint64_t edgeSerial_ = 0;
     bool edgesPending_ = false; // model.reference answers for the picked edges still to come
 

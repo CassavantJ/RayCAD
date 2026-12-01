@@ -198,6 +198,13 @@ constexpr CommandText kCommandTexts[] = {
     {"feature.datum_point.add", "Datum Point",
      "Adds a point at a vertex, at coordinates, at the centre of a round edge or the middle of an edge", "Model"},
     {"feature.datum_point.edit", "Edit Datum Point", "Changes what a datum point is made from", "Model"},
+    // Rib, sweep and loft.
+    {"feature.rib.add", "Rib", "Grows sketch lines into walls of a thickness until they meet the body", "Model"},
+    {"feature.rib.edit", "Edit Rib", "Changes a rib's lines, thickness, sides or direction", "Model"},
+    {"feature.sweep.add", "Sweep", "Moves sketch regions along a path of sketch curves or model edges", "Model"},
+    {"feature.sweep.edit", "Edit Sweep", "Changes a sweep's profile, path or operation", "Model"},
+    {"feature.loft.add", "Loft", "A solid through two or more sketch regions in order", "Model"},
+    {"feature.loft.edit", "Edit Loft", "Changes a loft's sections or operation", "Model"},
     {"feature.resize_hole.add", "Resize Hole", "Gives a hole a new diameter, by any face of its bore", "Model"},
     {"feature.resize_hole.edit", "Edit Resize Hole", "Changes a hole resize's hole or diameter", "Model"},
     {"sketch.set", "Replace Sketch", "Replaces the whole model of a sketch (and optionally its plane)", "Sketch"},
@@ -1067,8 +1074,13 @@ Status registerBuiltinActions(AppImpl& app)
         }
     }
     {
-        Value path = prop("string", "STEP or IGES file (UTF-8)");
+        Value path = prop("string", "STEP, IGES or STL file (UTF-8)");
         path.set("minLength", Value::integer(1));
+        // Feature gap B17: an STL file has no units; it becomes a reference mesh (moved, measured, used as stock).
+        Value units = Value::object({{"enum", Value::array({Value::string("mm"), Value::string("inch")})},
+                                     {"default", Value::string("mm")},
+                                     {"description", Value::string("STL only: the unit of the file's numbers")}});
+        Value newDocument = prop("boolean", "Import into a new document even when one is open");
         Value heal = Value::object(
             {{"enum", Value::array({Value::string("none"), Value::string("reader"), Value::string("full")})},
              {"description", Value::string("Healing; full when omitted")}});
@@ -1078,9 +1090,11 @@ Status registerBuiltinActions(AppImpl& app)
         Value name = prop("string", "Feature name; \"Import <file name>\" when omitted");
         name.set("minLength", Value::integer(1));
         st = add(ActionInfo{"file.import", "Import...", "File",
-                            "Imports a STEP or IGES file into the document as one import feature (a new document when "
-                            "none is open)",
+                            "Imports a STEP, IGES or STL file into the document as one import feature (a new document "
+                            "when none is open)",
                             schemaOf(Value::object({{"path", std::move(path)},
+                                                    {"units", std::move(units)},
+                                                    {"newDocument", std::move(newDocument)},
                                                     {"heal", std::move(heal)},
                                                     {"role", std::move(role)},
                                                     {"name", std::move(name)},
@@ -1097,7 +1111,14 @@ Status registerBuiltinActions(AppImpl& app)
                      options.role =
                          args->stringOr("role", "part") == "fixture" ? doc::Body::Role::Fixture : doc::Body::Role::Part;
                      options.name = args->stringOr("name", "");
-                     auto id = app.importWork(args->stringOr("document", ""), args->stringOr("path", ""), options, ctx);
+                     if (args->stringOr("units", "mm") == "inch") {
+                         options.stlUnits = UnitSystem::Inch;
+                     }
+                     const Value* fresh = args->find("newDocument");
+                     const bool newDocument = fresh != nullptr && fresh->isBool() && fresh->asBool();
+                     auto id = app.importWork(newDocument ? std::nullopt
+                                                          : std::optional<std::string>(args->stringOr("document", "")),
+                                              args->stringOr("path", ""), options, ctx);
                      if (!id) {
                          return tl::unexpected<Error>(id.error());
                      }

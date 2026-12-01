@@ -735,3 +735,48 @@ TEST_CASE("the colour map cuts a triangle where it crosses the tolerance: no ban
     CHECK(area(g4) + area(w4) + area(l4) == Catch::Approx(0.5).margin(1e-6));
     CHECK(g4.normals.size() == g4.positions.size());
 }
+
+TEST_CASE("the comparison works on a copy of the stock: where it took it, seeks meanwhile, cancel", "[sim][compare]")
+{
+    Job j;
+    buildJob(j, "-14.225 mm");
+    const auto path = j.generate(ct::opId(1));
+    const SetupId setup = j.state->cam->setups.at(0).id;
+    JobContext ctx;
+    cs::SimSession session(*j.env.jobs);
+    auto r = session.run(requestFor(j, setup, {path}, 0.2), ctx);
+    REQUIRE(r);
+    const cs::RunResult& res = **r;
+    // At the run's end, then at its start: each where the timeline was.
+    auto atEnd = session.deviation(0.05, 2.0, ctx);
+    REQUIRE(atEnd);
+    CHECK(res.timeline.secondsAt(atEnd->position) == Catch::Approx(res.timeline.totalSec));
+    REQUIRE(session.seek(res.timeline.start(), cs::MeshAsk{res.first.version, true, 400'000, 0}));
+    auto atStart = session.deviation(0.05, 2.0, ctx);
+    REQUIRE(atStart);
+    CHECK(res.timeline.secondsAt(atStart->position) == 0);
+    CHECK(atStart->maxLeftover >= atEnd->maxLeftover); // nothing cut yet: at least as much left
+    // Seeks while a comparison runs on another thread: every one goes through; the comparison is of a place the
+    // timeline was at.
+    std::optional<Result<cs::SimSession::Deviation>> during;
+    std::thread worker([&] {
+        JobContext c;
+        during = session.deviation(0.05, 2.0, c);
+    });
+    for (int i = 0; i < 6; ++i) {
+        auto f = session.seek(i % 2 == 0 ? res.timeline.end() : res.timeline.start(), cs::MeshAsk{0, true, 400'000, 0});
+        CHECK(f.has_value());
+    }
+    worker.join();
+    REQUIRE(during.has_value());
+    REQUIRE(during->has_value());
+    const double sec = res.timeline.secondsAt((*during)->position);
+    CHECK((sec == 0 || sec == Catch::Approx(res.timeline.totalSec)));
+    // Cancelled: no comparison.
+    CancelSource source;
+    source.cancel();
+    JobContext cancelled{source.token(), {}};
+    auto none = session.deviation(0.05, 2.0, cancelled);
+    REQUIRE_FALSE(none);
+    CHECK(none.error().code == ErrorCode::Cancelled);
+}

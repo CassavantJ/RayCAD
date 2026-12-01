@@ -279,8 +279,15 @@ Result<PreparedReplace> prepareReplaceImport(const DocState& state, const IObjec
             request.format ? request.format : features::formatFromPath(request.path);
         if (!format) {
             return failure(ErrorCode::InvalidArgument,
-                           "'" + newFile + "' is not a STEP (.step, .stp) or IGES (.iges, .igs) file.");
+                           "'" + newFile + "' is not a STEP (.step, .stp), IGES (.iges, .igs) or STL (.stl) file.");
         }
+        if ((*format == ImportFormat::Stl) != (old->format == ImportFormat::Stl)) {
+            return failure(ErrorCode::InvalidArgument,
+                           old->format == ImportFormat::Stl
+                               ? "'" + it->name + "' is an STL mesh; only another STL file can replace it."
+                               : "'" + it->name + "' is exact geometry; an STL mesh cannot replace it.");
+        }
+        const UnitSystem stlUnits = request.stlUnits.value_or(old->stlUnits.value_or(UnitSystem::Metric));
         auto cannot = [&](const Error& e) {
             return failure(e.code, "Cannot replace with '" + newFile + "': " + e.message);
         };
@@ -321,7 +328,7 @@ Result<PreparedReplace> prepareReplaceImport(const DocState& state, const IObjec
                                                            "there is nothing to replace.");
         }
         JobContext importCtx{ctx.cancel, ctx.progress.sub(0.47)};
-        auto imported = features::importSourceFile(request.path, *format, old->options, importCtx);
+        auto imported = features::importSourceFile(request.path, *format, old->options, importCtx, stlUnits);
         if (!imported) {
             return cannot(imported.error());
         }
@@ -385,6 +392,7 @@ Result<PreparedReplace> prepareReplaceImport(const DocState& state, const IObjec
         props.format = *format;
         props.fileHash = *hashBefore;
         props.sourceUnits = imported->sourceUnits;
+        props.stlUnits = *format == ImportFormat::Stl ? std::optional<UnitSystem>(stlUnits) : std::nullopt;
         props.warnings = imported->warnings;
         Progress matchProgress = ctx.progress.sub(0.47);
         for (std::size_t i = 0; i < n; ++i) {
