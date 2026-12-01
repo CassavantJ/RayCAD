@@ -14,19 +14,20 @@ namespace ray::drawing {
 // PDF and DXF all use it.
 std::vector<double> dashPatternMm(Dash);
 
-// How a DXF holds the dimensions: as DIMENSION entities (the default), or exploded into the lines, arcs, SOLIDs and
-// TEXT that draw them.
+// How a DXF holds the dimensions: exploded into the lines, arcs, SOLIDs and TEXT that draw them (the default: it looks
+// the same in every reader), or as DIMENSION entities (an option: not yet checked in any third-party reader).
 enum class DxfDimensionForm : std::uint8_t { Entities, Exploded };
 struct DxfOptions {
-    DxfDimensionForm dimensions = DxfDimensionForm::Entities;
+    DxfDimensionForm dimensions = DxfDimensionForm::Exploded;
 };
 
 // The sheet as R2000 ASCII DXF, one layer per Pen (VISIBLE, HIDDEN, CENTER, ...) with its line type and weight, text
 // as TEXT entities (Ø, ° and ± as the %%c, %%d and %%p codes, other non-ASCII characters as \U+XXXX), arrowheads as
 // SOLIDs. `units` Inch writes inches (sheet mm / 25.4), Metric millimetres. Deterministic.
 //
-// Dimensions (Linear, Diameter, Radius, Angular, Ordinate that resolved: PlacedAnnotation::dimensions) are written per
-// the public DXF reference as DIMENSION entities on the DIMENSION layer, one per value, each with its anonymous block
+// With DxfDimensionForm::Entities, dimensions (Linear, Diameter, Radius, Angular, Ordinate that resolved:
+// PlacedAnnotation::dimensions) are written per the public DXF reference as DIMENSION entities on the DIMENSION layer,
+// one per value, each with its anonymous block
 // "*D<n>" (a BLOCK_RECORD and a BLOCK) holding exactly the lines, arcs, SOLIDs and TEXT the sheet draws for it, so a
 // reader that shows the block shows what RayCAD draws, and one that reads the definition points gets the dimension:
 //   type (group 70, plus 32: the block is this dimension's own, and 128: the text is where it was put; 64 for an
@@ -48,7 +49,7 @@ struct DxfOptions {
 //   with DIMTP and DIMTM for a symmetric or deviation tolerance, DIMLIM 1 with them for limits, DIMTDEC a tolerance's
 //   own decimals.
 // Everything else (notes, hole callouts, datums, frames, finishes, centre marks and lines, and a broken dimension, on
-// BROKEN) is written as plain entities, as is every dimension with DxfDimensionForm::Exploded.
+// BROKEN) is written as plain entities, as is every dimension with DxfDimensionForm::Exploded (the default).
 std::string sheetDxf(const SheetGraphics&, UnitSystem units, const DxfOptions& options = {});
 // Writes it to a file (UTF-8 path). IoError when the file cannot be written.
 Status exportSheetDxf(const std::string& utf8Path, const SheetGraphics&, UnitSystem units,

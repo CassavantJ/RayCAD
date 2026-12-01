@@ -403,26 +403,29 @@ the model is still rebuilding.
   follow ISO 128: visible edges 0.5 mm, the border 0.7 mm, everything else 0.25 mm.
 - **Export DXF:** a DXF file holds one sheet. The **DXF** button opens a short menu: **Export DXF...** (with several
   sheets: **The sheet shown** writes that one, **Every sheet, one file each** writes `name-Sheet1.dxf`,
-  `name-Sheet2.dxf`, ... next to the name you choose; also **File > Export All Drawing Sheets as DXF**), and **Dimensions
-  as DXF dimensions**, ticked unless you untick it (it stays as you leave it until RayCAD closes). Each file is an
-  R2000 DXF of the sheet at full size (millimetres, or inches for an inch drawing), one layer per kind of line:
-  VISIBLE, HIDDEN, TANGENT, CENTER, HATCH, CUTTING, THIN, BORDER and TEXT, with the HIDDEN and CENTER line types and
-  the line weights set per layer. Text is plain TEXT entities; a diameter sign is written as `%%c`. Dimensions and
+  `name-Sheet2.dxf`, ... next to the name you choose; also **File > Export All Drawing Sheets as DXF**), and **Editable
+  dimensions (DIMENSION entities)**, unticked unless you tick it (it stays as you leave it until RayCAD closes). Each
+  file is an R2000 DXF of the sheet at full size (millimetres, or inches for an inch drawing), one layer per kind of
+  line: VISIBLE, HIDDEN, TANGENT, CENTER, HATCH, CUTTING, THIN, BORDER and TEXT, with the HIDDEN and CENTER line types
+  and the line weights set per layer. Text is plain TEXT entities; a diameter sign is written as `%%c`. Dimensions and
   annotations are on the DIMENSION layer (broken ones on BROKEN).
-  - **Dimensions as DXF dimensions** (the default): each length, diameter, radius, angle and ordinate value is a DXF
-    DIMENSION entity that other CAD programs recognise as a dimension and can edit: horizontal and vertical ones (and
+  - By default (unticked) every dimension is written as plain lines, arrowheads (SOLIDs) and text, exactly as the
+    sheet draws it. This is what to send to a customer: it looks the same in every program that opens it, including
+    laser and plotter software that does not handle dimension entities.
+  - **Editable dimensions (DIMENSION entities)**, when ticked: RayCAD's DIMENSION output has not been checked in other
+    CAD programs yet, so another program may redraw these dimensions differently or refuse the file; check the file in
+    the program that will open it before sending it out. Each length, diameter, radius, angle and ordinate value is a
+    DXF DIMENSION entity that other CAD programs can recognise as a dimension and edit: horizontal and vertical ones (and
     a diameter seen edge on) are rotated linear dimensions, the others aligned, diameter, radius, two-line angular and
     ordinate dimensions; a baseline or chain set and an ordinate list give one per value. Each carries the lines,
-    arrowheads and text RayCAD draws (in its own block), so it looks the same everywhere, and its measuring points,
-    so a program that rebuilds it measures the same value. Its text follows the dimension style `RAYCAD-ISO` or
+    arrowheads and text RayCAD draws (in its own block), so a program that shows the block shows what RayCAD draws,
+    and its measuring points, so a program that rebuilds it should measure the same value. Its text follows the dimension style `RAYCAD-ISO` or
     `RAYCAD-ASME` written into the file from the drawing's (text height, arrows, extension lines, decimals, text
     above or in the line, horizontal text, the zero rules), with a dimension's own decimals and tolerances
     (symmetric, deviation, limits) kept with it; a prefix, suffix, fit class or value you typed is kept as its text
     (`2X <> TYP`, where `<>` is the measured value). A view drawn at another scale than 1:1 still gives the model's
     size. Notes, hole callouts, datums, feature control frames, surface finish symbols, centre marks and lines, and
     broken dimensions stay plain lines and text.
-  - Untick it for every dimension as plain lines, arrowheads (SOLIDs) and text, as RayCAD wrote them before: for a
-    program or a laser or plotter workflow that does not handle dimension entities.
 - **Print:** RayCAD writes the PDF to a temporary file and opens it in your PDF viewer; print from there.
 
 ## What is not there yet

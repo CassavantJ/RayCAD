@@ -2,7 +2,7 @@
 // whole view area. Opened by File > New Drawing from Part (drawings.new) or Open Drawing... (drawings.open).
 //   Toolbar   sheet size, sheet scale, projection angle, the sheet's settings, add a projected view of the selected
 //             view (choose the side), add an isometric view, delete the selected view, fit, export PDF, export DXF
-//             (a menu: the sheet shown, or every sheet to its own file; dimensions as DXF dimensions or exploded),
+//             (a menu: the sheet shown, or every sheet to its own file; dimensions exploded, or as DIMENSION entities),
 //             print, close; then the section and detail view
 //             tools, the dimension and annotation tools (Drawings.tools, drawings.tool.*: their keys work while the
 //             drawing is open) and the dimension style.
@@ -301,9 +301,9 @@ Item {
                     enabled: !Drawings.exporting
                     toolTipText: Drawings.sheetCount > 1
                                  ? qsTr("Export as DXF: the sheet shown, or every sheet to its own file; dimensions as "
-                                        + "DXF dimensions or as lines and text")
-                                 : qsTr("Export the sheet shown as DXF, one layer per line type; dimensions as DXF "
-                                        + "dimensions or as lines and text")
+                                        + "lines and text, or as editable DIMENSION entities")
+                                 : qsTr("Export the sheet shown as DXF, one layer per line type; dimensions as lines "
+                                        + "and text, or as editable DIMENSION entities")
                     onClicked: dxfMenuLoader.open()
                     Loader {
                         id: dxfMenuLoader
@@ -329,13 +329,23 @@ Item {
                                 }
                                 MenuSeparator {}
                                 MenuItem {
+                                    id: dxfEntitiesItem
                                     objectName: "drawingDxf.entities"
-                                    text: qsTr("Dimensions as DXF dimensions")
+                                    // Off by default: dimensions as lines, arrowheads and text, which look the same
+                                    // in every program. Kept for the session.
+                                    text: qsTr("Editable dimensions (DIMENSION entities)")
                                     marked: Drawings.dxfDimensionEntities
-                                    Accessible.description: qsTr("Each dimension a DXF DIMENSION entity that "
-                                                                 + "other programs can edit; off: lines, arrowheads "
-                                                                 + "and text")
+                                    readonly property string tip:
+                                        qsTr("Writes each dimension as a DXF DIMENSION entity that other CAD programs "
+                                             + "can edit. These have not been checked in other CAD programs yet: "
+                                             + "another program may redraw them differently or refuse the file. Off: "
+                                             + "lines, arrowheads and text, the same in every program.")
+                                    Accessible.description: tip
                                     onTriggered: Drawings.dxfDimensionEntities = !Drawings.dxfDimensionEntities
+                                    HoverToolTip {
+                                        objectName: "drawingDxf.entitiesTip"
+                                        text: dxfEntitiesItem.tip
+                                    }
                                 }
                             }
                         }

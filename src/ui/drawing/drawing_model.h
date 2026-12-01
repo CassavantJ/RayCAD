@@ -42,7 +42,7 @@
 //   Close      the view closes with the drawing (an undo of its creation, a deleted drawing) and with the document.
 //   Exports    PDF (every sheet, one page each, sheet_painter.h) and DXF (the sheet shown, or every sheet to its own
 //              file "<name>-Sheet1.dxf", ..., drawing::exportSheetDxf, in the drawing's units, its dimensions as
-//              DIMENSION entities or exploded: dxfDimensionEntities), written on a worker by
+//              exploded (the default) or DIMENSION entities: dxfDimensionEntities), written on a worker by
 //              api::drawing::makeSheet, which makes any view that is out
 //              of date first: an export never holds older lines than the model. While the model is still rebuilding
 //              an export is refused and says so. The result shows in the shell's message banner.
@@ -119,8 +119,9 @@ class DrawingModel : public QObject {
     Q_PROPERTY(int staleCount READ staleCount NOTIFY progressChanged) // views shown from older lines or none yet
     Q_PROPERTY(QString statusText READ statusText NOTIFY progressChanged)
     Q_PROPERTY(bool exporting READ exporting NOTIFY exportingChanged)
-    // DXF exports write dimensions as DXF DIMENSION entities (true, the default) or exploded into lines, arrowheads and
-    // text (false): drawing::DxfOptions. Kept for the session; the DXF button's menu sets it.
+    // DXF exports write dimensions exploded into lines, arrowheads and text (false, the default: what a shop sends out)
+    // or as DXF DIMENSION entities (true; not yet checked in other CAD programs): drawing::DxfOptions. Kept for the
+    // session; the DXF button's menu sets it.
     Q_PROPERTY(
         bool dxfDimensionEntities READ dxfDimensionEntities WRITE setDxfDimensionEntities NOTIFY dxfOptionsChanged)
     // The view lists the drawings to open (drawings.open with more than one); cancelChoose() or openDrawing() ends it.
@@ -568,7 +569,7 @@ private:
     std::uint64_t viewSerial_ = 0;
 
     bool exporting_ = false;
-    bool dxfDimensionEntities_ = true;
+    bool dxfDimensionEntities_ = false;
     bool choosing_ = false;
     JobHandle<QString> exportJob_;
     QString lastExportFolder_;
