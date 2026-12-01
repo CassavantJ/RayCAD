@@ -289,6 +289,30 @@ Result<std::map<ViewId, ViewFrame>> viewFrames(const Sheet& sheet)
     return done;
 }
 
+const Annotation* findAnnotation(const Sheet& sheet, const AnnotationId& id)
+{
+    for (const Annotation& a : sheet.annotations) {
+        if (a.id == id) {
+            return &a;
+        }
+    }
+    return nullptr;
+}
+
+DimStyle defaultDimStyle(DimStandard standard, UnitSystem units)
+{
+    DimStyle s;
+    s.standard = standard;
+    s.decimals = units == UnitSystem::Inch ? 3 : 2;
+    if (standard == DimStandard::Asme) {
+        s.placement = TextPlacement::InLine;
+        s.unidirectional = true;
+        s.extensionGap = 1.5;
+        s.extensionOvershoot = 3;
+    }
+    return s;
+}
+
 Scale viewScale(const Sheet& sheet, const View& view)
 {
     const View* at = &view;

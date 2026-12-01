@@ -27,8 +27,10 @@ tl::unexpected<Error> failure(ErrorCode code, std::string message)
 
 struct Params {
     double stepover = 0.5, angle = 0, sampleStep = 0.1, boundaryOffset = 0;
+    double minSlope = 0, maxSlope = 90; // op.h SLOPE LIMITS, degrees
     bool crossPass = false, zigzag = true;
     s3::FinishParams finish;
+    s3::LeadParams leads; // finishing.h LEADS
 };
 
 const OpSchema* schema()
@@ -57,9 +59,13 @@ Result<Params> readParams(std::string_view json)
     out.zigzag = p->text("direction") != "oneWay";
     out.sampleStep = p->number("sampleStep");
     out.boundaryOffset = p->number("boundaryOffset");
+    out.minSlope = p->number("minSlope");
+    out.maxSlope = p->number("maxSlope");
     out.finish.tolerance = p->number("tolerance");
     out.finish.radial = p->number("stockToLeaveRadial");
     out.finish.axial = p->number("stockToLeaveAxial");
+    out.leads.kind = s3::leadKindOf(p->text("leads"));
+    out.leads.radius = toNm(p->number("leadRadius"));
     return out;
 }
 
@@ -71,6 +77,7 @@ struct Sample {
     bool sample = true;
     bool hard = false;    // kept, never merged across (a staircase)
     bool fixture = false; // op.h FIXTURES: only a fixture holds the tool up here
+    double slope = 0;     // op.h SLOPE LIMITS: the contact's slope, degrees (a staircase's raised points: 90)
 };
 
 class Planner {
@@ -95,6 +102,12 @@ public:
             return failure(ErrorCode::InvalidArgument, "The stepover and the sample step must be at least 0.001 mm");
         }
         tolFit_ = std::max<Nm>(toNm(p_.finish.tolerance / 2), 1);
+        if (p_.minSlope > p_.maxSlope) {
+            return failure(ErrorCode::InvalidArgument, "The lowest slope (" + s3::mmText(p_.minSlope) +
+                                                           " degrees) is above the steepest (" +
+                                                           s3::mmText(p_.maxSlope) + " degrees): nothing to finish");
+        }
+        slopeLimited_ = p_.minSlope > 0 || p_.maxSlope < 90;
         if (stage == Parallel3dStage::Checks) {
             return std::move(plan_);
         }
@@ -146,8 +159,22 @@ public:
                                      "first near " +
                                      s3::atText(fixtureAt_) + "): the passes do not run over fixtures");
         }
+        // finishing.h LEADS.
+        {
+            s3::LeadParams leads = p_.leads;
+            leads.preferLeft = true;
+            s3::LeadCount count;
+            for (s3::FinishPass& pass : plan_.passes) {
+                s3::addLeads(pass, leads, plan_.setup, *surf_, count);
+            }
+            if (std::string w = s3::leadWarning(leads, count); !w.empty()) {
+                plan_.warnings.push_back(std::move(w));
+            }
+        }
         if (plan_.passes.empty()) {
-            plan_.warnings.push_back("Nothing to finish: no pass lies within the boundary");
+            plan_.warnings.push_back(slopeLimited_ ? "Nothing to finish: no pass lies within the boundary where the "
+                                                     "part's slope is within the slope limits"
+                                                   : "Nothing to finish: no pass lies within the boundary");
         }
         return std::move(plan_);
     }
@@ -175,6 +202,9 @@ private:
         q.xy = pointAt(t, y);
         q.z = surf_->tipAt(q.xy, &hint_);
         ++plan_.drops;
+        if (slopeLimited_) {
+            q.slope = q.z > surf_->floorZ() ? surf_->contactSlopeDeg(hint_) : 0.0;
+        }
         if (surf_->hasFixtures()) {
             q.fixture = surf_->partTipAt(q.xy) < q.z - 10; // 10 nm: two walks' rounding (drop_cutter.h)
             ++plan_.drops;
@@ -205,10 +235,10 @@ private:
             ++plan_.staircases;
             out.back().hard = true;
             if (h > a.z) {
-                out.push_back(Sample{a.t, a.xy, h, true, true, m.fixture});
+                out.push_back(Sample{a.t, a.xy, h, true, true, m.fixture, 90.0});
             }
             if (h > b.z) {
-                out.push_back(Sample{b.t, b.xy, h, true, true, m.fixture});
+                out.push_back(Sample{b.t, b.xy, h, true, true, m.fixture, 90.0});
             }
             Sample end = b;
             end.hard = true;
@@ -343,25 +373,63 @@ private:
             refine(prev, next, y, all);
             prev = all.back();
         }
-        const std::vector<std::size_t> keep = simplify(all);
-        std::vector<link::Pt3> pts;
-        std::vector<char> fixture; // per move (op.h FIXTURES): a point it spans, ends included, rides a fixture
-        for (std::size_t i = 0; i < keep.size(); ++i) {
-            const Sample& q = all[keep[i]];
-            pts.push_back(link::Pt3{q.xy.x, q.xy.y, q.z});
-            if (i > 0) {
-                bool held = false;
-                for (std::size_t k = keep[i - 1]; k <= keep[i]; ++k) {
-                    held = held || all[k].fixture;
+        // op.h SLOPE LIMITS: the runs of samples within the limits (the check points between two of them with them).
+        std::vector<std::vector<Sample>> runs;
+        if (!slopeLimited_) {
+            runs.push_back(std::move(all));
+        } else {
+            const auto within = [&](const Sample& q) {
+                return q.sample && q.slope >= p_.minSlope && q.slope <= p_.maxSlope;
+            };
+            std::size_t i = 0;
+            while (i < all.size()) {
+                while (i < all.size() && !within(all[i])) {
+                    ++i;
                 }
-                fixture.push_back(held ? 1 : 0);
+                if (i >= all.size()) {
+                    break;
+                }
+                std::size_t last = i, k = i + 1;
+                for (; k < all.size(); ++k) {
+                    if (!all[k].sample) {
+                        continue;
+                    }
+                    if (!within(all[k])) {
+                        break;
+                    }
+                    last = k;
+                }
+                if (last > i) {
+                    runs.emplace_back(all.begin() + static_cast<std::ptrdiff_t>(i),
+                                      all.begin() + static_cast<std::ptrdiff_t>(last) + 1);
+                }
+                i = k;
             }
         }
         if (reversed) {
-            std::reverse(pts.begin(), pts.end());
-            std::reverse(fixture.begin(), fixture.end());
+            std::reverse(runs.begin(), runs.end());
         }
-        emit(pts, fixture);
+        for (const std::vector<Sample>& run : runs) {
+            const std::vector<std::size_t> keep = simplify(run);
+            std::vector<link::Pt3> pts;
+            std::vector<char> fixture; // per move (op.h FIXTURES): a point it spans, ends included, rides a fixture
+            for (std::size_t i = 0; i < keep.size(); ++i) {
+                const Sample& q = run[keep[i]];
+                pts.push_back(link::Pt3{q.xy.x, q.xy.y, q.z});
+                if (i > 0) {
+                    bool held = false;
+                    for (std::size_t k = keep[i - 1]; k <= keep[i]; ++k) {
+                        held = held || run[k].fixture;
+                    }
+                    fixture.push_back(held ? 1 : 0);
+                }
+            }
+            if (reversed) {
+                std::reverse(pts.begin(), pts.end());
+                std::reverse(fixture.begin(), fixture.end());
+            }
+            emit(pts, fixture);
+        }
     }
 
     struct Blocked {
@@ -490,6 +558,7 @@ private:
     Parallel3dPlan plan_;
     const s3::FinishSurface* surf_ = nullptr;
     Nm stepover_ = 0, step_ = 0, tolFit_ = 0;
+    bool slopeLimited_ = false; // op.h SLOPE LIMITS: either limit set
     double c_ = 1, s_ = 0;
     std::vector<std::vector<Pt>> polys_;
     std::map<std::string, Blocked> blocked_;

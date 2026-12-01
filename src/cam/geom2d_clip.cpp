@@ -493,6 +493,10 @@ public:
             // The last corner rounded onto the start: close exactly.
             out.path.spans.back().end = out.path.start;
         }
+        // 5. Every arc end on its circle within kArcEndTolerance (geom2d.cpp "Arc ends": junctions of nearly tangent
+        // curves that miss each other), and no span that goes nowhere.
+        settleArcEnds(out.path);
+        dropZeroLength(out.path, &out.prims);
         return out;
     }
 

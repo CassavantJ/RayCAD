@@ -95,13 +95,19 @@ retract height (the clearance height when the rapid across is not proven clear t
 when a fixture or the part reaches above the clearance height: never through it). `parallel3d` keeps the tool's centre within the outline grown by its boundary offset,
 samples each pass every sample step, inserts mid-points where the chord would cut below D or leave more than half the
 tolerance, makes a vertical wall or sharp edge a staircase proven by the grown tool, and merges points only while the
-merged move stays within the window at every point checked; its passes stay lines. `waterline3d` finds each level's
+merged move stays within the window at every point checked; its passes stay lines. Its optional slope limits
+(`minSlope`, `maxSlope`, added after gap B3, `"x-storeDefault": false`, so documents without them are unchanged) keep
+only the stretches of each pass where the part's slope at the contact (the drop's contact triangle) lies between them,
+cut at samples, each stretch a pass of its own linked as any. `waterline3d` finds each level's
 contours by marching squares on a grid of drop-cutter heights, then places every point exactly on its grid edge with
 the drop-cutter, pushes it half the tolerance into the free side, measures the slope across the contour, keeps the
 steep points inside the outline (picked faces: grown by the tool's radius; none: the part's own outline, so not round
 its outer walls or down its through holes unless the boundary offset grows it), and checks every move (fitted arcs, else the lines between
 points, pushed out where a check fails) against the drop-cutter at most a quarter of the sample step apart; levels are
-a constant stepdown (not a constant scallop). The rules are in `src/cam/ops/parallel3d/op.h` and
+a constant stepdown by default, or (`stepdownMode` "scallop", with `scallopHeight`; added after gap B3, both
+`"x-storeDefault": false`) chosen level by level from the slope at each kept contour point so the scallop between
+neighbouring contours stays within the height (the step from the tool's corner radius and the slope, the stepdown the
+largest; tried again closer when the next level's own points need it). The rules are in `src/cam/ops/parallel3d/op.h` and
 `src/cam/ops/waterline3d/op.h`; the test (`tests/unit/cam/finish3d_test.cpp`) checks the drop-cutter against analytic
 planes, edges, vertices, a meshed sphere and cylinder and brute force, and runs both types with flat, ball and bull nose
 end mills, with and without stock to leave, on adaptive3d's part through the invariant checker and a second analytic
@@ -147,6 +153,19 @@ reach (under an overhang, narrower than the tool); every ring is sampled every 0
 by half that, cut where a proof or the reach of the tool's body fails. Its rules are in `src/cam/ops/flatarea3d/op.h`;
 its test covers the four flat faces of the same part at their heights, nothing cut off them, picks, and a face under a
 bridge reported.
+
+Leads for the 3D finishing types (added after gap B3; `parallel3d`, `waterline3d`, `scallop3d`, `pencil3d` and
+`flatarea3d`): `leads` ("none", the default, "arc", "line", "vertical") and `leadRadius`, both
+`"x-storeDefault": false`, so documents without them are unchanged. `finishing.h` LEADS adds to each pass a lead-in and
+a lead-out tangent in XY to its first and last move: a quarter circle at the pass end's height (to the free side first
+where the type knows one, then the other), a straight move along the tangent, or a quarter circle in the vertical plane
+along it (down onto the pass, up off it, as straight moves). Every lead move is proven as the links are (samples whose
+cutter, grown sideways to cover the gap to the next, is free at the move's lower height, not on a fixture, its body and
+holder clear), the samples going out from the pass's end with a growth that halves where the tool is close to the part;
+a lead that is not proven is left out and the pass keeps its vertical feed down, with a warning only when no pass end
+got one. The tests (`finish3d_test.cpp`, `finish3d_more_test.cpp`) find leads at the dome part's open edges and round
+the sphere cap, none where the passes end at the dome's foot or inside the round pocket, every lead clear of the
+analytic part, and the invariant checker clean (slow tier).
 
 Known limits of the types as they are: `pocket2d` takes the walls as vertical (the footprint at the floor);
 `chamfer2d` and `engrave` take edges only (their generators refuse faces); geometry is picked on model faces and

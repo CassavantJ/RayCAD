@@ -308,6 +308,233 @@ std::vector<Pt> detail::vertices(const Path& p)
     return v;
 }
 
+// ---------- Arc ends (geom2d_internal.h "ARC ENDS") ----------
+// WHY. The offsets and booleans end each rebuilt span at the exact intersection of its neighbours' curves, rounded
+// (geom2d_clip.cpp). Where two curves meet nearly tangentially the intersection is ill-conditioned, and where they miss
+// each other by a few nanometres (a line tangent to a circle within the arithmetic, arcs of nearly the same circle
+// about silhouette vertices a few hundred nanometres apart) the rebuild takes their closest approach or the polygon
+// vertex. flatarea3d's rings round a tessellated silhouette had arc ends up to 59 nm off their circles; the toolpath IR
+// wants 2 nm.
+// HOW, only where an end is more than kArcEndTolerance off (everything else is left exactly as it was):
+// (1) The junction moves. Between a line and an arc: onto the arc's circle (its radial projection, rounded: within
+// 0.71 nm); the line takes the difference, which is the miss itself (a line's end has no constraint beyond being where
+// its neighbours meet). Between two arcs: to the intersection of their circles nearest it when there is one within a
+// few times the miss, else onto the circle of the longer arc (the shorter one is centred again in (2)). Not where an
+// arc would turn round (its sweep changing by more than a quarter turn: corners the rebuild collapsed onto each other),
+// and only when the junction's worst miss gets smaller. (2) An arc whose ends are still off is centred again on a
+// circle through both ends: the circle through its ends and its old middle, or the one centred at the foot of its old
+// centre on the perpendicular bisector of the ends; the best of the four integer points round either centre, the
+// rounded mean distance of the ends as radius. Both ends then lie within 1.21 nm of the circle (0.71 from rounding the
+// centre, 0.5 from rounding the radius). Kept only when the ends get closer, the sweep stays within 0.1 rad, and the
+// arc itself (at a quarter, half and three quarters of its sweep) moves by no more than its ends missed plus 2 nm.
+// Where the arc met its neighbour tangentially the tangents then differ by about miss / chord radians, which is what
+// the miss left anyway.
+namespace {
+double endError(Pt q, const Span& s)
+{
+    return std::abs(distance(d2(q), d2(s.centre)) - static_cast<double>(s.radius));
+}
+
+// How far the arc `old` from `a` moves when it becomes `now` (also from `a`): the largest distance of its points at a
+// quarter, a half and three quarters of its sweep from the new circle.
+double shapeChange(Pt a, const Span& old, const Span& now)
+{
+    const double a0 = angleOf(d2(a), d2(old.centre));
+    const double sweep = sweepOf(a, old);
+    const double dir = isCcw(old) ? 1.0 : -1.0;
+    double worst = 0.0;
+    for (const double u : {0.25, 0.5, 0.75}) {
+        const D2 q = onCircle(d2(old.centre), static_cast<double>(old.radius), a0 + dir * u * sweep);
+        worst = std::max(worst, std::abs(distance(q, d2(now.centre)) - static_cast<double>(now.radius)));
+    }
+    return worst;
+}
+
+// The centre of the circle through three points; false when they are (nearly) on a line.
+bool circumcentre(D2 p1, D2 p2, D2 p3, D2& centre)
+{
+    const D2 u = p2 - p1, v = p3 - p1;
+    const double den = 2.0 * cross(u, v);
+    if (std::abs(den) <= 1e-9 * dot(u, u) * norm(v) + 1e-30)
+        return false;
+    const double uu = dot(u, u), vv = dot(v, v);
+    centre = p1 + D2{(v.y * uu - u.y * vv) / den, (u.x * vv - v.x * uu) / den};
+    return true;
+}
+
+// The intersection of two circles nearest x; false when they do not meet.
+bool circlesMeet(const Span& a, const Span& b, D2 x, D2& out)
+{
+    const D2 c1 = d2(a.centre), c2 = d2(b.centre);
+    const D2 dc = c2 - c1;
+    const double d = norm(dc);
+    if (d <= 0.0)
+        return false;
+    const double r1 = static_cast<double>(a.radius), r2 = static_cast<double>(b.radius);
+    const double along = (r1 * r1 - r2 * r2 + d * d) / (2.0 * d);
+    const double h2 = r1 * r1 - along * along;
+    if (h2 < 0.0)
+        return false;
+    const D2 u = dc * (1.0 / d);
+    const D2 base = c1 + u * along;
+    const double h = dmath::sqrt(h2);
+    const D2 p = base + leftOf(u) * h, q = base + rightOf(u) * h;
+    out = distance(p, x) <= distance(q, x) ? p : q;
+    return true;
+}
+} // namespace
+
+void detail::settleArcEnds(Path& p)
+{
+    const std::size_t n = p.spans.size();
+    if (n == 0)
+        return;
+    // Vertex j: where span j starts; j == n is the end of an open path.
+    const auto vertexAt = [&](std::size_t j) {
+        return j == 0 ? p.start : p.spans[j - 1].end;
+    };
+    const auto setVertex = [&](std::size_t j, Pt q) {
+        if (j == 0) {
+            p.start = q;
+            if (p.closed)
+                p.spans[n - 1].end = q;
+        } else {
+            p.spans[j - 1].end = q;
+        }
+    };
+    // 1. Junctions.
+    const std::size_t junctions = p.closed ? n : n + 1;
+    for (std::size_t j = 0; j < junctions; ++j) {
+        const std::size_t bi = j > 0 ? j - 1 : n - 1;
+        const bool hasBefore = j > 0 || p.closed;
+        const bool arcBefore = hasBefore && isArc(p.spans[bi]) && p.spans[bi].radius > 0;
+        const bool arcAfter = j < n && isArc(p.spans[j]) && p.spans[j].radius > 0;
+        if (!arcBefore && !arcAfter)
+            continue;
+        if (n == 1)
+            continue; // a whole circle
+        const Pt q = vertexAt(j);
+        const auto missAt = [&](Pt at) {
+            double m = 0.0;
+            if (arcBefore)
+                m = std::max(m, endError(at, p.spans[bi]));
+            if (arcAfter)
+                m = std::max(m, endError(at, p.spans[j]));
+            return m;
+        };
+        const double miss = missAt(q);
+        if (miss <= kArcEndTolerance)
+            continue;
+        const auto project = [&](const Span& a) {
+            const D2 radial = d2(q) - d2(a.centre);
+            return norm(radial) > 0.0 ? roundPt(d2(a.centre) + unit(radial) * static_cast<double>(a.radius)) : q;
+        };
+        Pt moved = q;
+        if (arcBefore && arcAfter) {
+            const Span& a = p.spans[bi];
+            const Span& b = p.spans[j];
+            D2 x;
+            if (circlesMeet(a, b, d2(q), x) && distance(x, d2(q)) <= 4.0 * miss + 4.0) {
+                moved = roundPt(x);
+            } else {
+                const double la = spanLength(vertexAt(bi), a), lb = spanLength(q, b);
+                moved = project(la >= lb ? a : b);
+            }
+        } else {
+            moved = project(arcBefore ? p.spans[bi] : p.spans[j]);
+        }
+        if (moved == q || missAt(moved) >= miss)
+            continue;
+        // Neither neighbour may turn round or vanish.
+        bool keeps = true;
+        if (hasBefore) {
+            const Span& a = p.spans[bi];
+            const Pt from = vertexAt(bi);
+            if (from == moved || (isArc(a) && std::abs(sweepOf(from, withEnd(a, moved)) - sweepOf(from, a)) > kPi / 2))
+                keeps = false;
+        }
+        if (j < n) {
+            const Span& b = p.spans[j];
+            if (b.end == moved || (isArc(b) && std::abs(sweepOf(moved, b) - sweepOf(q, b)) > kPi / 2))
+                keeps = false;
+        }
+        if (keeps)
+            setVertex(j, moved);
+    }
+    // 2. Arcs whose ends are still off: centred again.
+    for (std::size_t i = 0; i < n; ++i) {
+        Span& s = p.spans[i];
+        if (!isArc(s) || s.radius <= 0)
+            continue;
+        const Pt a = vertexAt(i), b = s.end;
+        if (a == b)
+            continue;
+        const double worst = std::max(endError(a, s), endError(b, s));
+        if (worst <= kArcEndTolerance)
+            continue;
+        const D2 da = d2(a), db = d2(b);
+        const double sweep = sweepOf(a, s);
+        const double dir = isCcw(s) ? 1.0 : -1.0;
+        const D2 mid =
+            onCircle(d2(s.centre), static_cast<double>(s.radius), angleOf(da, d2(s.centre)) + dir * 0.5 * sweep);
+        std::vector<D2> centres;
+        D2 through;
+        if (circumcentre(da, mid, db, through))
+            centres.push_back(through);
+        const D2 m = (da + db) * 0.5;
+        const D2 across = leftOf(unit(db - da));
+        centres.push_back(m + across * dot(d2(s.centre) - m, across));
+        Span best = s;
+        double bestError = worst, bestMove = 0.0;
+        for (const D2& c : centres) {
+            if (std::abs(c.x) > 2.0 * static_cast<double>(kMaxCoord) ||
+                std::abs(c.y) > 2.0 * static_cast<double>(kMaxCoord))
+                continue;
+            const Coord fx = roundNm(std::floor(c.x)), fy = roundNm(std::floor(c.y));
+            for (int k = 0; k < 4; ++k) {
+                Span t = s;
+                t.centre = Pt{fx + (k & 1), fy + (k >> 1)};
+                t.radius = roundNm(0.5 * (distance(da, d2(t.centre)) + distance(db, d2(t.centre))));
+                if (t.radius <= 0)
+                    continue;
+                const double error = std::max(endError(a, t), endError(b, t));
+                if (std::abs(sweepOf(a, t) - sweep) > 0.1)
+                    continue;
+                const double move = shapeChange(a, s, t);
+                if (move > worst + 2.0)
+                    continue;
+                if (error < bestError - 1e-9 || (std::abs(error - bestError) <= 1e-9 && move < bestMove)) {
+                    best = t;
+                    bestError = error;
+                    bestMove = move;
+                }
+            }
+        }
+        s = best;
+    }
+}
+
+void detail::dropZeroLength(Path& p, std::vector<int>* parallel)
+{
+    if (p.spans.size() <= 1)
+        return;
+    std::vector<Span> kept;
+    std::vector<int> keptParallel;
+    Pt cur = p.start;
+    for (std::size_t i = 0; i < p.spans.size(); ++i) {
+        const Span& s = p.spans[i];
+        if (s.end == cur)
+            continue;
+        kept.push_back(s);
+        if (parallel != nullptr)
+            keptParallel.push_back((*parallel)[i]);
+        cur = s.end;
+    }
+    p.spans = std::move(kept);
+    if (parallel != nullptr)
+        *parallel = std::move(keptParallel);
+}
+
 // ---------- Conversion ----------
 Result<Path> fromLoop(const kernel::ProfileLoop& loop)
 {
@@ -906,40 +1133,96 @@ Vec2 tangentAt(const Path& p, double s)
     return Vec2{1.0, 0.0};
 }
 
+// subPath and startAt work on positions (a span and the arc length into it), not on arc lengths summed twice round a
+// closed path: a cut within kVertexSnap of a vertex is at the vertex, and a closed path's full turn ends exactly where
+// it starts. Before (found by flatarea3d), a start a hair past a vertex that lies a nanometre off the next arc's circle
+// (geom2d.h allows 1 nm) left, at the end of the path, a piece of that arc from the vertex to the circle point the
+// start rounded to, and startAt, closing the path, turned it into an arc from the start to the start: a whole circle.
+namespace {
+constexpr double kVertexSnap = 0.5; // nm of arc length
+struct SpanPos {
+    std::size_t g = 0; // span index, counting on round a closed path (g / n laps)
+    double t = 0;      // arc length into the span; 0 = at its start vertex
+};
+} // namespace
+
 Path subPath(const Path& p, double s0, double s1)
 {
     Path out;
-    const double total = length(p);
-    if (p.spans.empty() || total <= 0.0)
+    const std::size_t n = p.spans.size();
+    if (n == 0)
         return out;
-    if (!p.closed) {
-        s0 = std::clamp(s0, 0.0, total);
-        s1 = std::clamp(s1, s0, total);
-    } else {
-        s0 = std::clamp(s0, 0.0, total);
-        s1 = std::clamp(s1, s0, s0 + total);
-    }
-    out.start = pointAt(p, s0);
-    Pt cur = p.start;
-    double at = 0.0;
-    const std::size_t rounds = p.closed ? 2 : 1;
-    for (std::size_t round = 0; round < rounds; ++round) {
-        cur = p.start;
-        for (const Span& span : p.spans) {
-            const double len = spanLength(cur, span);
-            const double a = at, b = at + len;
-            at = b;
-            const Pt spanStart = cur;
-            cur = span.end;
-            if (b <= s0 || a >= s1)
-                continue;
-            const Pt end = b <= s1 ? span.end : spanPointAt(spanStart, span, s1 - a);
-            if (end == (out.spans.empty() ? out.start : out.spans.back().end))
-                continue;
-            Span piece = withEnd(span, end);
-            out.spans.push_back(piece);
+    std::vector<Pt> starts(n);
+    std::vector<double> lens(n), cum(n + 1, 0.0);
+    {
+        Pt cur = p.start;
+        for (std::size_t i = 0; i < n; ++i) {
+            starts[i] = cur;
+            lens[i] = spanLength(cur, p.spans[i]);
+            cum[i + 1] = cum[i] + lens[i]; // the order length() adds them in
+            cur = p.spans[i].end;
         }
     }
+    const double total = cum[n];
+    if (total <= 0.0)
+        return out;
+    s0 = std::clamp(s0, 0.0, total);
+    s1 = std::clamp(s1, s0, p.closed ? s0 + total : total);
+    // The position at arc length s in [0, total], snapped to a vertex within kVertexSnap.
+    const auto locate = [&](double s) {
+        const std::size_t i = static_cast<std::size_t>(std::upper_bound(cum.begin(), cum.end(), s) - cum.begin()) - 1;
+        if (i >= n)
+            return SpanPos{n, 0.0};
+        SpanPos at{i, s - cum[i]};
+        if (at.t < kVertexSnap)
+            at.t = 0.0;
+        else if (lens[i] - at.t < kVertexSnap)
+            at = SpanPos{i + 1, 0.0};
+        return at;
+    };
+    const auto vertex = [&](std::size_t g) {
+        return g == 0 ? p.start : p.spans[(g - 1) % n].end;
+    };
+    const auto pointOf = [&](SpanPos at) {
+        return at.t == 0.0 ? vertex(at.g) : spanPointAt(starts[at.g % n], p.spans[at.g % n], at.t);
+    };
+    const SpanPos from = locate(s0);
+    const bool fullTurn = p.closed && s1 - s0 >= total - kVertexSnap;
+    SpanPos to;
+    if (fullTurn) {
+        to = SpanPos{from.g + n, from.t};
+    } else if (s1 <= total) {
+        to = locate(s1);
+    } else {
+        to = locate(s1 - total);
+        to.g += n;
+    }
+    out.start = pointOf(from);
+    if (to.g < from.g || (to.g == from.g && to.t <= from.t))
+        return out;
+    Pt cur = out.start;
+    const auto push = [&](const Span& piece) {
+        if (piece.end == cur)
+            return;
+        out.spans.push_back(piece);
+        cur = piece.end;
+    };
+    const Pt end = fullTurn ? out.start : pointOf(to);
+    if (to.g == from.g) {
+        push(withEnd(p.spans[from.g % n], end));
+    } else {
+        for (std::size_t g = from.g; g < to.g; ++g) {
+            const Span& whole = p.spans[g % n];
+            if (n == 1 && whole.end == cur) {
+                out.spans.push_back(whole); // the whole circle of a one-span path
+                continue;
+            }
+            push(whole);
+        }
+        if (to.t > 0.0)
+            push(withEnd(p.spans[to.g % n], end));
+    }
+    dropZeroLength(out);
     return out;
 }
 
@@ -948,8 +1231,6 @@ Path startAt(const Path& closed, double s)
     const double total = length(closed);
     Path out = subPath(closed, s, s + total);
     out.closed = true;
-    if (!out.spans.empty())
-        out.spans.back().end = out.start;
     return out;
 }
 
@@ -959,6 +1240,21 @@ void appendMoves(const Path& p, Coord z, MoveRole role, std::int32_t feedMicronP
     Pt cur = p.start;
     for (const Span& s : p.spans) {
         if (!isArc(s)) {
+            Move m{};
+            m.kind = MoveKind::Linear;
+            m.role = role;
+            m.plane = ArcPlane::XY;
+            m.feedMicronPerMin = feedMicronPerMin;
+            m.x = s.end.x;
+            m.y = s.end.y;
+            m.z = z;
+            out.push_back(m);
+            cur = s.end;
+            continue;
+        }
+        if (s.end != cur && distance(d2(cur), d2(s.end)) < static_cast<double>(kMinArcChord) &&
+            sweepOf(cur, s) <= kMaxMoveSweep) {
+            // A post would round its ends to one point (a whole circle to the control): the line (geom2d.h).
             Move m{};
             m.kind = MoveKind::Linear;
             m.role = role;

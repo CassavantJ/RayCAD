@@ -10,6 +10,17 @@
 //              along their parent's axis, and the views projected from it follow) and commits one drawing.view.move
 //              on release. Keys: arrows nudge the selected view by 1 mm (Shift: 10 mm), Delete removes it, F fits the
 //              sheet, + and - zoom, Esc clears the selection.
+//   Annotate   a press on an annotation's box selects it (Ctrl or Shift: adds it, or takes it out); a drag moves its
+//              text with a live preview made on a worker and commits one drawing.annotation.move on release; a
+//              double-click asks the view to edit it. Arrows nudge the selected annotation's text, Delete removes
+//              the selected annotations (one step). Broken annotations are drawn in the error colour and say why in
+//              a tooltip (hoverTip). While an annotation tool is active (DrawingModel::tool) the pointer is a
+//              crosshair: the hover is snapped (DrawingModel::toolHover, `snapRadius` pixels at the current zoom)
+//              and marked (a square on a vertex, a triangle on a midpoint, a ringed cross on a centre, the edge
+//              itself drawn over), the annotation being placed is previewed, a left click goes to toolClick, Enter
+//              to finishTool, Esc to cancelTool.
+//   Cursors    a crosshair while a tool is active, an open hand while Space is held, a closed hand while panning,
+//              the move cursor over a view or an annotation that a drag moves.
 // Colours are properties (QML binds them to Theme tokens); nothing here names a colour of its own.
 #pragma once
 
@@ -20,6 +31,7 @@
 #include <QtQml/QQmlEngine>
 #include <QtQuick/QQuickPaintedItem>
 
+#include <algorithm>
 #include <map>
 
 namespace ray::ui {
@@ -38,8 +50,15 @@ class SheetItem : public QQuickPaintedItem {
     Q_PROPERTY(QColor staleColor MEMBER stale_ NOTIFY coloursChanged)
     Q_PROPERTY(QColor errorColor MEMBER error_ NOTIFY coloursChanged)
     Q_PROPERTY(QColor selectionColor MEMBER selection_ NOTIFY coloursChanged)
+    Q_PROPERTY(QColor snapColor MEMBER snap_ NOTIFY coloursChanged)          // the snap marker
+    Q_PROPERTY(QColor previewColor MEMBER previewInk_ NOTIFY coloursChanged) // the annotation being placed
+    // The snap tolerance in item pixels (QML scales it with the UI).
+    Q_PROPERTY(double snapRadius MEMBER snapRadius_ NOTIFY coloursChanged)
     Q_PROPERTY(double zoom READ zoom NOTIFY viewChanged) // device pixels per sheet mm
     Q_PROPERTY(bool dragging READ dragging NOTIFY draggingChanged)
+    // What the pointer is over says (a broken annotation: why), and where (item coordinates); "" nothing.
+    Q_PROPERTY(QString hoverTip READ hoverTip NOTIFY hoverChanged)
+    Q_PROPERTY(QPointF hoverPoint READ hoverPoint NOTIFY hoverChanged)
 
 public:
     explicit SheetItem(QQuickItem* parent = nullptr);
@@ -48,7 +67,11 @@ public:
     QObject* model() const;
     void setModel(QObject* model);
     double zoom() const { return scale_; }
-    bool dragging() const { return drag_ == Drag::View; }
+    bool dragging() const { return drag_ == Drag::View || drag_ == Drag::Annotation; }
+    QString hoverTip() const { return hoverTip_; }
+    QPointF hoverPoint() const { return hoverPoint_; }
+    // The snap tolerance in sheet mm at the current zoom.
+    double snapToleranceMm() const { return snapRadius_ / std::max(scale_, 1e-9); }
 
     Q_INVOKABLE void fitToSheet();
     Q_INVOKABLE void zoomBy(double factor); // about the item's centre
@@ -63,12 +86,16 @@ signals:
     void coloursChanged();
     void viewChanged();
     void draggingChanged();
+    void hoverChanged();
 
 protected:
     void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void hoverMoveEvent(QHoverEvent* event) override;
+    void hoverLeaveEvent(QHoverEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
@@ -76,8 +103,15 @@ protected:
     void focusOutEvent(QFocusEvent* event) override;
 
 private:
-    enum class Drag { None, Pan, View };
+    enum class Drag { None, Pan, View, Annotation };
     void onSheetChanged();
+    void onPreviewChanged();
+    void updateHover(QPointF itemPoint);
+    void updateCursor();
+    void setHoverTip(const QString& tip, QPointF at);
+    bool toolActive() const;
+    bool hasSelection() const; // a view or annotations
+    void paintSnap(QPainter* p, const QTransform& t) const;
     void zoomAt(QPointF itemPoint, double factor);
     QTransform transform() const;
     // The offsets in sheet mm of the dragged view and the views that follow it, for a drag of `delta`.
@@ -87,7 +121,14 @@ private:
 
     QPointer<DrawingModel> model_;
     SheetPicture picture_;
-    QColor background_, paper_, ink_, edge_, stale_, error_, selection_;
+    SheetPicture previewPicture_;
+    QColor background_, paper_, ink_, edge_, stale_, error_, selection_, snap_, previewInk_;
+    double snapRadius_ = 10;
+    QString hoverTip_;
+    QPointF hoverPoint_;
+    QString hoverAnnotation_; // the annotation under the pointer (no tool), "" none
+    bool hoverDraggable_ = false;
+    QString dragAnnotation_;
     double scale_ = 1;    // device px per mm
     QPointF origin_;      // the item point of the sheet's top-left corner
     bool fitted_ = false; // follows the item's size until the user pans or zooms

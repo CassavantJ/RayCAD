@@ -62,6 +62,7 @@ struct Plate {
     Claims c = [this] {
         Claims k = claims(g);
         k.initialStock = InitialStock::Part; // no stock: the part contacts alone
+        k.fullTurns.flat = true;             // circlePass: a whole circle in one move, on purpose
         return k;
     }();
     std::vector<Finding> run(const Toolpath& p, const lib::Holder* h = nullptr) const
@@ -296,6 +297,7 @@ TEST_CASE("invariants: ramp angle and helix diameter within their limits", "[cam
     // A helix: turns of 0.5 mm about (30, 20).
     k.c.maxRampAngleDeg.reset();
     k.c.helixMinDiameter = 3;
+    k.c.fullTurns.helical = true; // each turn one move
     const auto helix = [](double r) {
         PathBuilder b(Vec3{30 + r, 20, 20});
         b.rapid(Vec3{30 + r, 20, 10.5}, MoveRole::Approach);

@@ -166,7 +166,9 @@ set(RAY_UI_QML_FILES
     qml/cam/SimPanel.qml # T-074
     qml/cam/Timeline.qml
     qml/cam/NcProgramView.qml # feature gap 9
-    qml/drawing/DrawingView.qml) # 2D drawings
+    qml/drawing/DrawingView.qml # 2D drawings
+    qml/drawing/AnnotationFields.qml
+    qml/drawing/FcfFields.qml)
 qt_add_qml_module(ray_ui
     URI RayCad.Ui
     VERSION 1.0
@@ -251,6 +253,7 @@ qt_add_qml_module(ray_ui
         cam/nc_program.cpp
         drawing/drawing_model.h # 2D drawings: the open drawing, its views, edits and exports
         drawing/drawing_model.cpp
+        drawing/drawing_annotate.cpp # dimensions and annotations: the tools, selection and edits
         drawing/sheet_item.h
         drawing/sheet_item.cpp
     QML_FILES ${RAY_UI_QML_FILES}

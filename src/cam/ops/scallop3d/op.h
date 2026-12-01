@@ -67,6 +67,9 @@
 // one level to the next the step is about one stepover, short and proven, so the tool stays down where the link is
 // proven clear.
 //
+// LEADS (`leads` none, arc, line or vertical, `leadRadius`; both "x-storeDefault": false, off by default): finishing.h
+// LEADS, added to every pass after the drape, where proven; an arc tried on the left for climb (right for conventional)
+// first.
 // CHECKS (finishing.h checkFinishing, then the parameters: the stepover, sample and grid steps at least 1 um; the
 // scallop height below the corner radius; the boundary offset; the grid at most kScallopMaxNodes). VALIDATE and CHECK
 // run the checks only (no mesh). DETERMINISM and CANCEL as finishing.h; cancel polled per grid row, in the distance

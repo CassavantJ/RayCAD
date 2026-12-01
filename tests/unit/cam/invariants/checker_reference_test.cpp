@@ -147,6 +147,7 @@ TEST_CASE("invariants: reference pocket passes, and its mistakes are caught", "[
     c.direction = Direction::Climb;
     c.maxRampAngleDeg = 8;
     c.helixMinDiameter = 2.5;
+    c.fullTurns = {true, true}; // reference_paths: helix turns and the circle at depth, each one move
     c.clears = {ClearClaim{Region::of({{{13, 10}, {57, 10}, {57, 40}, {13, 40}}}), -6, 0.002, "coverage"}};
     c.walls = {WallClaim{Region::box(), -6, 0, 0.25}};
     PocketRef r;

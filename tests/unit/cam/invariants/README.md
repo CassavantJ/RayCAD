@@ -35,6 +35,7 @@ the measured value and the allowed one, and a one-line message. The bounds are f
 | `enum` | A field outside its enumeration | Exact |
 | `spindle` | Cutting with rpm 0, outside the machine's rpm range, or counter-clockwise (every library tool is right hand; skipped for toolpaths with tap cycles, whose direction is the cycle's) | Exact |
 | `arc` | Start and end radius differ by more than `arcRadiusTolNm` (2 nm); radius under 1 um; ends closer than 1 um but not equal | Exact (nm) |
+| `fullCircle` | An arc that ends where it starts (a whole turn in one move, flat or helical) where `Claims::fullTurns` does not allow it. No shipped operation type makes one (helicalbore and threadmill cut half turns, linking's helices and `geom2d::appendMoves`' circles are split at 180 degrees), so `claimsFor` allows none: in the IR it is a zero-length piece of path that a control cuts as a whole circle | Exact (nm) |
 | `compensation` | Compensation switched on or off on anything but a linear move; on during a cycle; still on at the end; on the side opposite to the requested climb/conventional | Exact |
 | `continuity` | A Dwell or CycleCancel that does not carry the tool's position | Exact |
 | `leadTangent` | The last lead-in move meets the cut, or the cut meets the first lead-out, at more than 0.1 degree in XY | Exact (double) |

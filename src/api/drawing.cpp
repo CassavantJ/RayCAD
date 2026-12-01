@@ -336,6 +336,11 @@ Result<SheetGraphics> makeSheet(const doc::DocState& state, const doc::BuildResu
         }
         look.state.stale.erase(view);
     }
+    auto resolved = resolveAnnotations(state, build, *d, sheetIndex, &ctx.cancel);
+    if (!resolved) {
+        return tl::unexpected(resolved.error());
+    }
+    look.state.annotations = std::move(*resolved);
     return composeSheet(*d, sheetIndex, look.state);
 }
 

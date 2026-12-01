@@ -45,8 +45,9 @@ add_library(ray_api STATIC
     include/ray_api/references.h # every reference of a document and how it resolves, for the reference review (T-083)
     references.cpp
     include/ray_api/nc_program.h # an outside NC program read for the backplot (feature gap 9)
-    include/ray_api/drawing.h # 2D drawings: a new drawing from the part, view geometry, sheets, DXF
+    include/ray_api/drawing.h # 2D drawings: a new drawing from the part, view geometry, sheets, DXF, dimensions
     drawing.cpp
+    drawing_annotations.cpp
     nc_program.cpp
     include/ray_api/cam_verify_post.h # feature B14: the posted program read back, compared and simulated
     cam_verify_post.cpp

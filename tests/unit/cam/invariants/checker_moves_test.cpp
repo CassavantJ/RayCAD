@@ -97,9 +97,31 @@ TEST_CASE("invariants: arcs well formed", "[cam][invariants]")
     PathBuilder close = air();
     close.arc(Vec3{60.0005, -10, 10}, Vec2{65, -10}, true, 500);
     onlyThis(k.run(finish(close)), "arc");
-    PathBuilder full = air(); // start == end: a full turn, well formed
+    // start == end: a whole turn, well formed, but only an operation type that makes whole turns may: anywhere else
+    // it is a few nanometres of path a control would cut as a whole circle (geom2d's zero-length arcs).
+    PathBuilder full = air();
     full.arc(Vec3{60, -10, 10}, Vec2{65, -10}, true, 500);
-    clean(k.run(finish(full)));
+    const Toolpath flatTurn = finish(full); // finish takes the builder's moves: once each
+    PathBuilder helix = air();
+    helix.arc(Vec3{60, -10, 9}, Vec2{65, -10}, true, 500);
+    const Toolpath helicalTurn = finish(helix);
+    onlyThis(k.run(flatTurn), "fullCircle");
+    onlyThis(k.run(helicalTurn), "fullCircle");
+    k.c.fullTurns.flat = true;
+    clean(k.run(flatTurn));
+    onlyThis(k.run(helicalTurn), "fullCircle");
+    k.c.fullTurns.helical = true;
+    clean(k.run(helicalTurn));
+    // No shipped operation type makes a whole turn in one move (helicalbore and threadmill cut half turns, linking's
+    // helices and geom2d::appendMoves' circles are split at 180 degrees): claimsFor allows none.
+    Operation op;
+    const ResolvedGeometry g{};
+    for (const char* type : {"helicalbore", "threadmill", "pocket2d", "engrave"}) {
+        op.type = type;
+        const Claims c = claimsFor(op, g);
+        CHECK_FALSE(c.fullTurns.flat);
+        CHECK_FALSE(c.fullTurns.helical);
+    }
 }
 
 TEST_CASE("invariants: cutter compensation on and off on linear moves, balanced, on the asked side",

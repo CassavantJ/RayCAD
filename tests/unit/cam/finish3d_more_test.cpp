@@ -1180,4 +1180,89 @@ TEST_CASE("finish3d_more: a 100 x 100 mm part", "[cam][finish3d_more][.measure]"
     }
 }
 
+// ================================== Leads (finishing.h LEADS) ==================================
+
+namespace {
+
+std::size_t countRole(const Toolpath& p, MoveRole role)
+{
+    return static_cast<std::size_t>(
+        std::count_if(p.moves.begin(), p.moves.end(), [&](const Move& m) { return m.role == role; }));
+}
+
+struct LeadCase {
+    const char* type;
+    ToolCase tc;
+    std::string params;
+};
+std::vector<LeadCase> leadCases()
+{
+    return {{"scallop3d", ball8(), R"({"stepover":2.5,"gridStep":0.5,"leads":"arc","leadRadius":2})"},
+            {"flatarea3d", flat8(), R"({"leads":"arc","leadRadius":2})"},
+            {"pencil3d", ball8(), R"({"passes":2,"stepover":0.6,"leads":"vertical","leadRadius":1})"}};
+}
+
+std::unique_ptr<IOperationType> typeNamed(const std::string& name)
+{
+    if (name == "scallop3d") {
+        return ops::makeScallop3dOperationType();
+    }
+    if (name == "flatarea3d") {
+        return ops::makeFlatarea3dOperationType();
+    }
+    return ops::makePencil3dOperationType();
+}
+
+} // namespace
+
+// The leads are added where proven (finishing.h LEADS): the scallop passes and the flat-area rings have room for some
+// (along the block's open edges, inside the rings); the pencil passes run in corners, where the tool touches both faces
+// at the pass's own end, and get a lead only where the proof's shrinking growth gets it clear (vertical leads rise off
+// the pass), else a warning when no pass end has one. Every lead is checked against the part's analytic heights (with
+// the rest of the toolpath); "none" adds no lead.
+TEST_CASE("scallop3d, flatarea3d, pencil3d: leads where proven, a light gouge check", "[cam][finish3d_more][leads]")
+{
+    const ResolvedGeometry g = ct::geometryOn(morePart(), {}, 3);
+    for (const LeadCase& c : leadCases()) {
+        DYNAMIC_SECTION(c.type)
+        {
+            const auto type = typeNamed(c.type);
+            const Operation op = finishOp(c.type, c.params);
+            const Run run = generate(*type, op, c.tc.tool, g);
+            const std::size_t ins = countRole(run.path, MoveRole::LeadIn),
+                              outs = countRole(run.path, MoveRole::LeadOut);
+            INFO(ins << " lead-in moves, " << outs << " lead-out moves; warnings: " << run.path.warnings.size());
+            if (std::string(c.type) == "pencil3d") {
+                CHECK((ins + outs > 0 || warns(run.path, "No lead-in or lead-out was proven")));
+            } else {
+                CHECK(ins > 0);
+                CHECK(outs > 0);
+                CHECK_FALSE(warns(run.path, "No lead-in or lead-out was proven"));
+            }
+            checkFinish(c.type, run.path, op, g, c.tc, 0, 0, run.seconds, false, 0.1, 8, 32);
+            // No lead asked for: none, and the toolpath of "none".
+            std::string none = c.params;
+            const std::size_t at = none.find("\"leads\"");
+            REQUIRE(at != std::string::npos);
+            none.replace(at, none.find(',', at) - at, R"("leads":"none")");
+            const Run plain = generate(*type, finishOp(c.type, none), c.tc.tool, g);
+            CHECK(countRole(plain.path, MoveRole::LeadIn) + countRole(plain.path, MoveRole::LeadOut) == 0);
+        }
+    }
+}
+
+TEST_CASE("scallop3d, flatarea3d, pencil3d: leads through the invariant checker", "[cam][finish3d_more][leads][slow]")
+{
+    const ResolvedGeometry g = ct::geometryOn(morePart(), {}, 3);
+    for (const LeadCase& c : leadCases()) {
+        DYNAMIC_SECTION(c.type)
+        {
+            const auto type = typeNamed(c.type);
+            const Operation op = finishOp(c.type, c.params);
+            const Run run = generate(*type, op, c.tc.tool, g);
+            checkFinish(c.type, run.path, op, g, c.tc, 0, 0, run.seconds, true);
+        }
+    }
+}
+
 } // namespace ray::cam

@@ -25,6 +25,10 @@ int aciColour(Pen pen)
         return 1;
     case Pen::Thin:
         return 3;
+    case Pen::Dimension:
+        return 4;
+    case Pen::Broken:
+        return 6;
     default:
         return 7;
     }

@@ -8,6 +8,7 @@
 #pragma once
 
 #include <ray/document.h>
+#include <ray_drawing/annotations.h>
 #include <ray_drawing/model.h>
 #include <ray_drawing/output.h>
 #include <ray_drawing/sheet.h>
@@ -87,9 +88,76 @@ ray::drawing::SheetInputs sheetInputs(const doc::DocState&, const doc::BuildResu
                                       std::size_t sheetIndex);
 
 // The whole sheet with every view made now (worker; seconds for a large part), through `cache` when given (the made
-// geometry is stored in it). Views that fail have their error on the sheet; the call fails only on Cancelled or when
-// the drawing or sheet does not exist (NotFound).
+// geometry is stored in it), with its annotations resolved (resolveAnnotations). Views that fail have their error on
+// the sheet; the call fails only on Cancelled or when the drawing or sheet does not exist (NotFound).
 Result<SheetGraphics> makeSheet(const doc::DocState&, const doc::BuildResult&, const DrawingId&, std::size_t sheetIndex,
                                 JobContext&, ViewCache* cache = nullptr);
+
+// ---------- Dimensions and annotations ----------
+// Associativity: an annotation's references are persistent names (naming::TopoRef) of model edges and vertices. Each
+// is resolved against the current build with the same resolver features and CAM use; only an Exact answer (or a
+// Repaired one the user confirmed in the reference review) is used. Split, Merged, an unconfirmed Repaired and Broken
+// make the annotation Broken (drawn with "?" for its value in Pen::Broken, PlacedAnnotation::reason saying why), never
+// a value measured from another edge. Values come from the model's exact geometry projected into the view's frame.
+//
+// The sheet's annotations resolved: for each annotation of the sheet (by id) its references in view coordinates, its
+// values, a hole callout's hole and the text as written (ray_drawing/annotations.h). Put the result in
+// SheetState::annotations before drawing::composeSheet. Worker (a resolve reads the kernel: about a millisecond per
+// reference). NotFound for a sheet index out of range; Cancelled when `cancel` is.
+Result<ray::drawing::ResolvedAnnotations> resolveAnnotations(const doc::DocState&, const doc::BuildResult&,
+                                                             const Drawing&, std::size_t sheetIndex,
+                                                             const CancelToken* cancel = nullptr);
+
+// What a pick on the sheet can attach to: a vertex, an edge's midpoint, a circle's or arc's centre, or a whole edge,
+// of the projected geometry of a view (a section view's cut lines cannot be referenced: none are offered there).
+struct PickCandidate {
+    enum class Shape : std::uint8_t { Point, Line, Circle, Arc, Curve };
+    ViewId view;
+    BodyId body;
+    kernel::SubId sub{kernel::SubKind::Edge, 0};                 // the vertex or the edge, in the current build's shape
+    ray::drawing::RefPoint point = ray::drawing::RefPoint::Edge; // Edge (a whole edge, or a vertex), Mid, Centre
+    Shape shape = Shape::Point; // what the reference is: a point (vertex, midpoint, centre) or a whole edge's kind
+    Vec2 at{};                  // sheet mm: the point, or the point of the edge nearest the pick
+    double distance = 0;        // sheet mm from the pick
+    Vec2 a{}, b{};              // sheet mm: a whole line's ends
+    Vec2 centre{};              // sheet mm: a circle's or arc's centre
+    double radius = 0;          // sheet mm: a circle's or arc's radius as seen (end on)
+};
+// The candidates within `toleranceMm` (sheet mm) of `sheetPoint`: points (vertices, midpoints, centres) first, nearest
+// first, then whole edges, nearest first. `graphics` and `state` are the sheet as drawn (composeSheet's input and
+// output); a view whose geometry is out of date offers nothing (its lines are not the current model's). `view`: only
+// that view's geometry.
+std::vector<PickCandidate> pickGeometry(const doc::DocState&, const doc::BuildResult&, const Drawing&,
+                                        std::size_t sheetIndex, const SheetGraphics& graphics,
+                                        const ray::drawing::SheetState& state, Vec2 sheetPoint, double toleranceMm,
+                                        std::optional<ViewId> view = std::nullopt);
+// The reference a candidate stands for (its persistent name made from the build's element map). NotFound when its body
+// is not built; InvalidArgument when the element has no name (it could not be found again).
+Result<ray::drawing::GeomRef> makeReference(const doc::BuildResult&, const PickCandidate&);
+// A free point (a leader's end on nothing), and an annotation's text position, from a sheet point: sheet mm from the
+// view's position (PlacedView::position). NotFound when the sheet has no such view.
+Result<ray::drawing::GeomRef> freeReference(const SheetGraphics&, const ViewId&, Vec2 sheetPoint);
+Result<Vec2> textPosition(const SheetGraphics&, const ViewId&, Vec2 sheetPoint);
+
+// The natural dimension for one or two picked references with its text at `textAt` (sheet mm): a circle: diameter; an
+// arc: radius; a line: its length (horizontal, vertical or aligned as the line lies); two lines that cross: the angle;
+// two references otherwise: a distance, horizontal when the text is above or below them, vertical when beside them,
+// aligned when off both. nullopt for anything else (one point, three picks).
+struct DimensionSuggestion {
+    ray::drawing::AnnotationKind kind = ray::drawing::AnnotationKind::Linear;
+    ray::drawing::LinearDir dir = ray::drawing::LinearDir::Horizontal;
+};
+std::optional<DimensionSuggestion> suggestDimension(const std::vector<PickCandidate>& picks, Vec2 textAt);
+
+// The commands that edit annotations, one undo step each (drawing_commands.cpp): add to a sheet, replace by id,
+// delete some, move one's text (Annotation::textPos).
+doc::Command annotationAddCommand(const DrawingId&, const ray::drawing::SheetId&, const ray::drawing::Annotation&,
+                                  const std::string& label = "Add Dimension");
+doc::Command annotationEditCommand(const DrawingId&, const ray::drawing::Annotation&,
+                                   const std::string& label = "Edit Dimension");
+doc::Command annotationRemoveCommand(const DrawingId&, const std::vector<ray::drawing::AnnotationId>&,
+                                     const std::string& label = "Delete Dimensions");
+doc::Command annotationMoveCommand(const DrawingId&, const ray::drawing::AnnotationId&, Vec2 textPos,
+                                   const std::string& label = "Move Dimension Text");
 
 } // namespace ray::api::drawing

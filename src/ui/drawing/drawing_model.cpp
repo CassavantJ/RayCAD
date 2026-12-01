@@ -11,6 +11,8 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
 #include <QtCore/QStandardPaths>
 #include <QtGui/QDesktopServices>
 
@@ -44,6 +46,58 @@ constexpr UiCommand kDrawingCommands[] = {
     {"drawings.close", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Close Drawing"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "File"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Closes the drawing view; the drawing stays in the document"), "", CommandContext::Global, ""},
+    // The dimension and annotation tools (drawing_annotate.cpp), their keys while a drawing is open.
+    {"drawings.tool.smart", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Smart Dimension"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Dimensions what you pick on the drawing: a circle's diameter, an arc's radius, a line's length, the angle of two lines or the distance of two points"), "D", CommandContext::Drawing, "drawing.annotation.add"},
+    {"drawings.tool.horizontal", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Horizontal Dimension"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Dimensions the horizontal distance of two points, or a line's horizontal length"), "H", CommandContext::Drawing, ""},
+    {"drawings.tool.vertical", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Vertical Dimension"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Dimensions the vertical distance of two points, or a line's vertical length"), "V", CommandContext::Drawing, ""},
+    {"drawings.tool.aligned", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Aligned Dimension"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Dimensions the true distance of two points, or a line's length, along them"), "A", CommandContext::Drawing, ""},
+    {"drawings.tool.diameter", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Diameter Dimension"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Dimensions the diameter of a circle or an arc"), "Shift+D", CommandContext::Drawing, ""},
+    {"drawings.tool.radius", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Radius Dimension"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Dimensions the radius of an arc or a circle"), "R", CommandContext::Drawing, ""},
+    {"drawings.tool.angular", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Angle Dimension"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Dimensions the angle between two lines, in the sector where you put the text"), "Shift+A", CommandContext::Drawing, ""},
+    {"drawings.tool.ordinate", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Ordinate Dimensions"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Dimensions points from an origin you pick first, along one direction; Enter finishes"), "O", CommandContext::Drawing, ""},
+    {"drawings.tool.baseline", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Baseline Dimensions"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Dimensions points from a base you pick first, one line above another; Enter finishes"), "B", CommandContext::Drawing, ""},
+    {"drawings.tool.chain", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Chain Dimensions"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Dimensions points one after another in one line; Enter finishes"), "C", CommandContext::Drawing, ""},
+    {"drawings.tool.holeCallout", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Hole Callout"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Writes a hole's size, depth, thread and count from its hole feature, by an edge of the hole in any view"), "Shift+H", CommandContext::Drawing, ""},
+    {"drawings.tool.note", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Note"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Adds text with leaders: click where they point, Enter, then where the text goes, and type it"), "N", CommandContext::Drawing, ""},
+    {"drawings.tool.surfaceFinish", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Surface Finish"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Adds a surface texture symbol with its roughness, on an edge or free"), "Shift+S", CommandContext::Drawing, ""},
+    {"drawings.tool.datum", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Datum Feature"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Marks an edge as a datum feature with its letter"), "Shift+T", CommandContext::Drawing, ""},
+    {"drawings.tool.featureControl", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Feature Control Frame"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Adds a geometric tolerance: its characteristic, tolerance zone, modifier and datums"), "G", CommandContext::Drawing, ""},
+    {"drawings.tool.centreMark", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Centre Mark"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Marks the centre of a circle or arc you pick"), "Shift+C", CommandContext::Drawing, ""},
+    {"drawings.tool.centreLine", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Centre Line"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Draws a centre line through two circles, or between two lines"), "Shift+L", CommandContext::Drawing, ""},
 };
 // clang-format on
 
@@ -74,6 +128,19 @@ std::string withDocument(const std::string& argsJson, const std::string& docId)
     if (argsJson.size() <= 2)
         return head + "}";
     return head + "," + argsJson.substr(1);
+}
+
+// The same with the undo step's name (the document command actions' "label" argument), when there is one.
+std::string withLabel(const std::string& argsJson, const QString& label)
+{
+    const QString l = label.trimmed().left(200);
+    if (l.isEmpty() || argsJson.size() < 2)
+        return argsJson;
+    const QByteArray quoted = QJsonDocument(QJsonArray{l}).toJson(QJsonDocument::Compact); // ["..."]
+    const std::string value = quoted.mid(1, quoted.size() - 2).toStdString();
+    if (argsJson.size() == 2)
+        return R"({"label":)" + value + "}";
+    return R"({"label":)" + value + "," + argsJson.substr(1);
 }
 
 std::string number(double v)
@@ -177,17 +244,6 @@ std::span<const UiCommand> drawingUiCommands()
     return kDrawingCommands;
 }
 
-// What a refresh made on a worker: the sheet, and the views whose lines are still to make.
-struct DrawingModel::Refreshed {
-    SheetGraphics graphics;
-    struct Missing {
-        ViewId view;
-        ViewInput input;
-        Hash256 key;
-    };
-    std::vector<Missing> missing;
-};
-
 DrawingModel::DrawingModel(AppContext* context, Session* session, QObject* parent)
     : QObject(parent), context_(context), session_(session), cache_(std::make_shared<api::drawing::ViewCache>())
 {
@@ -203,8 +259,13 @@ DrawingModel::DrawingModel(AppContext* context, Session* session, QObject* paren
 
 DrawingModel::~DrawingModel()
 {
-    if (commands_)
+    if (commands_) {
         commands_->setUiHandler(QStringLiteral("drawings."), {});
+        commands_->setDrawingProbe({});
+    }
+    hoverJob_.cancel();
+    previewJob_.cancel();
+    clicks_.clear();
     cancelJobs();
     exportJob_.cancel();
     detach();
@@ -237,6 +298,8 @@ void DrawingModel::setCommands(CommandCatalog* commands)
         CommandCatalog::UiHandler{
             [self](const QString& id) { return self ? self->commandReason(id) : tr("Not available"); },
             [self](const QString& id) { return self && self->runCommand(id); }});
+    // While a drawing is open its view takes the keys: the annotation tools' (CommandContext::Drawing).
+    commands_->setDrawingProbe([self] { return self && self->isOpen(); });
 }
 
 // ---------- the document ----------
@@ -357,8 +420,10 @@ void DrawingModel::setSheetIndex(int index)
     if (d == nullptr || index < 0 || static_cast<std::size_t>(index) >= d->sheets.size() ||
         static_cast<std::size_t>(index) == sheet_)
         return;
+    endTool();
     sheet_ = static_cast<std::size_t>(index);
     setSelectedView(QString());
+    setSelectedAnnotations({});
     emit drawingChanged();
     refresh();
 }
@@ -459,6 +524,8 @@ void DrawingModel::setSelectedView(const QString& id)
     if (id == selected_)
         return;
     selected_ = id;
+    if (!id.isEmpty())
+        selectedAnnotations_.clear(); // a view and annotations are not selected together
     emit selectionChanged();
 }
 
@@ -531,6 +598,10 @@ QString DrawingModel::commandReason(const QString& id) const
         return tr("No drawing is open");
     if (id != QLatin1String("drawings.close") && exporting_)
         return tr("The drawing is being exported");
+    if (id.startsWith(QLatin1String("drawings.tool."))) {
+        if (api::OpenDocument* o = a->findDocument(docId_); o == nullptr || o->readOnly)
+            return tr("The document is read-only");
+    }
     return {};
 }
 
@@ -558,6 +629,8 @@ bool DrawingModel::runCommand(const QString& id)
         close();
         return true;
     }
+    if (id.startsWith(QLatin1String("drawings.tool.")))
+        return startTool(id.mid(static_cast<int>(qstrlen("drawings.tool."))));
     return false;
 }
 
@@ -600,8 +673,8 @@ bool DrawingModel::newFromPart()
     const doc::Command cmd = api::drawing::addCommand(*made, "New Drawing");
     const std::string docId = od->id;
     const DrawingId id = made->id;
-    JobHandle<api::ActionResult> job =
-        a->actions().invoke("drawing.add", withDocument(cmd.argsJson, docId), api::Caller::User);
+    JobHandle<api::ActionResult> job = a->actions().invoke(
+        "drawing.add", withLabel(withDocument(cmd.argsJson, docId), tr("New %1").arg(qs(o.name))), api::Caller::User);
     QPointer<DrawingModel> self(this);
     job.then([self, id, docId](Result<api::ActionResult> r) {
         if (!self)
@@ -633,11 +706,15 @@ bool DrawingModel::openDrawing(const QString& id)
     }
     if (isOpen() && *drawing_ == want)
         return true;
+    endTool();
     cancelJobs();
     drawing_ = want;
     sheet_ = 0;
     selected_.clear();
+    selectedAnnotations_.clear();
+    brokenCount_ = 0;
     graphics_.reset();
+    shown_.reset();
     staleCount_ = 0;
     emit openChanged();
     emit drawingChanged();
@@ -671,11 +748,15 @@ void DrawingModel::close()
 {
     if (!isOpen())
         return;
+    endTool();
     cancelJobs();
     drawing_.reset();
     sheet_ = 0;
     selected_.clear();
+    selectedAnnotations_.clear();
+    brokenCount_ = 0;
     graphics_.reset();
+    shown_.reset();
     staleCount_ = 0;
     ++revision_;
     emit openChanged();
@@ -730,8 +811,12 @@ void DrawingModel::refresh()
     const std::map<Hash256, std::string> failed = failed_;
     refreshJob_ = a->jobs().submit<std::shared_ptr<const Refreshed>>(
         JobInfo{"Laying out the drawing sheet", JobPriority::Interactive, false},
-        [state, build, id, sheetIndex, cache, failed](JobContext&) -> Result<std::shared_ptr<const Refreshed>> {
+        [state, build, id, sheetIndex, cache, failed](JobContext& ctx) -> Result<std::shared_ptr<const Refreshed>> {
             auto out = std::make_shared<Refreshed>();
+            out->state = state;
+            out->build = build;
+            out->drawingId = id;
+            out->sheetIndex = sheetIndex;
             const Drawing* dr = state->drawings ? state->drawings->find(id) : nullptr;
             if (dr == nullptr)
                 return tl::unexpected(Error{ErrorCode::NotFound, "The drawing is gone", {}});
@@ -751,7 +836,15 @@ void DrawingModel::refresh()
                     out->missing.push_back({view, std::move(input), key});
                 }
             }
+            // The annotations measured from the model as it is now (a broken reference marks its annotation, never a
+            // value measured from something else).
+            auto resolved = api::drawing::resolveAnnotations(*state, *build, *dr, sheetIndex, &ctx.cancel);
+            if (!resolved && resolved.error().code == ErrorCode::Cancelled)
+                return tl::unexpected(resolved.error());
+            if (resolved)
+                look.state.annotations = std::move(*resolved);
             out->graphics = composeSheet(*dr, sheetIndex, look.state);
+            out->sheetState = std::move(look.state);
             return std::shared_ptr<const Refreshed>(out);
         });
     emit progressChanged();
@@ -772,6 +865,7 @@ void DrawingModel::applyRefresh(std::shared_ptr<const Refreshed> r)
     if (a == nullptr || !isOpen())
         return;
     graphics_ = std::shared_ptr<const SheetGraphics>(r, &r->graphics);
+    shown_ = r;
     // One job per view input key still wanted; the others are cancelled.
     std::set<Hash256> wanted;
     for (const Refreshed::Missing& m : r->missing)
@@ -825,6 +919,7 @@ void DrawingModel::applyRefresh(std::shared_ptr<const Refreshed> r)
     staleCount_ = stale;
     if (!selectedThere)
         selected_.clear();
+    updateAnnotationState();
     ++revision_;
     emit sheetChanged();
     emit selectionChanged();
@@ -832,7 +927,7 @@ void DrawingModel::applyRefresh(std::shared_ptr<const Refreshed> r)
 }
 
 // ---------- edits ----------
-bool DrawingModel::runEdit(const std::string& action, const std::string& argsJson)
+bool DrawingModel::runEdit(const std::string& action, const std::string& argsJson, const QString& label)
 {
     api::IApp* a = app();
     if (a == nullptr || liveDoc() == nullptr || !isOpen())
@@ -842,7 +937,8 @@ bool DrawingModel::runEdit(const std::string& action, const std::string& argsJso
         showMessage(tr("The document is read-only"), true);
         return false;
     }
-    JobHandle<api::ActionResult> job = a->actions().invoke(action, withDocument(argsJson, docId_), api::Caller::User);
+    JobHandle<api::ActionResult> job =
+        a->actions().invoke(action, withLabel(withDocument(argsJson, docId_), label), api::Caller::User);
     QPointer<DrawingModel> self(this);
     job.then([self](Result<api::ActionResult> r) {
         if (self && !r)
@@ -851,9 +947,16 @@ bool DrawingModel::runEdit(const std::string& action, const std::string& argsJso
     return true;
 }
 
-bool DrawingModel::setDrawing(const Drawing& d)
+bool DrawingModel::setDrawing(const Drawing& d, const QString& label)
 {
-    return runEdit("drawing.set", api::drawing::setCommand(d, "Edit Drawing").argsJson);
+    return runEdit("drawing.set", api::drawing::setCommand(d, "Edit Drawing").argsJson, label);
+}
+
+QString DrawingModel::viewName(const QString& id) const
+{
+    const Sheet* s = sheet();
+    const View* v = s != nullptr ? findView(*s, ViewId{Uuid::fromString(id.toStdString())}) : nullptr;
+    return v != nullptr ? qs(v->name) : QString();
 }
 
 View* DrawingModel::findViewIn(Drawing& d, const QString& id) const
@@ -878,7 +981,7 @@ bool DrawingModel::moveView(const QString& id, double x, double y)
         return false;
     const std::string args = R"({"drawing":")" + drawing_->value.toString() + R"(","view":")" + v->id.value.toString() +
                              R"(","position":[)" + number(x) + "," + number(y) + "]}";
-    return runEdit("drawing.view.move", args);
+    return runEdit("drawing.view.move", args, tr("Move View %1").arg(qs(v->name)));
 }
 
 bool DrawingModel::setViewOption(const QString& id, const QString& option, bool on)
@@ -890,15 +993,20 @@ bool DrawingModel::setViewOption(const QString& id, const QString& option, bool 
     View* v = findViewIn(d, id);
     if (v == nullptr)
         return false;
-    if (option == QLatin1String("hidden"))
+    QString label;
+    if (option == QLatin1String("hidden")) {
         v->showHidden = on;
-    else if (option == QLatin1String("tangent"))
+        label = on ? tr("Show Hidden Lines in %1") : tr("Hide Hidden Lines in %1");
+    } else if (option == QLatin1String("tangent")) {
         v->showTangent = on;
-    else if (option == QLatin1String("centreLines"))
+        label = on ? tr("Show Tangent Edges in %1") : tr("Hide Tangent Edges in %1");
+    } else if (option == QLatin1String("centreLines")) {
         v->showCentreLines = on;
-    else
+        label = on ? tr("Show Centre Lines in %1") : tr("Hide Centre Lines in %1");
+    } else {
         return false;
-    return setDrawing(d);
+    }
+    return setDrawing(d, label.arg(qs(v->name)));
 }
 
 bool DrawingModel::setViewScale(const QString& id, const QString& scale)
@@ -918,7 +1026,9 @@ bool DrawingModel::setViewScale(const QString& id, const QString& scale)
             return false;
         v->scale = *sc;
     }
-    return setDrawing(d);
+    const QString label = v->scale ? tr("Scale View %1 %2").arg(qs(v->name), qs(scaleText(*v->scale)))
+                                   : tr("Scale View %1 as the Sheet").arg(qs(v->name));
+    return setDrawing(d, label);
 }
 
 bool DrawingModel::setSheetScale(const QString& scale)
@@ -931,7 +1041,7 @@ bool DrawingModel::setSheetScale(const QString& scale)
     if (d.sheets[sheet_].scale == *sc)
         return true;
     d.sheets[sheet_].scale = *sc;
-    return setDrawing(d);
+    return setDrawing(d, tr("Sheet Scale %1").arg(qs(scaleText(*sc))));
 }
 
 bool DrawingModel::setSheetSize(const QString& name)
@@ -945,7 +1055,7 @@ bool DrawingModel::setSheetSize(const QString& name)
             if (d.sheets[sheet_].size == s)
                 return true;
             d.sheets[sheet_].size = s;
-            return setDrawing(d);
+            return setDrawing(d, tr("Sheet Size %1").arg(name));
         }
     }
     return false;
@@ -976,7 +1086,7 @@ bool DrawingModel::setProjection(const QString& angle)
             v.position.y = 2 * p.y - v.position.y;
     }
     s.projection = want;
-    return setDrawing(d);
+    return setDrawing(d, want == ProjectionAngle::First ? tr("First Angle Projection") : tr("Third Angle Projection"));
 }
 
 bool DrawingModel::addProjectedView(const QString& parentId, const QString& sideText)
@@ -1026,7 +1136,7 @@ bool DrawingModel::addProjectedView(const QString& parentId, const QString& side
     v.position.x = std::clamp(v.position.x, 15.0, std::max(15.0, size.x - 15));
     v.position.y = std::clamp(v.position.y, 15.0, std::max(15.0, size.y - 15));
     s.views.push_back(v);
-    if (setDrawing(d)) {
+    if (setDrawing(d, tr("Add View %1").arg(qs(v.name)))) {
         setSelectedView(qs(v.id.value.toString()));
         return true;
     }
@@ -1050,7 +1160,7 @@ bool DrawingModel::addIsoView()
     const Vec2 size = sheetSizeMm(s);
     v.position = {size.x * 0.78, size.y * 0.7};
     s.views.push_back(v);
-    if (setDrawing(d)) {
+    if (setDrawing(d, tr("Add View %1").arg(qs(v.name)))) {
         setSelectedView(qs(v.id.value.toString()));
         return true;
     }
@@ -1069,7 +1179,7 @@ bool DrawingModel::removeView(const QString& id)
         R"({"drawing":")" + drawing_->value.toString() + R"(","view":")" + v->id.value.toString() + "\"}";
     if (selected_ == id)
         setSelectedView(QString());
-    return runEdit("drawing.view.remove", args);
+    return runEdit("drawing.view.remove", args, tr("Delete View %1").arg(qs(v->name)));
 }
 
 // ---------- exports ----------

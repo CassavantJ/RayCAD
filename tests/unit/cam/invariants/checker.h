@@ -119,7 +119,16 @@ struct Claims {
     std::vector<ClearClaim> clears;
     std::vector<WallClaim> walls;
     std::optional<ContainClaim> containment;
-    Nm arcRadiusTolNm = 2;          // start and end radius of an arc agree within this
+    Nm arcRadiusTolNm = 2; // start and end radius of an arc agree within this
+    // Arcs that end where they start (a whole turn in one move): a finding "fullCircle" unless allowed here. No shipped
+    // operation type makes one (helicalbore and threadmill cut half turns; linking's helices and
+    // geom2d::appendMoves' whole circles are split at 180 degrees), so claimsFor allows none; where the IR has one it
+    // is a few nanometres of path that a control cuts as a whole circle. Hand-made paths that turn whole circles in
+    // one move on purpose (the reference generators, this checker's tests) set these.
+    struct FullTurns {
+        bool flat = false;    // at one height
+        bool helical = false; // rising or falling along the plane's normal
+    } fullTurns;
     double leadTangentTolDeg = 0.1; // lead-in and lead-out joints
     Vec3 wcsInMachine{};            // M2 travel: machine coordinates of the WCS origin
 };
