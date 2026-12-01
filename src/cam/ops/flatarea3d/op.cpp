@@ -34,6 +34,7 @@ struct Params {
     double stepover = 50;
     bool climb = true;
     s3::FinishParams finish;
+    s3::LeadParams leads; // finishing.h LEADS
 };
 
 const OpSchema* schema()
@@ -61,6 +62,8 @@ Result<Params> readParams(std::string_view json)
     out.finish.tolerance = p->number("tolerance");
     out.finish.radial = p->number("stockToLeaveRadial");
     out.finish.axial = p->number("stockToLeaveAxial");
+    out.leads.kind = s3::leadKindOf(p->text("leads"));
+    out.leads.radius = toNm(p->number("leadRadius"));
     return out;
 }
 
@@ -231,6 +234,18 @@ public:
                                      " of the rings left uncut where the part reaches the tool's " + what +
                                      " (the first near " + s3::atText(w.at) + " Z" + s3::mmText(w.z) +
                                      "): use a longer tool, or pick the faces it reaches");
+        }
+        // finishing.h LEADS.
+        {
+            s3::LeadParams leads = p_.leads;
+            leads.preferLeft = p_.climb;
+            s3::LeadCount count;
+            for (s3::FinishPass& pass : plan_.passes) {
+                s3::addLeads(pass, leads, plan_.setup, *surf_, count);
+            }
+            if (std::string w = s3::leadWarning(leads, count); !w.empty()) {
+                plan_.warnings.push_back(std::move(w));
+            }
         }
         if (chosen_.empty()) {
             plan_.warnings.push_back("Nothing to finish: the part has no flat face looking up");

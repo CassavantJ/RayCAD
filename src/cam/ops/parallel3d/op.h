@@ -53,7 +53,10 @@
 // blocked points counted in one warning per zone kind, naming the first place. (Testing only the kept points would
 // miss the middle of a long straight move beside a wall taller than the flutes, neck, shank or holder reach.)
 //
-// LINKING (finishing.h LINKING): each segment run is a pass; stay-down links where proven, else retract.
+// LEADS (`leads` none, arc, line or vertical, `leadRadius`; both "x-storeDefault": false, off by default): finishing.h
+// LEADS, added to every pass after the slope limits, fixtures and reach have cut it, where proven; an arc tried on the
+// left of travel first. LINKING (finishing.h LINKING): each segment run is a pass; stay-down links where proven, else
+// retract.
 //
 // CHECKS (finishing.h checkFinishing, then the parameters): the boundary offset not below minus the outline's size.
 // VALIDATE and CHECK run the checks only (no mesh). DETERMINISM and CANCEL as finishing.h; cancel is polled per line.

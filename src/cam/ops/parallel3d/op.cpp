@@ -30,6 +30,7 @@ struct Params {
     double minSlope = 0, maxSlope = 90; // op.h SLOPE LIMITS, degrees
     bool crossPass = false, zigzag = true;
     s3::FinishParams finish;
+    s3::LeadParams leads; // finishing.h LEADS
 };
 
 const OpSchema* schema()
@@ -63,6 +64,8 @@ Result<Params> readParams(std::string_view json)
     out.finish.tolerance = p->number("tolerance");
     out.finish.radial = p->number("stockToLeaveRadial");
     out.finish.axial = p->number("stockToLeaveAxial");
+    out.leads.kind = s3::leadKindOf(p->text("leads"));
+    out.leads.radius = toNm(p->number("leadRadius"));
     return out;
 }
 
@@ -155,6 +158,18 @@ public:
                                      " of the passes left out where a fixture, not the part, holds the tool up (the "
                                      "first near " +
                                      s3::atText(fixtureAt_) + "): the passes do not run over fixtures");
+        }
+        // finishing.h LEADS.
+        {
+            s3::LeadParams leads = p_.leads;
+            leads.preferLeft = true;
+            s3::LeadCount count;
+            for (s3::FinishPass& pass : plan_.passes) {
+                s3::addLeads(pass, leads, plan_.setup, *surf_, count);
+            }
+            if (std::string w = s3::leadWarning(leads, count); !w.empty()) {
+                plan_.warnings.push_back(std::move(w));
+            }
         }
         if (plan_.passes.empty()) {
             plan_.warnings.push_back(slopeLimited_ ? "Nothing to finish: no pass lies within the boundary where the "

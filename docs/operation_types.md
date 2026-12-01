@@ -154,6 +154,19 @@ by half that, cut where a proof or the reach of the tool's body fails. Its rules
 its test covers the four flat faces of the same part at their heights, nothing cut off them, picks, and a face under a
 bridge reported.
 
+Leads for the 3D finishing types (added after gap B3; `parallel3d`, `waterline3d`, `scallop3d`, `pencil3d` and
+`flatarea3d`): `leads` ("none", the default, "arc", "line", "vertical") and `leadRadius`, both
+`"x-storeDefault": false`, so documents without them are unchanged. `finishing.h` LEADS adds to each pass a lead-in and
+a lead-out tangent in XY to its first and last move: a quarter circle at the pass end's height (to the free side first
+where the type knows one, then the other), a straight move along the tangent, or a quarter circle in the vertical plane
+along it (down onto the pass, up off it, as straight moves). Every lead move is proven as the links are (samples whose
+cutter, grown sideways to cover the gap to the next, is free at the move's lower height, not on a fixture, its body and
+holder clear), the samples going out from the pass's end with a growth that halves where the tool is close to the part;
+a lead that is not proven is left out and the pass keeps its vertical feed down, with a warning only when no pass end
+got one. The tests (`finish3d_test.cpp`, `finish3d_more_test.cpp`) find leads at the dome part's open edges and round
+the sphere cap, none where the passes end at the dome's foot or inside the round pocket, every lead clear of the
+analytic part, and the invariant checker clean (slow tier).
+
 Known limits of the types as they are: `pocket2d` takes the walls as vertical (the footprint at the floor);
 `chamfer2d` and `engrave` take edges only (their generators refuse faces); geometry is picked on model faces and
 edges, never on a sketch; and only `adaptive2d`, `adaptive3d` and `pocket2d` with rest machining know the material earlier

@@ -181,6 +181,46 @@ struct FinishPass {
     std::vector<Move> moves;
 };
 
+// LEADS (an option of parallel3d, waterline3d, scallop3d, pencil3d and flatarea3d, off by default). A lead-in before
+// each pass and a lead-out after it, tangent in XY to the pass's first move at its start (its last move at its end; a
+// move with no XY length there: no lead at that end):
+//   line      a straight move of length r along the tangent, at the pass end's height;
+//   arc       a quarter circle of radius r at the pass end's height, its centre r to one side of the pass end (an XY
+//   arc
+//             move, centre left of the travel: counter-clockwise);
+//   vertical  a quarter circle of radius r in the vertical plane along the tangent: down from r above and r behind the
+//             start onto it, and from the end up and on (kLeadPieces straight moves).
+// PROOF, as the links (LINKING): every move of a lead is covered by samples q, each with the tool grown sideways by g
+// free at the lower of the move's end heights (tipAtGrown(q, g) <= z: so is the tool anywhere within g of q, THE
+// SURFACE), not on a fixture there (with fixture bodies, D over the part alone not below D: a lead does not skim a
+// fixture), and no zone reached (REACH, a MOVE: g <= kLeadSampleNm / 2 <= kReachSampleNm / 2). The samples go out from
+// the end on the pass, the first at that end itself, each covering up to the next: g starts at kLeadSampleNm / 2 and is
+// halved where a sample is not free (by the pass's own end the tool touches the part, a waterline's contour or a pass
+// beside a wall only fractions of a micrometre off it), down to kLeadMinGrowNm, then doubled again. An arc is tried on
+// the side the caller prefers (the free side when it knows one), then on the other. A lead that is not proven is left
+// out: the pass then starts (or ends) as before, the tool feeding down onto it (or up from it). Lead moves have the
+// roles LeadIn and LeadOut and the cutting feed.
+enum class LeadKind : std::uint8_t { None, Line, Arc, Vertical };
+inline constexpr Nm kLeadSampleNm = 50'000; // LEADS: proof samples at most this far apart
+static_assert(kLeadSampleNm <= kReachSampleNm, "LEADS: the reach test's spacing");
+inline constexpr Nm kLeadMinGrowNm = 20; // LEADS: the smallest growth a proof sample is tried with
+inline constexpr int kLeadPieces = 8;    // LEADS: straight moves of a vertical lead
+struct LeadParams {
+    LeadKind kind = LeadKind::None;
+    Nm radius = 0;
+    bool preferLeft = true; // the side an arc is tried on first (relative to the travel)
+};
+// "none", "line", "arc", "vertical" (anything else: None).
+LeadKind leadKindOf(std::string_view text);
+struct LeadCount {
+    std::size_t wanted = 0, added = 0; // pass ends a lead was asked for (with an XY tangent), leads added
+};
+// LEADS: adds the proven lead-in and lead-out to `pass`.
+void addLeads(FinishPass& pass, const LeadParams& p, const FinishSetup& s, const FinishSurface& surface,
+              LeadCount& count);
+// The warning when leads were asked for and none was proven (empty otherwise).
+std::string leadWarning(const LeadParams& p, const LeadCount& count);
+
 // LINKING. `warnings` gets linking's own, after what it holds.
 Result<Toolpath> linkFinishing(const std::vector<FinishPass>& passes, const FinishSetup& s,
                                const FinishSurface& surface, std::vector<std::string> warnings, JobContext& ctx);

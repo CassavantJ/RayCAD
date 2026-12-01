@@ -51,7 +51,10 @@
 // box is not reachClear). The ring is cut at failing samples, the stretches between proven samples kept (a ring proven
 // whole stays closed), and the failures counted in a warning; kFlatMarginNm (more than kFlatProofNm / 2) keeps the
 // rings that far beyond what the proof's grown tool needs, so it fails only where the obstacle's cylinder is wrong.
-// LINKING (finishing.h LINKING): from ring to ring the step is a stepover, short and proven, so the tool stays down.
+// LEADS (`leads` none, arc, line or vertical, `leadRadius`; both "x-storeDefault": false, off by default): finishing.h
+// LEADS, added to every pass after the proof, where proven; an arc tried on the room's side of the ring (left for
+// climb) first. LINKING (finishing.h LINKING): from ring to ring the step is a stepover, short and proven, so the tool
+// stays down.
 //
 // CHECKS (finishing.h checkFinishing, then: a flat or bull nose end mill; the stepover at most twice the flat; the
 // picks; at most kFlatMaxRings rings per level). VALIDATE and CHECK run the checks up to the picks (no mesh).

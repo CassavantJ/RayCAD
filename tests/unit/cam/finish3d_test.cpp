@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -1520,6 +1521,154 @@ TEST_CASE("waterline3d: constant scallop levels through the invariant checker", 
     const auto found = checkDome(run.path, op, g, tool);
     INFO(invariants::describe(found));
     CHECK(found.empty());
+}
+
+// ================================== Leads (finishing.h LEADS) ==================================
+
+namespace {
+
+// The dome part's highest material over (x, y), from its definition; -inf: none.
+double domeTop(double x, double y)
+{
+    double top = x >= 0 && x <= 40 && y >= 0 && y <= 40 ? 0 : -std::numeric_limits<double>::infinity();
+    const double rho = std::hypot(x - 20, y - 20);
+    if (rho <= kDomeR) {
+        top = std::max(top, kDomeCz + std::sqrt(kDomeR * kDomeR - rho * rho));
+    }
+    return top;
+}
+
+// The deepest a ball of radius rb on the lead moves (LeadIn, LeadOut) reaches into a part given by its top heights:
+// mm, > 0 is a gouge (every 0.02 mm along the moves, 12 rings of 36 points round the axis).
+double leadDepth(const Toolpath& p, double rb, const std::function<double(double, double)>& top)
+{
+    double worst = -1e9;
+    for (const Pos& q : positions(p, 0.02)) {
+        const MoveRole role = p.moves[q.move].role;
+        if (role != MoveRole::LeadIn && role != MoveRole::LeadOut) {
+            continue;
+        }
+        for (int i = 0; i <= 12; ++i) {
+            const double d = rb * i / 12;
+            for (int a = 0; a < (i == 0 ? 1 : 36); ++a) {
+                const double ang = 2 * ct::kPi * a / 36;
+                worst =
+                    std::max(worst, top(q.x + d * std::cos(ang), q.y + d * std::sin(ang)) - (q.z + lower(0, rb, d)));
+            }
+        }
+    }
+    return worst;
+}
+
+// Per pass end, whether a lead is there: the cut ends (the last Cut move of each run of Cut moves) and whether the
+// move after is a LeadOut, with the slope of the dome there (-1: not on it).
+struct PassEnd {
+    Vec3 at;
+    bool lead = false;
+};
+std::vector<PassEnd> passEnds(const Toolpath& p)
+{
+    std::vector<PassEnd> out;
+    for (std::size_t i = 0; i + 1 < p.moves.size(); ++i) {
+        if (p.moves[i].role == MoveRole::Cut && p.moves[i + 1].role != MoveRole::Cut) {
+            out.push_back(PassEnd{Vec3{toMm(p.moves[i].x), toMm(p.moves[i].y), toMm(p.moves[i].z)},
+                                  p.moves[i + 1].role == MoveRole::LeadOut});
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("parallel3d: leads where there is room, none into the dome's flank", "[cam][finish3d][parallel3d][leads]")
+{
+    // The passes at most 30 degrees steep over the block's top end beside the dome's foot (the next point would ride
+    // its 60 degree flank: no room for a lead, it would run into the flank) and at the block's edges (room).
+    for (const char* kind : {"arc", "line", "vertical"}) {
+        DYNAMIC_SECTION(kind)
+        {
+            const Run run = domeParallel(R"(,"maxSlope":30,"leads":")" + std::string(kind) + R"(","leadRadius":2)");
+            const Toolpath& p = run.path;
+            std::size_t ins = 0, outs = 0, atFoot = 0, ledAtFoot = 0, atEdge = 0, ledAtEdge = 0;
+            for (const Move& m : p.moves) {
+                ins += m.role == MoveRole::LeadIn ? 1 : 0;
+                outs += m.role == MoveRole::LeadOut ? 1 : 0;
+            }
+            for (const PassEnd& e : passEnds(p)) {
+                // The ball's centre within 0.6 mm of touching the sphere, its tip on the block's top.
+                const double centre = std::sqrt((e.at.x - 20) * (e.at.x - 20) + (e.at.y - 20) * (e.at.y - 20) +
+                                                (e.at.z + 3 - kDomeCz) * (e.at.z + 3 - kDomeCz));
+                if (e.at.z < 0.05 && centre < kDomeR + 3 + 0.6) {
+                    ++atFoot;
+                    ledAtFoot += e.lead ? 1 : 0;
+                } else if (e.at.x < 0.5 || e.at.x > 39.5) {
+                    ++atEdge;
+                    ledAtEdge += e.lead ? 1 : 0;
+                }
+            }
+            INFO(ins << " lead-in moves, " << outs << " lead-out moves; pass ends at the dome's foot " << atFoot << " ("
+                     << ledAtFoot << " with a lead), at the block's edges " << atEdge << " (" << ledAtEdge << ")");
+            CHECK(ins > 0);
+            CHECK(outs > 0);
+            CHECK(atFoot > 10);
+            CHECK(ledAtFoot == 0);
+            CHECK(atEdge > 10);
+            CHECK(ledAtEdge == atEdge);
+            CHECK(leadDepth(p, 3, domeTop) <= 0.002);
+            CHECK(p.warnings.empty());
+        }
+    }
+}
+
+TEST_CASE("waterline3d: leads round the cap, none inside the round pocket", "[cam][finish3d][waterline3d][leads]")
+{
+    // A 4 mm arc does not fit in the round pocket's contours (the free area there is a circle of radius 3 for the 6 mm
+    // ball), so they keep the plain descent; round the sphere cap the free side is open.
+    const ResolvedGeometry g = ct::geometryOn(gougePart(), {}, 3);
+    const auto type = ops::makeWaterline3dOperationType();
+    const Operation op = finishOp("waterline3d", R"({"stepdown":2,"leads":"arc","leadRadius":4})");
+    const Run run = generate(*type, op, ballMill(6), g);
+    std::size_t capLeads = 0, pocketLeads = 0, pocketCuts = 0;
+    for (const Move& m : run.path.moves) {
+        const double x = toMm(m.x), y = toMm(m.y);
+        if (m.role == MoveRole::LeadIn) {
+            capLeads += std::hypot(x - 18, y - 25) < 20 ? 1 : 0;
+            pocketLeads += std::hypot(x - 46, y - 37) < 6 ? 1 : 0;
+        }
+        if (m.role == MoveRole::Cut && std::hypot(x - 46, y - 37) < 6 && toMm(m.z) < -0.5) {
+            ++pocketCuts;
+        }
+    }
+    INFO(capLeads << " lead-ins round the cap, " << pocketLeads << " in the pocket; " << pocketCuts
+                  << " cuts in the pocket");
+    CHECK(capLeads > 3);
+    CHECK(pocketCuts > 3);
+    CHECK(pocketLeads == 0);
+    CHECK(leadDepth(run.path, 3, partTop) <= 0.002);
+}
+
+TEST_CASE("finish3d: leads through the invariant checker", "[cam][finish3d][leads][slow]")
+{
+    const lib::Tool tool = ballMill(6);
+    {
+        const ResolvedGeometry g = ct::geometryOn(domePart(), {}, 3);
+        const std::string extra = R"(,"maxSlope":30,"leads":"arc","leadRadius":2)";
+        const Operation op = finishOp("parallel3d", R"({"stepover":1,"sampleStep":0.2)" + extra + "}");
+        const auto found = checkDome(domeParallel(extra).path, op, g, tool);
+        INFO("parallel3d: " << invariants::describe(found));
+        CHECK(found.empty());
+    }
+    {
+        const ResolvedGeometry g = ct::geometryOn(gougePart(), {}, 3);
+        const auto type = ops::makeWaterline3dOperationType();
+        const Operation op = finishOp("waterline3d", R"({"stepdown":2,"leads":"vertical","leadRadius":2})");
+        const Run run = generate(*type, op, tool, g);
+        const lib::MachineDef machine = ct::machine();
+        const invariants::Claims k = claims(op, g, 0, 0);
+        const auto found = invariants::check(invariants::CheckInput{run.path, g, tool, nullptr, &machine, k});
+        INFO("waterline3d: " << invariants::describe(found));
+        CHECK(found.empty());
+    }
 }
 
 } // namespace ray::cam

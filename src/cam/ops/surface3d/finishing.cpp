@@ -651,4 +651,261 @@ Result<Toolpath> linkFinishing(const std::vector<FinishPass>& passes, const Fini
     return path;
 }
 
+// ---------- Leads (finishing.h LEADS) ----------
+
+LeadKind leadKindOf(std::string_view text)
+{
+    if (text == "line") {
+        return LeadKind::Line;
+    }
+    if (text == "arc") {
+        return LeadKind::Arc;
+    }
+    if (text == "vertical") {
+        return LeadKind::Vertical;
+    }
+    return LeadKind::None;
+}
+
+namespace {
+
+// The XY unit tangent of `m` (from `from`) at its start (atEnd false) or end; false when it has no XY direction there.
+bool tangentOf(const link::Pt3& from, const Move& m, bool atEnd, double& tx, double& ty)
+{
+    double x = 0, y = 0;
+    if (m.kind == MoveKind::ArcCW || m.kind == MoveKind::ArcCCW) {
+        if (m.plane != ArcPlane::XY) {
+            return false;
+        }
+        const double rx = static_cast<double>((atEnd ? m.x : from.x) - m.i);
+        const double ry = static_cast<double>((atEnd ? m.y : from.y) - m.j);
+        x = m.kind == MoveKind::ArcCCW ? -ry : ry;
+        y = m.kind == MoveKind::ArcCCW ? rx : -rx;
+    } else if (m.kind == MoveKind::Linear) {
+        x = static_cast<double>(m.x - from.x);
+        y = static_cast<double>(m.y - from.y);
+    } else {
+        return false;
+    }
+    const double l = std::sqrt(x * x + y * y);
+    if (!(l >= 1000.0)) {
+        return false; // under 1 um: no direction to be tangent to
+    }
+    tx = x / l;
+    ty = y / l;
+    return true;
+}
+
+// LEADS PROOF at one sample: the tool (grown by `grow`) free at z, not on a fixture, no zone reached.
+bool leadFree(const FinishSurface& surface, geom2d::Pt q, Nm z, Nm grow)
+{
+    const Nm d = surface.tipAtGrown(q, grow);
+    if (d > z) {
+        return false;
+    }
+    if (surface.hasFixtures() && surface.partTipAt(q, grow) < d - 10) {
+        return false; // a fixture, not the part, is what is there (10 nm: two walks' rounding)
+    }
+    return surface.blocked(q, z) == nullptr;
+}
+
+// LEADS PROOF of a path given by its point at arc length t (XY nanometres; 0: the end on the pass, the attach point) up
+// to `len`, the tool at z: samples whose grown cutters cover it end to end. A sample at t grown by g covers the points
+// within g of it (XY: within g of arc length), so samples at t = covered + g cover up to covered + 2 g. The first one
+// is the attach point itself (the pass's own end, usually on the part: grown by kLeadSampleNm / 2, halved while that
+// is not free); after it g is doubled again up to kLeadSampleNm / 2, and halved where a sample is not free, down to
+// kLeadMinGrowNm (the path is then not proven). +2 nm on every grow covers the sample's rounding to the nanometre.
+template <class At>
+bool coveredFree(const FinishSurface& surface, const At& at, double len, Nm z)
+{
+    const double most = static_cast<double>(kLeadSampleNm) / 2;
+    const auto grown = [](double g) {
+        return static_cast<Nm>(std::ceil(g)) + 2;
+    };
+    double g = most;
+    while (!leadFree(surface, at(0.0), z, grown(g))) {
+        g /= 2;
+        if (g < static_cast<double>(kLeadMinGrowNm)) {
+            return false;
+        }
+    }
+    double covered = g;
+    while (covered < len) {
+        double h = std::min(most, 2 * g);
+        while (true) {
+            const double t = std::min(len, covered + h);
+            if (leadFree(surface, at(t), z, grown(h))) {
+                covered = t + h;
+                g = h;
+                break;
+            }
+            h /= 2;
+            if (h < static_cast<double>(kLeadMinGrowNm)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// LEADS PROOF of a straight move from `attach` (the end nearer the pass) to `other`, at the lower end's height.
+bool lineFree(const FinishSurface& surface, const link::Pt3& attach, const link::Pt3& other)
+{
+    const Nm z = std::min(attach.z, other.z);
+    const double dx = static_cast<double>(other.x - attach.x), dy = static_cast<double>(other.y - attach.y);
+    const double len = std::sqrt(dx * dx + dy * dy);
+    const auto at = [&](double t) {
+        const double f = len > 0 ? t / len : 0.0;
+        return geom2d::Pt{attach.x + geom2d::roundNm(dx * f), attach.y + geom2d::roundNm(dy * f)};
+    };
+    return coveredFree(surface, at, len, z);
+}
+
+// LEADS PROOF of an XY arc at z about c of radius r from angle a0 (the attach point) sweeping `sweep` (signed,
+// radians).
+bool arcFree(const FinishSurface& surface, geom2d::Pt c, double r, double a0, double sweep, Nm z)
+{
+    const double len = std::abs(sweep) * r;
+    const auto at = [&](double t) {
+        const double a = a0 + (sweep < 0 ? -1.0 : 1.0) * t / r;
+        return geom2d::Pt{c.x + geom2d::roundNm(r * dmath::cos(a)), c.y + geom2d::roundNm(r * dmath::sin(a))};
+    };
+    return coveredFree(surface, at, len, z);
+}
+
+Move leadMove(MoveKind kind, const link::Pt3& to, MoveRole role, std::int32_t feed)
+{
+    Move m{};
+    m.kind = kind;
+    m.role = role;
+    m.plane = ArcPlane::XY;
+    m.feedMicronPerMin = feed;
+    m.x = to.x;
+    m.y = to.y;
+    m.z = to.z;
+    return m;
+}
+
+// One lead at pass end `e` (the pass's start when `in`) with travel tangent (tx, ty) there: its moves in travel order
+// and its far end (the new pass start for a lead-in), or false when no try is proven.
+bool makeLead(const LeadParams& p, const FinishSetup& s, const FinishSurface& surface, const link::Pt3& e, double tx,
+              double ty, bool in, std::vector<Move>& moves, link::Pt3& far)
+{
+    const double r = static_cast<double>(p.radius);
+    const MoveRole role = in ? MoveRole::LeadIn : MoveRole::LeadOut;
+    const double sgn = in ? -1.0 : 1.0; // the lead lies behind the start, ahead of the end
+    moves.clear();
+    if (p.kind == LeadKind::Line) {
+        far = link::Pt3{e.x + geom2d::roundNm(sgn * r * tx), e.y + geom2d::roundNm(sgn * r * ty), e.z};
+        if (!lineFree(surface, e, far)) {
+            return false;
+        }
+        moves.push_back(leadMove(MoveKind::Linear, in ? e : far, role, s.feedCut));
+        return true;
+    }
+    if (p.kind == LeadKind::Arc) {
+        for (const bool left : {p.preferLeft, !p.preferLeft}) {
+            const double nx = left ? -ty : ty, ny = left ? tx : -tx; // the side the centre is on
+            const geom2d::Pt c{e.x + geom2d::roundNm(r * nx), e.y + geom2d::roundNm(r * ny)};
+            far = link::Pt3{c.x + geom2d::roundNm(sgn * r * tx), c.y + geom2d::roundNm(sgn * r * ty), e.z};
+            // From the pass end round the centre by a quarter turn (CCW when the centre is on the left), backwards for
+            // a lead-in.
+            const double ae = dmath::atan2(-ny, -nx);
+            const double turn = (left ? 1.0 : -1.0) * 1.5707963267948966 * (in ? -1.0 : 1.0);
+            if (!arcFree(surface, c, r, ae, turn, e.z)) {
+                continue;
+            }
+            Move m = leadMove(left ? MoveKind::ArcCCW : MoveKind::ArcCW, in ? e : far, role, s.feedCut);
+            m.i = c.x;
+            m.j = c.y;
+            m.k = e.z;
+            moves.push_back(m);
+            return true;
+        }
+        return false;
+    }
+    if (p.kind == LeadKind::Vertical) {
+        // Points from the pass end (phi 0) to the far end (phi 90 degrees): behind (in) or ahead, and up.
+        std::vector<link::Pt3> pts;
+        for (int j = 0; j <= kLeadPieces; ++j) {
+            const double phi = 1.5707963267948966 * static_cast<double>(j) / kLeadPieces;
+            const double along = sgn * r * dmath::sin(phi), up = r * (1.0 - dmath::cos(phi));
+            pts.push_back(link::Pt3{e.x + geom2d::roundNm(along * tx), e.y + geom2d::roundNm(along * ty),
+                                    e.z + geom2d::roundNm(up)});
+        }
+        for (int j = 0; j < kLeadPieces; ++j) {
+            if (!lineFree(surface, pts[static_cast<std::size_t>(j)], pts[static_cast<std::size_t>(j) + 1])) {
+                return false;
+            }
+        }
+        far = pts.back();
+        if (in) {
+            for (int j = kLeadPieces - 1; j >= 0; --j) {
+                moves.push_back(leadMove(MoveKind::Linear, pts[static_cast<std::size_t>(j)], role, s.feedCut));
+            }
+        } else {
+            for (int j = 1; j <= kLeadPieces; ++j) {
+                moves.push_back(leadMove(MoveKind::Linear, pts[static_cast<std::size_t>(j)], role, s.feedCut));
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+void addLeads(FinishPass& pass, const LeadParams& p, const FinishSetup& s, const FinishSurface& surface,
+              LeadCount& count)
+{
+    if (p.kind == LeadKind::None || p.radius <= 0 || pass.moves.empty()) {
+        return;
+    }
+    std::vector<Move> leadIn, leadOut;
+    link::Pt3 newStart = pass.start;
+    double tx = 0, ty = 0;
+    if (tangentOf(pass.start, pass.moves.front(), false, tx, ty)) {
+        ++count.wanted;
+        link::Pt3 far;
+        if (makeLead(p, s, surface, pass.start, tx, ty, true, leadIn, far)) {
+            newStart = far;
+            ++count.added;
+        } else {
+            leadIn.clear();
+        }
+    }
+    const Move& last = pass.moves.back();
+    const link::Pt3 before = pass.moves.size() >= 2
+                                 ? link::Pt3{pass.moves[pass.moves.size() - 2].x, pass.moves[pass.moves.size() - 2].y,
+                                             pass.moves[pass.moves.size() - 2].z}
+                                 : pass.start;
+    if (tangentOf(before, last, true, tx, ty)) {
+        ++count.wanted;
+        link::Pt3 far;
+        if (makeLead(p, s, surface, link::Pt3{last.x, last.y, last.z}, tx, ty, false, leadOut, far)) {
+            ++count.added;
+        } else {
+            leadOut.clear();
+        }
+    }
+    if (leadIn.empty() && leadOut.empty()) {
+        return;
+    }
+    std::vector<Move> moves = std::move(leadIn);
+    moves.insert(moves.end(), pass.moves.begin(), pass.moves.end());
+    moves.insert(moves.end(), leadOut.begin(), leadOut.end());
+    pass.moves = std::move(moves);
+    pass.start = newStart;
+}
+
+std::string leadWarning(const LeadParams& p, const LeadCount& count)
+{
+    if (p.kind == LeadKind::None || count.wanted == 0 || count.added > 0) {
+        return {};
+    }
+    return "No lead-in or lead-out was proven clear of the part (" + std::to_string(count.wanted) +
+           " pass ends): every pass starts and ends with the tool feeding straight down onto it and up from it; make "
+           "the lead radius smaller";
+}
+
 } // namespace ray::cam::surface3d

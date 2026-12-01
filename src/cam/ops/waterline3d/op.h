@@ -74,8 +74,10 @@
 //   So every emitted point has D <= z, and every move was checked against the exact drop-cutter at most sigma apart;
 //   nothing is inferred from the grid. NOT PROVEN between those samples: an obstacle narrower than sigma (a round
 //   obstacle's sagitta over sigma: sigma^2 / (8 rho), 0.06 um for sigma 0.0625 mm and rho 4 mm); stated, not checked.
-// LINKING (finishing.h LINKING): from one level to the next round the same feature the link is short and proven, so
-// the tool steps down without retracting.
+// LEADS (`leads` none, arc, line or vertical, `leadRadius`; both "x-storeDefault": false, off by default): finishing.h
+// LEADS, added to every pass after reach has cut it, where proven; an arc tried on the free side (left for climb, right
+// for conventional) first. LINKING (finishing.h LINKING): from one level to the next round the same feature the link is
+// short and proven, so the tool steps down without retracting.
 //
 // CHECKS (finishing.h checkFinishing, then the parameters: stepdown and sample step at least 1 um, the grid at most
 // kWaterlineMaxNodes). VALIDATE and CHECK run the checks only. DETERMINISM and CANCEL as finishing.h; cancel is polled

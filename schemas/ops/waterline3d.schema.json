@@ -10,7 +10,7 @@
   "x-geometry": { "kind": "face", "count": "any", "description": "Click the faces to finish, or pick none to finish the whole part." },
   "x-toolTypes": ["ballEndMill", "bullEndMill", "flatEndMill"],
   "x-propertyOrder": ["stepdownMode", "stepdown", "scallopHeight", "minSlope", "direction", "stockToLeaveRadial",
-                      "stockToLeaveAxial", "tolerance", "sampleStep", "boundaryOffset"],
+                      "stockToLeaveAxial", "tolerance", "sampleStep", "boundaryOffset", "leads", "leadRadius"],
   "properties": {
     "stepdownMode": {
       "title": "Levels",
@@ -102,6 +102,26 @@
       "maximum": 100,
       "default": 0,
       "x-unit": "length"
+    },
+    "leads": {
+      "title": "Leads",
+      "description": "A lead-in onto each pass and a lead-out off it, tangent to the pass, used only where the tool is proven clear of the part all along it (else the pass starts and ends with the tool feeding straight down onto it and up from it, as without leads).",
+      "enum": ["none", "arc", "line", "vertical"],
+      "x-enumTitles": ["None", "Horizontal arc", "Line", "Vertical arc"],
+      "x-enumDescriptions": ["The tool feeds straight down onto each pass", "A quarter circle at the pass's height, to one side", "A straight move along the pass's direction at its height", "A quarter circle in the vertical plane along the pass, down onto it and up off it"],
+      "default": "none",
+      "x-storeDefault": false
+    },
+    "leadRadius": {
+      "title": "Lead radius",
+      "description": "The radius of an arc lead, or the length of a line lead.",
+      "type": "number",
+      "minimum": 0.01,
+      "maximum": 50,
+      "default": 2,
+      "x-unit": "length",
+      "x-relevantWhen": { "leads": ["arc", "line", "vertical"] },
+      "x-storeDefault": false
     }
   }
 }
