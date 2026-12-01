@@ -402,6 +402,159 @@ TEST_CASE("A dimension line apart from its text: its offset stored, the text on 
     CHECK(resolvedOf(d, 1).text == std::vector<std::string>{"40"});
 }
 
+namespace {
+
+bool overlaps(const Box3& a, const Box3& b)
+{
+    return std::min(a.max.x, b.max.x) > std::max(a.min.x, b.min.x) &&
+           std::min(a.max.y, b.max.y) > std::max(a.min.y, b.min.y);
+}
+
+// The sheet as drawn and what it was drawn from, as the drawing view has them.
+struct Drawn {
+    SheetGraphics graphics;
+    SheetState state;
+};
+Drawn drawn(const Doc& d, api::drawing::ViewCache& cache)
+{
+    JobContext ctx;
+    auto g = api::drawing::makeSheet(*d.state, *d.built, drawingOf(d).id, 0, ctx, &cache);
+    REQUIRE(g);
+    Drawn out;
+    out.graphics = *g;
+    out.state = cache.lookup(api::drawing::sheetInputs(*d.state, *d.built, drawingOf(d), 0)).state;
+    REQUIRE(out.state.geometry.size() == drawingOf(d).sheets[0].views.size());
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Text placed clear of the views, other dimensions and the title block, stepping outward",
+          "[drawing][annotations][placement]")
+{
+    Doc d;
+    blockWithHole(d);
+    const Drawing dr = addDrawing(d, UnitSystem::Metric, "Hole");
+    const ViewId front = dr.sheets[0].views[0].id;
+    const ViewId top = dr.sheets[0].views[1].id;
+    api::drawing::ViewCache cache;
+    const DimStyle style = drawingOf(d).style;
+    const auto viewOf = [](const Drawn& s, const ViewId& id) {
+        for (const PlacedView& p : s.graphics.views) {
+            if (p.id == id) {
+                return p;
+            }
+        }
+        FAIL("no view");
+        return s.graphics.views.front();
+    };
+    const auto boxOf = [](const Drawn& s, const AnnotationId& id) {
+        for (const PlacedAnnotation& p : s.graphics.annotations) {
+            if (p.id == id) {
+                return p.box;
+            }
+        }
+        FAIL("not placed");
+        return Box3{};
+    };
+    // Clear of everything on the sheet but itself.
+    const auto clearOfAll = [&](const Drawn& s, const AnnotationId& id) {
+        const Box3 b = boxOf(s, id);
+        for (const PlacedView& v : s.graphics.views) {
+            INFO("view " << v.name);
+            CHECK_FALSE(overlaps(b, v.box));
+        }
+        for (const PlacedAnnotation& p : s.graphics.annotations) {
+            if (p.id != id) {
+                CHECK_FALSE(overlaps(b, p.box));
+            }
+        }
+        for (const PlacedTitleCell& c : s.graphics.titleCells) {
+            CHECK_FALSE(overlaps(b, c.box));
+        }
+        CHECK(b.min.x > 0);
+        CHECK(b.min.y > 0);
+        CHECK(b.max.x < s.graphics.size.x);
+        CHECK(b.max.y < s.graphics.size.y);
+    };
+
+    // Five dimensions of the front view's bottom edge, each clicked on the part just above that edge: each goes below
+    // the view, the first 1.5 spacings out, each next one a spacing further; none moves an earlier one.
+    const GeomRef left = refTo(d, vertexAt(d.shape(), {0, 0, 0}));
+    const GeomRef right = refTo(d, vertexAt(d.shape(), {40, 0, 0}));
+    std::vector<Box3> placedBoxes;
+    for (int n = 1; n <= 5; ++n) {
+        INFO("dimension " << n);
+        const Drawn before = drawn(d, cache);
+        const PlacedView fv = viewOf(before, front);
+        // On the part, a little above its bottom edge: in the view's lower half, so below the view.
+        const Vec2 click{fv.position.x + fv.scale * (30 - fv.anchor.x) - fv.position.x,
+                         fv.position.y + fv.scale * (2 - fv.anchor.y) - fv.position.y};
+        Annotation a = annotation(10 + n, AnnotationKind::Linear, front, {left, right}, click);
+        auto at = api::drawing::placeText(*d.state, *d.built, drawingOf(d), 0, before.graphics, before.state, a);
+        REQUIRE(at);
+        a.textPos = *at;
+        d.run(api::drawing::annotationAddCommand(dr.id, dr.sheets[0].id, a));
+        const Drawn after = drawn(d, cache);
+        clearOfAll(after, idOf(10 + n));
+        // The line below the view's box at 1.5, 2.5, ... spacings (each further out as the earlier ones fill in).
+        const double lineY = fv.position.y + a.textPos.y;
+        CHECK(lineY < fv.box.min.y);
+        const double out = (fv.box.min.y - lineY) / style.baselineSpacing;
+        CHECK(std::abs(out - std::round(out - 0.5) - 0.5) < 1e-9);
+        // Centred between its extension lines (along the edge).
+        CHECK(fv.position.x + a.textPos.x == Approx(fv.position.x + fv.scale * (20 - fv.anchor.x)));
+        // The earlier ones stay where they were.
+        for (int k = 1; k < n; ++k) {
+            const Box3 was = placedBoxes[static_cast<std::size_t>(k - 1)];
+            const Box3 now = boxOf(after, idOf(10 + k));
+            CHECK(now.min.x == Approx(was.min.x));
+            CHECK(now.min.y == Approx(was.min.y));
+        }
+        if (n > 1) {
+            CHECK(boxOf(after, idOf(10 + n)).max.y < placedBoxes.back().min.y); // further out than the last
+        }
+        placedBoxes.push_back(boxOf(after, idOf(10 + n)));
+        CHECK(resolvedOf(d, 10 + n).text == std::vector<std::string>{"40"});
+    }
+
+    // Clicked on the part's upper half: above it instead.
+    {
+        const Drawn before = drawn(d, cache);
+        const PlacedView fv = viewOf(before, front);
+        Annotation a = annotation(30, AnnotationKind::Linear, front, {left, right},
+                                  {fv.scale * (10 - fv.anchor.x), fv.scale * (18 - fv.anchor.y)});
+        auto at = api::drawing::placeText(*d.state, *d.built, drawingOf(d), 0, before.graphics, before.state, a);
+        REQUIRE(at);
+        a.textPos = *at;
+        d.run(api::drawing::annotationAddCommand(dr.id, dr.sheets[0].id, a));
+        const Drawn after = drawn(d, cache);
+        clearOfAll(after, idOf(30));
+        CHECK(boxOf(after, idOf(30)).min.y > fv.box.max.y);
+    }
+
+    // A diameter clicked on the hole in the top view: out from the hole's centre through the click, clear of the view.
+    {
+        const Drawn before = drawn(d, cache);
+        const PlacedView tv = viewOf(before, top);
+        const GeomRef hole = refTo(d, circleEdge(d.shape(), {15, 12, 20}, 5));
+        // The top view looks down: x right, y up as the model's (the centre at (15, 12)); the click up and right of it.
+        Annotation a = annotation(31, AnnotationKind::Diameter, top, {hole},
+                                  {tv.scale * (18 - tv.anchor.x), tv.scale * (15 - tv.anchor.y)});
+        auto at = api::drawing::placeText(*d.state, *d.built, drawingOf(d), 0, before.graphics, before.state, a);
+        REQUIRE(at);
+        a.textPos = *at;
+        d.run(api::drawing::annotationAddCommand(dr.id, dr.sheets[0].id, a));
+        const Drawn after = drawn(d, cache);
+        clearOfAll(after, idOf(31));
+        CHECK(resolvedOf(d, 31).text == std::vector<std::string>{"Ø10"});
+        // Up and to the right of the hole, as clicked.
+        const Vec2 centre{tv.position.x + tv.scale * (15 - tv.anchor.x), tv.position.y + tv.scale * (12 - tv.anchor.y)};
+        CHECK(tv.position.x + a.textPos.x > centre.x);
+        CHECK(tv.position.y + a.textPos.y > centre.y);
+    }
+}
+
 TEST_CASE("drawing.annotation.remember refuses what is not an annotation's value", "[drawing][annotations][lastgood]")
 {
     Doc d;

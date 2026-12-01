@@ -175,6 +175,26 @@ struct DimensionSuggestion {
 };
 std::optional<DimensionSuggestion> suggestDimension(const std::vector<PickCandidate>& picks, Vec2 textAt);
 
+// Where the text of a new annotation goes so that it is clear of the sheet: not over a view's box, another
+// annotation's text box or the title block (its cells, notes and revision table), and on the paper. `a` is the
+// annotation as it would be added, its textPos where the user clicked: that says the side. `graphics` and `state` are
+// the sheet as drawn without it (composeSheet's output and input). Existing annotations are never moved.
+//   - a horizontal, vertical, aligned, baseline or chain dimension: its line square to its measuring direction on the
+//     side of the view's box the click is nearer (below its middle: below; left of it: left), 1.5 x
+//     DimStyle::baselineSpacing out from the box, then a baselineSpacing further each step, its text centred between
+//     its extension lines;
+//   - an ordinate set: likewise, square to the axis it measures;
+//   - the others (diameter, radius, angle, hole callout, note, finish, datum, frame): from the click outward, away
+//     from what it points at (an angle: from its lines' crossing, so it stays in the same sector), a text height a
+//     step.
+// The first clear place wins. Another view in the way ends that side (a dimension never jumps over a view); then the
+// other side is tried the same way; when nothing is clear, the place overlapping least. Returns the text position
+// (sheet mm from the view's position, as Annotation::textPos); a.textPos unchanged when the annotation does not
+// measure (nothing to place by). NotFound for a sheet or view not on `graphics`; Cancelled. Worker (it resolves `a`).
+Result<Vec2> placeText(const doc::DocState&, const doc::BuildResult&, const Drawing&, std::size_t sheetIndex,
+                       const SheetGraphics& graphics, const ray::drawing::SheetState& state,
+                       const ray::drawing::Annotation& a, const CancelToken* cancel = nullptr);
+
 // The commands that edit annotations, one undo step each (drawing_commands.cpp): add to a sheet, replace by id,
 // delete some, move one's text (Annotation::textPos).
 doc::Command annotationAddCommand(const DrawingId&, const ray::drawing::SheetId&, const ray::drawing::Annotation&,

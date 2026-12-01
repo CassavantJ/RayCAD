@@ -6,7 +6,9 @@
 //     the right view, Radius Dimension of a hole, Surface Finish (its roughness typed and process chosen in the tool's
 //     panel), Datum Feature (its letter typed), Feature Control Frame (its form filled: characteristic, tolerance,
 //     diameter zone, modifier, datums), Centre Mark and a hand Centre Line through the two holes: each one's model
-//     fields, values written as the drawing writes them, the kind it is placed as on the sheet, and its undo step.
+//     fields, values written as the drawing writes them, the kind it is placed as on the sheet, and its undo step;
+//     then Smart Dimension twice on one edge with the text clicked on the part: each placed clear of the views, the
+//     other annotations and the title block, the second further out (the first previewed where it goes).
 //   - Tolerances edited in the selected dimension's panel with the mouse and keyboard: symmetric, its decimals and the
 //     tolerance's own chosen in their lists and set back to the style's, deviation, limits and a fit class, then
 //     prefix, suffix and the value override; the text composed on the sheet after each, one undo step each, undone
@@ -373,6 +375,60 @@ TEST_CASE("the placement tools with the mouse: angle, ordinate, baseline, chain,
         CHECK(lines >= 1);
         checkPlaced(drawings, a);
         CHECK(undoIs(w, QStringLiteral("Add Centre Line")));
+    }
+
+    // ---- Smart Dimension clicked on the part: its text placed clear, outward on the side clicked ----
+    // The right view's right edge (model y 30, its two ends) twice, each time the text clicked on the part's right
+    // half: the first
+    // goes right of the view (previewed there while the pointer is on the part), the second further out, clear of it.
+    s.tool("smart");
+    const auto clearOfAll = [&](const drawing::AnnotationId& id) {
+        const drawing::PlacedAnnotation* p = placedAnnotation(drawings, id);
+        REQUIRE(p != nullptr);
+        for (const drawing::PlacedView& v : drawings->graphics()->views) {
+            INFO("view " << v.name);
+            CHECK((p->box.max.x <= v.box.min.x || p->box.min.x >= v.box.max.x || p->box.max.y <= v.box.min.y ||
+                   p->box.min.y >= v.box.max.y));
+        }
+        for (const drawing::PlacedAnnotation& o : drawings->graphics()->annotations) {
+            if (o.id == id || o.box.min.x > o.box.max.x)
+                continue;
+            CHECK((p->box.max.x <= o.box.min.x || p->box.min.x >= o.box.max.x || p->box.max.y <= o.box.min.y ||
+                   p->box.min.y >= o.box.max.y));
+        }
+        for (const drawing::PlacedTitleCell& c : drawings->graphics()->titleCells)
+            CHECK((p->box.max.x <= c.box.min.x || p->box.min.x >= c.box.max.x || p->box.max.y <= c.box.min.y ||
+                   p->box.min.y >= c.box.max.y));
+    };
+    double lastRight = right.box.max.x;
+    for (std::size_t n = 11; n <= 12; ++n) {
+        // Its two ends (a short edge: its middle and ends are all within the snap of any point on it).
+        s.pick({onSheet(right, {30, 0}).x - s.px, onSheet(right, {30, 0}).y + s.px}, Shape::Point,
+               onSheet(right, {30, 0}));
+        s.pick({onSheet(right, {30, 10}).x - s.px, onSheet(right, {30, 10}).y - s.px}, Shape::Point,
+               onSheet(right, {30, 10}));
+        const Vec2 onPart = onSheet(right, {n == 11 ? 25.0 : 27.0, n == 11 ? 6.0 : 3.0});
+        s.hover(onPart);
+        if (n == 11) {
+            // The preview is where it will go: right of the view, not under the pointer.
+            REQUIRE(QTest::qWaitFor(
+                [&] {
+                    const auto p = drawings->preview();
+                    return p && !p->annotations.empty() && p->annotations.front().box.min.x > right.box.max.x;
+                },
+                10000));
+        }
+        s.click(onPart);
+        const drawing::Annotation a = s.added(n);
+        CHECK(a.kind == drawing::AnnotationKind::Linear);
+        CHECK(a.dir == drawing::LinearDir::Vertical);
+        CHECK(texts(drawings, a.id) == QStringList{s.len(10)});
+        const drawing::PlacedAnnotation* p = placedAnnotation(drawings, a.id);
+        REQUIRE(p != nullptr);
+        CHECK(p->box.min.x > lastRight); // right of the view, then right of the first
+        clearOfAll(a.id);
+        lastRight = p->box.max.x;
+        CHECK(undoIs(w, QStringLiteral("Add Dimension ") + s.len(10)));
     }
     QTest::keyClick(w.window(), Qt::Key_Escape);
     REQUIRE(QTest::qWaitFor([&] { return drawings->tool().isEmpty(); }, 5000));

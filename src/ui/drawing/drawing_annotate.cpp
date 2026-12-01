@@ -320,6 +320,23 @@ Result<Composed> composeOne(const doc::DocState& state, const doc::BuildResult& 
     return out;
 }
 
+// `a` with its text placed clear of the sheet (api::drawing::placeText) when `clear`; as it is otherwise or when that
+// cannot be done.
+Annotation placedClear(const doc::DocState& state, const doc::BuildResult& build, const DrawingId& drawingId,
+                       std::size_t sheetIndex, const SheetGraphics& graphics, const SheetState& sheetState,
+                       const Annotation& a, bool clear, const CancelToken& cancel)
+{
+    if (!clear)
+        return a;
+    const Drawing* d = state.drawings ? state.drawings->find(drawingId) : nullptr;
+    if (d == nullptr)
+        return a;
+    Annotation out = a;
+    if (auto at = api::drawing::placeText(state, build, *d, sheetIndex, graphics, sheetState, a, &cancel))
+        out.textPos = *at;
+    return out;
+}
+
 } // namespace
 
 // ---------- properties ----------
@@ -1539,7 +1556,7 @@ void DrawingModel::applyClick(const PendingClick& click)
     }
     QString why;
     if (auto a = buildAnnotation(click.at, &why)) {
-        commitAnnotation(*a, false, tr("Add"));
+        commitAnnotation(*a, false, tr("Add"), placesClear(*a, click.at));
         tool_.picks.clear();
         tool_.leadersDone = false;
         toolUpdated();
@@ -1593,7 +1610,7 @@ bool DrawingModel::applyFinish()
         return false;
     QString why;
     if (auto a = buildAnnotation(*tool_.cursor, &why)) {
-        commitAnnotation(*a, false, tr("Add"));
+        commitAnnotation(*a, false, tr("Add"), placesClear(*a, *tool_.cursor));
         tool_.picks.clear();
         toolUpdated();
         return true;
@@ -1686,6 +1703,7 @@ void DrawingModel::requestPreview()
     }
     const ToolSpec* t = findTool(tool_.name);
     std::optional<Annotation> a;
+    bool clear = false;
     if (t != nullptr && (tool_.typing || tool_.cursor)) {
         const Vec2 at = tool_.typing ? tool_.textAt : *tool_.cursor;
         // The preview shows once the tool has what it needs (a note: once placed or its leaders done).
@@ -1695,6 +1713,7 @@ void DrawingModel::requestPreview()
             a = buildAnnotation(at, nullptr);
             if (a && a->kind == AnnotationKind::Note && a->text.empty())
                 a->text = tr("Note").toStdString(); // the placeholder until something is typed
+            clear = a && placesClear(*a, at);
         }
     }
     if (!a) {
@@ -1708,10 +1727,10 @@ void DrawingModel::requestPreview()
         }
         return;
     }
-    runPreview(*a, std::nullopt);
+    runPreview(*a, std::nullopt, clear);
 }
 
-void DrawingModel::runPreview(const Annotation& ann, std::optional<AnnotationId> standsFor)
+void DrawingModel::runPreview(const Annotation& ann, std::optional<AnnotationId> standsFor, bool clear)
 {
     api::IApp* ap = app();
     const std::shared_ptr<const Refreshed> snapshot = shown_;
@@ -1722,9 +1741,12 @@ void DrawingModel::runPreview(const Annotation& ann, std::optional<AnnotationId>
     previewBusy_ = true;
     previewJob_ = ap->jobs().submit<std::shared_ptr<const SheetGraphics>>(
         JobInfo{"Previewing a dimension", JobPriority::Interactive, false},
-        [snapshot, ann](JobContext& ctx) -> Result<std::shared_ptr<const SheetGraphics>> {
+        [snapshot, ann, clear](JobContext& ctx) -> Result<std::shared_ptr<const SheetGraphics>> {
+            const Annotation placed =
+                placedClear(*snapshot->state, *snapshot->build, snapshot->drawingId, snapshot->sheetIndex,
+                            snapshot->graphics, snapshot->sheetState, ann, clear, ctx.cancel);
             auto made = composeOne(*snapshot->state, *snapshot->build, snapshot->drawingId, snapshot->sheetIndex,
-                                   snapshot->sheetState, ann, ctx.cancel, true);
+                                   snapshot->sheetState, placed, ctx.cancel, true);
             if (!made)
                 return tl::unexpected(made.error());
             return std::make_shared<const SheetGraphics>(std::move(made->graphics));
@@ -1764,34 +1786,55 @@ void DrawingModel::endDragPreview()
     }
 }
 
-void DrawingModel::commitAnnotation(const Annotation& ann, bool edit, const QString& verb)
+bool DrawingModel::placesClear(const Annotation& a, Vec2 at) const
+{
+    // Text a click put on the part (inside its view's box): RayCAD finds it a place clear of the part instead.
+    if (a.kind == AnnotationKind::Note || a.kind == AnnotationKind::CentreMark ||
+        a.kind == AnnotationKind::CentreLine || tool_.reattach || !graphics_)
+        return false;
+    const double margin = 1;
+    for (const PlacedView& p : graphics_->views) {
+        if (p.id == a.view && !boxEmpty(p.box))
+            return at.x >= p.box.min.x - margin && at.x <= p.box.max.x + margin && at.y >= p.box.min.y - margin &&
+                   at.y <= p.box.max.y + margin;
+    }
+    return false;
+}
+
+void DrawingModel::commitAnnotation(const Annotation& ann, bool edit, const QString& verb, bool clear)
 {
     api::IApp* a = app();
     const std::shared_ptr<const Refreshed> snapshot = shown_;
     const Sheet* s = sheet();
     if (a == nullptr || !snapshot || !snapshot->build || s == nullptr || !drawing_)
         return;
-    // The label needs the value as written: the annotation alone is resolved on a worker first.
+    // The label needs the value as written: the annotation alone is resolved on a worker first (its text placed
+    // clear of the sheet first, when asked).
     ++commitsPending_;
     const SheetId sheetId = s->id;
     const DrawingId drawingId = *drawing_;
-    JobHandle<std::string> job = a->jobs().submit<std::string>(
+    using Made = std::pair<std::string, Annotation>;
+    JobHandle<Made> job = a->jobs().submit<Made>(
         JobInfo{"Measuring a dimension", JobPriority::Interactive, false},
-        [snapshot, ann](JobContext& ctx) -> Result<std::string> {
+        [snapshot, ann, clear](JobContext& ctx) -> Result<Made> {
+            const Annotation placed =
+                placedClear(*snapshot->state, *snapshot->build, snapshot->drawingId, snapshot->sheetIndex,
+                            snapshot->graphics, snapshot->sheetState, ann, clear, ctx.cancel);
             auto made = composeOne(*snapshot->state, *snapshot->build, snapshot->drawingId, snapshot->sheetIndex,
-                                   snapshot->sheetState, ann, ctx.cancel, false);
+                                   snapshot->sheetState, placed, ctx.cancel, false);
             if (!made)
                 return tl::unexpected(made.error());
-            return made->status == AnnotationStatus::Broken ? std::string("?") : made->text;
+            return Made{made->status == AnnotationStatus::Broken ? std::string("?") : made->text, placed};
         });
     QPointer<DrawingModel> self(this);
-    job.then([self, ann, edit, verb, sheetId, drawingId](Result<std::string> r) {
+    job.then([self, original = ann, edit, verb, sheetId, drawingId](Result<Made> r) {
         if (!self)
             return;
         --self->commitsPending_;
         if (!self->drawing_ || *self->drawing_ != drawingId)
             return;
-        const QString label = verb + QLatin1Char(' ') + self->annotationTitle(ann, r ? *r : std::string());
+        const Annotation ann = r ? r->second : original;
+        const QString label = verb + QLatin1Char(' ') + self->annotationTitle(ann, r ? r->first : std::string());
         const doc::Command cmd = edit ? api::drawing::annotationEditCommand(drawingId, ann)
                                       : api::drawing::annotationAddCommand(drawingId, sheetId, ann);
         self->runEdit(cmd.name, cmd.argsJson, label);

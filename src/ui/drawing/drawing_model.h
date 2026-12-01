@@ -23,6 +23,8 @@
 //              each is picked on a worker (api::drawing::pickGeometry within the snap tolerance, nearest point first;
 //              the hover shows the candidate: snap()), then the text is placed with a live preview composed on a
 //              worker (preview()). Enter finishes a set or the note's leaders, Esc drops the picks, then the tool.
+//              Text clicked on the part (inside its view's box) is placed clear of the views, other annotations and
+//              the title block instead (api::drawing::placeText, on the worker that previews or commits it).
 //              Selected annotations are edited (editAnnotation), moved (moveAnnotation), re-attached (reattach: their
 //              references picked again) and deleted, one undo step each, named "Add Dimension 40", "Edit Note", ...
 //              The drawing's dimension style (dimStyle) is edited through drawing.set.
@@ -480,9 +482,14 @@ private:
     void applyClick(const PendingClick& click);
     bool applyFinish();
     void requestPreview();
-    void runPreview(const drawing::Annotation& a, std::optional<drawing::AnnotationId> standsFor);
+    // `clear`: its text placed clear of the views, other annotations and the title block first
+    // (api::drawing::placeText), on a worker.
+    void runPreview(const drawing::Annotation& a, std::optional<drawing::AnnotationId> standsFor, bool clear = false);
     std::optional<drawing::Annotation> buildAnnotation(Vec2 textAt, QString* why) const;
-    void commitAnnotation(const drawing::Annotation& a, bool edit, const QString& verb);
+    void commitAnnotation(const drawing::Annotation& a, bool edit, const QString& verb, bool clear = false);
+    // Whether a new annotation whose text a click put at `at` has it placed clear instead: the click is on its view's
+    // box (on the part); not a note, centre mark or line, nor a re-attach.
+    bool placesClear(const drawing::Annotation& a, Vec2 at) const;
     std::optional<drawing::ViewId> viewFor(Vec2 sheetPoint) const;
     const drawing::Annotation* findAnnotationById(const QString& id) const;
     QString annotationTitle(const drawing::Annotation& a, const std::string& text) const;

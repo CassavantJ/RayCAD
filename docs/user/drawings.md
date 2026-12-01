@@ -292,6 +292,19 @@ command palette. Their keys work while a drawing is open:
   the zoom. Views being made again after a model change offer nothing to snap to until they are ready; section views
   never do.
 - **Preview:** once a tool has what it needs, the dimension follows the pointer until you click where it goes.
+- **Clear placement:** click where the text goes *on the part* (inside the view) and RayCAD finds it a place clear
+  of the drawing instead: not over a view, the text of another dimension or annotation, or the title block (with
+  its notes and revision table), and on the paper. A horizontal, vertical, aligned, baseline or chain dimension goes
+  on the side of the view you clicked nearer (the lower half: below; the right half: right), its line 1.5 baseline
+  spacings (10.5 mm in the ISO style) out from the view, its text centred between the extension lines; when that is
+  taken, a baseline spacing (7 mm) further out, and so on, so several dimensions of one edge stack neatly. An
+  ordinate set does the same square to the axis it measures. A diameter, radius, angle, hole callout, datum, surface
+  finish or feature control frame moves out from what it points at through where you clicked (an angle from the
+  corner, so it keeps the angle you clicked in) until it is clear. Another view in the way ends that side (a
+  dimension never jumps over a view) and the other side is tried; if nothing is clear, the least crowded place is
+  taken. The preview shows where it will go. Existing dimensions never move. Click off the part to put the text
+  exactly where you click. Notes, centre marks and centre lines are always placed where you put them. (Scripts
+  find such a place with `ray::api::drawing::placeText` before adding.)
 - **Enter** finishes a set or a note's leaders. **Esc** drops what you have picked; press it again to put the tool
   away. Pressing the tool's key or button again also puts it away. A tool stays in use after each dimension, so you
   can place several.

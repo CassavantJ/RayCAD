@@ -797,6 +797,247 @@ std::optional<DimensionSuggestion> suggestDimension(const std::vector<PickCandid
     return DimensionSuggestion{AnnotationKind::Linear, LinearDir::Aligned};
 }
 
+namespace {
+
+bool boxEmpty(const Box3& b)
+{
+    return b.min.x > b.max.x || b.min.y > b.max.y;
+}
+
+// The area of `b` grown by `gap` that overlaps the boxes, plus how far it is off the paper (squared, so it counts).
+double overlap(const Box3& b, double gap, const std::vector<Box3>& boxes, Vec2 paper)
+{
+    double area = 0;
+    for (const Box3& o : boxes) {
+        const double w = std::min(b.max.x + gap, o.max.x) - std::max(b.min.x - gap, o.min.x);
+        const double h = std::min(b.max.y + gap, o.max.y) - std::max(b.min.y - gap, o.min.y);
+        if (w > 0 && h > 0) {
+            area += w * h;
+        }
+    }
+    const double margin = 5;
+    const double off =
+        std::max({0.0, margin - b.min.x, margin - b.min.y, b.max.x - (paper.x - margin), b.max.y - (paper.y - margin)});
+    return area + off * off * 100;
+}
+
+} // namespace
+
+Result<Vec2> placeText(const doc::DocState& state, const doc::BuildResult& build, const Drawing& d,
+                       std::size_t sheetIndex, const SheetGraphics& graphics, const SheetState& sheetState,
+                       const Annotation& a, const CancelToken* cancel)
+{
+    if (sheetIndex >= d.sheets.size()) {
+        return tl::unexpected(Error{ErrorCode::NotFound, "The drawing has no such sheet", {}});
+    }
+    const PlacedView* pv = nullptr;
+    for (const PlacedView& v : graphics.views) {
+        if (v.id == a.view) {
+            pv = &v;
+        }
+    }
+    if (pv == nullptr || boxEmpty(pv->box) || !(pv->scale > 0)) {
+        return tl::unexpected(Error{ErrorCode::NotFound, "The annotation's view is not on the sheet yet", {}});
+    }
+    Drawing one = d;
+    one.sheets[sheetIndex].annotations = {a};
+    auto resolved = resolveAnnotations(state, build, one, sheetIndex, cancel);
+    if (!resolved) {
+        return tl::unexpected(resolved.error());
+    }
+    const auto found = resolved->find(a.id);
+    if (found == resolved->end() || found->second.status != AnnotationStatus::Ok) {
+        return a.textPos;
+    }
+    const ResolvedAnnotation base = found->second;
+    const auto toSheet = [&](Vec2 v) {
+        return Vec2{pv->position.x + pv->scale * (v.x - pv->anchor.x),
+                    pv->position.y + pv->scale * (v.y - pv->anchor.y)};
+    };
+    // The annotation alone, its text at sheet point T: measured there (an angle's sector, a line's nearer end) and
+    // drawn on its view.
+    SheetState only;
+    if (auto g = sheetState.geometry.find(a.view); g != sheetState.geometry.end()) {
+        only.geometry.emplace(g->first, g->second);
+    }
+    only.stale = sheetState.stale;
+    const auto compose = [&](Vec2 T) -> std::optional<PlacedAnnotation> {
+        Annotation x = a;
+        x.textPos = {T.x - pv->position.x, T.y - pv->position.y};
+        ResolvedAnnotation r = base;
+        const Vec2 viewAt{pv->anchor.x + x.textPos.x / pv->scale, pv->anchor.y + x.textPos.y / pv->scale};
+        auto values = measureAnnotation(x, r.refs, viewAt);
+        if (!values) {
+            return std::nullopt;
+        }
+        r.values = std::move(*values);
+        r.text = annotationText(x, r, d.style, d.units);
+        one.sheets[sheetIndex].annotations = {x};
+        only.annotations = {{x.id, std::move(r)}};
+        SheetGraphics g = composeSheet(one, sheetIndex, only);
+        for (PlacedAnnotation& p : g.annotations) {
+            if (p.id == x.id && !boxEmpty(p.box)) {
+                return std::move(p);
+            }
+        }
+        return std::nullopt;
+    };
+    const Vec2 click{pv->position.x + a.textPos.x, pv->position.y + a.textPos.y};
+    const std::optional<PlacedAnnotation> atClick = compose(click);
+    if (!atClick) {
+        return a.textPos;
+    }
+    // What is in the way.
+    std::vector<Box3> obstacles;
+    for (const PlacedView& v : graphics.views) {
+        if (!boxEmpty(v.box)) {
+            obstacles.push_back(v.box);
+        }
+    }
+    for (const PlacedAnnotation& p : graphics.annotations) {
+        if (p.id != a.id && !boxEmpty(p.box)) {
+            obstacles.push_back(p.box);
+        }
+    }
+    for (const PlacedTitleCell& c : graphics.titleCells) {
+        if (!boxEmpty(c.box)) {
+            obstacles.push_back(c.box);
+        }
+    }
+    const Vec2 paper = graphics.size;
+    const DimStyle& style = d.style;
+    const double gap = 1;
+    // The view box's corners, and what the annotation points at (sheet).
+    const Box3& vb = pv->box;
+    const Vec2 corners[] = {{vb.min.x, vb.min.y}, {vb.max.x, vb.min.y}, {vb.max.x, vb.max.y}, {vb.min.x, vb.max.y}};
+    std::vector<Vec2> targets;
+    for (const RefGeom& g : base.refs) {
+        switch (g.kind) {
+        case RefGeom::Kind::Point:
+            targets.push_back(toSheet(g.p));
+            break;
+        case RefGeom::Kind::Free:
+            targets.push_back({pv->position.x + g.p.x, pv->position.y + g.p.y});
+            break;
+        case RefGeom::Kind::Circle:
+            targets.push_back(toSheet(g.centre));
+            break;
+        case RefGeom::Kind::Line:
+            targets.push_back(toSheet({(g.a.x + g.b.x) / 2, (g.a.y + g.b.y) / 2}));
+            break;
+        default:
+            if (!g.pts.empty()) {
+                targets.push_back(toSheet(g.pts[g.pts.size() / 2]));
+            }
+            break;
+        }
+    }
+    // Two lists of places, nearest first: on the side picked, then on the other side.
+    std::vector<Vec2> picked, other;
+    // Square to `n`, on the side of the view's box the click is nearer: out from the box a step at a time; along `n`'s
+    // perpendicular at `along` (nullopt: the click's).
+    const auto outward = [&](Vec2 n, std::optional<double> along) {
+        const Vec2 u{n.y, -n.x};
+        double lo = 1e300, hi = -1e300;
+        for (const Vec2& k : corners) {
+            lo = std::min(lo, k.x * n.x + k.y * n.y);
+            hi = std::max(hi, k.x * n.x + k.y * n.y);
+        }
+        const double c = click.x * n.x + click.y * n.y;
+        const double side = c >= (lo + hi) / 2 ? 1 : -1;
+        const double t = along ? *along : click.x * u.x + click.y * u.y;
+        for (const double s : {side, -side}) {
+            const double edge = s > 0 ? hi : lo;
+            for (int k = 0; k < 12; ++k) {
+                const double across = edge + s * (1.5 * style.baselineSpacing + k * style.baselineSpacing);
+                (s == side ? picked : other).push_back({u.x * t + n.x * across, u.y * t + n.y * across});
+            }
+        }
+    };
+    if (a.kind == AnnotationKind::Linear && atClick->line) {
+        // Centred between the extension lines (the grips: their origins).
+        const Vec2 n = atClick->line->normal;
+        const Vec2 u{n.y, -n.x};
+        double lo = 1e300, hi = -1e300;
+        for (const Vec2& p : atClick->grips) {
+            lo = std::min(lo, p.x * u.x + p.y * u.y);
+            hi = std::max(hi, p.x * u.x + p.y * u.y);
+        }
+        outward(n, atClick->grips.empty() ? std::nullopt : std::optional<double>((lo + hi) / 2));
+    } else if (a.kind == AnnotationKind::Ordinate) {
+        outward(a.dir == LinearDir::Vertical ? Vec2{1, 0} : Vec2{0, 1}, std::nullopt);
+    } else {
+        // From the click away from what it points at: an angle from its lines' crossing (the same sector), others
+        // from the middle of their references (a circle: its centre), or the view's middle.
+        Vec2 from{(vb.min.x + vb.max.x) / 2, (vb.min.y + vb.max.y) / 2};
+        if (a.kind == AnnotationKind::Angular && base.refs.size() == 2 && base.refs[0].kind == RefGeom::Kind::Line &&
+            base.refs[1].kind == RefGeom::Kind::Line) {
+            const RefGeom &l1 = base.refs[0], &l2 = base.refs[1];
+            const Vec2 d1{l1.b.x - l1.a.x, l1.b.y - l1.a.y}, d2{l2.b.x - l2.a.x, l2.b.y - l2.a.y};
+            const double c = d1.x * d2.y - d1.y * d2.x;
+            if (std::abs(c) > 1e-12) {
+                const double t = ((l2.a.x - l1.a.x) * d2.y - (l2.a.y - l1.a.y) * d2.x) / c;
+                from = toSheet({l1.a.x + t * d1.x, l1.a.y + t * d1.y});
+            }
+        } else if (!targets.empty()) {
+            from = {0, 0};
+            for (const Vec2& t : targets) {
+                from = {from.x + t.x / static_cast<double>(targets.size()),
+                        from.y + t.y / static_cast<double>(targets.size())};
+            }
+        }
+        Vec2 dir{click.x - from.x, click.y - from.y};
+        const double l = len2(dir);
+        dir = l > 1e-9 ? Vec2{dir.x / l, dir.y / l} : Vec2{std::sqrt(0.5), std::sqrt(0.5)};
+        // The other way: from the far side of what it points at.
+        const Vec2 mirror{2 * from.x - click.x, 2 * from.y - click.y};
+        for (int k = 0; k < 30; ++k) {
+            picked.push_back({click.x + dir.x * k * style.textHeight, click.y + dir.y * k * style.textHeight});
+            other.push_back({mirror.x - dir.x * k * style.textHeight, mirror.y - dir.y * k * style.textHeight});
+        }
+    }
+    // Another view in the way ends a side: no jumping over it.
+    const auto hitsOtherView = [&](const Box3& b) {
+        for (const PlacedView& v : graphics.views) {
+            if (v.id != a.view && !boxEmpty(v.box) && std::min(b.max.x, v.box.max.x) > std::max(b.min.x, v.box.min.x) &&
+                std::min(b.max.y, v.box.max.y) > std::max(b.min.y, v.box.min.y)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    std::optional<Vec2> best;
+    double bestOverlap = 0;
+    for (const std::vector<Vec2>* list : {&picked, &other}) {
+        for (const Vec2& T : *list) {
+            if (cancel != nullptr) {
+                if (auto ok = cancel->check(); !ok) {
+                    return tl::unexpected(ok.error());
+                }
+            }
+            const std::optional<PlacedAnnotation> p = compose(T);
+            if (!p) {
+                continue;
+            }
+            const double o = overlap(p->box, gap, obstacles, paper);
+            if (o <= 0) {
+                return Vec2{T.x - pv->position.x, T.y - pv->position.y};
+            }
+            if (!best || o < bestOverlap) {
+                best = T;
+                bestOverlap = o;
+            }
+            if (hitsOtherView(p->box)) {
+                break;
+            }
+        }
+    }
+    if (!best) {
+        return a.textPos;
+    }
+    return Vec2{best->x - pv->position.x, best->y - pv->position.y};
+}
+
 doc::Command annotationAddCommand(const DrawingId& drawing, const SheetId& sheet, const Annotation& a,
                                   const std::string& label)
 {
