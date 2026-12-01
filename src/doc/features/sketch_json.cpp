@@ -110,7 +110,7 @@ Result<Entity> readEntity(const PropsReader& r, const Value& item, const std::st
     e.id = *id;
     const Value* type = item.find("type");
     if (type == nullptr || !type->isString()) {
-        return r.error(at + ".type", "must be one of point, line, arc, circle, spline, slot, ellipse");
+        return r.error(at + ".type", "must be one of point, line, arc, circle, spline, slot, ellipse, ellipseArc");
     }
     const std::string& t = type->asString();
     auto construction = flag(r, item, "construction", at, false);
@@ -219,8 +219,27 @@ Result<Entity> readEntity(const PropsReader& r, const Value& item, const std::st
             return tl::unexpected(!c ? c.error() : !m ? m.error() : minor.error());
         }
         e.geom = Ellipse{*c, *m, *minor};
+    } else if (t == "ellipseArc") {
+        if (auto ok = only({"center", "major", "start", "end", "minorRadius", "ccw"}); !ok) {
+            return tl::unexpected(ok.error());
+        }
+        auto c = entityRef(r, item, "center", at);
+        auto m = entityRef(r, item, "major", at);
+        auto s = entityRef(r, item, "start", at);
+        auto en = entityRef(r, item, "end", at);
+        auto minor = finiteNumber(r, item, "minorRadius", at, true);
+        auto ccw = flag(r, item, "ccw", at, true);
+        if (!c || !m || !s || !en || !minor || !ccw) {
+            return tl::unexpected(!c       ? c.error()
+                                  : !m     ? m.error()
+                                  : !s     ? s.error()
+                                  : !en    ? en.error()
+                                  : !minor ? minor.error()
+                                           : ccw.error());
+        }
+        e.geom = EllipseArc{*c, *m, *s, *en, *minor, *ccw};
     } else {
-        return r.error(at + ".type", "must be one of point, line, arc, circle, spline, slot, ellipse");
+        return r.error(at + ".type", "must be one of point, line, arc, circle, spline, slot, ellipse, ellipseArc");
     }
     return e;
 }
@@ -307,6 +326,9 @@ std::vector<SketchEntId> pointRefs(const Entity& e)
     }
     if (const auto* el = std::get_if<Ellipse>(&e.geom)) {
         return {el->center, el->majorEnd};
+    }
+    if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
+        return {ea->center, ea->majorEnd, ea->start, ea->end};
     }
     return {};
 }
@@ -495,6 +517,14 @@ Value sketchToJson(const Sketch& input)
             m.push_back({"center", idValue(el->center.value)});
             m.push_back({"major", idValue(el->majorEnd.value)});
             m.push_back({"minorRadius", Value::number(el->minorRadius)});
+        } else if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
+            m.push_back({"type", Value::string("ellipseArc")});
+            m.push_back({"center", idValue(ea->center.value)});
+            m.push_back({"major", idValue(ea->majorEnd.value)});
+            m.push_back({"start", idValue(ea->start.value)});
+            m.push_back({"end", idValue(ea->end.value)});
+            m.push_back({"minorRadius", Value::number(ea->minorRadius)});
+            m.push_back({"ccw", Value::boolean(ea->ccw)});
         }
         entities.push_back(Value::object(std::move(m)));
     }

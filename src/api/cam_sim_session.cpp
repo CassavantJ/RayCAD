@@ -440,8 +440,9 @@ struct SimSession::Impl {
     std::unique_ptr<sim::ISimulator> simulator;
     Box3 stockBounds{};
     bool ready = false;
-    // Gap B8: the design part of the run (WCS), the field made from it, and one simulator call at a time.
-    kernel::TriSoup part;
+    // Gap B8: the design part of the run (WCS), the field made from it, and one simulator call at a time (deviation()
+    // holds the lock only to copy the stock and these).
+    std::shared_ptr<const kernel::TriSoup> part;
     std::shared_ptr<const sim::DeviationField> field;
     mutable std::mutex mutex;
 };
@@ -490,10 +491,42 @@ Frame SimSession::frameNow(const MeshAsk& ask)
     return f;
 }
 
+// ---------- Moves as the control runs them, and the toolpath's ----------
+std::uint32_t RunResult::toolpathMove(std::size_t op, std::uint32_t move) const
+{
+    if (op < sourceMove.size() && move < sourceMove[op].size())
+        return sourceMove[op][move];
+    return move;
+}
+
+std::optional<std::uint32_t> RunResult::lastRunMove(std::size_t op, std::uint32_t move) const
+{
+    if (op >= sourceMove.size() || sourceMove[op].empty()) {
+        if (op < timeline.ops.size() && move >= timeline.ops[op].moves())
+            return std::nullopt;
+        return move;
+    }
+    const std::vector<std::uint32_t>& s = sourceMove[op];
+    for (std::size_t k = s.size(); k-- > 0;)
+        if (s[k] == move)
+            return static_cast<std::uint32_t>(k);
+    return std::nullopt;
+}
+
+std::uint32_t RunResult::toolpathMoves(std::size_t op) const
+{
+    if (op < sourceMove.size() && !sourceMove[op].empty())
+        return sourceMove[op].back() + 1;
+    return op < timeline.ops.size() ? static_cast<std::uint32_t>(timeline.ops[op].moves()) : 0;
+}
+
 Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, JobContext& ctx)
 {
     try {
-        impl_->ready = false;
+        {
+            std::lock_guard<std::mutex> lock(impl_->mutex);
+            impl_->ready = false;
+        }
         auto out = std::make_shared<RunResult>();
         out->setup = request.setup;
         out->cellMm = request.cellMm;
@@ -502,6 +535,9 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
         ProgramOptions po;
         po.startStock = request.startStock.get();
         po.parts = true; // gap 6: every part of the setup
+        // Cutter compensation in the control moves the tool as the control would (the moves added at corners are
+        // mapped back to the toolpath's through RunResult::sourceMove).
+        po.controlCompensation = true;
         Progress building = ctx.progress.sub(0.1);
         building.set(0, "Preparing the program");
         JobContext buildCtx{ctx.cancel, building};
@@ -509,8 +545,12 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
         if (!data)
             return tl::unexpected(data.error());
         const sim::SimProgram& program = data->program;
-        impl_->part = program.partSolid; // gap B8
-        impl_->field.reset();
+        {
+            std::lock_guard<std::mutex> lock(impl_->mutex); // gap B8
+            impl_->ready = false;
+            impl_->part = std::make_shared<const kernel::TriSoup>(program.partSolid);
+            impl_->field.reset();
+        }
         out->programSec = msSince(t0) / 1000.0;
         std::uint64_t moves = 0;
         for (const auto& p : program.toolpaths)
@@ -522,7 +562,10 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
 
         // 2. The run.
         t0 = std::chrono::steady_clock::now();
-        impl_->simulator = sim::makeSimulator(*impl_->jobs, nullptr);
+        {
+            std::lock_guard<std::mutex> lock(impl_->mutex);
+            impl_->simulator = sim::makeSimulator(*impl_->jobs, nullptr);
+        }
         if (!impl_->simulator)
             return failure(ErrorCode::Internal, "The simulator could not start");
         sim::SimOptions options;
@@ -572,7 +615,9 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
                 const int number = asked && i < request.toolNumbers.size() ? request.toolNumbers[i]
                                    : program.ops[i] != nullptr             ? program.ops[i]->tool.toolNumber
                                                                            : 0;
-                ops.push_back({program.toolpaths[i].get(), number});
+                // The toolpath as given: the CAM tree's estimate is made of it.
+                const auto& given = i < data->programmed.size() ? data->programmed[i] : program.toolpaths[i];
+                ops.push_back({given.get(), number});
             }
             estimate = cam::estimateCycleTime(ops, *program.machine);
         }
@@ -594,6 +639,7 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
             out->inputs.push_back(program.toolpaths[i] ? program.toolpaths[i]->inputHash : Hash256{});
         }
         out->tools = program.tools;
+        out->sourceMove = data->sourceMove;
         out->modelFromWcs = program.modelFromWcs;
         // The toolpaths to draw, as the CAM workspace draws them (cam_operation::backplot's parameters).
         for (const auto& path : program.toolpaths) {
@@ -612,14 +658,16 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
         }
         out->stockBounds = boundsOf(program.stockSolid);
         impl_->stockBounds = out->stockBounds;
-        impl_->ready = true;
 
         // 4. The display at the run's end.
         MeshAsk first = request.mesh;
         first.full = true;
         out->first = frameNow(first);
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        impl_->ready = true;
         return out;
     } catch (const std::bad_alloc&) {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
         impl_->ready = false;
         return failure(ErrorCode::Internal, "Out of memory while simulating");
     }
@@ -627,7 +675,7 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
 
 Result<Frame> SimSession::seek(const sim::TimelinePosition& to, const MeshAsk& ask)
 {
-    std::lock_guard<std::mutex> lock(impl_->mutex); // gap B8: not during deviation()
+    std::lock_guard<std::mutex> lock(impl_->mutex); // gap B8: not while deviation() copies the stock
     if (!impl_->ready || !impl_->simulator)
         return failure(ErrorCode::InvalidArgument, "Nothing has been simulated yet");
     try {
@@ -645,7 +693,7 @@ Result<Frame> SimSession::seek(const sim::TimelinePosition& to, const MeshAsk& a
 
 Result<Frame> SimSession::refresh(const MeshAsk& ask)
 {
-    std::lock_guard<std::mutex> lock(impl_->mutex); // gap B8: not during deviation()
+    std::lock_guard<std::mutex> lock(impl_->mutex); // gap B8: not while deviation() copies the stock
     if (!impl_->ready || !impl_->simulator)
         return failure(ErrorCode::InvalidArgument, "Nothing has been simulated yet");
     try {
@@ -721,25 +769,47 @@ void splitIntoBands(const std::array<BandCorner, 3>& tri, double toleranceMm, ke
 
 Result<SimSession::Deviation> SimSession::deviation(double toleranceMm, double clampMm, JobContext& ctx)
 {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (!impl_->ready || !impl_->simulator)
-        return failure(ErrorCode::InvalidArgument, "Nothing has been simulated yet");
     if (!(toleranceMm >= 0) || !(clampMm > toleranceMm))
         return failure(ErrorCode::InvalidArgument, "The tolerance must be 0 or more and below the largest distance");
     try {
-        ctx.progress.set(0, "Comparing with the design");
-        if (!impl_->field || impl_->field->maxDistanceMm() != clampMm) {
-            auto field = sim::DeviationField::make(impl_->part, clampMm);
-            if (!field)
-                return tl::unexpected(field.error());
-            impl_->field = *field;
+        // Under the lock only what is quick: a copy of the stock where the timeline is (copy-on-write, about what a
+        // keyframe costs), its place, the part and the field. The rest runs on the copy, so a seek never waits for it.
+        std::unique_ptr<sim::IStockModel> snapshot;
+        sim::TimelinePosition position{0, 0, 0};
+        std::shared_ptr<const kernel::TriSoup> part;
+        std::shared_ptr<const sim::DeviationField> field;
+        {
+            std::lock_guard<std::mutex> lock(impl_->mutex);
+            if (!impl_->ready || !impl_->simulator)
+                return failure(ErrorCode::InvalidArgument, "Nothing has been simulated yet");
+            snapshot = impl_->simulator->stock().clone();
+            position = impl_->simulator->position();
+            part = impl_->part;
+            field = impl_->field;
         }
-        // The stock where the timeline is (a seek leaves it there; after the run, at its end).
-        const kernel::TriSoup stock = impl_->simulator->stock().toSolid();
+        ctx.progress.set(0, "Comparing with the design");
+        if (!field || field->maxDistanceMm() != clampMm) {
+            if (!part)
+                return failure(ErrorCode::InvalidArgument, "The simulation has no part to compare with");
+            auto made = sim::DeviationField::make(*part, clampMm);
+            if (!made)
+                return tl::unexpected(made.error());
+            field = *made;
+            std::lock_guard<std::mutex> lock(impl_->mutex);
+            if (impl_->part == part)
+                impl_->field = field; // unless a new run came meanwhile
+        }
+        if (auto ok = ctx.cancel.check(); !ok)
+            return tl::unexpected(ok.error());
+        // The stock where the timeline was (a seek leaves it there; after the run, at its end).
+        const kernel::TriSoup stock = snapshot->toSolid();
+        snapshot.reset();
         if (stock.indices.empty())
             return failure(ErrorCode::InvalidArgument, "The simulation has no stock to compare");
+        if (auto ok = ctx.cancel.check(); !ok)
+            return tl::unexpected(ok.error());
         ctx.progress.set(0.2, "Measuring the stock");
-        auto map = impl_->field->map(stock.positions, ctx);
+        auto map = field->map(stock.positions, ctx);
         if (!map)
             return tl::unexpected(map.error());
         Deviation out;
@@ -747,11 +817,15 @@ Result<SimSession::Deviation> SimSession::deviation(double toleranceMm, double c
         out.maxGouge = map->maxGouge;
         out.toleranceMm = toleranceMm;
         out.clampMm = clampMm;
-        out.position = impl_->simulator->position();
+        out.position = position;
         auto gouge = std::make_shared<kernel::Mesh>(), within = std::make_shared<kernel::Mesh>(),
              left = std::make_shared<kernel::Mesh>();
         const std::vector<float>& d = map->perVertexMm;
         for (std::size_t t = 0; t + 2 < stock.indices.size(); t += 3) {
+            if (t % 300000 == 0) {
+                if (auto ok = ctx.cancel.check(); !ok)
+                    return tl::unexpected(ok.error());
+            }
             const auto p = [&](std::uint32_t k) {
                 return Vec3{stock.positions[k * 3], stock.positions[k * 3 + 1], stock.positions[k * 3 + 2]};
             };
@@ -777,10 +851,14 @@ Result<SimSession::Deviation> SimSession::deviation(double toleranceMm, double c
 
 std::optional<double> SimSession::deviationAt(Vec3 wcs) const
 {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (!impl_->field)
+    std::shared_ptr<const sim::DeviationField> field;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        field = impl_->field;
+    }
+    if (!field)
         return std::nullopt;
-    return impl_->field->at(wcs);
+    return field->at(wcs);
 }
 
 } // namespace ray::api::cam_sim

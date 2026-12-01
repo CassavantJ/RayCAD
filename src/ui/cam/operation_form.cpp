@@ -218,9 +218,18 @@ FormSchema parseFormSchema(const QString& schemaJson)
     }
     for (const QString& k : order)
         out.fields.push_back(parseProperty(k, props.value(k)));
-    // x-relevantWhen names choices or booleans of this schema, with their values.
+    // x-relevantWhen names choices or booleans of this schema, with their values, or (a name starting with '@') a fact
+    // the host gives about the operation (SchemaFormModel::setContext), with strings or booleans.
     for (FormField& f : out.fields) {
         for (const auto& [other, values] : f.relevantWhen) {
+            if (other.startsWith(QLatin1Char('@'))) {
+                for (const QJsonValue& v : values) {
+                    if (!v.isBool() && !v.isString())
+                        out.problems
+                            << tr("'%1' depends on '%2' being a value that is no text or switch").arg(f.title, other);
+                }
+                continue;
+            }
             const auto it =
                 std::find_if(out.fields.begin(), out.fields.end(), [&](const FormField& g) { return g.key == other; });
             if (it == out.fields.end() || (it->kind != FormField::Kind::Enum && it->kind != FormField::Kind::Boolean)) {
@@ -629,6 +638,13 @@ bool SchemaFormModel::relevant(const FormField& f, int depth) const
     if (depth > 32)
         return true; // a cycle of conditions: shown rather than lost
     for (const auto& [other, values] : f.relevantWhen) {
+        if (other.startsWith(QLatin1Char('@'))) {
+            // A fact about the operation from the host: not given reads as no value, so the field is hidden.
+            const auto it = context_.find(other.mid(1));
+            if (it == context_.end() || !values.contains(it->second))
+                return false;
+            continue;
+        }
         const FormField* g = field(other);
         if (g == nullptr || (g->kind != FormField::Kind::Enum && g->kind != FormField::Kind::Boolean))
             continue; // reported as a schema problem
@@ -639,6 +655,15 @@ bool SchemaFormModel::relevant(const FormField& f, int depth) const
             return false;
     }
     return true;
+}
+
+void SchemaFormModel::setContext(const QString& key, const QJsonValue& value)
+{
+    const auto it = context_.find(key);
+    if (it != context_.end() && it->second == value)
+        return;
+    context_[key] = value;
+    bump();
 }
 
 bool SchemaFormModel::isRelevant(const QString& key) const

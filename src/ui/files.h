@@ -1,19 +1,23 @@
 // The `Files` QML singleton (task T-019): the user's file operations, all through the application API.
 //
-//   open      a .raycad document, or a STEP/IGES file (a new document with one import feature): IApp::open. From
+//   open      a .raycad document, or a STEP/IGES/STL file (a new document with one import feature): IApp::open. From
 //             the Open dialog, the start screen's recent list, the command line and drag-and-drop. Several files at
 //             once (a drop, the command line): the first opens, every further STEP/IGES file is imported into it.
 //   new       IApp::newDocument.  save / save as   IApp::save.  import   IApp::importFile into the current document.
 //   export    the file.exportStep / file.exportIges / file.exportStl actions with the path from a save dialog.
 //   close     IApp::close.  quit   closing the main window (AppHost forwards it here).
 //
-// The shell shows one document at a time: opening or creating one replaces the current one, which is closed once
-// the new one is there. Whenever that, closing or quitting would lose unsaved changes, the unsaved-changes prompt
-// (dialogs/UnsavedChangesDialog.qml) asks first: Save, Discard or Cancel.
+// B10: every open document has a tab (DocumentTabs.qml); opening, creating or recovering one adds a tab and leaves the
+// others open. Whenever closing a tab or quitting would lose unsaved changes, the unsaved-changes prompt
+// (dialogs/UnsavedChangesDialog.qml) asks first, one document at a time: Save, Discard or Cancel.
 //
 // Menus, shortcuts and the command palette (T-021) run these through AppContext::invoke: handleAction() takes the
 // file actions that need a dialog or the prompt, so `invoke("file.open")` with no path shows the Open dialog.
 // Errors show in the banner with the API's message (AppContext::showMessage).
+//
+// STL (feature gap B17): an STL file has no units, so opening or importing one asks first, "Millimetres or inches?"
+// (dialogs/StlUnitsDialog.qml, answered through answerStlUnits). It then goes through the file.import action with
+// "units" (and "newDocument" when it opens as a new document), and becomes a reference mesh body.
 #pragma once
 
 #include <ray/api.h>
@@ -57,6 +61,9 @@ class Files : public QObject {
     Q_PROPERTY(QString promptDocument READ promptDocument NOTIFY promptChanged)
     // "close", "quit", "open" or "new": what happens after the answer.
     Q_PROPERTY(QString promptReason READ promptReason NOTIFY promptChanged)
+    // The STL units prompt (B17): shown while an STL open or import waits for its unit; the file name(s) it is for.
+    Q_PROPERTY(bool stlUnitsPromptVisible READ stlUnitsPromptVisible NOTIFY stlUnitsPromptChanged)
+    Q_PROPERTY(QString stlUnitsPromptFile READ stlUnitsPromptFile NOTIFY stlUnitsPromptChanged)
 
 public:
     Files(Session* session, AppContext* context, QObject* parent = nullptr);
@@ -77,6 +84,8 @@ public:
     bool promptVisible() const { return prompt_.has_value(); }
     QString promptDocument() const;
     QString promptReason() const;
+    bool stlUnitsPromptVisible() const { return stlPrompt_.has_value(); }
+    QString stlUnitsPromptFile() const { return stlPrompt_ ? stlPrompt_->files : QString(); }
 
     // The AppContext::invoke hook. True when the action was handled here.
     bool handleAction(const QString& actionId, const QString& argsJson);
@@ -102,13 +111,18 @@ public:
     Q_INVOKABLE void saveAs(const QString& pathOrUrl, bool confirmedOverwrite = false);
     Q_INVOKABLE void saveAsCancelled(); // the Save As dialog was dismissed
     Q_INVOKABLE void requestImport();
-    Q_INVOKABLE void importFile(const QString& pathOrUrl);
+    // `stlUnits` ("mm" or "inch") skips the STL units prompt; empty asks (B17).
+    Q_INVOKABLE void importFile(const QString& pathOrUrl, const QString& stlUnits = QString());
     Q_INVOKABLE void requestExport(const QString& kind);
     Q_INVOKABLE void exportTo(const QString& kind, const QString& pathOrUrl);
     Q_INVOKABLE void close();
+    // B10: closes the open document id (its tab's close button), asking first when it has unsaved changes.
+    Q_INVOKABLE void closeTab(const QString& id);
     Q_INVOKABLE void requestQuit();
     // "save", "discard" or "cancel".
     Q_INVOKABLE void answerPrompt(const QString& choice);
+    // The STL units prompt: "mm", "inch" or "cancel" (nothing is opened or imported).
+    Q_INVOKABLE void answerStlUnits(const QString& units);
 
     // ---- sketches (feature gap A1) ----
     // The sketch mode's hooks. `intoSketch(path)`: a DXF file imported while a sketch is being edited goes into that
@@ -128,6 +142,7 @@ signals:
     void busyChanged();
     void useNativeDialogsChanged();
     void promptChanged();
+    void stlUnitsPromptChanged();
     void openDialogRequested();
     void saveAsDialogRequested(const QString& suggestedName, const QUrl& folder);
     void importDialogRequested();
@@ -149,6 +164,10 @@ private:
         std::function<void()> then; // after Save (once saved) or Discard
     };
     using Opened = std::function<void(api::OpenDocument*)>;
+    struct StlPrompt {
+        QString files;                            // the STL file names, for the dialog
+        std::function<void(const QString&)> then; // with "mm" or "inch"
+    };
 
     api::IApp* app() const;
     static QString localPath(const QString& pathOrUrl);
@@ -159,9 +178,15 @@ private:
     // `make`: the job to run instead of IApp::open(path) (a recovery); `path` is then only its name.
     using MakeJob = std::function<JobHandle<api::OpenDocument*>()>;
     void startOpen(const QString& path, QStringList importAfter, std::string replaceId, Opened opened = {},
-                   MakeJob make = {});
+                   MakeJob make = {}, QString stlUnits = {});
     void openFinished();
-    void importChain(std::string documentId, QStringList paths);
+    // `stlUnits`: "mm" or "inch" for the STL files among `paths` (B17).
+    void importChain(std::string documentId, QStringList paths, QString stlUnits = {});
+    // Asks the STL units prompt when one of `paths` is an STL file, then runs `then` with the answer; runs it at once
+    // (with "") when none is.
+    void withStlUnits(const QStringList& paths, std::function<void(const QString&)> then);
+    // Opens an STL file as a new document (the file.import action with "newDocument"), then imports `importAfter`.
+    void startStlOpen(const QString& path, QStringList importAfter, std::string replaceId, QString units);
     void startSave(api::OpenDocument& od, std::optional<std::string> path, bool overwrite, std::function<void()> then);
     bool closeDocument(const std::string& id);
     void onJobAbandoned(qint64 id);
@@ -170,6 +195,7 @@ private:
     QPointer<AppContext> context_;
     bool nativeDialogs_ = true;
     std::optional<Prompt> prompt_;
+    std::optional<StlPrompt> stlPrompt_;
     std::function<void()> afterSaveAs_; // a prompt's Save of a document that needed Save As
     JobHandle<api::OpenDocument*> openJob_;
     qint64 openJobId_ = 0;

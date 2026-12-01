@@ -24,7 +24,18 @@ inline constexpr int kMaxPatternCopies = 1000;
 
 // Whether `p` can be used (see REFUSED, the toolpath-independent part).
 Status checkPattern(const OpPattern& p);
-// `path` with the pattern's copies (see the header); a pattern of one copy gives the path back as it is.
+// `path` with the pattern's copies (see the header); a pattern of one copy gives the path back as it is. Linear and
+// Circular only (InvalidArgument for Mirror: see below).
 Result<Toolpath> applyPattern(const Toolpath& path, const OpPattern& p);
+
+// MIRROR (OpPattern::Mode::Mirror). The engine generates the operation twice: on its geometry, then on
+// mirroredGeometry(geometry): the part, fixture and sketch-curve shapes reflected by kernel::mirrored in the plane (in
+// the model frame; their sub-shapes keep their order, so the picks, `selected`, name the reflected faces and edges),
+// the stock box, the in-process stock slices (points reflected, arcs turning the other way) and the sketch holes
+// reflected in the WCS. joinMirrored then puts the second after the first, linked as copies are (a rapid up to the
+// higher of their highest points, across, down), stats summed, the second's warnings marked as the mirrored copy's,
+// and one warning that the copy was checked against the reflected part, not the real one.
+Result<ResolvedGeometry> mirroredGeometry(const ResolvedGeometry& geometry, const OpPattern& p);
+Toolpath joinMirrored(const Toolpath& first, const Toolpath& second);
 
 } // namespace ray::cam

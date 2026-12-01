@@ -36,7 +36,7 @@ struct Body {
 };
 
 // ---------- Opening a file without a document (tests and tools) ----------
-// True for .step, .stp, .igs and .iges (any case).
+// True for .step, .stp, .igs, .iges and .stl (any case; STL is read in millimetres).
 bool isImportable(std::string_view path);
 struct ImportedModel {
     std::vector<Body> bodies;

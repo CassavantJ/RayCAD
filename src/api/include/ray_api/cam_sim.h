@@ -59,8 +59,8 @@ struct ProgramOptions {
     // radius), in the corner style of `compensationDialect` ("": the machine's controlDialect). Wear compensation
     // ("wear": the path is the tool's centre; the control adds only the wear) and moves without the flag are left as
     // they are. Off (the default): the programmed path for every move. The posted-program check turns it on for both
-    // of its sides; the simulation panel leaves it off for now, as the moves added at corners would shift the move
-    // numbers its timeline and G-code links use.
+    // of its sides, and the simulation panel (cam_sim_session.h) for its run, mapping moves back through
+    // SimProgramData::sourceMove.
     bool controlCompensation = false;
     std::string compensationDialect;
     // Rapids as the machine runs them (cam_control_motion.h expandRapids by MachineDef::rapidMode, dogleg when it is
@@ -72,6 +72,12 @@ struct SimProgramData {
     std::shared_ptr<const cam::CamState> cam; // keeps what program points into alive
     cam::ResolvedSetup resolved;              // the setup's frame and stock (stockSolid and carriedStock dropped)
     sim::SimProgram program;
+    // Parallel to program.toolpaths: each toolpath as given (moved to its part), before ProgramOptions' control
+    // modelling (cutter compensation, rapids), and for every move of program.toolpaths[i] the index of the move of
+    // programmed[i] it comes from: empty when the toolpath is the one given (move k is move k). The simulator's events
+    // and the timeline count program.toolpaths' moves; the posted program and the CAM tree count programmed's.
+    std::vector<std::shared_ptr<const cam::Toolpath>> programmed;
+    std::vector<std::vector<std::uint32_t>> sourceMove;
 };
 
 // The program of setup `setup` of the snapshot over `toolpaths` (see the header). NotFound for no such setup or a

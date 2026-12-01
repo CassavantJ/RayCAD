@@ -61,6 +61,7 @@
 
 #include "../features/feature_props.h"
 #include "../features/hole_feature.h"
+#include "../features/import_feature.h"
 
 #include <ray/cam.h>
 
@@ -392,6 +393,15 @@ Status checkSetup(const Args& args, const DocState& doc, const cam::CamState& ca
     if (const auto* solid = std::get_if<cam::SolidStock>(&s.stock); solid && !hasBody(doc, solid->body)) {
         return args.error("stock.body",
                           "names body " + solid->body.value.toString() + ", which is not in the document");
+    }
+    if (const auto* solid = std::get_if<cam::SolidStock>(&s.stock)) {
+        // B17: an STL mesh that did not close into a solid has no inside to be material.
+        if (const Body* body = bodyOf(doc, solid->body); body != nullptr && features::isOpenMeshBody(*body)) {
+            return args.error("stock.body", "names '" + body->name +
+                                                "', an open mesh (not a closed solid): it has no inside to be stock. "
+                                                "Close the mesh in a mesh tool and import it again, or use a box or "
+                                                "cylinder stock");
+        }
     }
     if (const auto* from = std::get_if<cam::FromSetupStock>(&s.stock)) {
         const std::ptrdiff_t previous = setupIndex(cam, from->previous);
@@ -1099,8 +1109,12 @@ std::string partsSchema()
 std::string patternSchema()
 {
     return R"({"type":["object","null"],"additionalProperties":false,"description":"Copies of the toolpath: on a )"
-           R"(grid, mode linear, or round a centre, mode circular; the first is the toolpath as generated",)"
-           R"("properties":{"mode":{"enum":["linear","circular"]},"countX":{"type":"integer","minimum":1},)"
+           R"(grid, mode linear, or round a centre, mode circular; the first is the toolpath as generated. Mode )"
+           R"(mirror: a second toolpath the type generates on the geometry reflected in the plane across axis at at",)"
+           R"("properties":{"mode":{"enum":["linear","circular","mirror"]},"axis":{"enum":["x","y"],)"
+           R"("description":"mirror: the WCS coordinate the reflection changes"},"at":)" +
+           number("mirror: where the plane crosses that axis in the WCS (mm)") +
+           R"(,"countX":{"type":"integer","minimum":1},)"
            R"("countY":{"type":"integer","minimum":1},"pitchX":)" +
            number("Distance between copies along WCS X (mm)") + R"(,"pitchY":)" +
            number("Distance between copies along WCS Y (mm)") + R"(,"count":{"type":"integer","minimum":1},"angle":)" +

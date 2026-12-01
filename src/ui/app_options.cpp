@@ -71,7 +71,7 @@ AppOptions parseOptions(const QStringList& arguments)
 
 QString usageText()
 {
-    return QStringLiteral("Usage: raycad [options] [file.raycad|file.step|file.stp|file.igs|file.iges ...]\n"
+    return QStringLiteral("Usage: raycad [options] [file.raycad|file.step|file.stp|file.igs|file.iges|file.stl ...]\n"
                           "  --theme <name>      system (default), dark, light, or a theme id such as graphite-dark\n"
                           "  --glass on|off      glass or flat panels\n"
                           "  --gallery           show the controls gallery instead of the shell\n"

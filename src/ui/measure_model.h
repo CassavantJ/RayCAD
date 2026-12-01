@@ -36,6 +36,7 @@
 #include <QtQml/QQmlEngine>
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -237,6 +238,7 @@ private:
     QString hint_;
     bool hintIsError_ = false;
     std::vector<Pinned> pinned_;
+    std::map<std::string, std::vector<Pinned>> keptPins_; // B10: other open documents' pins
     int nextPinId_ = 1;
     std::vector<render::ItemId> currentItems_, pinnedItems_;
     QVariantList labels_, points_, currentPaths_, pinnedPaths_;

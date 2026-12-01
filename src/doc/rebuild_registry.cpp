@@ -15,6 +15,7 @@
 #include "features/shell_feature.h"
 #include "features/sketch_feature.h"
 #include "features/split_body_feature.h"
+#include "features/sweep_features.h"
 #include "features/transform_body_feature.h"
 
 #include <ray/document.h>
@@ -93,6 +94,9 @@ Status registerBuiltinFeatureTypes(FeatureRegistry& registry)
         types.push_back(features::makeSplitBodyFeatureType());
         types.push_back(features::makeDatumAxisFeatureType()); // feature gap B9
         types.push_back(features::makeDatumPointFeatureType());
+        types.push_back(features::makeRibFeatureType()); // rib, sweep and loft
+        types.push_back(features::makeSweepFeatureType());
+        types.push_back(features::makeLoftFeatureType());
         for (const auto& type : types) {
             if (registry.find(type->typeName()) != nullptr) {
                 return tl::unexpected(

@@ -175,7 +175,21 @@ public:
     // While held, a new body set is not framed (firstMeshesShown) and does not count as the framed set: a tool shows a
     // passing set (Session::showModel) and the view stays where it is, also when the old set comes back.
     void setFramingHeld(bool held) { framingHeld_ = held; }
-    // The selection tells the tree which bodies hold selected elements.
+    // B10: the open document the scene shows (Session sets it). documentKeyChanged(previous, next) is emitted before
+    // the scene is cleared for the next one, so the viewport and the selection keep what they had for the previous
+    // document and give it back when it is shown again.
+    void setDocumentKey(const QString& key)
+    {
+        if (key == documentKey_)
+            return;
+        const QString previous = documentKey_;
+        documentKey_ = key;
+        emit documentKeyChanged(previous, key);
+    }
+    QString documentKey() const
+    {
+        return documentKey_;
+    } // The selection tells the tree which bodies hold selected elements.
     void setSelectedBodies(std::vector<int> bodies);
     bool bodySelected(int index) const;
 
@@ -184,6 +198,7 @@ public:
     std::uint64_t bodiesMeshed() const { return meshed_->load(); }
 
 signals:
+    void documentKeyChanged(const QString& previous, const QString& next);
     void bodiesChanged(); // a new body set (the selection clears itself)
     void bodyVisibilityChanged(int index);
     void stateChanged();
@@ -215,6 +230,7 @@ private:
     std::vector<Slot> slots_;          // parallel to snapshot_->bodies
     std::vector<int> selectedBodies_;  // sorted
     std::vector<BodyId> framedBodies_; // the body set the view last framed (sorted ids), T-092
+    QString documentKey_;
     std::vector<Feature> features_;
     bool hasDocument_ = false;
     QString sourceName_;

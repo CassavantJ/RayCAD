@@ -496,6 +496,12 @@ Result<ResolvedSetup> resolveSetup(const CamSnapshot& snapshot, const Setup& set
                 return failure(ErrorCode::ReferenceBroken,
                                what + " (body " + solid->body.value.toString() + ") is not built");
             }
+            if (stockBody->shape.count(kernel::SubKind::Solid) == 0) {
+                // B17: an open mesh (a shell) has no inside to be material.
+                return failure(ErrorCode::InvalidArgument,
+                               what + " is not a closed solid (an open mesh or a shell): it has no inside to be stock. "
+                                      "Choose a closed body, or a box or cylinder stock");
+            }
             RAY_CAM_TRY(ctx.cancel.check());
             auto b = boundsIn(stockBody->shape, r, what);
             if (!b) {

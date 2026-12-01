@@ -40,6 +40,7 @@ add_library(ray_doc STATIC
     features/sketch_feature.cpp
     features/sketch_json.cpp
     features/split_body_feature.cpp # feature gap 7
+    features/sweep_features.cpp # rib, sweep and loft
     features/transform_body_feature.cpp # T-077
     json.cpp
     json_number.cpp

@@ -80,6 +80,7 @@ target_link_libraries(ray_ui PRIVATE ray_api ray_render Qt6::Core Qt6::Gui Qt6::
 set(RAY_UI_QML_FILES
     qml/Main.qml
     qml/Shell.qml
+    qml/DocumentTabs.qml
     qml/StartScreen.qml
     qml/Gallery.qml
     qml/Viewport.qml
@@ -100,6 +101,7 @@ set(RAY_UI_QML_FILES
     qml/dialogs/DialogBase.qml
     qml/dialogs/UnsavedChangesDialog.qml
     qml/dialogs/RecoveryDialog.qml
+    qml/dialogs/StlUnitsDialog.qml
     qml/dialogs/ReadOnlyNotice.qml
     qml/dialogs/FileDialogs.qml
     qml/panels/ShortcutSettings.qml
@@ -140,6 +142,7 @@ set(RAY_UI_QML_FILES
     qml/sketch/ConstraintsPanel.qml
     qml/model/ModelToolButtons.qml
     qml/model/FeaturePanel.qml
+    qml/model/PasteTarget.qml
     qml/model/FeatureLayer.qml
     qml/model/FeatureRow.qml
     qml/model/ParameterTable.qml

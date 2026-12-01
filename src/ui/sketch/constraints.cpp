@@ -91,6 +91,7 @@ std::optional<Vec2> curveSpot(const SketchView& view, const SketchEntId& id)
         return polar(c->c, c->r, c->start + (c->ccw ? 1 : -1) * c->sweep * 0.5);
     case ViewCurve::Kind::Spline:
     case ViewCurve::Kind::Ellipse:
+    case ViewCurve::Kind::EllipseArc:
         if (!c->poly.empty())
             return c->poly[c->poly.size() / 4]; // an ellipse: the end of its minor semi-axis
         return std::nullopt;
@@ -213,7 +214,8 @@ std::vector<sketch::Constraint> planConstraint(GeoKind kind, const SketchView& v
     // Ellipses (feature gap A3) are among the "other" curves: a point on one, a line tangent to one, equal ones.
     std::vector<SketchEntId> ellipses;
     for (const SketchEntId& id : p.other) {
-        if (const ViewCurve* c = view.curve(id); c != nullptr && c->kind == ViewCurve::Kind::Ellipse)
+        if (const ViewCurve* c = view.curve(id);
+            c != nullptr && (c->kind == ViewCurve::Kind::Ellipse || c->kind == ViewCurve::Kind::EllipseArc))
             ellipses.push_back(id);
     }
     const bool onlyEllipses = !ellipses.empty() && ellipses.size() == p.other.size();

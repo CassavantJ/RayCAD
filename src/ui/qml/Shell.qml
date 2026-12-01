@@ -170,7 +170,7 @@ FocusScope {
     Item {
         id: viewportArea
         objectName: "viewportArea"
-        anchors.top: topBar.bottom
+        anchors.top: documentTabs.bottom
         anchors.bottom: statusBar.top
         anchors.left: shell.leftPanelOpen ? leftPanel.right : parent.left
         anchors.right: shell.rightPanelOpen ? rightPanel.left : parent.right
@@ -377,6 +377,11 @@ FocusScope {
             visible: viewportArea.designShown && !shell.drawingShown // T-044: Design only
         }
         // T-098: the open feature tool's property panel and the Extrude offer after a sketch (model/FeaturePanel.qml).
+        // B10: which body a pasted cut or join works on (model/PasteTarget.qml).
+        PasteTarget {
+            anchors.fill: parent
+            visible: viewportArea.designShown
+        }
         FeaturePanel {
             id: featurePanelHost
             anchors.fill: parent
@@ -566,6 +571,17 @@ FocusScope {
                 }
             }
         }
+    }
+
+    // ---------- B10: the open documents' tabs, under the top bar while more than one is open ----------
+    DocumentTabs {
+        id: documentTabs
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: topBar.bottom
+        anchors.leftMargin: shell.gap
+        anchors.rightMargin: shell.gap
+        anchors.topMargin: visible ? shell.gap : 0
     }
 
     // ---------- Top bar ----------
@@ -865,7 +881,7 @@ FocusScope {
         id: leftPanel
         objectName: "leftPanel"
         visible: shell.leftPanelOpen
-        anchors.top: topBar.bottom
+        anchors.top: documentTabs.bottom
         anchors.bottom: statusBar.top
         anchors.left: parent.left
         anchors.topMargin: shell.gap
@@ -948,7 +964,7 @@ FocusScope {
         id: rightPanel
         objectName: "rightPanel"
         visible: shell.rightPanelOpen
-        anchors.top: topBar.bottom
+        anchors.top: documentTabs.bottom
         anchors.bottom: statusBar.top
         anchors.right: parent.right
         anchors.topMargin: shell.gap

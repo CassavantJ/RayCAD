@@ -81,6 +81,7 @@ class FeatureToolModel : public QObject {
     QML_NAMED_ELEMENT(FeatureTool)
     QML_SINGLETON
 
+    Q_PROPERTY(QVariantList pasteBodies READ pasteBodies NOTIFY pasteChanged)
     Q_PROPERTY(bool active READ active NOTIFY activeChanged)
     // "extrude", "revolve", "fillet", "chamfer", "hole", "datum_plane"; "" when no tool is open.
     Q_PROPERTY(QString type READ type NOTIFY activeChanged)
@@ -174,6 +175,15 @@ public:
 
     // ---- QML ----
     Q_INVOKABLE bool start(const QString& type);
+    // B10: Copy Feature (the tree's current feature with the earlier features it is made from) and Paste Feature (at
+    // the end of the active document's history, new ids), shared by every open document.
+    Q_INVOKABLE bool copyFeature();
+    Q_INVOKABLE bool pasteFeatures();
+    // A pasted feature that cuts or joins a body this document lacks: the bodies to pick from ([{id, name}], empty
+    // when nothing is asked); pasteInto(id) pastes with that body, cancelPaste drops the paste.
+    QVariantList pasteBodies() const { return pasteBodies_; }
+    Q_INVOKABLE void pasteInto(const QString& bodyId);
+    Q_INVOKABLE void cancelPaste();
     Q_INVOKABLE bool edit(const QString& featureId);
     Q_INVOKABLE void setValue(const QString& key, const QVariant& value);
     Q_INVOKABLE bool commit();
@@ -204,8 +214,15 @@ public:
     const std::vector<api::feature_edit::Region>& regions() const { return regions_; }
     // The props the panel would commit now (canonical-free JSON object text), or the reason it cannot.
     Result<std::string> propsJson() const;
+    // Feature gap B9: what a click on a datum axis or point in the view gives the open tool ("axis", "point" or
+    // empty), and the click itself (key "datum:<id>"): an axis becomes the tool's axis or direction, a point is
+    // picked, or unpicked. True if the tool took it.
+    QString datumWanted() const;
+    bool takeDatum(const QString& key, bool point);
+    const QStringList& datumPoints() const { return datumPoints_; }
 
 signals:
+    void pasteChanged();
     void activeChanged();
     void valuesChanged();
     void statusChanged();
@@ -275,6 +292,8 @@ private:
     QPointer<AppContext> context_;
     QPointer<CommandCatalog> commands_;
     QPointer<UnitsObject> units_;
+    QVariantList pasteBodies_;
+    bool runPaste(const std::string& targetBody);
     QPointer<FeatureTreeModel> tree_;
     QPointer<SketchModel> sketchTool_;
     QPointer<ViewportItem> view_;
@@ -308,6 +327,9 @@ private:
     QJsonArray edges_;             // TopoRef JSON objects: the stored ones kept (editing), then the selected ones
     std::vector<Vec3> edgePoints_; // where each selected edge was picked (for the radius handle)
     QJsonObject faceRef_;          // datum plane on a face
+    QStringList datumPoints_;      // feature gap B9: the datum points picked ("datum:<id>"), after the vertices
+    QJsonArray entityPicks_;       // a rib's lines (kept from its props; empty: every line of the sketch)
+    QJsonArray pathEdges_;         // a sweep's path of model edges (kept from its props)
     std::uint64_t edgeSerial_ = 0;
     bool edgesPending_ = false; // model.reference answers for the picked edges still to come
 

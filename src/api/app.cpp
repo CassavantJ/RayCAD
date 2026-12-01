@@ -553,7 +553,7 @@ Status AppImpl::undo(DocEntry& entry, bool redo)
 namespace {
 bool isImportExtension(const std::string& ext)
 {
-    return ext == ".step" || ext == ".stp" || ext == ".p21" || ext == ".iges" || ext == ".igs";
+    return ext == ".step" || ext == ".stp" || ext == ".p21" || ext == ".iges" || ext == ".igs" || ext == ".stl";
 }
 
 std::string lockText(const store::LockInfo& lock)
@@ -639,7 +639,8 @@ Result<OpenDocument*> AppImpl::openWork(const std::string& path, JobContext& ctx
     }
     if (ext != std::string(store::kFileExtension)) {
         return fail(ErrorCode::InvalidArgument,
-                    "RayCAD opens .raycad documents and STEP, IGES or DXF files, not '" + fileName(path) + "'", path);
+                    "RayCAD opens .raycad documents and STEP, IGES, STL or DXF files, not '" + fileName(path) + "'",
+                    path);
     }
     // A document this app has open already is only made active.
     const std::string key = pathKey(path);
@@ -838,6 +839,7 @@ Result<std::string> AppImpl::importWork(std::optional<std::string> documentId, c
         request.options.heal = *options.heal;
     }
     request.role = options.role;
+    request.stlUnits = options.stlUnits.value_or(UnitSystem::Metric); // STL has no units (B17); others ignore it
     auto prepared = doc::prepareImport(request, ctx);
     if (!prepared) {
         return withContext(prepared.error(), "importing " + path);

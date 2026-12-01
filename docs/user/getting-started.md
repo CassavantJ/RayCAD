@@ -53,7 +53,7 @@ dimension you can change later, and a circular pattern of points is one bolt cir
 **Project** brings model edges, faces (by their edges) or vertices into the sketch: Alt+click them in the view, then
 Apply. The projected lines, arcs and circles follow the model when it changes; if an edge is gone, the sketch reports
 it and Model > Review References shows it. The sketch toolbar also has an **Ellipse** (centre, end of the major axis,
-minor radius; it goes to and from DXF as an ellipse), a sketch **Chamfer**, centre-point and arc **Slots**, and
+minor radius; it goes to and from DXF as an ellipse; trimming it leaves an elliptical arc, which extends too), a sketch **Chamfer**, centre-point and arc **Slots**, and
 **Text** in a system font (written as fixed lines and curves).
 
 Every command is in the menus at the top left (**File**, **Edit**, **View**, the workspace's own menu and **Help**;

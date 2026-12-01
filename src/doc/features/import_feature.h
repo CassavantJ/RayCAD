@@ -28,9 +28,19 @@ Result<naming::ElementMap> importedBodyMap(const FeatureId& feature, const kerne
 // Does `map` name exactly the vertices, edges and faces of `shape`?
 bool mapFits(const naming::ElementMap& map, const kernel::Shape& shape);
 // The import's own steps, for feature.import.replace (T-084): a file read as the import reads it, and a body in its
-// stored form (the shape a restore gives, and its BREP bytes, whose BLAKE3 is ImportBody::blob).
+// stored form (the shape a restore gives, and its BREP bytes, whose BLAKE3 is ImportBody::blob). `stlUnits`: the unit
+// of an STL file's numbers (B17; ignored for STEP and IGES).
 Result<kernel::ImportResult> importSourceFile(const std::string& path, ImportFormat format,
-                                              const kernel::ImportOptions& options, JobContext& ctx);
+                                              const kernel::ImportOptions& options, JobContext& ctx,
+                                              UnitSystem stlUnits = UnitSystem::Metric);
+// True for a body document.import marked as an STL mesh (Body::extraJson {"mesh": true}; feature gap B17).
+bool isMeshBody(const Body& body);
+// The Body::extraJson document.import gives the bodies of an STL import.
+inline constexpr std::string_view kMeshBodyExtra = R"({"mesh":true})";
+// ... and of an STL body that is no closed solid (ImportBody::open): it cannot be a setup's stock.
+inline constexpr std::string_view kOpenMeshBodyExtra = R"({"mesh":true,"open":true})";
+// True for a body marked so.
+bool isOpenMeshBody(const Body& body);
 struct StoredBody {
     kernel::Shape shape;
     std::vector<std::byte> bytes;

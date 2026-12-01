@@ -523,8 +523,19 @@ void MeasureModel::documentChanged()
     api::OpenDocument* od = session_ ? session_->activeDocument() : nullptr;
     const std::string id = od != nullptr ? od->id : std::string();
     if (id != documentId_) {
+        // B10: each open document keeps its pinned results; shown again, they come back.
+        if (!documentId_.empty() && !pinned_.empty())
+            keptPins_[documentId_] = pinned_;
         documentId_ = id;
-        clearPinned();
+        const auto kept = keptPins_.find(id);
+        if (kept != keptPins_.end()) {
+            pinned_ = std::move(kept->second);
+            keptPins_.erase(kept);
+            emit pinnedChanged();
+            redrawWitness();
+        } else {
+            clearPinned();
+        }
     }
 }
 

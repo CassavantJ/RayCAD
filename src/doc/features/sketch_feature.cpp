@@ -39,7 +39,7 @@ const std::string& schema()
                 u + R"(}}}})" +
                 R"(,"sketch":{"type":"object","additionalProperties":false,"properties":{"schema":{"const":1},)"
                 R"("entities":{"type":"array","items":{"type":"object","required":["id","type"],"properties":{"id":)" +
-                u + R"(,"type":{"enum":["point","line","arc","circle","spline","slot","ellipse"]},)" +
+                u + R"(,"type":{"enum":["point","line","arc","circle","spline","slot","ellipse","ellipseArc"]},)" +
                 R"("construction":{"type":"boolean"},"x":{"type":"number"},"y":{"type":"number"},"a":)" + u +
                 R"(,"b":)" + u + R"(,"center":)" + u + R"(,"start":)" + u + R"(,"end":)" + u + R"(,"major":)" + u +
                 R"(,"minorRadius":{"type":"number","exclusiveMinimum":0})" +
@@ -138,6 +138,10 @@ std::map<std::uint64_t, SketchEntId> curveTags(const sketch::Sketch& s)
         }
         if (std::holds_alternative<sketch::Slot>(e.geom)) {
             for (int part = 0; part < 4; ++part) {
+                out.emplace(slotPartCurveTag(e.id, part), e.id);
+            }
+        } else if (std::holds_alternative<sketch::EllipseArc>(e.geom)) {
+            for (int part = 16; part < 24; ++part) { // its eight Bezier pieces (sketch loops)
                 out.emplace(slotPartCurveTag(e.id, part), e.id);
             }
         } else {
@@ -475,6 +479,8 @@ bool sketchOriginUsed(const sketch::Sketch& model, const FeatureId& sketch)
                     uses = g.center == origin;
                 } else if constexpr (std::is_same_v<T, sketch::Ellipse>) {
                     uses = g.center == origin || g.majorEnd == origin;
+                } else if constexpr (std::is_same_v<T, sketch::EllipseArc>) {
+                    uses = g.center == origin || g.majorEnd == origin || g.start == origin || g.end == origin;
                 } else if constexpr (std::is_same_v<T, sketch::Spline>) {
                     uses = std::find(g.controlPoints.begin(), g.controlPoints.end(), origin) != g.controlPoints.end();
                 }
