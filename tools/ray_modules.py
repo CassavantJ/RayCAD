@@ -20,7 +20,8 @@ MODULE_DEPS = {
     "cam": ["core", "kernel", "naming", "lib"],
     "sim": ["core", "kernel", "cam", "lib"],
     "post": ["core", "cam", "lib"],
-    "api": ["core", "kernel", "naming", "sketch", "lib", "doc", "store", "cam", "sim", "post"],
+    "gcode": ["core"],  # feature gap 9: the product's G-code reader
+    "api": ["core", "kernel", "naming", "sketch", "lib", "doc", "store", "cam", "sim", "post", "gcode"],
     "render": ["core", "kernel", "sim"],
     "ui": ["api", "render"],
 }
@@ -45,10 +46,10 @@ HEADER_OWNER = {
 OCCT_MODULES = {"kernel"}
 QT_MODULES = {"ui", "render"}
 # PLAN.md section 0.4 rule 2: these never link render or ui, directly or through another module.
-NO_UI_MODULES = ["cam", "post", "sim", "kernel", "naming", "doc", "store"]
+NO_UI_MODULES = ["cam", "post", "sim", "kernel", "naming", "doc", "store", "gcode"]
 UI_SIDE_MODULES = {"render", "ui"}
 # PLAN.md section 0.4 rule 4 and section 8: code that must not call the platform math library.
-DETERMINISTIC_DIRS = ["src/cam", "src/post", "src/naming", "src/sketch", "src/sim"]
+DETERMINISTIC_DIRS = ["src/cam", "src/post", "src/naming", "src/sketch", "src/sim", "src/gcode"]
 
 CXX_EXTENSIONS = (".h", ".hpp", ".hxx", ".inl", ".c", ".cc", ".cpp", ".cxx", ".mm")
 
