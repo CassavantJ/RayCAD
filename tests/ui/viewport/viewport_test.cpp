@@ -1095,7 +1095,8 @@ TEST_CASE("Esc abandons an import at once; a failed open shows a message; a drop
     REQUIRE(w.host->files()->open(QStringLiteral(RAY_KERNEL_TEST_DATA_DIR "/no_such_file.step")));
     REQUIRE(QTest::qWaitFor([&] { return !w.host->files()->busy(); }, 30000));
     CHECK_FALSE(context.message().isEmpty());
-    CHECK_FALSE(w.host->files()->open(QStringLiteral(RAY_CORPUS_DIR "/ezdxf/Minimal_DXF_AC1009.dxf")));
+    // A kind of file RayCAD does not open is refused before anything starts (DXF is opened since feature gap 1).
+    CHECK_FALSE(w.host->files()->open(QStringLiteral(RAY_KERNEL_TEST_DATA_DIR "/no_such_file.txt")));
     context.dismissMessage();
 
     // Drag and drop onto the window.

@@ -96,6 +96,7 @@ test's settle 240 s.
 | Test | What happened | Seen | Status |
 |---|---|---|---|
 | `ray_doc_s4_revolve` | access violation 9 s into a run that takes 51 s alone | once, in a quick tier on a quiet machine (the tier after naming round 15 was merged; that merge changes no product code) | not reproduced in 5 reruns alone; not traced. The development machine is known to misexecute now and then, so one crash is not evidence either way; a second one is |
+| `ray_naming_oracle_tests` | heap corruption (exit 0xc0000374) 38 s into a run that takes 20 s alone | once, in the quick tier after the feature-gap testing pass was merged (a54e181), while the application was also open | not reproduced in 6 reruns alone; not traced. That merge made pattern copies build in parallel on the job system, so a real race is possible; the oracle itself uses no patterns. A second occurrence, here or in CI, is to be treated as real |
 
 ### Explained 2026-11-30: the sim scrub stall is the graphics driver's
 
