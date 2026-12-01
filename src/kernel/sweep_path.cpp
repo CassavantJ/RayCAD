@@ -6,9 +6,12 @@
 // 1e-6 mm, in order; each may run either way) and must not be a single point. OCCT fails on a profile too large for
 // a bend of the path (the swept walls would cross); the message says so.
 //
-// LOFT. BRepOffsetAPI_ThruSections through the outer loop of every section (a section with holes is refused: OCCT
-// lofts single wires), solid, smooth or ruled. The side faces are named from the first section's curves
-// (GeneratedFace of its edges), the caps are the first and last sections. Sections must not lie on one plane.
+// LOFT. BRepOffsetAPI_ThruSections through the outer loop of every section, solid, smooth or ruled. The side faces
+// are named from the first section's curves (GeneratedFace of its edges), the caps are the first and last sections.
+// Sections must not lie on one plane. HOLES (OCCT lofts single wires): every section must have as many holes; each
+// hole of a section goes on with the hole of the next whose centre, taken from its outline's centre, is nearest (each
+// taken once), and each chain of holes is lofted the same way and cut from the outline's loft (BRepAlgoAPI_Cut, its
+// history carrying the face names; the hole walls named from the first section's hole curves).
 //
 // SWEEP WITH OPTIONS (twist, guide). BRepOffsetAPI_MakePipeShell, one per loop of the profile, each closed into a
 // solid; the holes' solids are cut from the outline's (BRepAlgoAPI_Cut, its history carrying the face names). A twist
@@ -343,6 +346,8 @@ Result<SweepResult> sweep(const Profile& profile, std::span<const PathCurve> pat
             if (!cut.IsDone() || cut.HasErrors() || cut.Shape().IsNull())
                 return tl::unexpected(kernelFailure(failure, where));
             for (Pending& q : pending) {
+                if (q.face.IsNull())
+                    continue;
                 if (cut.IsDeleted(q.face)) {
                     q.face.Nullify();
                     continue;
@@ -387,10 +392,12 @@ Result<SweepResult> loft(std::span<const Profile> sections, bool ruled, JobConte
         maker.CheckCompatibility(true);
         std::vector<detail::BuiltProfile> built;
         for (std::size_t i = 0; i < sections.size(); ++i) {
-            if (sections[i].loops.size() != 1)
-                return tl::unexpected(invalid("Section " + std::to_string(i + 1) +
-                                                  " has holes: a loft goes through single closed outlines.",
-                                              where));
+            if (sections[i].loops.size() != sections.front().loops.size())
+                return tl::unexpected(invalid(
+                    "Section " + std::to_string(i + 1) + " has " + std::to_string(sections[i].loops.size() - 1) +
+                        " holes and section 1 " + std::to_string(sections.front().loops.size() - 1) +
+                        ": a loft with holes needs as many in every section.",
+                    where));
             auto b = detail::buildProfile(sections[i], where);
             if (!b)
                 return tl::unexpected(b.error());
@@ -427,8 +434,91 @@ Result<SweepResult> loft(std::span<const Profile> sections, bool ruled, JobConte
         }
         pending.push_back({maker.FirstShape(), 0, first.outerTag, SweepFaceOrigin::Role::StartCap});
         pending.push_back({maker.LastShape(), 0, built.back().outerTag, SweepFaceOrigin::Role::EndCap});
+        TopoDS_Shape result = maker.Shape();
+        // HOLES: chains of holes, section by section, each lofted and cut from the outline's loft.
+        const auto centre = [](const TopoDS_Shape& wire) {
+            GProp_GProps props;
+            BRepGProp::LinearProperties(wire, props);
+            return props.CentreOfMass();
+        };
+        const auto holesOf = [](const TopoDS_Face& face) {
+            std::vector<TopoDS_Wire> out;
+            const TopoDS_Wire outer = BRepTools::OuterWire(face);
+            for (TopExp_Explorer w(face, TopAbs_WIRE); w.More(); w.Next())
+                if (!w.Current().IsSame(outer))
+                    out.push_back(TopoDS::Wire(w.Current()));
+            return out;
+        };
+        std::vector<std::vector<TopoDS_Wire>> chains;
+        for (const TopoDS_Wire& h : holesOf(first.face))
+            chains.push_back({h});
+        for (std::size_t i = 1; i < built.size(); ++i) {
+            std::vector<TopoDS_Wire> next = holesOf(built[i].face);
+            const gp_Pnt before = centre(BRepTools::OuterWire(built[i - 1].face));
+            const gp_Pnt here = centre(BRepTools::OuterWire(built[i].face));
+            std::vector<bool> taken(next.size(), false);
+            for (std::vector<TopoDS_Wire>& chain : chains) {
+                const gp_Vec from(before, centre(chain.back()));
+                std::size_t best = next.size();
+                double bestD = 0;
+                for (std::size_t k = 0; k < next.size(); ++k) {
+                    if (taken[k])
+                        continue;
+                    const double d = from.Subtracted(gp_Vec(here, centre(next[k]))).Magnitude();
+                    if (best == next.size() || d < bestD) {
+                        best = k;
+                        bestD = d;
+                    }
+                }
+                if (best == next.size())
+                    return tl::unexpected(invalid("The sections' holes do not pair up.", where));
+                taken[best] = true;
+                chain.push_back(next[best]);
+            }
+        }
+        for (const std::vector<TopoDS_Wire>& chain : chains) {
+            BRepOffsetAPI_ThruSections hole(true, ruled, 1e-6);
+            hole.CheckCompatibility(true);
+            for (const TopoDS_Wire& w : chain)
+                hole.AddWire(w);
+            hole.Build();
+            if (!hole.IsDone() || hole.Shape().IsNull())
+                return tl::unexpected(kernelFailure("A hole could not be lofted through these sections: its outlines "
+                                                    "may be too different in shape. Nothing was made.",
+                                                    where));
+            for (TopExp_Explorer it(chain.front(), TopAbs_EDGE); it.More(); it.Next()) {
+                const detail::ProfileEdge* source = nullptr;
+                for (const detail::ProfileEdge& e : first.edges)
+                    if (e.edge.IsSame(it.Current()))
+                        source = &e;
+                if (source == nullptr)
+                    continue;
+                pending.push_back(
+                    {hole.GeneratedFace(it.Current()), source->curveTag, source->loopTag, SweepFaceOrigin::Role::Side});
+            }
+            BRepAlgoAPI_Cut cut(result, hole.Shape());
+            cut.SetRunParallel(false);
+            cut.SetNonDestructive(true);
+            cut.Build();
+            if (!cut.IsDone() || cut.HasErrors() || cut.Shape().IsNull())
+                return tl::unexpected(kernelFailure("A hole's loft could not be cut from the loft: it may leave the "
+                                                    "outline between sections. Nothing was made.",
+                                                    where));
+            for (Pending& q : pending) {
+                if (q.face.IsNull())
+                    continue;
+                if (cut.IsDeleted(q.face)) {
+                    q.face.Nullify();
+                    continue;
+                }
+                const NCollection_List<TopoDS_Shape>& modified = cut.Modified(q.face);
+                if (!modified.IsEmpty())
+                    q.face = modified.First();
+            }
+            result = cut.Shape();
+        }
         ctx.progress.set(0.6, "Lofting");
-        return finishSweep(maker.Shape(), pending, "The loft", ctx, where);
+        return finishSweep(result, pending, "The loft", ctx, where);
     });
 }
 

@@ -204,7 +204,8 @@ Result<OpResult> fuse(std::span<const Shape>, JobContext&);
 // Rib, sweep and loft (additive): a path for sweep() is curves in the model end to end, in order (each may run
 // either way): Line pts = {start, end}; Arc pts = {start, end, a point on the arc between}; Bspline pts = control
 // points (clamped, uniform, degree min(3, n - 1)). sweep() moves the profile along it (corrected Frenet); loft() goes
-// through the sections' outer loops (no holes), smooth or ruled; both report SweepFaceOrigins as extrude() does (a
+// through the sections' outer loops (amended: and holes, as many in every section, each going on to the nearest of
+// the next section's), smooth or ruled; both report SweepFaceOrigins as extrude() does (a
 // loft's sides from its first section's curves). selectSolids() keeps some solids of a shape (same sub-shapes; kept
 // elements Modified to themselves, the rest Deleted).
 struct PathCurve { enum class Kind { Line, Arc, Bspline } kind; std::vector<Vec3> pts; };

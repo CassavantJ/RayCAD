@@ -21,7 +21,8 @@
 //   SweepOptions).
 // loft {"sections": [{"sketch": "<sketch id>", "region"?: ["<entity id>", ...]}, ...] (two or more), "ruled"?: false,
 //       "operation", "target"}
-//   Through each section's region (the one its entities pick; the sketch's only region when absent), in order.
+//   Through each section's region (the one its entities pick; the sketch's only region when absent), in order. A
+//   region with holes is lofted with them when every section has as many (kernel::loft pairs them).
 // Sweep and loft join, cut, intersect or make a body as extrude does (buildSweep), their faces named from their sweep
 // origins (profile curves and caps).
 #pragma once

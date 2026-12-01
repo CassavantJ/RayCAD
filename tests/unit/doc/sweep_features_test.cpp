@@ -404,3 +404,44 @@ TEST_CASE("a twisted sweep and a sweep along a guide", "[doc][sweep][twist]")
         CHECK(report(*square, 9).message.find("guide") != std::string::npos);
     }
 }
+
+TEST_CASE("a loft through sections with holes", "[doc][loft][holes]")
+{
+    Model m;
+    // A 20 x 20 square with a hole of radius 4 at its centre, to a 12 x 12 square 20 above with a hole of radius 2.
+    m.run(
+        addFeature("sketch", 2,
+                   sketchProps(R"({"principal":"xy"})", SketchJson().rect(1, -10, -10, 10, 10).circleAt(10, 0, 0, 4))));
+    m.run(addFeature("datum_plane", 3, R"({"base":{"principal":"xy"},"offset":20})"));
+    m.run(addFeature("sketch", 4, sketchProps(datum(3), SketchJson().rect(1, -6, -6, 6, 6).circleAt(10, 0, 0, 2))));
+    const auto loft = [&](bool ruled) {
+        return R"({"sections":[{"sketch":")" + uuid('f', 2) + R"("},{"sketch":")" + uuid('f', 4) + R"("}],"ruled":)" +
+               (ruled ? std::string("true") : std::string("false")) + R"(,"operation":"new","target":")" +
+               uuid('a', 1) + R"("})";
+    };
+    m.run(addFeature("loft", 5, loft(true)));
+    const BuildResultPtr b = m.build();
+    INFO(reports(*b));
+    REQUIRE(report(*b, 5).status == FeatureStatus::Ok);
+    // The square frustum less the conical one: h / 3 (A1 + A2 + sqrt(A1 A2)) each.
+    const double outer = 20.0 / 3 * (400 + 144 + 240);
+    const double hole = kPi * 20.0 / 3 * (16 + 4 + 8);
+    CHECK(volumeOf(*b, 'a') == Catch::Approx(outer - hole).epsilon(1e-6));
+    // The hole's wall is named from the first section's circle: it follows a wider outline at the top (a wider
+    // hole changes the wall's cone, and the resolver says it cannot tell it the same).
+    const FacePred wall = [](const kernel::SurfaceInfo& s) {
+        return s.type != kernel::SurfaceType::Plane && std::abs(s.centroid.x) < 1e-6 && std::abs(s.centroid.y) < 1e-6;
+    };
+    m.run(editFeature("sketch", 4,
+                      R"({"sketch":)" + SketchJson().rect(1, -7, -7, 7, 7).circleAt(10, 0, 0, 2).json() + "}"));
+    const BuildResultPtr after = m.build();
+    INFO(reports(*after));
+    REQUIRE(report(*after, 5).status == FeatureStatus::Ok);
+    CHECK(volumeOf(*after, 'a') == Catch::Approx(20.0 / 3 * (400 + 196 + 280) - hole).epsilon(1e-6));
+    followed(*b, *after, 'a', wall, wall, "the hole's wall");
+    // A section without the hole is refused with a message.
+    m.run(editFeature("sketch", 4, R"({"sketch":)" + SketchJson().rect(1, -6, -6, 6, 6).json() + "}"));
+    const BuildResultPtr bad = m.build();
+    CHECK(report(*bad, 5).status == FeatureStatus::Failed);
+    CHECK(report(*bad, 5).message.find("as many in every section") != std::string::npos);
+}
