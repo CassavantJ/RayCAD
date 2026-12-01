@@ -103,6 +103,9 @@ constexpr UiCommand kSketchCommands[] = {
     {"sketch.tool.circularPattern", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Circular Pattern"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copies the selection round a centre, such as a bolt circle of points"), "", CommandContext::Sketch, ""},
+    {"sketch.tool.project", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Project Model Geometry"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Brings model edges, faces (their edges) or vertices into the sketch; they follow the model"), "", CommandContext::Sketch, ""},
     {"sketch.tool.fillet", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Fillet"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Rounds the corner of two lines"), "Shift+C", CommandContext::Sketch, "sketch.fillet"},
@@ -805,6 +808,8 @@ void SketchModel::enter(FeatureId id, QString name, std::string planeJson, kerne
     }
     engine_.setKind(pending ? su::ToolKind::Line : su::ToolKind::Select);
     setModel(std::move(model));
+    if (!pending)
+        refreshProjections();
     turnView();
     emit placingChanged();
     emit activeChanged();
@@ -1280,6 +1285,8 @@ QString SketchModel::applyOperation(const QVariantMap& options)
 {
     if (!active_ || operation_.isEmpty())
         return trs("Open a sketch first (New Sketch)");
+    if (operation_ == QLatin1String("project"))
+        return projectSelection();
     if (pending_ || model_.entities.empty())
         return trs("Draw something to copy first");
     if (selected_.empty())
@@ -1319,6 +1326,114 @@ QString SketchModel::applyOperation(const QVariantMap& options)
     operation_.clear();
     emit operationChanged();
     return {};
+}
+
+QString SketchModel::projectSelection()
+{
+    std::vector<api::sketch_edit::ProjectPick> picks;
+    if (selection_ && scene_) {
+        for (const SelectionEntry& e : selection_->entries()) {
+            const api::viewer::Body* body = scene_->body(e.body);
+            if (e.pending || !e.sub || body == nullptr)
+                continue;
+            picks.push_back(api::sketch_edit::ProjectPick{body->id, body->shape, body->map, *e.sub});
+        }
+    }
+    if (picks.empty())
+        return trs("Alt+click model edges, faces or vertices in the view first");
+    IJobSystem* jobs = scene_ ? scene_->jobs() : nullptr;
+    if (jobs == nullptr)
+        return trs("There is no session");
+    const kernel::Plane plane = plane_;
+    const FeatureId feature = feature_;
+    JobHandle<api::sketch_edit::Projection> job = jobs->submit<api::sketch_edit::Projection>(
+        JobInfo{"Project into sketch", JobPriority::Interactive, false},
+        [picks = std::move(picks), plane](JobContext&) { return api::sketch_edit::projectPicks(picks, plane); });
+    QPointer<SketchModel> self(this);
+    job.then([self, feature](Result<api::sketch_edit::Projection> r) {
+        if (!self || !self->active_ || self->feature_ != feature)
+            return;
+        if (!r) {
+            if (self->context_)
+                self->context_->showMessage(trs("Project failed: %1").arg(qs(r.error().message)), true);
+            return;
+        }
+        self->commitProjection(std::move(*r));
+    });
+    operation_.clear();
+    emit operationChanged();
+    return {};
+}
+
+void SketchModel::commitProjection(api::sketch_edit::Projection p)
+{
+    const QString refused =
+        p.refused.empty() ? QString() : trs("%1 not projected: %2").arg(p.refused.size()).arg(qs(p.refused.front()));
+    if (p.entities.empty()) {
+        if (context_)
+            context_->showMessage(refused.isEmpty() ? trs("Nothing to project") : refused, true);
+        return;
+    }
+    api::OpenDocument* od = document();
+    if (od != nullptr && od->readOnly) {
+        if (context_)
+            context_->showMessage(trs("The document is read-only"), true);
+        return;
+    }
+    sketch::Sketch next = model_;
+    next.entities.insert(next.entities.end(), p.entities.begin(), p.entities.end());
+    next.constraints.insert(next.constraints.end(), p.constraints.begin(), p.constraints.end());
+    std::sort(next.entities.begin(), next.entities.end(),
+              [](const sketch::Entity& x, const sketch::Entity& y) { return x.id < y.id; });
+    if (pending_) {
+        run(QStringLiteral("feature.sketch.add"),
+            api::sketch_edit::sketchAddArgs(feature_, name_.toStdString(), planeJson_, next, p.projectionsJson),
+            trs("New sketch"));
+        pending_ = false;
+    } else {
+        run(QStringLiteral("sketch.entity.add"),
+            api::sketch_edit::entityAddArgs(feature_, p.entities, p.constraints, p.projectionsJson), trs("Project"));
+    }
+    setModel(std::move(next));
+    if (selection_)
+        selection_->clear();
+    if (context_ && !refused.isEmpty())
+        context_->showMessage(refused, true);
+}
+
+void SketchModel::refreshProjections()
+{
+    // Feature gap A4: projected geometry stored where the model was when it was projected; the rebuild follows the
+    // model, and so does the sketch shown here: one step that stores the coordinates as the model is now.
+    api::IApp* a = app();
+    doc::Document* d = liveDoc();
+    IJobSystem* jobs = scene_ ? scene_->jobs() : nullptr;
+    if (a == nullptr || d == nullptr || jobs == nullptr || pending_)
+        return;
+    const doc::DocStatePtr state = d->state();
+    const std::string docId = docId_;
+    const FeatureId feature = feature_;
+    JobHandle<std::optional<sketch::Sketch>> job = jobs->submit<std::optional<sketch::Sketch>>(
+        JobInfo{"Projected sketch geometry", JobPriority::Interactive, false},
+        [a, docId, state, feature](JobContext& ctx) {
+            return api::sketch_edit::refreshedProjections(*a, docId, state, feature, ctx);
+        });
+    QPointer<SketchModel> self(this);
+    job.then([self, feature](Result<std::optional<sketch::Sketch>> r) {
+        if (!self || !self->active_ || self->feature_ != feature)
+            return;
+        if (!r) {
+            if (self->context_ && r.error().code != ErrorCode::Cancelled)
+                self->context_->showMessage(
+                    trs("Projected geometry: %1 (Model > Review References)").arg(qs(r.error().message)), true);
+            return;
+        }
+        if (!*r)
+            return;
+        self->run(QStringLiteral("sketch.set"), api::sketch_edit::sketchSetArgs(feature, **r),
+                  trs("Update projected geometry"));
+        self->setModel(std::move(**r));
+    });
 }
 
 void SketchModel::setPolygonSides(int sides)
@@ -2139,7 +2254,7 @@ bool SketchModel::runCommand(const QString& id)
         return true;
     }
     if (id == QLatin1String("sketch.tool.mirror") || id == QLatin1String("sketch.tool.linearPattern") ||
-        id == QLatin1String("sketch.tool.circularPattern")) {
+        id == QLatin1String("sketch.tool.circularPattern") || id == QLatin1String("sketch.tool.project")) {
         openOperation(id.mid(12));
         return true;
     }

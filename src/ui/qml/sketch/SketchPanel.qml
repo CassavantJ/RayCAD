@@ -151,7 +151,8 @@ Item {
                     { name: "polygon", icon: "polygon", title: qsTr("Polygon") },
                     { name: "mirror", icon: "mirror", title: qsTr("Mirror the selection") },
                     { name: "linearPattern", icon: "linearPattern", title: qsTr("Linear pattern of the selection") },
-                    { name: "circularPattern", icon: "circularPattern", title: qsTr("Circular pattern of the selection") }
+                    { name: "circularPattern", icon: "circularPattern", title: qsTr("Circular pattern of the selection") },
+                    { name: "project", icon: "project", title: qsTr("Project model edges, faces or vertices") }
                 ]
                 delegate: ToolButton {
                     required property var modelData
@@ -313,6 +314,7 @@ Item {
                 text: operationPanel.polygon ? qsTr("Polygon")
                       : operationPanel.op === "mirror" ? qsTr("Mirror")
                       : operationPanel.op === "linearPattern" ? qsTr("Linear pattern")
+                      : operationPanel.op === "project" ? qsTr("Project model geometry")
                       : qsTr("Circular pattern")
             }
             Label {
@@ -323,6 +325,9 @@ Item {
                       ? qsTr("Select what to mirror (and the construction line to mirror about), then Apply")
                       : operationPanel.op === "linearPattern"
                         ? qsTr("Select what to copy (and a construction line for the direction), then Apply")
+                        : operationPanel.op === "project"
+                        ? qsTr("Alt+click model edges, faces or vertices in the view, then Apply. The projected "
+                               + "geometry follows the model")
                         : qsTr("Select what to copy (and a construction point as the centre), then Apply")
             }
             // Polygon

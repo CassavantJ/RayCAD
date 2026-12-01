@@ -50,6 +50,9 @@ edited (Model > Import DXF); **Model > Export DXF** writes the sketch being edit
 The sketch toolbar's **Polygon** draws a regular polygon from its centre; **Mirror**, **Linear Pattern** and
 **Circular Pattern** copy the selection and keep the copies tied to it (a pattern's spacing or step angle is a
 dimension you can change later, and a circular pattern of points is one bolt circle for the Hole feature).
+**Project** brings model edges, faces (by their edges) or vertices into the sketch: Alt+click them in the view, then
+Apply. The projected lines, arcs and circles follow the model when it changes; if an edge is gone, the sketch reports
+it and Model > Review References shows it.
 
 Every command is in the menus at the top left (**File**, **Edit**, **View**, the workspace's own menu and **Help**;
 **Alt** with the underlined letter opens one) and in the command palette (**Ctrl+K**, or **Search commands**).

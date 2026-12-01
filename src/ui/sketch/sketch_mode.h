@@ -36,6 +36,7 @@
 
 #include <ray/api.h>
 #include <ray/render.h>
+#include <ray_api/sketch_edit.h>
 
 #include <QtCore/QObject>
 #include <QtCore/QPointF>
@@ -207,6 +208,10 @@ public:
     void setPolygonSides(int sides);
     bool polygonInscribed() const { return engine_.polygonInscribed(); }
     void setPolygonInscribed(bool on);
+    // Feature gap A4: the Project operation ("project"): the model edges, faces and vertices selected in the view.
+    QString projectSelection();
+    void commitProjection(api::sketch_edit::Projection p);
+    void refreshProjections(); // on entering a sketch: its projected geometry as the model is now
 
     // ---- input from the overlay (view item coordinates) ----
     void pointerMove(QPointF pos, Qt::KeyboardModifiers mods);

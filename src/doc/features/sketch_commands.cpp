@@ -598,8 +598,15 @@ Result<DocStatePtr> sketchSet(const DocState& before, std::string_view argsJson,
 
 Result<DocStatePtr> entityAdd(const DocState& before, std::string_view argsJson, JobContext* job)
 {
-    RAY_TRY(args, Args::parse(kEntityAdd, argsJson, {"constraints", "entities", "id"}));
+    RAY_TRY(args, Args::parse(kEntityAdd, argsJson, {"constraints", "entities", "id", "projections"}));
     RAY_TRY(e, open(*args, before, job));
+    // Feature gap A4: projected model geometry comes with its references (sketch_feature.h), in the same step.
+    RAY_TRY(projections, args->optValue("projections"));
+    if (*projections != nullptr) {
+        Feature& feature = e->next->features[e->index];
+        RAY_TRY(props, withProjectionsAdded(feature, **projections));
+        feature.propsJson = std::move(*props);
+    }
     RAY_TRY(entities, arrayArg(*args, "entities"));
     // T-092: the constraints a drawing tool inferred go in with the entities, as the same undo step.
     RAY_TRY(constraints, args->optValue("constraints"));
@@ -1544,7 +1551,8 @@ std::vector<std::unique_ptr<ICommandHandler>> makeSketchCommands()
         kSet, schemaOf(R"("sketch":{"type":"object"},"plane":)" + planeSchema(), R"("id","sketch")"), &sketchSet));
     out.push_back(std::make_unique<SketchCommand>(
         kEntityAdd,
-        schemaOf(R"("entities":)" + objects + R"(,"constraints":{"type":"array","items":{"type":"object"}})",
+        schemaOf(R"("entities":)" + objects + R"(,"constraints":{"type":"array","items":{"type":"object"}})" +
+                     R"(,"projections":{"type":"array","items":{"type":"object"}})",
                  R"("id","entities")"),
         &entityAdd));
     out.push_back(std::make_unique<SketchCommand>(kEntityRemove, schemaOf(R"("entities":)" + ids, R"("id","entities")"),

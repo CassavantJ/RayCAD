@@ -1,6 +1,7 @@
 // The sketch mode's helpers (ray_api/sketch_edit.h). They reuse doc's own readers and writers of the sketch props
 // (src/doc/features, private to doc and its friends, as viewer.cpp uses naming's resolver), so the UI writes exactly
 // the form the commands read.
+#include <ray_api/feature_edit.h>
 #include <ray_api/sketch_edit.h>
 
 #include "../doc/features/feature_props.h"
@@ -472,6 +473,145 @@ Status writeDxf(const doc::DocState& state, const FeatureId& sketchId, const std
         return std::find(c.refs.begin(), c.refs.end(), origin) != c.refs.end();
     });
     return sketch::exportDxf(utf8Path, *model, state.settings.units);
+}
+
+Result<Projection> projectPicks(const std::vector<ProjectPick>& picks, const kernel::Plane& plane)
+{
+    Projection out;
+    json::Value::Array entries;
+    for (const ProjectPick& pick : picks) {
+        if (!pick.map) {
+            out.refused.push_back("a body without naming data cannot be referenced");
+            continue;
+        }
+        std::vector<kernel::SubId> elements;
+        if (pick.element.kind == kernel::SubKind::Face) {
+            elements = kernel::adjacent(pick.shape, pick.element, kernel::SubKind::Edge);
+        } else {
+            elements.push_back(pick.element);
+        }
+        const auto resolver = naming::makeResolver({naming::ResolverBody{pick.body, *pick.map, pick.shape}});
+        for (const kernel::SubId& element : elements) {
+            auto projected = features::projectElement(pick.shape, element, plane);
+            if (!projected) {
+                out.refused.push_back(projected.error().message);
+                continue;
+            }
+            const naming::TopoRef ref = resolver->makeRef(pick.body, element);
+            auto refJson = json::parse(naming::toJson(ref));
+            if (!refJson) {
+                out.refused.push_back("the reference could not be written");
+                continue;
+            }
+            json::Value::Array ids;
+            for (const sketch::Entity& e : projected->entities) {
+                ids.push_back(json::Value::string(e.id.value.toString()));
+                out.entities.push_back(e);
+            }
+            out.constraints.push_back(projected->fix);
+            entries.push_back(
+                json::Value::object({{"ref", std::move(*refJson)}, {"entities", json::Value::array(ids)}}));
+        }
+    }
+    out.projectionsJson = json::write(json::Value::array(std::move(entries)));
+    return out;
+}
+
+std::string entityAddArgs(const FeatureId& sketchId, const std::vector<sketch::Entity>& entities,
+                          const std::vector<sketch::Constraint>& constraints, std::string_view projectionsJson)
+{
+    auto base = json::parse(entityAddArgs(sketchId, entities, constraints));
+    auto extra = json::parse(projectionsJson);
+    if (!base || !extra || !base->isObject()) {
+        return entityAddArgs(sketchId, entities, constraints);
+    }
+    json::Value::Object members = base->asObject();
+    members.push_back({"projections", std::move(*extra)});
+    return json::write(json::Value::object(std::move(members)));
+}
+
+std::string sketchAddArgs(const FeatureId& id, std::string_view name, std::string_view planeJson,
+                          const sketch::Sketch& model, std::string_view projectionsJson)
+{
+    json::Value props = json::Value::object({{"plane", parsedOrNull(planeJson)},
+                                             {"projections", parsedOrNull(projectionsJson)},
+                                             {"sketch", features::sketchToJson(model)}});
+    return json::write(json::Value::object({{"id", json::Value::string(id.value.toString())},
+                                            {"name", json::Value::string(std::string(name))},
+                                            {"props", std::move(props)}}));
+}
+
+Result<std::optional<sketch::Sketch>> refreshedProjections(IApp& app, const std::string& documentId,
+                                                           const doc::DocStatePtr& state, const FeatureId& sketchId,
+                                                           JobContext& ctx)
+{
+    const doc::Feature* feature = nullptr;
+    for (const doc::Feature& f : state->features) {
+        if (f.id == sketchId) {
+            feature = &f;
+        }
+    }
+    if (feature == nullptr) {
+        return std::optional<sketch::Sketch>{};
+    }
+    auto projections = features::sketchProjections(*feature);
+    if (!projections) {
+        return tl::unexpected<Error>(projections.error());
+    }
+    if (projections->empty()) {
+        return std::optional<sketch::Sketch>{};
+    }
+    auto model = modelOf(*state, sketchId);
+    auto planeJson = planeJsonOf(*state, sketchId);
+    if (!model || !planeJson) {
+        return tl::unexpected<Error>(!model ? model.error() : planeJson.error());
+    }
+    auto build = feature_edit::buildSnapshot(app, documentId, feature_edit::stateBefore(*state, sketchId), ctx);
+    if (!build) {
+        return tl::unexpected<Error>(build.error());
+    }
+    auto plane = resolvePlane(*state, build->get(), *planeJson, ctx);
+    if (!plane) {
+        return tl::unexpected<Error>(plane.error());
+    }
+    std::vector<naming::ResolverBody> bodies;
+    for (const auto& [id, body] : (*build)->bodies) {
+        bodies.push_back(naming::ResolverBody{id, body.map, body.shape});
+    }
+    const auto resolver = naming::makeResolver(std::move(bodies));
+    const doc::BuildResultPtr built = *build;
+    sketch::Sketch next = *model;
+    std::vector<std::string> warnings;
+    auto ok = features::applyProjections(
+        next, *projections, *plane, *resolver,
+        [built](BodyId id) -> Result<kernel::Shape> {
+            const auto it = built->bodies.find(id);
+            if (it == built->bodies.end()) {
+                return tl::unexpected(Error{ErrorCode::ReferenceBroken, "the body is not in the model", {}});
+            }
+            return it->second.shape;
+        },
+        ctx.cancel, "The sketch", &warnings);
+    if (!ok) {
+        return tl::unexpected<Error>(ok.error());
+    }
+    bool moved = false;
+    for (std::size_t i = 0; i < next.entities.size() && !moved; ++i) {
+        const auto* a = std::get_if<sketch::Point>(&next.entities[i].geom);
+        const auto* b = std::get_if<sketch::Point>(&model->entities[i].geom);
+        if (a != nullptr && b != nullptr) {
+            moved = std::abs(a->p.x - b->p.x) > 1e-9 || std::abs(a->p.y - b->p.y) > 1e-9;
+        }
+        const auto* ca = std::get_if<sketch::Circle>(&next.entities[i].geom);
+        const auto* cb = std::get_if<sketch::Circle>(&model->entities[i].geom);
+        if (ca != nullptr && cb != nullptr) {
+            moved = moved || std::abs(ca->radius - cb->radius) > 1e-9;
+        }
+    }
+    if (!moved) {
+        return std::optional<sketch::Sketch>{};
+    }
+    return std::optional<sketch::Sketch>{std::move(next)};
 }
 
 std::unique_ptr<sketch::ISketchSolver> makeSolver()
