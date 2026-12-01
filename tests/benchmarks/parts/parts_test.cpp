@@ -954,3 +954,181 @@ TEST_CASE("write the benchmark documents into the source tree", "[.][write]")
         b->part->invoke("file.saveAs", R"({"path":)" + jsonString(path) + R"(,"overwrite":true})");
     }
 }
+
+// ---------- The posted-program sweep (feature B14; slow tier) ----------
+// Every operation type RayCAD ships, on the sweep part (SW/sweep.cpp), through every shipped post, in millimetres and
+// inches, as posted by default, with the post's smoothing option on, with its other output formats (arcs by radius,
+// sequence numbers, decimals, dwell form), and on two work offsets with subprograms; each
+// program read back, compared with its toolpaths and simulated (ray_api/cam_verify_post.h). A program that differs
+// from its toolpaths, a line the reader cannot run, or a simulation event the toolpaths do not have is a finding (a
+// post bug until shown otherwise). A post that refuses a setup is listed with its reason; only the refusals in
+// kExpectedRefusals pass. The table of every run is printed (and written to RAYCAD_SWEEP_REPORT when set).
+namespace {
+
+// The smoothing option of each post (the shipped posts' own properties).
+std::map<std::string, std::string> smoothingOf(const std::string& post)
+{
+    if (post == "fanuc")
+        return {{"highSpeedMode", "G05.1Q1"}};
+    if (post == "generic-iso")
+        return {{"pathMode", "G64"}, {"pathTolerance", "0.02"}};
+    if (post == "haas-ngc")
+        return {{"smoothing", "medium"}, {"smoothingCorner", "0.05"}};
+    if (post == "haas-classic")
+        return {{"smoothing", "finish"}, {"smoothingCorner", "0.05"}};
+    if (post == "mazak-smooth")
+        return {{"highSpeedMode", "G61.1"}};
+    if (post == "mazak-matrix")
+        return {{"highSpeedMode", "G05P2"}};
+    return {};
+}
+
+// The output-format options of each post: arcs by radius (split at 90 degrees), a sequence number on every block,
+// every decimal written out, and the other dwell form where the post has one.
+std::map<std::string, std::string> formatOf(const std::string& post)
+{
+    std::map<std::string, std::string> p{{"arcFormat", "R"}, {"sequenceNumbers", "every"}, {"decimalStyle", "all"}};
+    if (post == "fanuc")
+        p["dwellUnits"] = "X-seconds";
+    else if (post == "generic-iso")
+        p["dwellUnits"] = "milliseconds";
+    else if (post == "mazak-smooth" || post == "mazak-matrix")
+        p["dwellUnits"] = "seconds";
+    return p;
+}
+
+// Refusals that are the post's documented choice, not findings: (post, setup name, a phrase of the message).
+struct ExpectedRefusal {
+    const char* post;
+    const char* setup;
+    const char* phrase;
+};
+const ExpectedRefusal kExpectedRefusals[] = {
+    {"generic-iso", "SW BORE", ""}, // RS274/NGC has no fine-bore or back-bore cycle (the post declares neither)
+};
+
+} // namespace
+
+TEST_CASE("the posted-program sweep: every operation type through every shipped post (B14)", "[bench][verifysweep]")
+{
+    const PartDef sweep{4, "SW1", &buildSweep};
+    auto b = buildPart(sweep);
+    Part& part = *b->part;
+    api::HeadlessApp& app = *b->app;
+    api::OpenDocument& od = part.document();
+    const doc::DocStatePtr state = od.document->state();
+    const doc::BuildResultPtr build = od.document->build();
+    REQUIRE(state->cam != nullptr);
+    // Every operation of the document (some are added by raw commands), generated and up to date.
+    std::vector<OperationId> ids;
+    for (const cam::Setup& s : state->cam->setups)
+        ids.insert(ids.end(), s.operations.begin(), s.operations.end());
+    std::string failed;
+    for (const OperationId& id : ids) {
+        auto r = app.wait(app.cam()->generate(state, build, id), kWait);
+        if (!r)
+            failed += state->cam->operations.at(id).name + " failed: " + r.error().message + "\n";
+    }
+    if (!failed.empty())
+        FAIL(failed);
+    app.runUntil(
+        [&] {
+            const auto now = app.cam()->status(state, build);
+            return std::all_of(ids.begin(), ids.end(), [&](const OperationId& id) {
+                const auto it = now.find(id);
+                return it != now.end() && it->second.status == cam::OpStatus::UpToDate;
+            });
+        },
+        kWait);
+    const auto statuses = app.cam()->status(state, build);
+    std::vector<std::string> roots;
+    for (const lib::LibraryStack::RootInfo& r : app.libraries()->roots())
+        roots.push_back(r.dir);
+
+    std::ostringstream table;
+    table << "| Setup | Post | Units | Variant | Result | Largest deviation (mm) | Motions | Events new "
+             "|\n|-|-|-|-|-|-|-|-|\n";
+    int runs = 0, findings = 0;
+    for (const cam::Setup& setup : state->cam->setups) {
+        for (const char* post : kPosts) {
+            for (const UnitSystem units : {UnitSystem::Metric, UnitSystem::Inch}) {
+                for (const char* variant : {"default", "smoothing", "format", "subprograms"}) {
+                    const std::string v = variant;
+                    doc::DocStatePtr s = state;
+                    api::cam_post::Settings settings;
+                    settings.postId = post;
+                    settings.units = units;
+                    if (v == "smoothing")
+                        settings.properties = smoothingOf(post);
+                    if (v == "format")
+                        settings.properties = formatOf(post);
+                    if (v == "subprograms") {
+                        // The setup on two work offsets, the second placed 150 mm along X (not in any input hash).
+                        auto camCopy = std::make_shared<cam::CamState>(*state->cam);
+                        for (cam::Setup& su : camCopy->setups)
+                            if (su.id == setup.id)
+                                su.parts.copies.push_back(cam::PartCopy{2, 150, 0});
+                        auto copy = std::make_shared<doc::DocState>(*state);
+                        copy->cam = camCopy;
+                        s = copy;
+                        settings.properties["subprograms"] = "true";
+                    }
+                    api::cam_post::Inputs in;
+                    in.setup = setup.id;
+                    in.state = s;
+                    in.build = build;
+                    in.statuses = statuses;
+                    in.libraryRoots = roots;
+                    in.documentName = "SW1";
+                    JobContext ctx;
+                    ++runs;
+                    const std::string where =
+                        setup.name + " | " + post + " | " + (units == UnitSystem::Inch ? "inch" : "mm") + " | " + v;
+                    auto posted = api::cam_post::run(in, settings, ctx);
+                    if (!posted) {
+                        bool expected = false;
+                        for (const ExpectedRefusal& e : kExpectedRefusals)
+                            expected = expected || (setup.name == e.setup && std::string(post) == e.post &&
+                                                    posted.error().message.find(e.phrase) != std::string::npos);
+                        table << "| " << where << " | refused" << (expected ? " (expected)" : " (FINDING)") << ": "
+                              << cell(posted.error().message) << " | | | |\n";
+                        if (!expected) {
+                            ++findings;
+                            FAIL_CHECK(where << ": refused: " << posted.error().message);
+                        }
+                        continue;
+                    }
+                    api::cam_verify_post::Options o;
+                    if (std::holds_alternative<cam::FromSetupStock>(setup.stock)) {
+                        auto carried = app.wait(app.cam()->carriedStock(s, build, setup.id), kWait);
+                        if (!carried)
+                            FAIL(where << ": carried stock: " << carried.error().message);
+                        o.startStock = *carried;
+                    }
+                    auto report = api::cam_verify_post::verify(*posted, s, build, o, app.jobs(), ctx);
+                    if (!report) {
+                        ++findings;
+                        table << "| " << where << " | verify failed (FINDING): " << cell(report.error().message)
+                              << " | | | |\n";
+                        FAIL_CHECK(where << ": verify failed: " << report.error().message);
+                        continue;
+                    }
+                    const bool ok = report->matches(o.toleranceMm) && report->unrecognisedLines.empty() &&
+                                    report->newEvents == 0 && report->simulated;
+                    table << "| " << where << " | " << (ok ? "matches" : "DIFFERS (FINDING)") << " | "
+                          << fixed(report->maxDeviationMm, 4) << " | " << report->motionsRead << " | "
+                          << report->newEvents << " |\n";
+                    if (!ok) {
+                        ++findings;
+                        const std::string text = api::cam_verify_post::reportText(*report, o.toleranceMm);
+                        std::cout << "== FINDING " << where << "\n" << text;
+                        FAIL_CHECK(where << "\n" << text);
+                    }
+                }
+            }
+        }
+    }
+    std::cout << table.str() << runs << " programs, " << findings << " findings\n";
+    if (const char* out = std::getenv("RAYCAD_SWEEP_REPORT"))
+        std::ofstream(out, std::ios::binary) << table.str();
+}

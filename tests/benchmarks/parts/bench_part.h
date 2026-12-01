@@ -209,5 +209,7 @@ private:
 void buildBp1(Part& part);
 void buildBp2(Part& part);
 void buildBp3(Part& part);
+// The posted-program sweep's part (SW/sweep.cpp): every operation type on one small block, four setups.
+void buildSweep(Part& part);
 
 } // namespace ray::bench

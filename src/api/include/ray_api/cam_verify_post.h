@@ -9,7 +9,8 @@
 //     there) against the move's end (a cycle: its return level over the hole);
 //   - a feed move's shape: points along every feed motion read from its lines (a quarter, a half, three quarters and
 //     the end), each against the move's own path (a line, or the arc with its centre, sweep and helix);
-//   - a cycle: the lowest point the read motions reach against the cycle's bottom (z), over the hole;
+//   - a cycle: the lowest point the read motions reach against the cycle's bottom (z), over the hole (of the points at
+//     that level, the nearest: a fine or back bore also stands there shifted by its Q);
 //   - rapids: the end, and along their length as the machine moves on G0 (cam_control_motion.h rapidPath, by
 //     MachineDef::rapidMode, dogleg when it says nothing): points along each read rapid against the toolpath's rapid,
 //     and back; a section's first and last moves (which also take the lines of the tool change and the return home)

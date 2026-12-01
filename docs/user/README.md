@@ -20,6 +20,11 @@ cut, single block through the first tool, soft material, then metal (`getting-st
 | `sketch-curves.md` | Machining from sketch curves and points; setups with no part body |
 | `3d-operations.md` | 3D adaptive roughing and the parallel, waterline, scallop, pencil and flat-area finishing |
 | `colour-map.md` | The simulated stock against the design: colours, numbers and the probe |
+| `verify-posted-program.md` | The check of every posted program: read back, compared with its toolpaths, simulated |
+| `subprograms.md` | Work repeated over several work offsets written once as subprograms (M98/M99, Haas M97) |
+| `smoothing-options.md` | The smoothing and high-speed options of each shipped post, and what they write |
+| `nc-program-viewer.md` | Opening, backplotting and editing a G-code file RayCAD did not write |
+| `hole-tables.md` | Tapped holes, NPT, and clearance, counterbore and countersink sizes for screws |
 
 The pictures in `images/` are made by `screenshots/make_screenshots.py` from the app and its end-to-end CAM test, so
 they can be made again when the window changes. It runs only with `RAY_TEST_SCREEN` naming a secondary screen
