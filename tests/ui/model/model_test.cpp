@@ -44,6 +44,7 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
+#include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -68,6 +69,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <variant>
 #include <vector>
 
 using namespace ray;
@@ -136,6 +138,21 @@ struct Window {
         }
         return nullptr;
     }
+    // The visible item of that name (two rows of a panel can share a key: the chamfer's and the extrude's Distance).
+    QQuickItem* findVisible(const QString& objectName) const
+    {
+        return findVisibleItem(window()->contentItem(), objectName);
+    }
+    static QQuickItem* findVisibleItem(QQuickItem* item, const QString& objectName)
+    {
+        if (item->objectName() == objectName && item->isVisible())
+            return item;
+        for (QQuickItem* child : item->childItems()) {
+            if (QQuickItem* found = findVisibleItem(child, objectName))
+                return found;
+        }
+        return nullptr;
+    }
     void sendMouse(QEvent::Type type, QPointF scenePos, Qt::MouseButton button, Qt::MouseButtons buttons,
                    Qt::KeyboardModifiers mods = Qt::NoModifier) const
     {
@@ -170,8 +187,8 @@ struct Window {
     void typeInto(const QString& key, const QString& text) const
     {
         QQuickItem* field = nullptr;
-        REQUIRE(QTest::qWaitFor(
-            [&] { return (field = find(QStringLiteral("featureInput.") + key)) && field->isVisible(); }, 5000));
+        REQUIRE(QTest::qWaitFor([&] { return (field = findVisible(QStringLiteral("featureInput.") + key)) != nullptr; },
+                                5000));
         field->forceActiveFocus();
         QMetaObject::invokeMethod(field, "selectAll");
         for (const QChar c : text)
@@ -1267,6 +1284,267 @@ TEST_CASE("editing a fillet picks in the model before it: its edges are selected
         CHECK(back == storedEdges);
     }
     w.checkNoWarnings();
+}
+
+namespace {
+
+void clickSub(const Window& w, kernel::SubKind kind, std::uint32_t index, Vec3 at, Qt::KeyboardModifiers mods)
+{
+    w.host->selection()->applyClick(render::PickHit{w.host->scene()->itemForBody(0), kind, index, at, 0}, mods);
+}
+
+std::set<std::uint32_t> selected(const Window& w, kernel::SubKind kind)
+{
+    std::set<std::uint32_t> out;
+    const render::ItemId item = w.host->scene()->itemForBody(0);
+    for (const ui::SelectionEntry& e : w.host->selection()->entries()) {
+        if (e.hit.kind == kind && e.hit.item == item)
+            out.insert(e.hit.subIndex);
+    }
+    return out;
+}
+
+QJsonObject propsOf(const doc::Feature& f)
+{
+    return QJsonDocument::fromJson(QByteArray::fromStdString(f.propsJson)).object();
+}
+
+const doc::Feature* featureById(const Window& w, const FeatureId& id)
+{
+    for (const doc::Feature& f : w.document()->state()->features) {
+        if (f.id == id)
+            return &f;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+// The fillet edit case for a chamfer: the generalised feature tool picking selects its edges in the model before it.
+TEST_CASE("editing a chamfer picks in the model before it: its edges are selected, Ctrl takes one off, Shift adds",
+          "[model][pick][edit]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.newDocument();
+    firstExtrude(w, "10 mm");
+    w.commit();
+    w.view()->setStandardView(QStringLiteral("iso"));
+    w.view()->fitAll();
+    w.settle();
+    const auto e1 = edgeAlongX(w, 0, 10);
+    const auto e2 = edgeAlongX(w, 25, 10);
+    const auto e3 = edgeAlongX(w, 0, 0);
+
+    openTool(w, "model.tool.chamfer", "chamfer");
+    clickSub(w, kernel::SubKind::Edge, e1.first, e1.second, Qt::NoModifier);
+    clickSub(w, kernel::SubKind::Edge, e2.first, e2.second, Qt::ShiftModifier);
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->pickCount() == 2; }, kTimeoutMs));
+    w.typeInto(QStringLiteral("distance"), QStringLiteral("2 mm"));
+    w.previewed();
+    w.commit();
+    const double chamfer = 2.0 * 2.0 / 2 * 40;
+    CHECK(w.volume() == Approx(10000 - 2 * chamfer).epsilon(1e-4));
+    const doc::Feature stored = w.document()->state()->features.back();
+    REQUIRE(stored.type == "chamfer");
+    const QJsonArray storedEdges = propsOf(stored).value(QStringLiteral("edges")).toArray();
+    REQUIRE(storedEdges.size() == 2);
+
+    // Edit it: the block before the chamfer is shown, and the chamfer's own edges are selected in it.
+    w.tree()->setCurrentIndex(w.tree()->count() - 1);
+    REQUIRE(w.run("model.feature.edit"));
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->active() && w.tool()->editing(); }, 5000));
+    w.previewed();
+    CHECK(w.tool()->editBaseReady());
+    CHECK(w.host->session()->showingModel());
+    REQUIRE(w.host->scene()->meshOf(0) != nullptr);
+    CHECK(w.host->scene()->meshOf(0)->faces.size() == 6);
+    CHECK(w.tool()->pickCount() == 2);
+    CHECK(selected(w, kernel::SubKind::Edge) == std::set<std::uint32_t>{e1.first, e2.first});
+    {
+        auto props = w.tool()->propsJson();
+        REQUIRE(props);
+        CHECK(QJsonDocument::fromJson(QByteArray::fromStdString(*props))
+                  .object()
+                  .value(QStringLiteral("edges"))
+                  .toArray() == storedEdges);
+    }
+    // Ctrl takes e1 off; Shift adds e3.
+    clickSub(w, kernel::SubKind::Edge, e1.first, e1.second, Qt::ControlModifier);
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->pickCount() == 1; }, kTimeoutMs));
+    w.previewed();
+    clickSub(w, kernel::SubKind::Edge, e3.first, e3.second, Qt::ShiftModifier);
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->pickCount() == 2; }, kTimeoutMs));
+    w.previewed();
+    CHECK(selected(w, kernel::SubKind::Edge) == std::set<std::uint32_t>{e2.first, e3.first});
+    w.commit();
+    const QJsonArray edges = propsOf(w.document()->state()->features.back()).value(QStringLiteral("edges")).toArray();
+    REQUIRE(edges.size() == 2);
+    CHECK(edges.at(0) == storedEdges.at(1));
+    CHECK(!w.host->session()->showingModel());
+    for (int i = 0; i < w.tree()->count(); ++i)
+        CHECK(w.status(i) == QStringLiteral("ok"));
+    CHECK(w.volume() == Approx(10000 - 2 * chamfer).epsilon(1e-4));
+    w.undo();
+    w.settle();
+    CHECK(propsOf(w.document()->state()->features.back()).value(QStringLiteral("edges")).toArray() == storedEdges);
+    w.checkNoWarnings();
+}
+
+// A datum plane on a face, edited: the face is selected in the model before it and kept; the offset changes.
+TEST_CASE("editing a datum plane on a face selects the face in the model before it and keeps it", "[model][pick][edit]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.newDocument();
+    firstExtrude(w, "10 mm");
+    w.commit();
+    w.view()->setStandardView(QStringLiteral("iso"));
+    w.view()->fitAll();
+    w.settle();
+    const std::uint32_t top = faceAtZ(w, 10);
+    clickSub(w, kernel::SubKind::Face, top, Vec3{20, 12.5, 10}, Qt::NoModifier);
+    openTool(w, "model.tool.datumPlane", "datum_plane");
+    REQUIRE(QTest::qWaitFor(
+        [&] { return w.tool()->values().value(QStringLiteral("base")).toString() == QStringLiteral("face"); }, 5000));
+    w.typeInto(QStringLiteral("offset"), QStringLiteral("5 mm"));
+    w.previewed();
+    w.commit();
+    const doc::Feature stored = w.document()->state()->features.back();
+    REQUIRE(stored.type == "datum_plane");
+    const QJsonValue storedBase = propsOf(stored).value(QStringLiteral("base"));
+    REQUIRE(storedBase.toObject().contains(QStringLiteral("face")));
+
+    w.tree()->setCurrentIndex(w.tree()->count() - 1);
+    REQUIRE(w.run("model.feature.edit"));
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->active() && w.tool()->editing(); }, 5000));
+    w.previewed();
+    CHECK(w.tool()->editBaseReady());
+    CHECK(w.tool()->values().value(QStringLiteral("base")).toString() == QStringLiteral("face"));
+    REQUIRE(QTest::qWaitFor([&] { return selected(w, kernel::SubKind::Face) == std::set<std::uint32_t>{top}; },
+                            kTimeoutMs));
+    w.typeInto(QStringLiteral("offset"), QStringLiteral("8 mm"));
+    w.previewed();
+    w.commit();
+    const QJsonObject edited = propsOf(w.document()->state()->features.back());
+    CHECK(edited.value(QStringLiteral("base")) == storedBase);
+    CHECK(edited.value(QStringLiteral("offset")).toString().contains(QStringLiteral("8")));
+    for (int i = 0; i < w.tree()->count(); ++i)
+        CHECK(w.status(i) == QStringLiteral("ok"));
+    CHECK(!w.host->session()->showingModel());
+    w.checkNoWarnings();
+}
+
+// Feature gap A4, end to end: Project into a sketch that is not last in the history. An edge that is there before
+// the sketch is projected; an edge a later fillet made is refused; the sketch stores one projection.
+TEST_CASE("Project into an earlier sketch takes the model before it and refuses a later feature's edge",
+          "[model][sketch][projection]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.newDocument();
+    firstExtrude(w, "10 mm");
+    w.commit();
+    const FeatureId sketchA{Uuid::generate()};
+    REQUIRE(w.invoke("feature.sketch.add",
+                     api::sketch_edit::sketchAddArgs(sketchA, "Sketch A", "{\"principal\":\"xy\"}", sketch::Sketch{})));
+    w.settle();
+    w.view()->setStandardView(QStringLiteral("iso"));
+    w.view()->fitAll();
+    w.settle();
+    // A later fillet on the top front edge.
+    const auto front = edgeAlongX(w, 0, 10);
+    openTool(w, "model.tool.fillet", "fillet");
+    clickSub(w, kernel::SubKind::Edge, front.first, front.second, Qt::NoModifier);
+    REQUIRE(QTest::qWaitFor([&] { return w.tool()->pickCount() == 1; }, kTimeoutMs));
+    w.typeInto(QStringLiteral("radius"), QStringLiteral("2 mm"));
+    w.previewed();
+    w.commit();
+    const auto back = edgeAlongX(w, 25, 0);     // there before sketch A
+    const auto filleted = edgeAlongX(w, 2, 10); // the fillet's edge on the top face
+
+    REQUIRE(w.sketch()->editFeature(QString::fromStdString(sketchA.value.toString())));
+    REQUIRE(QTest::qWaitFor([&] { return w.sketch()->active(); }, kTimeoutMs));
+    w.settle();
+    REQUIRE(w.run("sketch.tool.project"));
+    QQuickItem* panel = nullptr;
+    REQUIRE(QTest::qWaitFor(
+        [&] { return (panel = w.find(QStringLiteral("sketchOperationPanel"))) != nullptr && panel->isVisible(); },
+        5000));
+    clickSub(w, kernel::SubKind::Edge, back.first, back.second, Qt::NoModifier);
+    clickSub(w, kernel::SubKind::Edge, filleted.first, filleted.second, Qt::ShiftModifier);
+    REQUIRE(QTest::qWaitFor([&] { return w.host->selection()->count() == 2; }, 5000));
+    const int before = w.sketch()->entityCount();
+    w.click("sketchOperationApply");
+    REQUIRE(QTest::qWaitFor([&] { return w.sketch()->entityCount() == before + 3; }, kTimeoutMs));
+    w.settle();
+    const doc::Feature* a = featureById(w, sketchA);
+    REQUIRE(a != nullptr);
+    const QJsonArray projections = propsOf(*a).value(QStringLiteral("projections")).toArray();
+    CHECK(projections.size() == 1);
+    // The projected line is the back bottom edge: y = 25 from x = 0 to 40.
+    int onBack = 0;
+    for (const sketch::Entity& e : w.sketch()->model().entities) {
+        if (const auto* p = std::get_if<sketch::Point>(&e.geom); p && std::abs(p->p.y - 25) < 1e-6)
+            ++onBack;
+    }
+    CHECK(onBack == 2);
+    w.sketch()->finish();
+    REQUIRE(QTest::qWaitFor([&] { return !w.sketch()->active(); }, kTimeoutMs));
+    w.settle();
+    const int row = w.tree()->rowOf(QString::fromStdString(sketchA.value.toString()));
+    REQUIRE(row >= 0);
+    CHECK(w.status(row) != QStringLiteral("failed"));
+    CHECK(w.status(w.tree()->count() - 1) == QStringLiteral("ok")); // the fillet still builds
+}
+
+// Feature gap A4: Project on an imported STEP body, into a new sketch.
+TEST_CASE("Project takes an edge of an imported STEP body into a new sketch", "[model][sketch][projection]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    const QString path = QStringLiteral(RAY_KERNEL_TEST_DATA_DIR "/box_hole.step");
+    REQUIRE(QFileInfo::exists(path));
+    REQUIRE(w.host->files()->open(path));
+    REQUIRE(QTest::qWaitFor([&] { return w.host->session()->hasDocument() && w.host->scene()->bodyCount() >= 1; },
+                            5 * kTimeoutMs));
+    w.settle();
+    w.view()->fitAll();
+    // A straight edge of the body, not along Z.
+    const api::viewer::Body* body = w.host->scene()->body(0);
+    REQUIRE(body != nullptr);
+    std::optional<std::pair<std::uint32_t, Vec3>> edge;
+    JobContext ctx;
+    for (std::uint32_t i = 0; i < body->shape.count(kernel::SubKind::Edge) && !edge; ++i) {
+        auto info = api::viewer::describeElement(body->shape, kernel::SubId{kernel::SubKind::Edge, i}, ctx);
+        REQUIRE(info);
+        if (info->curve && info->curve->type == kernel::CurveType::Line &&
+            std::abs(info->curve->start.z - info->curve->end.z) < 1e-6 && info->curve->length > 1) {
+            const kernel::CurveInfo& c = *info->curve;
+            edge = std::pair<std::uint32_t, Vec3>{
+                i, Vec3{(c.start.x + c.end.x) / 2, (c.start.y + c.end.y) / 2, (c.start.z + c.end.z) / 2}};
+        }
+    }
+    REQUIRE(edge);
+    w.sketch()->newSketch();
+    QQuickItem* xy = nullptr;
+    REQUIRE(QTest::qWaitFor([&] { return (xy = w.find(QStringLiteral("sketchPlane.xy"))) && xy->isVisible(); }, 20000));
+    w.click(xy);
+    REQUIRE(QTest::qWaitFor([&] { return w.sketch()->active(); }, kTimeoutMs));
+    REQUIRE(w.run("sketch.tool.project"));
+    clickSub(w, kernel::SubKind::Edge, edge->first, edge->second, Qt::NoModifier);
+    REQUIRE(QTest::qWaitFor([&] { return w.host->selection()->count() == 1; }, 5000));
+    w.click("sketchOperationApply");
+    REQUIRE(
+        QTest::qWaitFor([&] { return w.sketch()->entityCount() >= 3 && w.sketch()->featureInDocument(); }, kTimeoutMs));
+    w.settle();
+    const doc::Feature& sk = w.document()->state()->features.back();
+    REQUIRE(sk.type == "sketch");
+    CHECK(propsOf(sk).value(QStringLiteral("projections")).toArray().size() == 1);
+    w.sketch()->finish();
+    REQUIRE(QTest::qWaitFor([&] { return !w.sketch()->active(); }, kTimeoutMs));
+    w.settle();
+    CHECK(w.status(w.tree()->count() - 1) != QStringLiteral("failed"));
 }
 
 TEST_CASE("datum planes are drawn in the view, hidden by their eye, and picked where a plane is asked for",
