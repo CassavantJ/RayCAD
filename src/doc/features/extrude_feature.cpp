@@ -297,10 +297,8 @@ std::string kernelMessage(const std::string& where, const Error& e)
     return where + ": " + e.message;
 }
 
-// Some solids of `op`, a boolean of the sweep `sweep` (its input `sweepInput`) with another shape, as a sweep tool
-// (feature gap B9: the end of an extrusion up to a curved face, or up to the next material, exactly). The faces from
-// the sweep keep their sweep origins; the other shape's faces are the region's end cap, or its start cap where they lie
-// nearer the start of the pieces along `d` (from `o`) than their end.
+} // namespace
+
 Result<kernel::SweepResult> piecesAsSweep(const kernel::SweepResult& sweep, const kernel::OpResult& op,
                                           std::int32_t sweepInput, const std::vector<std::uint32_t>& solids, Vec3 o,
                                           Vec3 d)
@@ -385,15 +383,6 @@ Result<kernel::SweepResult> piecesAsSweep(const kernel::SweepResult& sweep, cons
     return out;
 }
 
-// A cylindrical face an extrusion ends at (feature gap B9): a point of its axis, the axis and the radius.
-struct Cylinder {
-    Vec3 origin;
-    Vec3 axis;
-    double radius = 0;
-};
-
-// The cylinder of the face `ref` when it is one; nullopt for a planar face (facePlane() takes those) and for a
-// reference that does not resolve (facePlane() says why).
 Result<std::optional<Cylinder>> faceCylinder(const RebuildContext& ctx, const naming::TopoRef& ref,
                                              const std::string& what)
 {
@@ -415,8 +404,7 @@ Result<std::optional<Cylinder>> faceCylinder(const RebuildContext& ctx, const na
             return std::optional<Cylinder>{};
         }
         if (info->type != kernel::SurfaceType::Cylinder) {
-            return invalid(what + ": the face is neither flat nor cylindrical; an extrusion ends at a planar or a "
-                                  "cylindrical face.");
+            return invalid(what + ": the face is neither flat nor cylindrical; pick a planar or a cylindrical face.");
         }
         const auto axis = vunit(info->axis);
         if (!axis || !(info->radius > 0)) {
@@ -435,6 +423,24 @@ Result<std::optional<Cylinder>> faceCylinder(const RebuildContext& ctx, const na
     }
     return out;
 }
+
+Result<kernel::Shape> cylinderSolid(const Cylinder& cyl, double radius, double half, Vec3 seam, JobContext& job)
+{
+    const auto x = vunit(vsub(seam, vmul(cyl.axis, vdot(seam, cyl.axis))));
+    if (!x) {
+        return invalid("the cylinder's seam direction runs along its axis.");
+    }
+    kernel::ProfileLoop circle;
+    circle.curves.push_back(kernel::ProfileCurve{kernel::ProfileCurve::Kind::Circle, {Vec2{0, 0}}, radius, false, 1});
+    const kernel::Plane base{vsub(cyl.origin, vmul(cyl.axis, half)), cyl.axis, *x};
+    auto solid = kernel::extrude(kernel::Profile{base, {circle}}, 2 * half, 0.0, job);
+    if (!solid) {
+        return tl::unexpected(solid.error());
+    }
+    return solid->op.shape;
+}
+
+namespace {
 
 // An extrusion of `profile` along `d` (sign: `sign` times the plane normal) up to the cylinder `cyl` extended (`offset`
 // short of it): the long sweep is cut by the cylinder as a solid (kept inside it when the profile is inside, else
@@ -480,16 +486,11 @@ Result<kernel::SweepResult> upToCylinder(const kernel::Profile& profile, const C
     // Its seam on the side the sweep does not reach: behind the axis seen from the profile outside, before the axis
     // inside (a face across the seam would be two).
     const double half = along + length + radius + 1.0;
-    const Vec3 x = vmul(vsub(d, vmul(cyl.axis, vdot(d, cyl.axis))), inside ? -1.0 : 1.0);
-    kernel::ProfileLoop circle;
-    circle.curves.push_back(kernel::ProfileCurve{kernel::ProfileCurve::Kind::Circle, {Vec2{0, 0}}, radius, false, 1});
-    const kernel::Plane base{vsub(cyl.origin, vmul(cyl.axis, half)), cyl.axis, *vunit(x)};
-    auto solid = kernel::extrude(kernel::Profile{base, {circle}}, 2 * half, 0.0, job);
+    auto solid = cylinderSolid(cyl, radius, half, vmul(d, inside ? -1.0 : 1.0), job);
     if (!solid) {
         return tl::unexpected(solid.error());
     }
-    auto op = kernel::boolean(inside ? kernel::BoolOp::Intersect : kernel::BoolOp::Cut, longer->op.shape,
-                              solid->op.shape, job);
+    auto op = kernel::boolean(inside ? kernel::BoolOp::Intersect : kernel::BoolOp::Cut, longer->op.shape, *solid, job);
     if (!op) {
         if (op.error().code == ErrorCode::Cancelled) {
             return tl::unexpected(op.error());

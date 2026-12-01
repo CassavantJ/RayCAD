@@ -44,7 +44,11 @@
 // reported Modified to its moved copy. The identity returns the input shape itself, every sub-shape Modified to
 // itself: section 7 rule 6 (detect no-ops) is about OCCT reporting success while doing nothing when a change was
 // asked for, and the identity asks for none, so callers (setup frames that are often the identity) need not
-// special-case it.
+// special-case it. The result is checked as an operation's is (valid, same volume), except LARGE BODIES (more than
+// kLargeMoveFaces faces, an STL mesh above all): BRepCheck took 52 s and the two volumes 17 s of 75 s on a 103,680
+// triangle mesh in a Debug build, so for those the structural pre-check runs (detail::structuralFault, as the STL
+// import does above its warning size) and every vertex of the copy is checked against the move of the original's
+// (the topology counts are checked for all): a rigid copy whose vertices all moved right is the same body moved.
 #include "boolean_internal.h"
 
 #include <BOPAlgo_Alerts.hxx>
@@ -52,9 +56,13 @@
 #include <BRepAlgoAPI_BooleanOperation.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
+#include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <NCollection_List.hxx>
+#include <TopoDS.hxx>
 #include <TopoDS_Shape.hxx>
+#include <TopoDS_Vertex.hxx>
+#include <gp_Pnt.hxx>
 #include <gp_Trsf.hxx>
 
 #include <algorithm>
@@ -72,6 +80,9 @@ namespace ray::kernel {
 namespace {
 
 using detail::kernelFailure;
+
+// transformed(): above this many faces (an STL mesh keeps one face per triangle above 20,000), LARGE BODIES.
+constexpr std::uint32_t kLargeMoveFaces = 20'000;
 
 // Volume changes at or below this fraction of the larger input count as no change at all.
 constexpr double kNoOpRelative = 1e-12;
@@ -455,12 +466,26 @@ Result<OpResult> transformed(const Shape& shape, const Xform& xform)
         for (const SubKind kind : {SubKind::Vertex, SubKind::Edge, SubKind::Face, SubKind::Solid})
             if (out.shape.count(kind) != shape.count(kind))
                 return tl::unexpected(kernelFailure("Moving the body changed its topology.", where));
-        if (!detail::checkedValid(maker.Shape())) {
+        if (shape.count(SubKind::Face) > kLargeMoveFaces) {
+            // LARGE BODIES: the structural pre-check, and every vertex where the move puts it.
+            if (const auto fault = detail::structuralFault(maker.Shape()))
+                return tl::unexpected(kernelFailure("Moving the body made it invalid: " + *fault, where));
+            for (std::uint32_t i = 0; i < shape.count(SubKind::Vertex); ++i) {
+                auto from = detail::resolve(shape, SubId{SubKind::Vertex, i}, where);
+                auto to = detail::resolve(out.shape, SubId{SubKind::Vertex, i}, where);
+                if (!from || !to)
+                    return tl::unexpected(kernelFailure("Moving the body lost a vertex.", where));
+                const gp_Pnt expected = BRep_Tool::Pnt(TopoDS::Vertex(*from)).Transformed(trsf);
+                const gp_Pnt got = BRep_Tool::Pnt(TopoDS::Vertex(*to));
+                if (expected.Distance(got) > 1e-9 * std::max(1.0, expected.XYZ().Modulus()))
+                    return tl::unexpected(kernelFailure("Moving the body put a vertex out of place.", where));
+            }
+        } else if (!detail::checkedValid(maker.Shape())) {
             if (detail::checkedValid(detail::occt(shape)))
                 return tl::unexpected(kernelFailure("Moving the body made it invalid.", where));
             out.warnings.push_back("The body was already invalid before the move.");
         }
-        if (shape.count(SubKind::Solid) > 0) {
+        if (shape.count(SubKind::Solid) > 0 && shape.count(SubKind::Face) <= kLargeMoveFaces) {
             const double before = detail::solidVolume(detail::occt(shape));
             const double after = detail::solidVolume(maker.Shape());
             if (std::abs(after - before) > 1e-9 * std::max(1.0, std::abs(before)))

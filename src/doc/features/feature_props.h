@@ -163,6 +163,10 @@ public:
 // is stored as the sketch commands store it. The props unchanged when the type is not parametric or they do not read
 // (those commands do not check props; the rebuild reports them). Fails only with Cancelled (`job` cancelled).
 Result<std::string> storedPropsOf(const DocState& state, const Feature& feature, JobContext* job);
+// Feature gap B17: refused (InvalidArgument, naming `command`) when `feature` would write an imported STL mesh body
+// of `state`, which is a reference, not editable geometry; Move Body (transform_body) may still move one. The typed
+// feature.<type>.add/.edit commands and the generic feature.add/.edit check it.
+Status refuseMeshBodies(const DocState& state, const Feature& feature, const std::string& command);
 
 // The two commands of one parametric type (`type` must be registered in builtinFeatureRegistry()).
 //   feature.<type>.add   {"id", "name"?, "props", "index"?, "suppressed"?, "bodyName"?}
