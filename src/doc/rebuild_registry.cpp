@@ -9,6 +9,7 @@
 #include "features/mirror_feature.h"
 #include "features/offset_face_feature.h"
 #include "features/pattern_feature.h"
+#include "features/reference_geometry.h"
 #include "features/resize_hole_feature.h"
 #include "features/revolve_feature.h"
 #include "features/shell_feature.h"
@@ -90,6 +91,8 @@ Status registerBuiltinFeatureTypes(FeatureRegistry& registry)
         types.push_back(features::makeShellFeatureType());
         types.push_back(features::makeDraftFeatureType());
         types.push_back(features::makeSplitBodyFeatureType());
+        types.push_back(features::makeDatumAxisFeatureType()); // feature gap B9
+        types.push_back(features::makeDatumPointFeatureType());
         for (const auto& type : types) {
             if (registry.find(type->typeName()) != nullptr) {
                 return tl::unexpected(

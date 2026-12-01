@@ -166,6 +166,10 @@ struct ContextEntry {
     bool hideWhenDisabled; // leave it out instead of showing it greyed
 };
 constexpr const char* kStandardViews = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Standard View");
+// The Model menu's submenus (feature gaps 7 and B9).
+constexpr const char* kPatterns = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Mirror and Pattern");
+constexpr const char* kBodyTools = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shell, Draft and Split");
+constexpr const char* kReference = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Reference Geometry");
 constexpr ContextEntry kContextMenu[] = {
     {"view.fitAll", kNothing, 0, nullptr, false},
     {"view.front", kNothing, 0, kStandardViews, false},
@@ -287,13 +291,16 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"model", "model.tool.fillet", 1},
     {"model", "model.tool.chamfer", 1},
     {"model", "model.tool.hole", 1},
-    {"model", "model.tool.datumPlane", 1},
-    {"model", "model.tool.mirror", 1}, // feature gap 7
-    {"model", "model.tool.linearPattern", 1},
-    {"model", "model.tool.circularPattern", 1},
-    {"model", "model.tool.shell", 1},
-    {"model", "model.tool.draft", 1},
-    {"model", "model.tool.splitBody", 1},
+    // Feature gaps 7 and B9 in submenus, so that the menu fits the window at a large UI scale.
+    {"model", "model.tool.mirror", 1, kPatterns},
+    {"model", "model.tool.linearPattern", 1, kPatterns},
+    {"model", "model.tool.circularPattern", 1, kPatterns},
+    {"model", "model.tool.shell", 1, kBodyTools},
+    {"model", "model.tool.draft", 1, kBodyTools},
+    {"model", "model.tool.splitBody", 1, kBodyTools},
+    {"model", "model.tool.datumPlane", 1, kReference},
+    {"model", "model.tool.datumAxis", 1, kReference},
+    {"model", "model.tool.datumPoint", 1, kReference},
     {"model", "directEdit.pushPull", 2}, // T-083
     {"model", "directEdit.resizeHole", 2},
     {"model", "model.feature.edit", 3},

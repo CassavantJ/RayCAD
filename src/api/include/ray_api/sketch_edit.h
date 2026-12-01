@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ray::api::sketch_edit {
@@ -32,6 +33,12 @@ Result<std::string> planeJsonOf(const doc::DocState& state, const FeatureId& id)
 // queries: run it on a worker. Errors name what is wrong (ReferenceBroken, InvalidArgument).
 Result<kernel::Plane> resolvePlane(const doc::DocState& state, const doc::BuildResult* build,
                                    std::string_view planeJson, JobContext& ctx);
+// Feature gap B9: a datum axis (a point on it and its unit direction) and a datum point, worked out as resolvePlane
+// works out a datum plane (on the latest build). Run on a worker.
+Result<std::pair<Vec3, Vec3>> resolveDatumAxis(const doc::DocState& state, const doc::BuildResult* build,
+                                               const FeatureId& id, JobContext& ctx);
+Result<Vec3> resolveDatumPoint(const doc::DocState& state, const doc::BuildResult* build, const FeatureId& id,
+                               JobContext& ctx);
 
 // ---------- Arguments of the commands (canonical JSON objects) ----------
 // sketch.entity.add {"id", "entities", "constraints"?}.
