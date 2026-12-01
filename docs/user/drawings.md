@@ -330,13 +330,25 @@ command palette. Their keys work while a drawing is open:
   (`.5000` with 4 places). Each change is one undo step; a dimension that never had its own keeps the style's.
 - **Dimension style:** the toolbar's style button opens the drawing's style: ISO or ASME (switching resets the style
   to that standard's defaults), decimals for lengths and angles, text height and arrow length.
-- Values are written in the drawing's units (millimetres, or inches for an inch document).
+- Values are written in the drawing's units (millimetres, or inches for an inch document). An ordinate set's origin
+  (and any point level with it) is written `0` in every style, never `.000` or `0.00`.
+- **Prefix and suffix spacing:** a prefix that is a word or a count, such as `2X`, `4x` or `TYP`, and a suffix that
+  starts with a letter or digit, such as `TYP`, `REF` or `MAX`, get a space between them and the value when you typed
+  none (`2X 40 TYP`); typing the space yourself gives the same, never two. Symbols stay against the value: `R`, `M`,
+  `SR`, `Ø` and brackets (`R5`, `SR10`, `(40)`).
 
 Dimensions are tied to the model's edges and vertices, not to the lines on the sheet: when the part changes, they
 measure the new part. If an edge they were attached to is gone (the hole was deleted, say), the dimension does not
 measure anything else: it turns red, shows `?` instead of a number, and the status line says how many dimensions need
 attention. **Show** selects the next one; its panel says why, and offers **Re-attach** (pick its references again;
 the rest of it is kept) and **Delete**. On PDF and paper a broken dimension is drawn dashed with its `?`.
+
+A dimension whose edge changed so that RayCAD found only a likely match ("Repaired, not confirmed" in its panel) is
+listed in the **reference review** (Ctrl+Shift+R, or Review References in the command palette) with the model's and
+the CAM program's
+references, under "Dimension on Drawing 1, Sheet 1": click the row to see the edge in the 3D view, **Confirm** to take
+the match (the dimension measures it again), or **Re-pick** to click the edge or vertex to use instead. Either is one
+undo step on the dimension ("Edit Dimension"); the rest of the dimension is kept.
 
 ### The last value of a broken dimension
 

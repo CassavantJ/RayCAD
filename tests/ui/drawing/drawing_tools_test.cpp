@@ -216,7 +216,8 @@ TEST_CASE("the placement tools with the mouse: angle, ordinate, baseline, chain,
         CHECK(a.kind == drawing::AnnotationKind::Ordinate);
         CHECK(a.dir == drawing::LinearDir::Horizontal);
         CHECK(a.refs.size() == 3);
-        CHECK(texts(drawings, a.id) == QStringList{s.len(0), s.len(10), s.len(25)});
+        // The origin is "0" (never ".000"), the others to the style's three decimals.
+        CHECK(texts(drawings, a.id) == QStringList{QStringLiteral("0"), s.len(10), s.len(25)});
         checkPlaced(drawings, a);
         CHECK(undoIs(w, QStringLiteral("Add Ordinate Dimensions")));
     }

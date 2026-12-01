@@ -7,6 +7,9 @@
 //     angles, tolerances, limits, a hole callout and a feature control frame, ISO and ASME inch; stored only when set.
 //   - the dimension line apart from its text (Annotation::lineOffset): the line and extension lines where the offset
 //     says, the text on the line where its position is along it, PlacedAnnotation::line for the grip.
+//   - text placed clear (api::drawing::placeText): five dimensions on one edge stacked outward, none over a view,
+//     another annotation or the title block, earlier ones unmoved; the other side; a diameter out from its hole.
+//   - writing: an ordinate's zero is "0" in every standard and unit; a prefix or suffix that is a word gets one space.
 #include "drawing_doc.h"
 
 #include <ray_drawing/annotations.h>
@@ -553,6 +556,88 @@ TEST_CASE("Text placed clear of the views, other dimensions and the title block,
         CHECK(tv.position.x + a.textPos.x > centre.x);
         CHECK(tv.position.y + a.textPos.y > centre.y);
     }
+}
+
+TEST_CASE("An ordinate's zero is \"0\" in ISO and ASME, millimetres and inches", "[drawing][annotations][writing]")
+{
+    Annotation a;
+    a.kind = AnnotationKind::Ordinate;
+    a.refs.resize(3);
+    ResolvedAnnotation r;
+    r.status = AnnotationStatus::Ok;
+    r.values = {0, 12.7, 0};
+    for (const DimStandard standard : {DimStandard::Iso, DimStandard::Asme}) {
+        for (const UnitSystem units : {UnitSystem::Metric, UnitSystem::Inch}) {
+            INFO("standard " << static_cast<int>(standard) << ", units " << static_cast<int>(units));
+            const DimStyle s = defaultDimStyle(standard, units);
+            const std::vector<std::string> text = annotationText(a, r, s, units);
+            REQUIRE(text.size() == 3);
+            CHECK(text[0] == "0");
+            CHECK(text[2] == "0"); // a point level with the origin
+            CHECK(text[1] == formatLength(12.7, s, units));
+            // Its own decimals too.
+            Annotation four = a;
+            four.decimals = 4;
+            CHECK(annotationText(four, r, s, units)[0] == "0");
+        }
+    }
+    // A linear dimension of zero length keeps the style's form (only an ordinate's zero is plain).
+    Annotation lin;
+    lin.kind = AnnotationKind::Linear;
+    CHECK(valueText(lin, 0, false, defaultDimStyle(DimStandard::Asme, UnitSystem::Inch), UnitSystem::Inch).text ==
+          ".000");
+}
+
+TEST_CASE("A prefix or suffix that is a word is set apart by one space", "[drawing][annotations][writing]")
+{
+    const DimStyle iso = defaultDimStyle(DimStandard::Iso, UnitSystem::Metric);
+    const auto text = [&](const std::string& prefix, const std::string& suffix, AnnotationKind kind) {
+        Annotation a;
+        a.kind = kind;
+        a.prefix = prefix;
+        a.suffix = suffix;
+        return valueText(a, 40, false, iso, UnitSystem::Metric).text;
+    };
+    using K = AnnotationKind;
+    // Words get a space when none was typed; never two.
+    CHECK(text("2X", "", K::Linear) == "2X 40");
+    CHECK(text("2X ", "", K::Linear) == "2X 40");
+    CHECK(text("4x", "TYP", K::Linear) == "4x 40 TYP");
+    CHECK(text("", "TYP", K::Linear) == "40 TYP");
+    CHECK(text("", " TYP", K::Linear) == "40 TYP");
+    CHECK(text("", "REF", K::Linear) == "40 REF");
+    CHECK(text("2X", "TYP", K::Diameter) == "2X Ø40 TYP");
+    // Symbols stay against the value.
+    CHECK(text("R", "", K::Linear) == "R40");
+    CHECK(text("M", "", K::Linear) == "M40");
+    CHECK(text("SR", "", K::Linear) == "SR40");
+    CHECK(text("(", ")", K::Linear) == "(40)");
+    CHECK(text("", "°", K::Linear) == "40°");
+    CHECK(text("Ø", "", K::Linear) == "Ø40");
+    // A tolerance and the value override keep their own spacing; limits get the same.
+    Annotation a;
+    a.kind = AnnotationKind::Linear;
+    a.prefix = "2X";
+    a.suffix = "TYP";
+    a.tolerance.kind = Tolerance::Kind::Symmetric;
+    a.tolerance.upper = 0.1;
+    CHECK(valueText(a, 40, false, iso, UnitSystem::Metric).text == "2X 40 ±0.1 TYP");
+    a.tolerance.kind = Tolerance::Kind::Limits;
+    a.tolerance.lower = -0.1;
+    const ValueText lim = valueText(a, 40, false, iso, UnitSystem::Metric);
+    CHECK(lim.upper == "2X 40.1 TYP");
+    CHECK(lim.lower == "2X 39.9 TYP");
+    // A hole callout: the prefix before its first line, the suffix after its last.
+    Annotation callout;
+    callout.kind = AnnotationKind::HoleCallout;
+    callout.prefix = "2X";
+    callout.suffix = "TYP";
+    ResolvedAnnotation r;
+    r.status = AnnotationStatus::Ok;
+    r.hole = HoleSpec{};
+    r.hole->diameter = 6.6;
+    r.hole->through = true;
+    CHECK(annotationText(callout, r, iso, UnitSystem::Metric) == std::vector<std::string>{"2X Ø6.6 THRU TYP"});
 }
 
 TEST_CASE("drawing.annotation.remember refuses what is not an annotation's value", "[drawing][annotations][lastgood]")

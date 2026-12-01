@@ -12,6 +12,7 @@
 #include "model_util.h"
 
 #include <ray_api/feature_edit.h>
+#include <ray_drawing/model.h>
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QJsonArray>
@@ -73,9 +74,17 @@ de::ElementKind kindOf(kernel::SubKind k)
 
 QString ownerKey(refs::Owner o)
 {
-    return o == refs::Owner::Feature     ? QStringLiteral("feature")
-           : o == refs::Owner::Operation ? QStringLiteral("operation")
-                                         : QStringLiteral("setup");
+    switch (o) {
+    case refs::Owner::Feature:
+        return QStringLiteral("feature");
+    case refs::Owner::Operation:
+        return QStringLiteral("operation");
+    case refs::Owner::Setup:
+        return QStringLiteral("setup");
+    case refs::Owner::Annotation:
+        return QStringLiteral("annotation");
+    }
+    return QStringLiteral("feature");
 }
 
 std::string keyOf(const refs::Reference& r)
@@ -88,10 +97,13 @@ de::ReviewItem itemOf(const refs::Reference& r)
     de::ReviewItem item;
     item.owner = r.owner == refs::Owner::Feature     ? de::OwnerKind::Feature
                  : r.owner == refs::Owner::Operation ? de::OwnerKind::Operation
-                                                     : de::OwnerKind::Setup;
+                 : r.owner == refs::Owner::Setup     ? de::OwnerKind::Setup
+                                                     : de::OwnerKind::Annotation;
     item.ownerId = qs(r.ownerId);
     item.ownerName = qs(r.ownerName);
-    item.setupName = qs(r.setupName);
+    item.setupName = r.owner == refs::Owner::Annotation
+                         ? (r.sheetName.empty() ? qs(r.drawingName) : qs(r.drawingName + ", " + r.sheetName))
+                         : qs(r.setupName);
     item.path = qs(r.path);
     item.ownerOrder = r.ownerOrder;
     item.index = r.index;
@@ -140,6 +152,18 @@ bool hasReferences(const doc::DocState& s)
         for (const auto& [id, op] : s.cam->operations) {
             if (!op.geometry.empty())
                 return true;
+        }
+    }
+    if (s.drawings) {
+        for (const drawing::Drawing& d : s.drawings->drawings) {
+            for (const drawing::Sheet& sheet : d.sheets) {
+                for (const drawing::Annotation& a : sheet.annotations) {
+                    for (const drawing::GeomRef& g : a.refs) {
+                        if (g.topo)
+                            return true;
+                    }
+                }
+            }
         }
     }
     return false;

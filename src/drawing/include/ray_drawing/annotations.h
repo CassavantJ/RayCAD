@@ -88,7 +88,10 @@ DimStyle valueStyle(const Annotation&, const DimStyle&, bool tolerance = false);
 
 // A dimension's value as written: `text` is the prefix, the value (or the annotation's text, where "<>" stands for
 // the value), a symmetric tolerance ("40 ±0.1") or fit ("Ø10 H7"), and the suffix. A deviation is stacked after it
-// (`upper` over `lower`, smaller); limits replace the value by `upper` over `lower`.
+// (`upper` over `lower`, smaller); limits replace the value by `upper` over `lower`. A prefix that is a word ("2X",
+// "4x"; not a symbol such as "R", "M", "SR" or "Ø") and a suffix that starts with a letter or digit ("TYP", "REF") are
+// set apart by a space when the user typed none (never two). An ordinate's zero is written "0" in every standard and
+// unit (not ".000").
 struct ValueText {
     std::string text;
     std::string upper, lower;
