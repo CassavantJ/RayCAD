@@ -1307,6 +1307,14 @@ bool DrawingModel::exportDxf(const QVariant& pathOrUrl, bool allSheets)
     return startExport(allSheets ? QStringLiteral("dxfAll") : QStringLiteral("dxf"), localPath(pathOrUrl), false);
 }
 
+void DrawingModel::setDxfDimensionEntities(bool entities)
+{
+    if (dxfDimensionEntities_ == entities)
+        return;
+    dxfDimensionEntities_ = entities;
+    emit dxfOptionsChanged();
+}
+
 QStringList DrawingModel::dxfSheetPaths(const QString& path) const
 {
     QStringList out;
@@ -1359,9 +1367,13 @@ bool DrawingModel::startExport(const QString& kind, const QString& path, bool op
     const bool dxf = kind != QLatin1String("pdf");
     // DXF holds one sheet: every sheet goes to its own file (dxfSheetPaths).
     const QStringList dxfPaths = oneSheet ? QStringList{path} : dxfSheetPaths(path);
+    drawing::DxfOptions dxfOptions;
+    dxfOptions.dimensions =
+        dxfDimensionEntities_ ? drawing::DxfDimensionForm::Entities : drawing::DxfDimensionForm::Exploded;
     exportJob_ = a->jobs().submit<QString>(
         JobInfo{dxf ? "Writing the drawing sheet as DXF" : "Writing the drawing as PDF", JobPriority::Normal, true},
-        [state, build, id, first, last, units, title, cache, dxf, path, dxfPaths](JobContext& ctx) -> Result<QString> {
+        [state, build, id, first, last, units, title, cache, dxf, path, dxfPaths,
+         dxfOptions](JobContext& ctx) -> Result<QString> {
             std::vector<SheetGraphics> sheets;
             int failedViews = 0;
             for (std::size_t i = first; i < last; ++i) {
@@ -1376,7 +1388,7 @@ bool DrawingModel::startExport(const QString& kind, const QString& path, bool op
             if (dxf) {
                 for (std::size_t i = 0; i < sheets.size() && i < static_cast<std::size_t>(dxfPaths.size()); ++i) {
                     const QString file = dxfPaths[static_cast<qsizetype>(i)];
-                    if (Status st = exportSheetDxf(file.toUtf8().toStdString(), sheets[i], units); !st)
+                    if (Status st = exportSheetDxf(file.toUtf8().toStdString(), sheets[i], units, dxfOptions); !st)
                         return tl::unexpected(st.error());
                 }
             } else {

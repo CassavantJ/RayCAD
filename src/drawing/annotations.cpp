@@ -299,6 +299,58 @@ ValueText valueText(const Annotation& a, std::optional<double> value, bool angle
     return out;
 }
 
+std::string dimensionTextOverride(const Annotation& a, double value, bool angle, bool symbolIsAutomatic,
+                                  bool toleranceByStyle, const DimStyle& style, UnitSystem u)
+{
+    const DimStyle s = valueStyle(a, style);
+    const DimStyle ts = valueStyle(a, style, true);
+    auto fmt = [&](double v) {
+        return angle ? formatAngle(v, s) : formatLength(v, s, u);
+    };
+    std::string symbol;
+    if (a.kind == AnnotationKind::Diameter) {
+        symbol = "Ø";
+    } else if (a.kind == AnnotationKind::Radius) {
+        symbol = "R";
+    }
+    // The value as a reader writes it ("<>", with the symbol a diameter or radius dimension adds itself), or as written
+    // here where a reader would write it otherwise (an ordinate's zero).
+    std::string valuePart = (symbolIsAutomatic ? "" : symbol) + "<>";
+    if (a.kind == AnnotationKind::Ordinate && fmt(value).find_first_not_of("-0.") == std::string::npos &&
+        fmt(value) != "0") {
+        valuePart = symbol + "0";
+    }
+    const Tolerance& t = a.tolerance;
+    std::string body = a.text.empty() ? valuePart : replaceValue(a.text, valuePart);
+    if (t.kind == Tolerance::Kind::Limits && a.text.empty() && !toleranceByStyle) {
+        const std::string up = withSuffix(withPrefix(a.prefix, symbol + fmt(value + t.upper)), a.suffix);
+        const std::string down = withSuffix(withPrefix(a.prefix, symbol + fmt(value + t.lower)), a.suffix);
+        return up + "/" + down;
+    }
+    switch (t.kind) {
+    case Tolerance::Kind::Symmetric:
+        if (!toleranceByStyle) {
+            body += " ±" + (angle ? formatAngle(std::abs(t.upper), ts) : formatLength(std::abs(t.upper), ts, u));
+        }
+        break;
+    case Tolerance::Kind::Fit:
+        if (!t.fit.empty()) {
+            body += " " + t.fit;
+        }
+        break;
+    case Tolerance::Kind::Deviation:
+        if (!toleranceByStyle) {
+            body += " " + (angle ? signedAngle(t.upper, ts) : signedLength(t.upper, ts, u)) + "/" +
+                    (angle ? signedAngle(t.lower, ts) : signedLength(t.lower, ts, u));
+        }
+        break;
+    default:
+        break;
+    }
+    const std::string out = withSuffix(withPrefix(a.prefix, body), a.suffix);
+    return out == "<>" ? std::string() : out;
+}
+
 std::vector<std::string> holeCalloutLines(const HoleSpec& h, const DimStyle& s, UnitSystem u)
 {
     auto L = [&](double mm) {

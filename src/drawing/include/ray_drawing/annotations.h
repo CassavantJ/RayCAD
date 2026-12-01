@@ -100,6 +100,14 @@ struct ValueText {
 };
 // `value` mm (or radians when `angle`); nullopt: the value is not known (Broken), written "?".
 ValueText valueText(const Annotation&, std::optional<double> value, bool angle, const DimStyle&, UnitSystem);
+// A dimension's text as a DXF DIMENSION's text override (group 1), where "<>" stands for the value as a reader writes
+// it from the measurement and the style: the prefix, the value or the annotation's text, a fit class, the suffix. The
+// diameter or radius symbol is the reader's when `symbolIsAutomatic` (a diameter or radius DIMENSION), else written.
+// With `toleranceByStyle` a symmetric, deviation or limits tolerance is left to the reader (DIMTOL, DIMLIM overrides);
+// else it is written in ("10 +0.1/-0.2", limits "10.1/9.9"). An ordinate's zero is written "0" when the style would
+// write it otherwise. Empty when it is just "<>" (the reader's text as it is).
+std::string dimensionTextOverride(const Annotation&, double value, bool angle, bool symbolIsAutomatic,
+                                  bool toleranceByStyle, const DimStyle&, UnitSystem);
 // The callout's lines: "4X Ø6.6 THRU", "⌴ Ø11 ↧6.4", "M8x1.25 - 6H ↧16" then its tap drill "Ø6.8 ↧19".
 std::vector<std::string> holeCalloutLines(const HoleSpec&, const DimStyle&, UnitSystem);
 const char* gdtName(Gdt); // "position", "flatness", ...

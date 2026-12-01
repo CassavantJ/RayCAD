@@ -2,7 +2,8 @@
 // whole view area. Opened by File > New Drawing from Part (drawings.new) or Open Drawing... (drawings.open).
 //   Toolbar   sheet size, sheet scale, projection angle, the sheet's settings, add a projected view of the selected
 //             view (choose the side), add an isometric view, delete the selected view, fit, export PDF, export DXF
-//             (the sheet shown, or every sheet to its own file), print, close; then the section and detail view
+//             (a menu: the sheet shown, or every sheet to its own file; dimensions as DXF dimensions or exploded),
+//             print, close; then the section and detail view
 //             tools, the dimension and annotation tools (Drawings.tools, drawings.tool.*: their keys work while the
 //             drawing is open) and the dimension style.
 //   Sheets    a tab per sheet under the sheet (a click shows it, a double-click opens its settings to rename it) and a
@@ -299,14 +300,11 @@ Item {
                     text: qsTr("DXF…")
                     enabled: !Drawings.exporting
                     toolTipText: Drawings.sheetCount > 1
-                                 ? qsTr("Export as DXF: the sheet shown, or every sheet to its own file")
-                                 : qsTr("Export the sheet shown as DXF, one layer per line type")
-                    onClicked: {
-                        if (Drawings.sheetCount > 1)
-                            dxfMenuLoader.open()
-                        else
-                            Drawings.chooseExportDxf(false)
-                    }
+                                 ? qsTr("Export as DXF: the sheet shown, or every sheet to its own file; dimensions as "
+                                        + "DXF dimensions or as lines and text")
+                                 : qsTr("Export the sheet shown as DXF, one layer per line type; dimensions as DXF "
+                                        + "dimensions or as lines and text")
+                    onClicked: dxfMenuLoader.open()
                     Loader {
                         id: dxfMenuLoader
                         active: false
@@ -319,13 +317,25 @@ Item {
                                 objectName: "drawingDxfMenu"
                                 MenuItem {
                                     objectName: "drawingDxf.sheet"
-                                    text: qsTr("The sheet shown…")
+                                    text: Drawings.sheetCount > 1 ? qsTr("The sheet shown…") : qsTr("Export DXF…")
                                     onTriggered: Drawings.chooseExportDxf(false)
                                 }
                                 MenuItem {
                                     objectName: "drawingDxf.all"
                                     text: qsTr("Every sheet, one file each…")
+                                    visible: Drawings.sheetCount > 1
+                                    height: visible ? implicitHeight : 0
                                     onTriggered: Drawings.chooseExportDxf(true)
+                                }
+                                MenuSeparator {}
+                                MenuItem {
+                                    objectName: "drawingDxf.entities"
+                                    text: qsTr("Dimensions as DXF dimensions")
+                                    marked: Drawings.dxfDimensionEntities
+                                    Accessible.description: qsTr("Each dimension a DXF DIMENSION entity that "
+                                                                 + "other programs can edit; off: lines, arrowheads "
+                                                                 + "and text")
+                                    onTriggered: Drawings.dxfDimensionEntities = !Drawings.dxfDimensionEntities
                                 }
                             }
                         }

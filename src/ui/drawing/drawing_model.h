@@ -41,8 +41,9 @@
 //              title block asks the view for the field (titleEditRequested).
 //   Close      the view closes with the drawing (an undo of its creation, a deleted drawing) and with the document.
 //   Exports    PDF (every sheet, one page each, sheet_painter.h) and DXF (the sheet shown, or every sheet to its own
-//              file "<name>-Sheet1.dxf", ..., drawing::exportSheetDxf, in
-//              the drawing's units), written on a worker by api::drawing::makeSheet, which makes any view that is out
+//              file "<name>-Sheet1.dxf", ..., drawing::exportSheetDxf, in the drawing's units, its dimensions as
+//              DIMENSION entities or exploded: dxfDimensionEntities), written on a worker by
+//              api::drawing::makeSheet, which makes any view that is out
 //              of date first: an export never holds older lines than the model. While the model is still rebuilding
 //              an export is refused and says so. The result shows in the shell's message banner.
 //   Print      the sheets written to a PDF in the temporary folder and opened in the system's PDF viewer, which
@@ -118,6 +119,10 @@ class DrawingModel : public QObject {
     Q_PROPERTY(int staleCount READ staleCount NOTIFY progressChanged) // views shown from older lines or none yet
     Q_PROPERTY(QString statusText READ statusText NOTIFY progressChanged)
     Q_PROPERTY(bool exporting READ exporting NOTIFY exportingChanged)
+    // DXF exports write dimensions as DXF DIMENSION entities (true, the default) or exploded into lines, arrowheads and
+    // text (false): drawing::DxfOptions. Kept for the session; the DXF button's menu sets it.
+    Q_PROPERTY(
+        bool dxfDimensionEntities READ dxfDimensionEntities WRITE setDxfDimensionEntities NOTIFY dxfOptionsChanged)
     // The view lists the drawings to open (drawings.open with more than one); cancelChoose() or openDrawing() ends it.
     Q_PROPERTY(bool choosing READ choosing NOTIFY choosingChanged)
     Q_PROPERTY(int revision READ revision NOTIFY sheetChanged)
@@ -259,8 +264,10 @@ public:
     // Exports (on a worker; the result in the banner and exportFinished).
     Q_INVOKABLE bool exportPdf(const QVariant& pathOrUrl);
     // The sheet shown; `allSheets`: every sheet, one file each, named after the path given with "-Sheet1",
-    // "-Sheet2", ... before ".dxf".
+    // "-Sheet2", ... before ".dxf". Dimensions as dxfDimensionEntities says.
     Q_INVOKABLE bool exportDxf(const QVariant& pathOrUrl, bool allSheets = false);
+    bool dxfDimensionEntities() const { return dxfDimensionEntities_; }
+    void setDxfDimensionEntities(bool entities);
     Q_INVOKABLE void chooseExportPdf(); // exportDialogRequested
     Q_INVOKABLE void chooseExportDxf(bool allSheets = false);
     Q_INVOKABLE bool print();
@@ -392,6 +399,7 @@ signals:
     void selectionChanged();
     void progressChanged();
     void exportingChanged();
+    void dxfOptionsChanged();
     void choosingChanged();
     // kind "pdf" | "dxf": the view opens a save dialog in `folder` with `name`.
     void exportDialogRequested(const QString& kind, const QUrl& folder, const QString& name);
@@ -560,6 +568,7 @@ private:
     std::uint64_t viewSerial_ = 0;
 
     bool exporting_ = false;
+    bool dxfDimensionEntities_ = true;
     bool choosing_ = false;
     JobHandle<QString> exportJob_;
     QString lastExportFolder_;

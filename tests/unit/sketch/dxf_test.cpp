@@ -10,6 +10,7 @@
 #include <loops.h>
 #include <loops_curves.h>
 #include <model.h>
+#include <ray_sketch/dxf_writer.h>
 
 #include <algorithm>
 #include <chrono>
@@ -597,6 +598,90 @@ TEST_CASE("dxf: ellipses, layers, ignored entities and paper space", "[dxf]")
         outline = outline || layer == "Outline";
     }
     CHECK(outline);
+}
+
+TEST_CASE("dxf: DIMENSION entities are read into their definition, never into sketch geometry", "[dxf]")
+{
+    // A line, and a rotated dimension of it written by the writer 2D drawings use: its block holds a line and a TEXT.
+    DxfWriter w;
+    w.line({0, 0}, {40, 0}, "0");
+    DxfDimStyle style;
+    style.name = "TEST";
+    style.textHeight = 3.5;
+    style.decimals = 2;
+    w.addDimStyle(style);
+    w.beginDimension();
+    w.line({0, -10}, {40, -10}, "DIM");
+    w.text({20, -9}, 3.5, 0, "40", 1, 1, "DIM");
+    DxfDimension d;
+    d.type = DxfDimension::Type::Rotated;
+    d.p13 = {0, 0};
+    d.p14 = {40, 0};
+    d.p10 = {40, -10};
+    d.p11 = {20, -8};
+    d.measurement = 20;
+    d.style = "TEST";
+    d.text = "2X <>";
+    d.overrides = {{DxfDimOverride::Kind::Real, 144, 0.5}};
+    w.dimension(d, "DIM");
+    const std::string text = w.document(UnitSystem::Metric, "test");
+
+    // The sketch import: the line alone; the DIMENSION ignored as before (its block is never inserted).
+    const DxfImport r = read(text);
+    CHECK(all<Line>(r.sketch).size() == 1);
+    CHECK(warned(r, "DIMENSION"));
+    // Its definition, parsed.
+    REQUIRE(r.found.dimensions.size() == 1);
+    const DxfDimensionEntity& got = r.found.dimensions[0];
+    CHECK(got.type() == 0);
+    CHECK(got.flags == 32 + 128);
+    CHECK(got.ownBlock());
+    CHECK(got.block == "*D1");
+    CHECK(got.style == "TEST");
+    CHECK(got.layer == "DIM");
+    CHECK(got.text == "2X <>");
+    REQUIRE(got.measurement);
+    CHECK(*got.measurement == 20);
+    REQUIRE(got.p13);
+    REQUIRE(got.p14);
+    CHECK(got.p14->x == 40);
+    CHECK(got.overrides.at(144) == "0.5");
+    CHECK(std::find(got.subclasses.begin(), got.subclasses.end(), "AcDbRotatedDimension") != got.subclasses.end());
+    CHECK(r.found.handles.empty()); // the structure is collected by readDxfContents only
+
+    // The file's structure: the block and its record, the style, unique handles that own what they hold.
+    auto c = readDxfContents(text);
+    REQUIRE(c);
+    REQUIRE(c->dimensions.size() == 1);
+    CHECK(c->header.at("$DIMSTYLE") == "TEST");
+    const DxfBlockContent* block = nullptr;
+    for (const DxfBlockContent& b : c->blocks) {
+        block = b.name == "*D1" ? &b : block;
+    }
+    REQUIRE(block != nullptr);
+    REQUIRE(block->entities.size() == 2);
+    CHECK(block->entities[0].type == "LINE");
+    CHECK(block->entities[1].type == "TEXT");
+    std::string record;
+    for (const DxfTableRecord& br : c->blockRecords) {
+        record = br.name == "*D1" ? br.handle : record;
+    }
+    CHECK(block->owner == record);
+    CHECK(block->entities[0].owner == record);
+    REQUIRE(c->dimStyles.size() == 2); // Standard and TEST
+    CHECK(c->dimStyles[1].name == "TEST");
+    CHECK(c->dimStyles[1].values.at(140) == "3.5");
+    std::set<std::string> handles;
+    for (const DxfHandleRecord& h : c->handles) {
+        CHECK(handles.insert(h.handle).second);
+    }
+
+    // A file without dimensions is written as before: no dimension style of its own, no anonymous block.
+    DxfWriter plain;
+    plain.line({0, 0}, {40, 0}, "0");
+    const std::string before = plain.document(UnitSystem::Metric, "test");
+    CHECK(before.find("$DIMSTYLE") == std::string::npos);
+    CHECK(before.find("*D") == std::string::npos);
 }
 
 TEST_CASE("dxf: damaged files fail with FormatError, odd layouts are read", "[dxf]")

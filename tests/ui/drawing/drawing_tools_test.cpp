@@ -721,6 +721,28 @@ TEST_CASE("dimensions placed with the mouse on a section view's cut lines and on
     CHECK(followed);
     CHECK(texts(drawings, sheetAnnotations(drawings).front().id) == QStringList{s.len(25)});
 
+    // ---- DXF: the dimensions as DIMENSION entities (the default), then exploded, chosen in the DXF button's menu ----
+    QTemporaryDir dir;
+    REQUIRE(dir.isValid());
+    QSignalSpy finished(drawings, &DrawingModel::exportFinished);
+    CHECK(drawings->dxfDimensionEntities());
+    const QString withEntities = dir.filePath(QStringLiteral("entities.dxf"));
+    REQUIRE(drawings->exportDxf(withEntities));
+    REQUIRE(QTest::qWaitFor([&] { return finished.count() == 1; }, kTimeoutMs));
+    const QByteArray entities = readFile(withEntities);
+    CHECK(entities.count("\n  0\nDIMENSION\n") == 2);
+    CHECK(entities.contains("\n  2\n*D2\n"));
+    clickItem(w, QStringLiteral("drawingExportDxf"));
+    clickItem(w, QStringLiteral("drawingDxf.entities"));
+    REQUIRE(QTest::qWaitFor([&] { return !drawings->dxfDimensionEntities(); }, 5000));
+    const QString exploded = dir.filePath(QStringLiteral("exploded.dxf"));
+    REQUIRE(drawings->exportDxf(exploded));
+    REQUIRE(QTest::qWaitFor([&] { return finished.count() == 2; }, kTimeoutMs));
+    const QByteArray lines = readFile(exploded);
+    CHECK(lines.count("\n  0\nDIMENSION\n") == 0);
+    CHECK(dxfTexts(lines, QStringLiteral("DIMENSION")).contains(s.len(25)));
+    drawings->setDxfDimensionEntities(true);
+
     for (const QString& warning : w.host->warnings())
         UNSCOPED_INFO(warning.toStdString());
     CHECK(w.host->warnings().isEmpty());

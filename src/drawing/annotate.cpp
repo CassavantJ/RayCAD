@@ -129,6 +129,8 @@ struct Ctx {
     ViewId view;
     AnnotationId ann;
     Box3 box{{1, 1, 0}, {-1, -1, 0}};
+    std::int32_t dim = -1; // the DIMENSION entity the prims draw (Prim::dimension)
+    Vec2 textMid{};        // the middle of the last block of text placed
 
     Prim prim(Prim::Kind kind, Pen p) const
     {
@@ -137,6 +139,7 @@ struct Ctx {
         x.pen = pen == Pen::Broken ? Pen::Broken : p;
         x.view = view;
         x.annotation = ann;
+        x.dimension = dim;
         return x;
     }
     void line(Vec2 a, Vec2 b, Pen p = Pen::Dimension)
@@ -309,6 +312,7 @@ struct Ctx {
         for (const Vec2& c : corners) {
             grow(c);
         }
+        textMid = mul(add(corners[0], corners[2]), 0.5);
         return corners;
     }
     // A block centred on `at`.
@@ -588,7 +592,8 @@ Vec2 lineThrough(const Annotation& a, Vec2 P1, Vec2 P2, Vec2 u, Vec2 T, std::opt
 }
 
 void drawOk(Ctx& c, const Annotation& a, const ResolvedAnnotation& r, const std::vector<RefGeom>& g, Vec2 T,
-            UnitSystem units, std::vector<Vec2>& grips, std::optional<PlacedAnnotation::DimLine>& line)
+            UnitSystem units, double scale, std::vector<Vec2>& grips, std::optional<PlacedAnnotation::DimLine>& line,
+            std::vector<DimEntity>& dims)
 {
     const DimStyle& s = c.s;
     const double h = s.textHeight;
@@ -596,13 +601,49 @@ void drawOk(Ctx& c, const Annotation& a, const ResolvedAnnotation& r, const std:
         return valueBlock(
             valueText(a, i < r.values.size() ? std::optional(r.values[i]) : std::nullopt, angle, s, units), h);
     };
+    // The DIMENSION entities (DimEntity): the prims drawn between begin() and finish() draw value i.
+    const auto begin = [&] {
+        c.dim = static_cast<std::int32_t>(dims.size());
+    };
+    const auto finish = [&](DimEntity e, std::size_t i, const Annotation& of, bool angle, bool autoSymbol) {
+        c.dim = -1;
+        if (i >= r.values.size()) {
+            return;
+        }
+        const bool byStyle = !angle && (of.tolerance.kind == Tolerance::Kind::Symmetric ||
+                                        of.tolerance.kind == Tolerance::Kind::Deviation ||
+                                        (of.tolerance.kind == Tolerance::Kind::Limits && of.text.empty()));
+        e.p11 = c.textMid;
+        e.value = r.values[i];
+        e.lengthFactor = scale > 0 ? 1 / scale : 1;
+        e.decimals = of.decimals;
+        e.text = dimensionTextOverride(of, r.values[i], angle, autoSymbol, byStyle, s, units);
+        if (byStyle) {
+            e.tolerance = of.tolerance;
+        }
+        dims.push_back(std::move(e));
+    };
+    // A linear one from P1 to P2 measured along u, its line through `at`: aligned when it measures from P1 to P2.
+    const auto linearEntity = [&](Vec2 P1, Vec2 P2, Vec2 u, Vec2 at, bool aligned) {
+        DimEntity e;
+        const Vec2 n = perp(u), d = sub(P2, P1);
+        e.p13 = P1;
+        e.p14 = P2;
+        e.p10 = add(P2, mul(n, dot(sub(at, P2), n)));
+        e.rotation = std::atan2(u.y, u.x);
+        e.type = aligned && std::abs(d.x * u.y - d.y * u.x) <= 1e-12 * std::max(len(d), 1.0) ? DimEntity::Type::Aligned
+                                                                                             : DimEntity::Type::Rotated;
+        return e;
+    };
     switch (a.kind) {
     case AnnotationKind::Linear: {
         if (a.arrangement == Arrangement::Single) {
             auto lg = g.size() == 1 ? dimgeom::edgeLength(g[0], a.dir, T) : dimgeom::linearPair(g[0], g[1], a.dir, T);
             if (lg) {
                 const Vec2 at = lineThrough(a, lg->p1, lg->p2, lg->u, T, line);
+                begin();
                 linearDim(c, lg->p1, lg->p2, lg->u, at, vblock(0, false), false);
+                finish(linearEntity(lg->p1, lg->p2, lg->u, at, a.dir == LinearDir::Aligned), 0, a, false, true);
                 grips.insert(grips.end(), {lg->p1, lg->p2});
             }
             break;
@@ -624,7 +665,10 @@ void drawOk(Ctx& c, const Annotation& a, const ResolvedAnnotation& r, const std:
                 grips.push_back(lg->p1);
             }
             const double k = a.arrangement == Arrangement::Baseline ? static_cast<double>(i) * s.baselineSpacing : 0;
-            linearDim(c, lg->p1, lg->p2, lg->u, add(at, mul(n, sideSign * k)), vblock(i, false), true);
+            const Vec2 lineAt = add(at, mul(n, sideSign * k));
+            begin();
+            linearDim(c, lg->p1, lg->p2, lg->u, lineAt, vblock(i, false), true);
+            finish(linearEntity(lg->p1, lg->p2, lg->u, lineAt, a.dir == LinearDir::Aligned), i, a, false, true);
             grips.push_back(lg->p2);
         }
         break;
@@ -635,14 +679,20 @@ void drawOk(Ctx& c, const Annotation& a, const ResolvedAnnotation& r, const std:
         const Vec2 C = cg.centre;
         const double R = cg.radius;
         const Block b = vblock(0, false);
+        const bool diameter = a.kind == AnnotationKind::Diameter;
+        begin();
         if (!cg.endOn) {
             // Seen edge on: across the diameter, as a linear dimension.
             const Vec2 m = unit(cg.major);
-            const Vec2 P1 = sub(C, mul(m, R)), P2 = a.kind == AnnotationKind::Diameter ? add(C, mul(m, R)) : C;
+            const Vec2 P1 = sub(C, mul(m, R)), P2 = diameter ? add(C, mul(m, R)) : C;
             linearDim(c, P1, P2, m, T, b, false);
+            finish(linearEntity(P1, P2, m, T, false), 0, a, false, false);
             grips.insert(grips.end(), {P1, P2});
             break;
         }
+        // On the circle: where the leader or the line meets it (p15), and across from it or the centre (p10).
+        DimEntity e;
+        e.type = diameter ? DimEntity::Type::Diameter : DimEntity::Type::Radius;
         if (len(sub(T, C)) > R + 0.5) {
             const int side = C.x <= T.x ? 1 : -1;
             const Vec2 K{T.x - side * std::max(s.arrowLength, 2.0), T.y};
@@ -656,15 +706,20 @@ void drawOk(Ctx& c, const Annotation& a, const ResolvedAnnotation& r, const std:
                 c.arrow(tip, mul(w, -1));
             }
             shoulderText(c, K, T, side, b);
+            e.p15 = tip;
+            e.p10 = diameter ? sub(C, mul(w, R)) : C;
+            e.leader = len(sub(K, tip));
             grips.push_back(tip);
         } else {
             const Vec2 w = unit(sub(T, C));
             const Vec2 tip = add(C, mul(w, R));
             // Inside: across the diameter, or from the centre to the arc, the text by the line.
-            const bool diameter = a.kind == AnnotationKind::Diameter;
             dimLine(c, diameter ? sub(C, mul(w, R)) : C, tip, w, T, b, false, diameter);
+            e.p15 = tip;
+            e.p10 = diameter ? sub(C, mul(w, R)) : C;
             grips.push_back(tip);
         }
+        finish(e, 0, a, false, true);
         break;
     }
     case AnnotationKind::Angular: {
@@ -680,6 +735,7 @@ void drawOk(Ctx& c, const Annotation& a, const ResolvedAnnotation& r, const std:
             ta += 2 * kPi;
         }
         const Block b = vblock(0, true);
+        begin();
         const double angle = s.unidirectional ? 0 : readable(ta - kPi / 2);
         const Vec2 wT = polar(ta);
         const double half = Ctx::halfExtent(b, angle, perp(wT)) + 1;
@@ -715,17 +771,33 @@ void drawOk(Ctx& c, const Annotation& a, const ResolvedAnnotation& r, const std:
             }
             grips.push_back(len(sub(l.a, C)) >= len(sub(l.b, C)) ? l.a : l.b);
         }
+        // The two lines as picked, and a point of the arc in the middle of the sector measured.
+        DimEntity ent;
+        ent.type = DimEntity::Type::Angular;
+        ent.p13 = g[0].a;
+        ent.p14 = g[0].b;
+        ent.p15 = g[1].a;
+        ent.p10 = g[1].b;
+        ent.p16 = add(C, mul(polar(sec->start + sec->sweep / 2), rho));
+        finish(ent, 0, a, true, true);
         break;
     }
     case AnnotationKind::Ordinate: {
         const bool xAxis = a.dir != LinearDir::Vertical;
         Annotation plain = a;
         plain.tolerance = {};
+        const Vec2 origin = g.empty() ? T : originOf(g[0], T);
         for (std::size_t i = 0; i < g.size(); ++i) {
             const Vec2 P = originOf(g[i], T);
             const Block b = valueBlock(
                 valueText(plain, i < r.values.size() ? std::optional(r.values[i]) : std::nullopt, false, s, units), h);
             grips.push_back(P);
+            begin();
+            DimEntity e;
+            e.type = DimEntity::Type::Ordinate;
+            e.ordinateX = xAxis;
+            e.p10 = origin;
+            e.p13 = P;
             if (xAxis) {
                 const double sgn = T.y >= P.y ? 1 : -1;
                 c.line({P.x, P.y + sgn * s.extensionGap}, {P.x, T.y});
@@ -734,11 +806,14 @@ void drawOk(Ctx& c, const Annotation& a, const ResolvedAnnotation& r, const std:
                 } else {
                     c.place(b, {P.x, T.y + sgn * 0.8}, kPi / 2, sgn > 0 ? 0 : 1, (b.top + b.bottom) / 2);
                 }
+                e.p14 = {P.x, T.y};
             } else {
                 const double sgn = T.x >= P.x ? 1 : -1;
                 c.line({P.x + sgn * s.extensionGap, P.y}, {T.x, P.y});
                 c.place(b, {T.x + sgn * 0.8, P.y}, 0, sgn > 0 ? 0 : 1, (b.top + b.bottom) / 2);
+                e.p14 = {T.x, P.y};
             }
+            finish(e, i, plain, false, true);
         }
         break;
     }
@@ -917,7 +992,7 @@ void composeAnnotations(const Drawing& drawing, const Sheet& sheet, const std::m
             for (const RefGeom& x : r.refs) {
                 geo.push_back(toSheet(x, at->second));
             }
-            drawOk(c, a, r, geo, T, drawing.units, pa.grips, pa.line);
+            drawOk(c, a, r, geo, T, drawing.units, at->second.scale, pa.grips, pa.line, pa.dimensions);
         } else {
             // Broken: the text with "?" for each value, in a box, at the text position; no lines to geometry that
             // may no longer be there. The value it last measured (Annotation::lastGood), when it kept one, follows

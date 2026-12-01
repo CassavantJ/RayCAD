@@ -6,8 +6,10 @@
 // the golden tests/golden/drawing/asme_inch_ansi_b.dxf (RAYCAD_GOLDEN_PRODUCED and tools/update_golden.py --suite
 // drawing update it), and checked for ASME's conventions: inch values without a leading zero and with trailing zeros
 // to the style's three decimals (".500", "1.000"), every dimension's text horizontal (unidirectional), and an
-// upper-case "X" before a count ("2X").
+// upper-case "X" before a count ("2X"). The same sheet with DIMENSION entities is the golden
+// asme_inch_ansi_b_dimension.dxf, read back with RayCAD's DXF reader (dxf_dimension_check.h).
 #include "drawing_doc.h"
+#include "dxf_dimension_check.h"
 
 #include <ray_drawing/annotations.h>
 #include <ray_drawing/output.h>
@@ -266,8 +268,9 @@ TEST_CASE("An ASME inch drawing of a part with tapped and counterbored holes: DX
     }
     CHECK(annotationTexts > 20);
 
-    const std::string dxf = sheetDxf(g, UnitSystem::Inch);
-    CHECK(sheetDxf(p.sheetNow(), UnitSystem::Inch) == dxf); // deterministic
+    const DxfOptions exploded{DxfDimensionForm::Exploded};
+    const std::string dxf = sheetDxf(g, UnitSystem::Inch, exploded);
+    CHECK(sheetDxf(p.sheetNow(), UnitSystem::Inch, exploded) == dxf); // deterministic
     const std::vector<DxfText> dims = dxfTexts(dxf, "DIMENSION");
     REQUIRE(dims.size() == static_cast<std::size_t>(annotationTexts));
     // The zero rules on every number written: no leading zero before the point, three decimals (the style's) kept.
@@ -310,4 +313,22 @@ TEST_CASE("An ASME inch drawing of a part with tapped and counterbored holes: DX
     const std::string golden = readFile(std::filesystem::path(RAY_GOLDEN_DRAWING_DIR) / "asme_inch_ansi_b.dxf");
     INFO("golden tests/golden/drawing/asme_inch_ansi_b.dxf (tools/update_golden.py --suite drawing)");
     CHECK(golden == dxf);
+
+    // With DIMENSION entities (the default): inches, ASME's zero rule (DIMZIN 4), the limits and symmetric tolerances
+    // as style overrides; read back with RayCAD's DXF reader. Hole callouts, the note, datums and the frame stay plain.
+    const std::string withDims = sheetDxf(g, UnitSystem::Inch);
+    CHECK(sheetDxf(p.sheetNow(), UnitSystem::Inch) == withDims); // deterministic
+    // 1 and 2: linear; 5: diameter; 6: four (baseline); 7: three ordinates.
+    CHECK(checkDimensionDxf(withDims, g, UnitSystem::Inch) == 1 + 1 + 1 + 4 + 3);
+    auto read = sketch::readDxfContents(withDims);
+    REQUIRE(read);
+    CHECK(read->header.at("$INSUNITS") == "1");
+    if (const char* dir = std::getenv("RAYCAD_GOLDEN_PRODUCED")) {
+        std::filesystem::create_directories(dir);
+        std::ofstream(std::filesystem::path(dir) / "asme_inch_ansi_b_dimension.dxf", std::ios::binary) << withDims;
+    }
+    const std::string goldenDims =
+        readFile(std::filesystem::path(RAY_GOLDEN_DRAWING_DIR) / "asme_inch_ansi_b_dimension.dxf");
+    INFO("golden tests/golden/drawing/asme_inch_ansi_b_dimension.dxf (tools/update_golden.py --suite drawing)");
+    CHECK(goldenDims == withDims);
 }
