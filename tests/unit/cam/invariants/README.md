@@ -60,17 +60,32 @@ the measured value and the allowed one, and a one-line message. The bounds are f
 
 Every square of the part grid gets a lower and an upper bound of the largest penetration of the protected material
 into the tool zone (part_model.h explains why the square's Z-set is a superset of its material and why every height in
-it holds material; checker.h how penetration is measured). Upper bound at most the allowed value: no contact. Lower
-bound above it: a contact. Otherwise the square is split in four, down to 0.001 mm; a square still undecided there is
-reported. So, against the real part:
+it holds material; checker.h how penetration is measured), over the positions of the piece within reach of the square.
+The upper bound pairs the lowest tip among those positions with the square's nearest distance to the piece's path; the
+lower bound is one real position (the nearest) against the square's farthest point. Upper bound at most the allowed
+value: no contact. Lower bound above it: a contact. Otherwise either the square is split in four, down to 0.001 mm, or
+the piece is split in two in its parameter (only the positions within reach of the square kept), down to a tip Z range
+of 0.0001 mm within reach: the piece while the tip's Z range is larger than the square's diagonal, else the square (a
+vertical piece's positions share their XY, so it is split only once its square is at its limit); undecided at both
+limits, the upper bound is reported. (Before the piece was split, a long steep move beside a sloped face, a ball or
+bull nose climbing along it in a 3D finishing pass, paired its lowest tip with a distance taken at a much higher one,
+never settled, and was reported as a gouge of up to the tool's radius while clear by micrometres;
+`checker_steep_test.cpp`.) So, against the real part:
 
 - a **pass** means the true penetration is at most allowed + 0.0011 mm (mesh chord 0.001, chords of XZ/YZ arcs 0.0001);
-- a **fail** means it is more than allowed - 0.0025 mm (0.001 sqrt 2 + 0.001 + 0.0001).
+- a **fail** means it is more than allowed - 0.0026 mm (0.001 sqrt 2 + 0.0001 + 0.001 + 0.0001).
+
+A contact found is measured to a tenth: refinement stops where the bounds are within a tenth of the lower one, or the
+upper bound within 1.1 times the worst contact already found on that piece.
 
 `checker_geometry_test.cpp` tries both sides at a 0.010 mm tolerance: 7 um into a flat wall, a floor and a meshed
-curved wall pass; 11.5 um into each fails. Penetration is the smaller of the horizontal and the vertical depth inside
-the tool: the normal depth on a floor or a vertical wall, up to 1/sin(angle) times it on a ball or chamfer flank (so a
-sloped contact reads deeper than it is, never shallower).
+curved wall pass; 11.5 um into each fails. `checker_steep_test.cpp` runs a straight move and a helical arc climbing a
+60 degree slope (8 mm in XY, 14 mm in Z) and a steep helix down a conical wall, 3 um clear, with flat, ball and bull
+nose end mills: they pass; 0.05 mm and 0.5 mm into the face they fail. Penetration is the smaller of the horizontal and
+the vertical depth of the material inside the tool: the normal depth on a floor or a vertical wall, up to 1/sin(angle)
+times it on a ball or chamfer flank (so a smooth sloped contact reads deeper than it is, never shallower); at a flat
+end mill's sharp corner against a face at angle a, the deepest material point lies depth / (sin a + cos a) inside the
+tool (0.73 of the normal overlap at 60 degrees, never less than 1 / sqrt 2 of it).
 
 ### Stock contacts
 
@@ -173,7 +188,8 @@ A random case costs 0.25 to 0.4 s in Release for the simpler types (building the
 meshing 0.05 s, the part grid 0.1 s, the stock grid 0.07 s, the moves and claims the rest) and up to about 3 s for slot.
 Measured alone on the development PC (Windows, MSVC Release), 8 seeds per type: `ray_cam_invariants_slot` about 25 s,
 `_pocket2d` 19 s, `_face` 12 s, `_chamfer2d` 12 s, `_threadmill` 8 s, `_contour2d` 4.5 s, `_drill` 4 s, `_engrave`
-3.5 s, `_property` (the harness's own) 4 s, `ray_cam_invariants_tests` 13 s. With 12 seeds the same cases took about
+3.5 s, `_property` (the harness's own) 4 s, `ray_cam_invariants_tests` 13 s (35 s since `checker_steep_test.cpp`,
+most of it measuring its 0.05 mm gouges along 8 mm of contact). With 12 seeds the same cases took about
 140 s, 80 s of it in the one `ray_cam_invariants_property` test. MSVC Debug, six CAM tests at a time: `_slot` about
 290 s, `_pocket2d` 190 s, `_face` 160 s, `_chamfer2d` 135 s, `_threadmill` 120 s, the others under 65 s, well inside
 the 1200 s timeout, so none is in tiers.cmake's RAY_DEBUG_HEAVY_TESTS.
