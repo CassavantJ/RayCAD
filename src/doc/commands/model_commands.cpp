@@ -7,7 +7,8 @@
 //                     the bar moves the bar past it (DocState::rollback). The id comes from the caller, so
 //                     replay gives the same document. `type` is 1 to 64 of A-Z a-z 0-9 _ . -; props are not checked
 //                     against the type's schema here (the rebuilder reports bad props as a failed feature). A sketch's
-//                     props are stored with its coordinates solved, as feature.sketch.add stores them.
+//                     props are stored with its coordinates solved, as feature.sketch.add stores them. A feature that
+//                     would write an STL mesh body is refused, as feature.<type>.add refuses it (feature.edit too).
 //   feature.edit      {"id", "name"?, "props"?}        replaces the name and/or the whole props object (a sketch's
 //                     stored solved)
 //   feature.remove    {"id"}                           (the rollback bar on it moves to the feature before)
@@ -170,6 +171,10 @@ Result<DocStatePtr> featureAdd(const DocState& before, std::string_view argsJson
     auto next = copyOf(before);
     const std::size_t at = index->value_or(detail::defaultInsertIndex(*next));
     detail::insertFeature(*next, at, std::move(feature));
+    // Feature gap B17: an STL mesh body is not written by features, here as through feature.<type>.add.
+    if (auto ok = features::refuseMeshBodies(*next, next->features[at], std::string(kFeatureAdd)); !ok) {
+        return tl::unexpected(ok.error());
+    }
     // A sketch is stored solved, as feature.sketch.add stores it (features::storedPropsOf).
     RAY_DOC_TRY(stored, features::storedPropsOf(*next, next->features[at], job));
     next->features[at].propsJson = std::move(*stored);
@@ -192,6 +197,9 @@ Result<DocStatePtr> featureEdit(const DocState& before, std::string_view argsJso
     }
     if (*props) {
         feature.propsJson = std::move(**props);
+        if (auto ok = features::refuseMeshBodies(*next, feature, std::string(kFeatureEdit)); !ok) { // feature gap B17
+            return tl::unexpected(ok.error());
+        }
         RAY_DOC_TRY(stored, features::storedPropsOf(*next, feature, job)); // a sketch: stored solved
         feature.propsJson = std::move(*stored);
     }

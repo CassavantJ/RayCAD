@@ -605,6 +605,8 @@ Status checkCreatedBodies(const DocState& state, const Feature& self, const std:
     return {};
 }
 
+} // namespace
+
 // Feature gap B17: an imported STL mesh is a reference, not editable geometry. A feature that would write one is
 // refused; Move Body (transform_body) may still move it into place.
 Status refuseMeshBodies(const DocState& state, const Feature& feature, const std::string& command)
@@ -630,6 +632,8 @@ Status refuseMeshBodies(const DocState& state, const Feature& feature, const std
     }
     return {};
 }
+
+namespace {
 
 void addBodies(DocState& state, const std::vector<BodyId>& created, const std::optional<std::string>& bodyName)
 {
