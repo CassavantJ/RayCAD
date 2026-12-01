@@ -221,7 +221,7 @@ operation types exist in `src/cam/ops/`.
 | Heights, retracts, stay-down links | NC-b | NC-b | Y | Present | `Heights`, `LinkOptions` in `include/ray/cam.h` |
 | Feed reduced where engagement rises | P (VoluMill) | Y (Optimal Load) | Y | Present (adaptive) | `adaptive2d.schema.json` `reducedFeed` |
 | Arc fitting | NC | NC | NC | Present | `src/cam/geom2d_fit.cpp` |
-| Smoothing codes in the post | NC | NC | NC | Partial: Haas G187 property | `resources/library/posts/haas-*.post.js` |
+| Smoothing codes in the post | NC | NC | NC | Present: a property in every shipped post (Haas G187, Mazak G61.1 or G05 P2, FANUC G05.1 Q1 or G08 P1, generic ISO G64 with an optional P tolerance, or G61); all unverified on a control | `resources/library/posts/*.post.js` |
 | Operation order | NC-b | P (hole templates group by tool) | NC-b | Partial: manual move up and down; no sort by tool | `cam.tree.moveUp/moveDown` |
 | Duplicate, copy and paste an operation | NC-b | NC-b | NC-b | Absent. Templates are the only reuse. | `src/doc/commands/cam_commands.cpp`, `src/ui/cam/` |
 | Pattern or transform of operations | NC-b | NC-b | NC-b | Absent | none found |
