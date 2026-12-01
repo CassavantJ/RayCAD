@@ -364,6 +364,9 @@ private:
         m.feed = feed;
         m.seconds = seconds;
         m.tool = tool_;
+        m.comp = comp_;
+        m.callLine = stack_.empty() ? kNoMotion : stack_.front().returnLine - 1;
+        m.dRegister = dRegister_;
         if (program_.lineFirstMotion[li] == kNoMotion)
             program_.lineFirstMotion[li] = static_cast<std::uint32_t>(program_.motions.size());
         if (program_.motions.empty() && !program_.summary.unitsGiven)
@@ -857,6 +860,12 @@ private:
             absolute_ = dist == 900;
         if (arcDist != -1)
             arcAbsolute_ = arcDist == 901;
+        if (comp != -1) {
+            comp_ = comp == 410 ? 1 : comp == 420 ? 2 : 0;
+        }
+        if (const Word* d = w['D' - 'A']) {
+            dRegister_ = static_cast<int>(std::lround(d->value));
+        }
         if (comp == 410 || comp == 420) {
             used_.insert('D');
             issue(li, Severity::Note, false,
@@ -1453,6 +1462,8 @@ private:
     double spindle_ = 0;
     bool spindleOn_ = false, spindleWarned_ = false, rigidTap_ = false;
     int tool_ = -1, pendingTool_ = -1;
+    std::uint8_t comp_ = 0; // G40 / G41 / G42 in force
+    int dRegister_ = -1;
     bool initialReturn_ = true; // G98
     double initial_ = kNan, cycleR_ = kNan, cycleZ_ = kNan, cycleQ_ = kNan, cycleDwell_ = 0;
 };

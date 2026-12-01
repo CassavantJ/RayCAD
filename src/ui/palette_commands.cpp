@@ -333,6 +333,7 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"cam", "cam.fixtures.open", 3},
     {"cam", "cam.post.open", 4},
     {"cam", "cam.post.gcode", 4},
+    {"cam", "cam.post.verify", 4}, // feature B14
     {"cam", "cam.setupSheet.open", 4},
     {"cam", "cam.sim.open", 5},
     // Simulate: the Simulate workspace's menu (T-074).

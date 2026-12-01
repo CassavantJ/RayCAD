@@ -641,6 +641,20 @@ FocusScope {
                     text: CamPost.resultPath
                 }
             }
+            // Feature B14: "Verify posted program": the report of the program read back, compared and simulated.
+            Label {
+                objectName: "postVerifyReport"
+                width: parent.width
+                visible: CamPost.verifyState !== ""
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
+                maximumLineCount: 14
+                font: Theme.smallFont
+                color: CamPost.verifyState === "matches" ? Theme.success
+                     : CamPost.verifyState === "running" ? Theme.textSecondary
+                     : Theme.warning
+                text: CamPost.verifyText
+            }
             Row {
                 id: buttonRow
                 objectName: "postButtons"
@@ -683,6 +697,17 @@ FocusScope {
                     text: qsTr("Show G-code")
                     toolTipText: qsTr("Open the program in the G-code viewer")
                     onClicked: CamPost.showGcode()
+                }
+                // Feature B14: post in memory, read back, compare and simulate (no file is written).
+                Button {
+                    objectName: "postVerify"
+                    visible: !CamPost.busy && root.state !== "asking"
+                    enabled: CamPost.blockers.length === 0 && CamPost.verifyState !== "running"
+                    text: qsTr("Verify posted program")
+                    toolTipText: qsTr("Post in memory, read the program back with RayCAD's G-code reader, compare it "
+                                      + "with the toolpaths and simulate it. No file is written. It checks the post, "
+                                      + "not the machine: prove the program at the control too")
+                    onClicked: CamPost.verify()
                 }
                 // T-076: the setup sheet of the same setup, next to posting (this dialog closes, the sheet opens).
                 Button {

@@ -207,6 +207,20 @@ TEST_CASE("helical bore: a helix to depth, a flat circle, a finishing helix up",
     for (const auto& v : broken)
         UNSCOPED_INFO("move " << v.move << ": " << v.rule);
     CHECK(broken.empty());
+    // A fixture (a clamp beside the hole) reaching above the clearance height is refused, as the tool travels at that
+    // height; one below it is fine.
+    const auto clamp = [](double top) {
+        auto s = kernel::makeBox(Vec3{30, 0, 20}, Vec3{40, 10, top});
+        REQUIRE(s);
+        return *s;
+    };
+    c.geom.fixtureShapes = {clamp(50)};
+    const auto high = ops::planHelicalBore(c.input(), ctx);
+    REQUIRE_FALSE(high);
+    CHECK(high.error().message.find("below the top of the stock, the part or a fixture (Z50)") != std::string::npos);
+    c.geom.fixtureShapes = {clamp(30)};
+    CHECK(ops::planHelicalBore(c.input(), ctx));
+    c.geom.fixtureShapes.clear();
     // Too big a tool is refused.
     c.tool = tool(lib::ToolType::FlatEndMill, 8, 0, 30);
     CHECK_FALSE(ops::planHelicalBore(c.input(), ctx));

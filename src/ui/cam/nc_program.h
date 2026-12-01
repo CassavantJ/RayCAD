@@ -31,6 +31,7 @@
 #include <QtCore/QUrl>
 #include <QtCore/QVariantList>
 #include <QtQml/QQmlEngine>
+#include <QtQuick/QQuickTextDocument>
 
 #include <memory>
 #include <optional>
@@ -129,6 +130,9 @@ public:
     Q_INVOKABLE void chooseFile(); // asks the view for the open dialog (fileDialogRequested)
     Q_INVOKABLE bool openFile(const QVariant& pathOrUrl);
     Q_INVOKABLE void textEdited(const QString& text); // the editor's text after a change
+    // The editor's document after a change, as textEdited with its raw text: every character kept (TextEdit.text turns
+    // a no-break space into a space), paragraph separators as line feeds.
+    Q_INVOKABLE void documentEdited(QQuickTextDocument* document);
     Q_INVOKABLE bool save();
     Q_INVOKABLE void chooseSaveAs(); // asks for the save dialog (saveDialogRequested)
     Q_INVOKABLE bool saveAs(const QVariant& pathOrUrl);

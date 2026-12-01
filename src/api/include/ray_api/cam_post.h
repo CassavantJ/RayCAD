@@ -133,9 +133,13 @@ struct Posted {
     std::vector<OperationId> sectionOps; // PostOutput::lineMap's sectionIndex -> operation
     std::vector<std::string> sectionNames;
     std::vector<Hash256> sectionInputs; // each posted toolpath's input hash (stillCurrent compares them)
-    std::vector<std::string> notes;     // operations left out (suppressed), name changes
-    FileName fileName;                  // the pattern applied
-    int maxStemLength = 0;              // the stem limit applied (0: none)
+    // Feature B14 (verifying the posted program): each section's toolpath as posted (moved to its part for a pattern of
+    // parts) and its part (0-based; 0 for a setup of one part).
+    std::vector<std::shared_ptr<const cam::Toolpath>> sectionToolpaths;
+    std::vector<std::size_t> sectionParts;
+    std::vector<std::string> notes; // operations left out (suppressed), name changes
+    FileName fileName;              // the pattern applied
+    int maxStemLength = 0;          // the stem limit applied (0: none)
 };
 // The file name `settings` give for setup `setup` of `state` with post `info` (for the dialog's preview).
 Result<FileName> fileNameFor(const doc::DocState& state, const SetupId& setup, const post::PostInfo& info,
