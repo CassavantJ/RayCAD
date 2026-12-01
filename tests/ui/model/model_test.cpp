@@ -1803,6 +1803,133 @@ TEST_CASE("datum axes and points are picked by clicking them in the view where a
     w.checkNoWarnings();
 }
 
+namespace {
+
+// A sketch of `curves` (lines between the points given in pairs, or circles: centre and radius) on `plane`.
+FeatureId addSketch(const Window& w, const std::string& plane, const std::vector<std::pair<Vec2, Vec2>>& lines,
+                    const std::vector<std::pair<Vec2, double>>& circles = {})
+{
+    sketch::Sketch m;
+    for (const auto& [a, b] : lines) {
+        const SketchEntId pa{Uuid::generate()}, pb{Uuid::generate()};
+        m.entities.push_back(sketch::Entity{pa, sketch::Point{a}, false});
+        m.entities.push_back(sketch::Entity{pb, sketch::Point{b}, false});
+        m.entities.push_back(sketch::Entity{SketchEntId{Uuid::generate()}, sketch::Line{pa, pb}, false});
+    }
+    for (const auto& [c, r] : circles) {
+        const SketchEntId pc{Uuid::generate()};
+        m.entities.push_back(sketch::Entity{pc, sketch::Point{c}, false});
+        m.entities.push_back(sketch::Entity{SketchEntId{Uuid::generate()}, sketch::Circle{pc, r}, false});
+    }
+    std::sort(m.entities.begin(), m.entities.end(),
+              [](const sketch::Entity& a, const sketch::Entity& b) { return a.id < b.id; });
+    const FeatureId id{Uuid::generate()};
+    REQUIRE(w.invoke("feature.sketch.add", api::sketch_edit::sketchAddArgs(id, "Sketch", plane, m)));
+    w.settle();
+    return id;
+}
+
+QString idString(const FeatureId& id)
+{
+    return QString::fromStdString(id.value.toString());
+}
+
+} // namespace
+
+TEST_CASE("rib lines picked in the view, a sweep path of model edges and a loft of four sections",
+          "[model][ribsweeploft]")
+{
+    RAY_REQUIRE_RHI();
+    Window w;
+    w.newDocument();
+    firstExtrude(w, "10 mm"); // the block 40 x 25 x 10
+    w.commit();
+    w.view()->setStandardView(QStringLiteral("iso"));
+    w.view()->fitAll();
+    w.settle();
+    const auto clearOfPanel = [&](Vec3 p) {
+        QQuickItem* panel = w.find(QStringLiteral("featurePanel"));
+        REQUIRE(panel != nullptr);
+        REQUIRE(!panel->mapRectToScene(QRectF(0, 0, panel->width(), panel->height())).contains(w.sceneOf(p)));
+    };
+
+    SECTION("rib: a click on a line picks it, a second click unpicks it")
+    {
+        // Two lines on the XZ plane above the block (x along X, y along Z).
+        const FeatureId ribSketch = addSketch(w, R"({"principal":"xz"})", {{{24, 15}, {36, 15}}, {{4, 15}, {16, 15}}});
+        openTool(w, "model.tool.rib", "rib");
+        w.tool()->setValue(QStringLiteral("sketch"), idString(ribSketch));
+        REQUIRE(QTest::qWaitFor([&] { return w.tool()->pickText() == QStringLiteral("Every line (2)"); }, kTimeoutMs));
+        const Vec3 onLine{30, 0, 15};
+        clearOfPanel(onLine);
+        w.clickScene(w.sceneOf(onLine));
+        REQUIRE(QTest::qWaitFor([&] { return w.tool()->pickCount() == 1; }, 5000));
+        CHECK(w.tool()->pickText() == QStringLiteral("1 of 2 lines"));
+        const auto props = w.tool()->propsJson();
+        REQUIRE(props.has_value());
+        CHECK(props->find("\"entities\"") != std::string::npos);
+        w.clickScene(w.sceneOf(onLine));
+        REQUIRE(QTest::qWaitFor([&] { return w.tool()->pickCount() == 0; }, 5000));
+        w.tool()->cancel();
+    }
+
+    SECTION("sweep: the path is the block's top front edge, picked in the view")
+    {
+        // A circle of radius 1 on the YZ plane about the edge's start (0, 0, 10).
+        const FeatureId profile = addSketch(w, R"({"principal":"yz"})", {}, {{{0, 10}, 1.0}});
+        openTool(w, "model.tool.sweep", "sweep");
+        w.tool()->setValue(QStringLiteral("sketch"), idString(profile));
+        w.tool()->setValue(QStringLiteral("pathMode"), QStringLiteral("edges"));
+        w.tool()->setValue(QStringLiteral("operation"), QStringLiteral("new"));
+        CHECK(w.tool()->pickHint().contains(QStringLiteral("path's edges")));
+        const auto edge = edgeAlongX(w, 0, 10);
+        clearOfPanel(edge.second);
+        w.clickScene(w.sceneOf(edge.second));
+        REQUIRE(QTest::qWaitFor([&] { return w.tool()->pickCount() == 1; }, 5000));
+        const auto props = w.tool()->propsJson();
+        REQUIRE(props.has_value());
+        CHECK(props->find("\"edges\"") != std::string::npos);
+        w.previewed();
+        w.commit();
+        w.settle();
+        CHECK(w.document()->state()->features.back().type == "sweep");
+        CHECK(w.host->scene()->bodyCount() == 2);
+    }
+
+    SECTION("loft: four sections, the rows showing one after another")
+    {
+        std::vector<FeatureId> sections;
+        for (const double z : {20.0, 30.0, 40.0, 50.0}) {
+            const FeatureId datum{Uuid::generate()};
+            REQUIRE(w.invoke("feature.datum_plane.add", R"({"id":")" + datum.value.toString() +
+                                                            R"(","props":{"base":{"principal":"xy"},"offset":")" +
+                                                            std::to_string(z) + R"( mm"}})"));
+            sections.push_back(addSketch(w, R"({"datum":")" + datum.value.toString() + R"("})", {},
+                                         {{{20, 12.5}, z == 30.0 || z == 40.0 ? 4.0 : 6.0}}));
+        }
+        openTool(w, "model.tool.loft", "loft");
+        w.tool()->setValue(QStringLiteral("operation"), QStringLiteral("new"));
+        QQuickItem* row4 = w.find(QStringLiteral("featureChoice.sketch4"));
+        REQUIRE(row4 != nullptr);
+        const QString keys[] = {QStringLiteral("sketch"), QStringLiteral("sketch2"), QStringLiteral("sketch3"),
+                                QStringLiteral("sketch4")};
+        for (int i = 0; i < 4; ++i)
+            w.tool()->setValue(keys[i], idString(sections[static_cast<std::size_t>(i)]));
+        w.settle();
+        CHECK(row4->isVisible());
+        const auto props = w.tool()->propsJson();
+        REQUIRE(props.has_value());
+        for (const FeatureId& s : sections)
+            CHECK(props->find(s.value.toString()) != std::string::npos);
+        w.previewed();
+        w.commit();
+        w.settle();
+        CHECK(w.document()->state()->features.back().type == "loft");
+        CHECK(w.host->scene()->bodyCount() == 2);
+    }
+    w.checkNoWarnings();
+}
+
 TEST_CASE("editing an extrude shows the model before it under the preview; cancel shows the part again",
           "[model][edit]")
 {
