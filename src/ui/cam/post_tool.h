@@ -179,6 +179,9 @@ public:
     Q_INVOKABLE bool generateAll();
     Q_INVOKABLE void showGcode();
     Q_INVOKABLE bool verify(); // feature B14
+    // The setting cam.verifyAfterPost (on by default): after a program is written it is verified (verifyState) as it
+    // was written, without posting it again.
+    bool verifyAfterPost() const;
     QString verifyState() const { return verifyState_; }
     QString verifyText() const { return verifyText_; }
     int verifyFirstLine() const { return verifyFirstLine_; }
@@ -290,6 +293,7 @@ private:
     QString verifyState_, verifyText_;
     int verifyFirstLine_ = -1;
     std::uint64_t verifySerial_ = 0;
+    bool startVerify(std::shared_ptr<const api::cam_post::Posted> posted);
     std::uint64_t runSerial_ = 0;
     int runs_ = 0, writes_ = 0;
 };

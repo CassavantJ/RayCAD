@@ -1,0 +1,1 @@
+post property pathTolerance: G64 P is not in RS274/NGC; check that the control reads it

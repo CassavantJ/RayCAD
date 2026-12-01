@@ -567,6 +567,9 @@ inline std::vector<Extra> extras()
           {"endPosition", "zThenXY"},
           {"decimalStyle", "one"},
           {"dwellUnits", "X-seconds"}}},
+        // Feature-gap rows 2.10 (smoothing codes in the post): FANUC AI contour control, generic ISO G64 with P.
+        {"fanuc", "33-high-speed-g05-1", arcsXY, {{"highSpeedMode", "G05.1Q1"}}},
+        {"generic-iso", "33-path-g64-p", arcsXY, {{"pathMode", "G64"}, {"pathTolerance", "0.02"}}},
         {"generic-iso", "30-arcs-r", arcsXY, {{"arcFormat", "R"}}},
         {"generic-iso",
          "31-dwell-ms-g28",
@@ -762,6 +765,8 @@ inline std::vector<std::map<std::string, std::string>> pairwiseCombinations(cons
             values = {"0", "12"};
         } else if (key == "smoothingCorner") {
             values = {"0", "0.05", "0.2"};
+        } else if (key == "pathTolerance") {
+            values = {"0", "0.02"};
         } else if (key == "peckReductionJ" || key == "peckMinimumK") {
             values = {"0.25", "0.5"};
         }

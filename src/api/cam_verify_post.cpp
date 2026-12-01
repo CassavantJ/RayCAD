@@ -1,6 +1,7 @@
 // Verifying a posted program (feature B14): ray_api/cam_verify_post.h.
 #include <ray_api/cam_verify_post.h>
 
+#include <ray_api/cam_control_motion.h>
 #include <ray_api/cam_sim.h>
 #include <ray_api/nc_program.h>
 
@@ -162,113 +163,51 @@ std::vector<P3> samples(const gcode::Motion& m)
     return out;
 }
 
-// Cutter compensation by `radius` on the read motions of one section (XY moves; G41 left of travel, G42 right).
-// Straight moves shift by the radius beside them; arcs change radius (left of a counter-clockwise arc is inside); a
-// move that switches it on starts at its programmed point; the gaps at corners are joined by straight moves.
-} // namespace
-
-std::vector<gcode::Motion> compensated(const std::vector<gcode::Motion>& in, double radius)
+// Distance of p to a polyline.
+double polylineDistance(const P3& p, const std::vector<P3>& line)
 {
-    if (radius <= 0)
-        return in;
-    std::vector<gcode::Motion> out;
-    out.reserve(in.size());
-    bool haveLast = false;
-    P3 last{};
-    std::array<double, 2> lastNormal{0, 0};
-    for (const gcode::Motion& m0 : in) {
-        gcode::Motion m = m0;
-        if (m.comp == 0 || m.kind == gcode::MotionKind::Dwell) {
-            if (haveLast && m.kind != gcode::MotionKind::Dwell)
-                m.from = Vec3{last[0], last[1], last[2]};
-            out.push_back(m);
-            haveLast = false;
+    if (line.size() == 1)
+        return dist(p, line.front());
+    double best = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 1; i < line.size(); ++i)
+        best = std::min(best, segmentDistance(p, line[i - 1], line[i]));
+    return best;
+}
+
+// Points along a polyline: its corners and a quarter, a half and three quarters of each piece.
+std::vector<P3> polylineSamples(const std::vector<P3>& line)
+{
+    std::vector<P3> out(line.begin(), line.end());
+    for (std::size_t i = 1; i < line.size(); ++i)
+        for (const double t : {0.25, 0.5, 0.75})
+            out.push_back(P3{line[i - 1][0] + (line[i][0] - line[i - 1][0]) * t,
+                             line[i - 1][1] + (line[i][1] - line[i - 1][1]) * t,
+                             line[i - 1][2] + (line[i][2] - line[i - 1][2]) * t});
+    return out;
+}
+
+// A toolpath moved by (dx, dy) mm (a part of a setup on work offsets of its own, placed for the simulation).
+std::shared_ptr<const cam::Toolpath> shifted(const std::shared_ptr<const cam::Toolpath>& path, Nm dx, Nm dy)
+{
+    if (!path || (dx == 0 && dy == 0))
+        return path;
+    auto out = std::make_shared<cam::Toolpath>(*path);
+    out->startX += dx;
+    out->startY += dy;
+    for (cam::Move& m : out->moves) {
+        if (m.kind == cam::MoveKind::Dwell || m.kind == cam::MoveKind::CycleCancel)
             continue;
+        m.x += dx;
+        m.y += dy;
+        if (m.kind == cam::MoveKind::ArcCW || m.kind == cam::MoveKind::ArcCCW) {
+            m.i += dx;
+            m.j += dy;
         }
-        const double side = m.comp == 1 ? 1.0 : -1.0;
-        P3 s = p3(m.from), e = p3(m.to);
-        if (m.kind == gcode::MotionKind::ArcCW || m.kind == gcode::MotionKind::ArcCCW) {
-            if (m.plane != gcode::Plane::XY) {
-                out.push_back(m);
-                continue;
-            }
-            const P3 c = p3(m.centre);
-            const double rs = std::hypot(s[0] - c[0], s[1] - c[1]);
-            const double re = std::hypot(e[0] - c[0], e[1] - c[1]);
-            const bool ccw = m.kind == gcode::MotionKind::ArcCCW;
-            // Left of travel is toward the centre on a counter-clockwise arc.
-            const double dr = (ccw ? -1.0 : 1.0) * side * radius;
-            if (rs + dr <= 0 || re + dr <= 0) {
-                out.push_back(m);
-                continue;
-            }
-            const P3 s2{c[0] + (s[0] - c[0]) * (rs + dr) / rs, c[1] + (s[1] - c[1]) * (rs + dr) / rs, s[2]};
-            const P3 e2{c[0] + (e[0] - c[0]) * (re + dr) / re, c[1] + (e[1] - c[1]) * (re + dr) / re, e[2]};
-            if (haveLast && dist(last, s2) > 1e-9) {
-                gcode::Motion join = m;
-                join.kind = gcode::MotionKind::Linear;
-                join.from = Vec3{last[0], last[1], last[2]};
-                join.to = Vec3{s2[0], s2[1], s2[2]};
-                out.push_back(join);
-            }
-            m.from = Vec3{s2[0], s2[1], s2[2]};
-            m.to = Vec3{e2[0], e2[1], e2[2]};
-            out.push_back(m);
-            last = e2;
-            haveLast = true;
-            // The normal at the arc's end, for a move along Z after it.
-            const double ex = (e[0] - c[0]) / re, ey = (e[1] - c[1]) / re;
-            lastNormal = {ex * dr / radius, ey * dr / radius};
-            continue;
-        }
-        const double dx = e[0] - s[0], dy = e[1] - s[1];
-        const double len = std::hypot(dx, dy);
-        std::array<double, 2> normal = lastNormal;
-        if (len > 1e-9)
-            normal = {-dy / len * side, dx / len * side}; // left of travel times the side
-        const P3 s2{s[0] + normal[0] * radius, s[1] + normal[1] * radius, s[2]};
-        const P3 e2{e[0] + normal[0] * radius, e[1] + normal[1] * radius, e[2]};
-        if (!haveLast) {
-            m.to = Vec3{e2[0], e2[1], e2[2]}; // switched on: from the programmed point to the offset end
-        } else {
-            // An inside corner: the two offset lines cross; both stop at the crossing, as the control's do.
-            gcode::Motion& prev = out.back();
-            bool trimmed = false;
-            if (prev.kind == gcode::MotionKind::Linear && prev.comp != 0 && len > 1e-9) {
-                const P3 a = p3(prev.from);
-                const double ux = last[0] - a[0], uy = last[1] - a[1];
-                const double vx = e2[0] - s2[0], vy = e2[1] - s2[1];
-                const double den = ux * vy - uy * vx;
-                if (std::abs(den) > 1e-12) {
-                    const double tp = ((s2[0] - a[0]) * vy - (s2[1] - a[1]) * vx) / den;
-                    const double tc = ((s2[0] - a[0]) * uy - (s2[1] - a[1]) * ux) / den;
-                    if (tp > 0 && tp <= 1 + 1e-9 && tc >= -1e-9 && tc < 1) {
-                        const P3 x{a[0] + ux * tp, a[1] + uy * tp, last[2]};
-                        prev.to = Vec3{x[0], x[1], x[2]};
-                        m.from = Vec3{x[0], x[1], s2[2]};
-                        m.to = Vec3{e2[0], e2[1], e2[2]};
-                        trimmed = true;
-                    }
-                }
-            }
-            if (!trimmed) {
-                if (dist(last, s2) > 1e-9) { // an outside corner: joined straight
-                    gcode::Motion join = m;
-                    join.from = Vec3{last[0], last[1], last[2]};
-                    join.to = Vec3{s2[0], s2[1], s2[2]};
-                    out.push_back(join);
-                }
-                m.from = Vec3{s2[0], s2[1], s2[2]};
-                m.to = Vec3{e2[0], e2[1], e2[2]};
-            }
-        }
-        out.push_back(m);
-        last = e2;
-        lastNormal = normal;
-        haveLast = true;
     }
     return out;
 }
+
+} // namespace
 
 namespace {
 
@@ -347,6 +286,26 @@ Result<Report> verify(const cam_post::Posted& posted, const doc::DocStatePtr& st
         sectionOfMotion[k] = current;
     }
 
+    // The setup and its machine: how rapids move (cam_control_motion.h).
+    const cam::Setup* setup = nullptr;
+    lib::MachineDef machine;
+    if (state && state->cam) {
+        for (const cam::Setup& su : state->cam->setups)
+            if (su.id == posted.setup)
+                setup = &su;
+        if (setup != nullptr) {
+            const auto mc = state->cam->machines.find(setup->machine);
+            if (mc != state->cam->machines.end())
+                machine = mc->second.item;
+        }
+    }
+    bool rapidKnown = false;
+    const cam_control::RapidMode rapidMode = cam_control::rapidModeOf(machine, &rapidKnown);
+    report.rapidMode = rapidMode == cam_control::RapidMode::Straight ? "straight" : "dogleg";
+    report.rapidModeKnown = rapidKnown;
+    report.cornerStyle =
+        cam_control::cornerStyleOf(posted.info.dialect) == cam_control::CornerStyle::Arc ? "arc" : "fanuc";
+
     // ---- comparison ----
     for (std::size_t s = 0; s < sectionCount; ++s) {
         SectionResult sr;
@@ -412,6 +371,33 @@ Result<Report> verify(const cam_post::Posted& posted, const doc::DocStatePtr& st
                             dev = std::max(dev, d);
                         }
                     }
+                } else if (mv.kind == cam::MoveKind::Rapid && m != 0 && m + 1 != tp->moves.size()) {
+                    // A rapid along its length, both as the machine moves on G0 (dogleg or straight). A section's
+                    // first and last moves take the lines before and after its moves too (tool change, home), so
+                    // they are compared by their ends only.
+                    std::vector<P3> irPath;
+                    for (const auto& q : cam_control::rapidPath(start, end, machine, rapidMode))
+                        irPath.push_back(q);
+                    std::vector<std::vector<P3>> readPaths;
+                    for (const std::size_t k : ks) {
+                        const gcode::Motion& rm = program.motions[k];
+                        if (rm.kind != gcode::MotionKind::Rapid)
+                            continue;
+                        std::vector<P3> rp;
+                        for (const auto& q : cam_control::rapidPath(p3(rm.from), p3(rm.to), machine, rapidMode))
+                            rp.push_back(q);
+                        for (const P3& q : polylineSamples(rp))
+                            dev = std::max(dev, polylineDistance(q, irPath));
+                        readPaths.push_back(std::move(rp));
+                    }
+                    if (!readPaths.empty()) {
+                        for (const P3& q : polylineSamples(irPath)) {
+                            double d = std::numeric_limits<double>::infinity();
+                            for (const auto& rp : readPaths)
+                                d = std::min(d, polylineDistance(q, rp));
+                            dev = std::max(dev, d);
+                        }
+                    }
                 }
             }
             if (dev > sr.maxDeviationMm)
@@ -431,47 +417,57 @@ Result<Report> verify(const cam_post::Posted& posted, const doc::DocStatePtr& st
     }
     report.firstDifferingText = lineOf(text, report.firstDifferingLine);
 
+    if (!report.rapidModeKnown)
+        report.notes.push_back("The machine definition does not say how its rapids move (control.rapidMode): dogleg "
+                               "assumed for the rapids");
+
     // ---- simulation ----
-    if (!options.simulate || !state || !build || !state->cam)
+    if (!options.simulate || !state || !build || !state->cam || setup == nullptr)
         return report;
-    const cam::CamState& cam = *state->cam;
+    // Every part: each section's read motions as a toolpath (with G41/G42 kept on its moves), and the toolpath it was
+    // posted from, both placed where the part is for the simulation (a pattern's parts are already moved in the
+    // program; a part on a work offset of its own is placed by its view position).
+    const std::vector<cam::PartInstance> parts = cam::partInstances(*setup);
     std::vector<std::shared_ptr<const cam::Toolpath>> readPaths, postedPaths;
     std::vector<std::size_t> simSections;
     for (std::size_t s = 0; s < sectionCount; ++s) {
-        if (s < posted.sectionParts.size() && posted.sectionParts[s] != 0)
+        if (!posted.sectionToolpaths[s])
             continue;
-        const OperationId opId = posted.sectionOps[s];
-        const auto op = cam.operations.find(opId);
-        double radius = 0;
-        if (op != cam.operations.end() &&
-            op->second.paramsJson.find("\"compensation\":\"wear\"") == std::string::npos) {
-            const auto tool = cam.tools.find(op->second.tool.tool);
-            if (tool != cam.tools.end())
-                radius = tool->second.item.diameter / 2;
+        const std::size_t part = s < posted.sectionParts.size() ? posted.sectionParts[s] : 0;
+        Nm dx = 0, dy = 0;
+        if (part < parts.size() && !parts[part].translated) {
+            dx = parts[part].dx;
+            dy = parts[part].dy;
         }
         std::vector<gcode::Motion> mine;
         for (std::size_t k = 0; k < program.motions.size(); ++k)
             if (sectionOfMotion[k] == s)
                 mine.push_back(program.motions[k]);
         gcode::Program sub;
-        sub.motions = compensated(mine, radius);
+        sub.motions = std::move(mine);
         auto tp = std::make_shared<cam::Toolpath>(nc_program::toolpathOf(sub));
-        tp->operation = opId;
+        tp->operation = posted.sectionOps[s];
         tp->inputHash = posted.sectionInputs[s];
-        readPaths.push_back(std::move(tp));
-        postedPaths.push_back(posted.sectionToolpaths[s]);
+        readPaths.push_back(shifted(tp, dx, dy));
+        postedPaths.push_back(shifted(posted.sectionToolpaths[s], dx, dy));
         simSections.push_back(s);
     }
     if (readPaths.empty())
         return report;
     cam_sim::ProgramOptions po;
     po.startStock = options.startStock.get();
+    po.parts = true;
+    po.laidOut = true;
+    po.controlCompensation = true;
+    po.compensationDialect = posted.info.dialect;
+    po.machineRapids = true;
     auto readProgram = cam_sim::buildSimProgram(state, build, posted.setup, readPaths, po, ctx);
     if (!readProgram)
         return tl::unexpected(readProgram.error());
     auto postedProgram = cam_sim::buildSimProgram(state, build, posted.setup, postedPaths, po, ctx);
     if (!postedProgram)
         return tl::unexpected(postedProgram.error());
+    report.partsSimulated = parts.size();
     auto simulator = sim::makeSimulator(jobs, nullptr);
     auto readEvents = simulator->verifyFast(readProgram->program, ctx);
     if (!readEvents)
@@ -494,9 +490,6 @@ Result<Report> verify(const cam_post::Posted& posted, const doc::DocStatePtr& st
         report.events.push_back(std::move(ev));
     }
     report.simulated = true;
-    if (posted.sectionParts.size() == sectionCount &&
-        std::any_of(posted.sectionParts.begin(), posted.sectionParts.end(), [](std::size_t p) { return p != 0; }))
-        report.notes.push_back("The simulation runs the first part only; the other parts are compared, not simulated");
     return report;
 }
 
@@ -519,8 +512,12 @@ std::string reportText(const Report& report, double toleranceMm)
             << " not understood\n";
     for (const std::string& i : report.readerIssues)
         out << "  " << i << "\n";
+    out << "Rapids compared as " << report.rapidMode << " moves; cutter compensation simulated with "
+        << (report.cornerStyle == "arc" ? "arcs" : "FANUC-style corners") << " at outside corners\n";
     if (report.simulated) {
-        out << report.events.size() << " simulation events, " << report.newEvents << " not among the toolpaths' own\n";
+        out << report.events.size() << " simulation events over " << report.partsSimulated
+            << (report.partsSimulated == 1 ? " part, " : " parts, ") << report.newEvents
+            << " not among the toolpaths' own\n";
         for (const Event& e : report.events)
             if (e.isNew)
                 out << "  new: " << e.section << ": " << e.event.message << "\n";
