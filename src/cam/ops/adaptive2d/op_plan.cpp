@@ -1079,8 +1079,18 @@ private:
                     }
                     RAY_A2D_ASSIGN(zone, geom2d::offset(worth, 2 * r_ + rest::kThinNm + rest::kKeepMarginNm, ctx_));
                     RAY_A2D_ASSIGN(ein.regions, geom2d::intersect(ein.regions, zone, ctx_));
-                    RAY_A2D_ASSIGN(ein.stock, geom2d::unite(*left, grownPart, ctx_));
-                    RAY_A2D_ASSIGN(ein.cleared, geom2d::subtract(box_, ein.stock, ctx_));
+                    if (p_.rest.mode == rest::Mode::Tool) {
+                        // "tool" (op.h REST MACHINING): what the larger tool cleared is not proven, so it only says
+                        // where to cut; the engine and linking take the zone as material (the slices', or the box).
+                        const Regions* m = materialAt(z);
+                        RAY_A2D_ASSIGN(ein.stock, geom2d::unite(m != nullptr ? *m : box_, grownPart, ctx_));
+                        if (m != nullptr) {
+                            RAY_A2D_ASSIGN(ein.cleared, geom2d::subtract(box_, ein.stock, ctx_));
+                        }
+                    } else {
+                        RAY_A2D_ASSIGN(ein.stock, geom2d::unite(*left, grownPart, ctx_));
+                        RAY_A2D_ASSIGN(ein.cleared, geom2d::subtract(box_, ein.stock, ctx_));
+                    }
                 } else if (const Regions* m = materialAt(z)) {
                     RAY_A2D_ASSIGN(ein.stock, geom2d::unite(*m, grownPart, ctx_));
                     RAY_A2D_ASSIGN(ein.cleared, geom2d::subtract(box_, ein.stock, ctx_));
@@ -1168,7 +1178,7 @@ private:
 
     // Rest machining (op.h REST MACHINING, rest.h THE MATERIAL LEFT): the material left at depth d of area a, or
     // nullopt when nothing is known of it (rest off; "previous" with no slice at or below the depth: the type as
-    // without rest). "tool" also tells linking what the earlier tool cleared there.
+    // without rest). "tool": only where to cut; linking is not told the earlier tool cleared anything (not proven).
     Result<std::optional<Regions>> restLeft(const Area& a, std::size_t d)
     {
         const Nm z = a.depths[d];
@@ -1182,9 +1192,6 @@ private:
         Regions cleared, left;
         RAY_A2D_ASSIGN(cleared, rest::toolCleared(a.region[d], p_.rest, stockWall_, ctx_));
         RAY_A2D_ASSIGN(left, geom2d::subtract(m != nullptr ? *m : box_, cleared, ctx_));
-        if (!cleared.empty()) {
-            plan_.stock.cleared.push_back(link::Cleared{z, std::move(cleared)});
-        }
         return std::optional<Regions>{std::move(left)};
     }
 

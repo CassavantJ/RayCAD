@@ -86,11 +86,11 @@
 // levels hold inside each, so a corner is cut ring after ring and depth after depth before the next; the wall
 // finishing passes then come after all of it (sequence 1). maxStayDown is at least 16 r (8 D): linking tests every
 // stay-down link. A depth with nothing worth cutting has no rings. Linking is told what is free: Stock::cleared from
-// the slices (the box less the material at each listed Z and above) and, for "tool", what the larger tool cleared at
-// each depth. The wall finishing passes are kept whole (the skin they cut is below what the rest model resolves).
-// Nothing worth cutting anywhere: a warning, and the toolpath has only the wall finishing passes, or no moves at all
-// (starting at the clearance height). The coverage check and the narrow-area warning are those of the whole rings, as
-// before.
+// the slices (the box less the material at each listed Z and above), never what the larger tool of "tool" cleared
+// (that only says where to cut: it is not proven, so its passes are entered as in stock). The wall finishing passes
+// are kept whole (the skin they cut is below what the rest model resolves). Nothing worth cutting anywhere: a warning,
+// and the toolpath has only the wall finishing passes, or no moves at all (starting at the clearance height). The
+// coverage check and the narrow-area warning are those of the whole rings, as before.
 // CHECKS (refusals name the cause): the tool (a flat or bull nose end mill with a diameter, a corner radius under its
 // radius, flutes at least the stepdown, a shank no wider than the cut unless the pocket is shallower than the
 // shoulder or the end of a neck the tool states (after M3; a neck wider than the cut counts from the flutes' top), a

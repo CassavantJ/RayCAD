@@ -1298,7 +1298,7 @@ private:
     // Where the tool centre must come for a ring's stretch to be kept at depth d of the pocket: within r + kThinNm +
     // kKeepMarginNm of what is worth cutting there, grown by half a sample step (rest.h keptStretches); empty when
     // nothing is; nullopt when nothing is known of what is left (rest off; "previous" with no slice at or below the
-    // depth): every ring whole, as without rest. "tool" also tells linking what the earlier tool cleared there.
+    // depth): every ring whole, as without rest. "tool" does not tell linking what the earlier tool cleared there.
     Result<std::optional<Regions>> restZone(const Pocket& pk, std::size_t d)
     {
         const Nm z = pk.depths[d];
@@ -1309,10 +1309,9 @@ private:
         } else if (p_.rest.mode == rest::Mode::Tool) {
             Regions cleared;
             RAY_P2D_ASSIGN(cleared, rest::toolCleared(pk.region[d], p_.rest, stockWall_ + wallAllowance_, ctx_));
+            // Only where to cut: linking is not told the earlier tool cleared anything (not proven; pocket2d.h REST
+            // MACHINING).
             RAY_P2D_ASSIGN(left, geom2d::subtract(m != nullptr ? *m : box_, cleared, ctx_));
-            if (!cleared.empty()) {
-                restCleared_.push_back(link::Cleared{z, std::move(cleared)});
-            }
         } else {
             return std::optional<Regions>{};
         }

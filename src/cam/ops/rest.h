@@ -23,7 +23,10 @@
 //               is credited with its centre's room only. ASSUMED, as the schema says: the earlier tool roughed this
 //               area down to this operation's floors, leaving no more stock on walls and floors than this one does,
 //               and cleared everything its tool fits into (an offset pocket with a stepover above its radius can leave
-//               cusps that this does not see). The engine's "previous" assumes nothing; prefer it.
+//               cusps that this does not see). The engine's "previous" assumes nothing; prefer it. Since "tool" is
+//               assumed, not proven, it only decides WHERE a type cuts: the types take their zones as material (the
+//               slices', or the box) for entries, engagement and linking, and never tell linking the earlier tool
+//               cleared anything (each type's header). If it did not clear what is assumed, that is left uncut.
 // The part's own material is added by each type as before (it is material whatever the slices say).
 //
 // WHAT IS WORTH CUTTING (worthCutting): the material left inside what the tool can reach at the depth (the room of its
@@ -32,6 +35,14 @@
 // it as material (link::Stock::cleared is the box less the material left, never less the worth-cutting part). A depth
 // with nothing worth cutting is not cut; an operation with nothing worth cutting at any depth gives an empty toolpath
 // (no moves, starting at the clearance height) with a warning, never an error.
+// AIR IN "previous" (measured, not removed): the slices stand up to a cell beyond the walls the earlier tool cut (its
+// columns, then the growth by a cell: up to 0.5 mm at kCarriedStockCellMm, and the cells' staircase along a wall that
+// runs across the grid), so that skin can be wider than 2 kThinNm, count as worth cutting, and the rest runs along the
+// walls in air. Measured on rest3d_engine_test.cpp's pocket (a 16 mm adaptive3d rough, then a 6 mm rest): 101 mm of the
+// 216 mm of straight cutting moves run along the walls away from the corners, in air (the whole rest cuts 324 mm
+// against 3896 mm without rest). Not reduced: a larger kThinNm would also leave real thin material uncut (the corner a
+// tool 2 mm smaller leaves is about 0.4 mm thick), and shrinking the slices would take material the tool may hit as
+// gone.
 //
 // HOW EACH TYPE USES IT:
 //   adaptive2d  the engine's regions are the area at the depth cut to the zone within 2 r + kThinNm + kKeepMarginNm
