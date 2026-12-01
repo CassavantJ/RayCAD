@@ -261,7 +261,7 @@ constexpr CommandText kCommandTexts[] = {
      "Drawing"},
     {"drawing.annotation.add", "Add Dimension",
      "Adds a dimension, note, hole callout, datum, feature control frame or other annotation to a view", "Drawing"},
-    {"drawing.annotation.edit", "Edit Dimension", "Replaces a dimension or annotation with an edited one", "Drawing"},
+    {"drawing.annotation.edit", "Edit Drawing Annotation", "Replaces a dimension or annotation with an edited one", "Drawing"},
     {"drawing.annotation.remove", "Delete Dimensions", "Deletes dimensions and annotations from a drawing", "Drawing"},
     {"drawing.annotation.move", "Move Dimension Text", "Moves the text of a dimension or annotation", "Drawing"},
     // T-057: several CAM commands as one undo step (applying a template set).

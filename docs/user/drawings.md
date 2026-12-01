@@ -116,7 +116,7 @@ command palette. Their keys work while a drawing is open:
 
 | Tool | Key | What you pick |
 | --- | --- | --- |
-| Smart Dimension | D | A circle (diameter), an arc (radius), a line (its length), two lines that cross (the angle) or two points (the distance), then where the text goes |
+| Smart Dimension (Drawing Dimension in the command palette) | D | A circle (diameter), an arc (radius), a line (its length), two lines that cross (the angle) or two points (the distance), then where the text goes |
 | Horizontal, Vertical, Aligned | H, V, A | A line, or two points, then the text |
 | Diameter, Radius | Shift+D, R | A circle or an arc, then the text |
 | Angle | Shift+A | Two lines, then the text (the angle is the one on the side of the text) |
