@@ -144,3 +144,15 @@ property), cycle P in the same unit, `M29 S<rpm>` alone before G84/G74, the next
 ## Review record
 
 (empty: no program from this post has been run on a control yet)
+
+## Fine boring and back boring (feature gap 10, not reviewed)
+
+Added after the review above; no machinist has checked these blocks. The drilling operation's cycles "Fine bore" and
+"Back bore" reach the post as the cycle kinds `fineBore` and `backBore` (post_api.d.ts). The shift Q is a positive
+amount; its direction is set on the control, not in the program, so the boring bar must be set to match and the first
+hole proved single block. The backplot and the simulation leave the shift out; the simulation does not check a back
+bore's passes through the hole.
+| Cycle | Output (first hole of a run) | Source |
+|---|---|---|
+| Fine bore | `G17 G99 G76 X.. Y.. Z<bottom> R<R plane> Q<shift> P<dwell> F..` (P in dwellUnits) | FANUC-compatible EIA/ISO form; the Mazak EIA/ISO manual was not read: unverified |
+| Back bore | `G17 G98 G87 X.. Y.. Z<top of the cut> R<start below the part> Q<shift> P<dwell> F..` | as above, unverified |

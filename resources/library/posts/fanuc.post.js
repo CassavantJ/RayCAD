@@ -35,7 +35,7 @@
 //
 // G AND M WORDS THIS POST CAN WRITE (for the independent G-code reader, T-043)
 //  G0 G1 G2 G3 G4 G17 G18 G19 G20 G21 G28 G40 G41 G42 G43 G49 G53 G54..G59 G54.1 G73 G74 G80 G81 G82 G83 G84 G85 G89
-//  G90 G91 G94 G98 G99; M3 M4 M5 M6 M29 M30 and the coolant codes of property coolantCodes (default M7 M8 M9),
+//  G76 G87 (feature gap 10) G90 G91 G94 G98 G99; M3 M4 M5 M6 M29 M30 and the coolant codes of property coolantCodes (default M7 M8 M9),
 //  M1 with optionalStop. Other words: N O T S F H D X Y Z I J K R Q P, comments in ( ), "%" at start and end.
 
 "use strict";
@@ -130,7 +130,7 @@ definePost({
     // IJK arcs up to a full circle: with I, J, K a block whose end point equals its start point is a full circle
     // [F1, unverified: "Circular interpolation G02/G03"; agrees with N 3.5.3.2].
     maxArcDegrees: 360,
-    cannedCycles: ["drill", "peck", "chipBreak", "tap", "bore", "ream"],
+    cannedCycles: ["drill", "peck", "chipBreak", "tap", "bore", "ream", "fineBore", "backBore"],
     rigidTap: true,
     cutterComp: true,
     arcPlanes: ["XY", "XZ", "YZ"],
@@ -285,18 +285,27 @@ definePost({
         this.maxRpm + " rpm");
     }
     const tapRigid = t.type === "tap" && this.tapping === "rigidM29";
+    // Gap 6: the work offset of this section's part (the setup's own when it has one part).
+    this.wcs = this.wcsCode(section.workOffset, out);
     out.comment(section.name);
-    if (section.toolChanged || !this.toolLoaded) {
-      if (!this.toolLoaded) {
+    const changeTool = section.toolChanged || !this.toolLoaded;
+    if (changeTool || section.workOffsetChanged) {
+      if (!changeTool) {
+        // Gap 6: the next part at another work offset with the same tool. onSectionEnd took Z up and stopped the
+        // spindle as for a tool change; every mode is restated below as after one, with the new offset.
+        out.comment("Work offset " + this.wcs);
+      } else if (!this.toolLoaded) {
         // The first tool change: Z is wherever the last program or the operator left it.
         this.retract(p.toolChangeRetract, out);
       } else if (p.optionalStop) {
         out.block("M1");
       }
-      // Tool change [F1, unverified: builder's M6 macro]: T and M6 in one block, the next tool pre-selected.
-      out.comment("T" + t.number + " " + t.description + (t.holderDescription !== "" ? " in " + t.holderDescription : ""));
-      out.block("T" + t.number, "M6");
-      if (p.toolPreselect && section.nextTool !== null) out.block("T" + section.nextTool.number);
+      if (changeTool) {
+        // Tool change [F1, unverified: builder's M6 macro]: T and M6 in one block, the next tool pre-selected.
+        out.comment("T" + t.number + " " + t.description + (t.holderDescription !== "" ? " in " + t.holderDescription : ""));
+        out.block("T" + t.number, "M6");
+        if (p.toolPreselect && section.nextTool !== null) out.block("T" + section.nextTool.number);
+      }
       this.toolLoaded = true;
       this.spindle = null;
       this.h = null;
@@ -407,14 +416,16 @@ definePost({
     }
     const next = ctx.sections[section.index + 1];
     const last = next === undefined;
-    if (!last && !next.toolChanged) return;
+    if (!last && !next.toolChanged && !next.workOffsetChanged) return;
     const p = ctx.properties;
     // Up to the higher of this operation's clearance plane and the next one's before the retract: a reference return
     // may move X and Y too (see retract), and the next operation's plane is the height its tool travels at.
     if (!last && next.clearanceZ > this.clearanceZ) this.clearanceZ = next.clearanceZ;
     // Tool change or program end: Z up first (unless toolChangeRetract is none: the builder's M6 macro retracts),
-    // then spindle and coolant off [F1, unverified].
-    this.retract(last ? p.endRetract : p.toolChangeRetract, out);
+    // then spindle and coolant off [F1, unverified]. Gap 6: a work offset change without a tool change has no M6 to
+    // take Z up, so it retracts as the program end does when toolChangeRetract is none.
+    const offsetOnly = !last && !next.toolChanged;
+    this.retract(last || (offsetOnly && p.toolChangeRetract === "none") ? p.endRetract : p.toolChangeRetract, out);
     out.block("M5");
     this.spindle = null;
     this.coolantOff(out);
@@ -563,13 +574,31 @@ definePost({
       case "tap": code = c.leftHand ? "G74" : "G84"; dwellWord = dwellMs; break;
       case "bore":
       case "ream": code = c.dwellSeconds > 0 ? "G89" : "G85"; dwellWord = dwellMs; break;
+      // Feature gap 10. G76 fine boring and G87 back boring, "G76 X Y Z R Q P F" and "G87 X Y Z R Q P F": Q is the
+      // shift after the oriented spindle stop, a positive amount whose direction is set by parameter (No. 5101, RD1
+      // and RD2) [F1, unverified: 'Canned cycles', fine boring and back boring]. For G87, R is the low start point
+      // under the part and Z the top of the cut; it returns to the initial level only (G98).
+      case "fineBore":
+      case "backBore":
+        code = c.kind === "fineBore" ? "G76" : "G87";
+        if (!(c.peck > 0)) out.fail(name + ": " + code + " needs a shift (Q) greater than 0");
+        peckWord = out.word("Q", c.peck);
+        dwellWord = dwellMs;
+        if (c.first) {
+          this.warnOnce(out, name + ": " + code + " needs the spindle orientation function, and shifts the tool by Q in " +
+            "the direction parameter 5101 (RD1, RD2) sets [F1, unverified]: set the boring bar so its tip points away " +
+            "from that direction after the oriented stop, and prove the first hole single block");
+        }
+        break;
     }
     if (c.kind === "tap") {
       this.checkTap(c, name, out);
     } else {
       this.needSpindle("drilling cycle", out);
     }
-    const words = { Z: out.word("Z", c.bottom), R: out.word("R", c.retract), Q: peckWord, P: dwellWord };
+    const words = c.kind === "backBore"
+      ? { Z: out.word("Z", c.top), R: out.word("R", c.bottom), Q: peckWord, P: dwellWord }
+      : { Z: out.word("Z", c.bottom), R: out.word("R", c.retract), Q: peckWord, P: dwellWord };
     // A G98 hole after G99 holes of the same run. FANUC's G98 returns to the initial level, the Z where the cycle
     // started [F1, unverified]; as the manual could not be read, the post does not rely on it: the run is ended, Z
     // goes up to the clearance and the cycle starts again there, which gives the clearance on any reading of G98

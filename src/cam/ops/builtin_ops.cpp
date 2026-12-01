@@ -4,7 +4,8 @@
 #include "drill.h"
 #include "engrave.h" // T-056
 #include "face.h"
-#include "threadmill.h" // T-056
+#include "helicalbore.h" // feature gap 10
+#include "threadmill.h"  // T-056
 // T-055: slot and chamfer2d
 #include "adaptive2d/op.h" // T-061
 #include "adaptive3d/op.h" // gap B3
@@ -17,10 +18,11 @@ namespace ray::cam {
 void registerBuiltinOperationTypes(OperationRegistry& registry)
 {
     registry.add(ops::makeDrillOperationType());
-    registry.add(ops::makeEngraveOperationType());    // T-056
-    registry.add(ops::makeThreadmillOperationType()); // T-056
-    registry.add(ops::makeFaceOperationType());       // T-052
-    registry.add(ops::makeContour2dOperationType());  // "contour2d" (T-053)
+    registry.add(ops::makeEngraveOperationType());     // T-056
+    registry.add(ops::makeThreadmillOperationType());  // T-056
+    registry.add(ops::makeHelicalBoreOperationType()); // feature gap 10: "Bore (helical)"
+    registry.add(ops::makeFaceOperationType());        // T-052
+    registry.add(ops::makeContour2dOperationType());   // "contour2d" (T-053)
     // T-055: slot and chamfer2d
     registry.add(ops::makeSlotOperationType());
     registry.add(ops::makeChamfer2dOperationType());

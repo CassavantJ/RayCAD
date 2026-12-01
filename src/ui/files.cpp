@@ -4,6 +4,8 @@
 #include "session.h"
 #include "session_recovery.h"
 
+#include <ray_api/sketch_edit.h>
+
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -26,7 +28,7 @@ Kind kindOf(const QString& path)
     if (suffix == QLatin1String("raycad"))
         return Kind::Document;
     if (suffix == QLatin1String("step") || suffix == QLatin1String("stp") || suffix == QLatin1String("p21") ||
-        suffix == QLatin1String("iges") || suffix == QLatin1String("igs"))
+        suffix == QLatin1String("iges") || suffix == QLatin1String("igs") || suffix == QLatin1String("dxf"))
         return Kind::Import;
     return Kind::Unknown;
 }
@@ -62,6 +64,8 @@ QString exportSuffix(const QString& kind)
         return QStringLiteral(".igs");
     if (kind == QLatin1String("stl"))
         return QStringLiteral(".stl");
+    if (kind == QLatin1String("dxf"))
+        return QStringLiteral(".dxf");
     return QStringLiteral(".step");
 }
 
@@ -119,14 +123,18 @@ bool Files::available() const
 
 QStringList Files::openFilters() const
 {
-    return {tr("RayCAD, STEP and IGES files (*.raycad *.step *.stp *.p21 *.iges *.igs)"),
-            tr("RayCAD documents (*.raycad)"), tr("STEP files (*.step *.stp *.p21)"), tr("IGES files (*.iges *.igs)"),
+    return {tr("RayCAD, STEP, IGES and DXF files (*.raycad *.step *.stp *.p21 *.iges *.igs *.dxf)"),
+            tr("RayCAD documents (*.raycad)"),
+            tr("STEP files (*.step *.stp *.p21)"),
+            tr("IGES files (*.iges *.igs)"),
+            tr("DXF drawings (*.dxf)"),
             tr("All files (*)")};
 }
 
 QStringList Files::importFilters() const
 {
-    return {tr("STEP and IGES files (*.step *.stp *.p21 *.iges *.igs)"), tr("All files (*)")};
+    return {tr("STEP, IGES and DXF files (*.step *.stp *.p21 *.iges *.igs *.dxf)"), tr("DXF drawings (*.dxf)"),
+            tr("All files (*)")};
 }
 
 QStringList Files::documentFilters() const
@@ -140,7 +148,16 @@ QStringList Files::exportFilters(const QString& kind) const
         return {tr("IGES files (*.igs *.iges)")};
     if (kind == QLatin1String("stl"))
         return {tr("STL files (*.stl)")};
+    if (kind == QLatin1String("dxf"))
+        return {tr("DXF drawings (*.dxf)")};
     return {tr("STEP files (*.step *.stp)")};
+}
+
+void Files::setSketchHooks(std::function<bool(const QString&)> intoSketch,
+                           std::function<std::optional<FeatureId>()> sketchToExport)
+{
+    intoSketch_ = std::move(intoSketch);
+    sketchToExport_ = std::move(sketchToExport);
 }
 
 void Files::setUseNativeDialogs(bool on)
@@ -588,9 +605,13 @@ void Files::importFile(const QString& pathOrUrl)
         return;
     }
     if (kindOf(path) != Kind::Import) {
-        showError(tr("%1 is not a STEP or IGES file.").arg(QFileInfo(path).fileName()));
+        showError(tr("%1 is not a STEP, IGES or DXF file.").arg(QFileInfo(path).fileName()));
         return;
     }
+    // A DXF drawing goes into the sketch being edited; otherwise it becomes a new sketch on the XY plane.
+    if (QFileInfo(path).suffix().compare(QLatin1String("dxf"), Qt::CaseInsensitive) == 0 && intoSketch_ &&
+        intoSketch_(path))
+        return;
     importChain(od->id, {path});
 }
 
@@ -602,6 +623,21 @@ void Files::requestExport(const QString& kind)
         return;
     }
     const QUrl folder = od->path.empty() ? QUrl() : QUrl::fromLocalFile(QFileInfo(fromUtf8(od->path)).path());
+    if (kind == QLatin1String("dxf")) {
+        const std::optional<FeatureId> sketch = sketchToExport_ ? sketchToExport_() : std::nullopt;
+        if (!sketch) {
+            showError(tr("Edit or select a sketch to export it as DXF."));
+            return;
+        }
+        QString name = fromUtf8(od->title);
+        const doc::DocStatePtr state = od->document->state();
+        for (const doc::Feature& f : state->features) {
+            if (f.id == *sketch)
+                name = fromUtf8(f.name);
+        }
+        emit exportDialogRequested(kind, name + exportSuffix(kind), folder);
+        return;
+    }
     emit exportDialogRequested(kind, fromUtf8(od->title) + exportSuffix(kind), folder);
 }
 
@@ -614,6 +650,22 @@ void Files::exportTo(const QString& kind, const QString& pathOrUrl)
     QString path = localPath(pathOrUrl);
     if (QFileInfo(path).suffix().isEmpty())
         path += exportSuffix(kind);
+    if (kind == QLatin1String("dxf")) {
+        // A sketch is small: written here, at once (feature gap A1).
+        const std::optional<FeatureId> sketch = sketchToExport_ ? sketchToExport_() : std::nullopt;
+        const QString name = QFileInfo(path).fileName();
+        if (!sketch) {
+            showError(tr("Edit or select a sketch to export it as DXF."));
+            return;
+        }
+        if (auto st = api::sketch_edit::writeDxf(*od->document->state(), *sketch, toUtf8(path)); !st) {
+            showError(tr("Could not export %1: %2").arg(name, errorText(st.error())));
+            return;
+        }
+        setStatus(tr("Exported %1").arg(name));
+        emit exported(path);
+        return;
+    }
     QJsonObject args;
     args.insert(QStringLiteral("path"), path);
     args.insert(QStringLiteral("document"), fromUtf8(od->id));

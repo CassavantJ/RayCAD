@@ -53,9 +53,12 @@ QString latin1(std::string_view text)
 
 bool isLengthKey(const QString& key)
 {
-    static const QStringList keys = {QStringLiteral("xNeg"),     QStringLiteral("xPos"),   QStringLiteral("yNeg"),
-                                     QStringLiteral("yPos"),     QStringLiteral("zNeg"),   QStringLiteral("zPos"),
-                                     QStringLiteral("diameter"), QStringLiteral("length"), QStringLiteral("endOffset")};
+    static const QStringList keys = {QStringLiteral("xNeg"), QStringLiteral("xPos"), QStringLiteral("yNeg"),
+                                     QStringLiteral("yPos"), QStringLiteral("zNeg"), QStringLiteral("zPos"),
+                                     QStringLiteral("diameter"), QStringLiteral("length"), QStringLiteral("endOffset"),
+                                     // gap 6
+                                     QStringLiteral("partPitchX"), QStringLiteral("partPitchY"),
+                                     QStringLiteral("partSpacing")};
     return keys.contains(key);
 }
 
@@ -486,6 +489,16 @@ void SetupToolModel::defaults(const doc::DocState& state)
     values_[QStringLiteral("solidBody")] = QString();
     values_[QStringLiteral("origin")] = QStringLiteral("corner0");
     values_[QStringLiteral("workOffset")] = 1;
+    // Gap 6: one part; the other modes start from two parts.
+    values_[QStringLiteral("partsMode")] = QStringLiteral("single");
+    values_[QStringLiteral("partsOrder")] = QStringLiteral("byTool");
+    values_[QStringLiteral("partOffsets")] = QStringLiteral("G55");
+    values_[QStringLiteral("partCountX")] = 2;
+    values_[QStringLiteral("partCountY")] = 1;
+    values_[QStringLiteral("partPitchX")] = QString();
+    values_[QStringLiteral("partPitchY")] = QString();
+    values_[QStringLiteral("partSpacing")] = QString();
+    hadParts_ = false;
     values_[QStringLiteral("programNumber")] = QString::number(programNumber + 1);
     values_[QStringLiteral("flipX")] = false;
     values_[QStringLiteral("flipZ")] = false;
@@ -557,6 +570,28 @@ void SetupToolModel::loadSetup(const doc::DocState& state, const cam::Setup& s)
     }
     values_[QStringLiteral("origin")] = camui::originKey(s.wcs);
     values_[QStringLiteral("workOffset")] = s.wcs.workOffset;
+    // Gap 6: the parts.
+    {
+        const cam::PartInstances& p = s.parts;
+        hadParts_ = !p.single();
+        values_[QStringLiteral("partsMode")] = p.single() ? QStringLiteral("single")
+                                               : p.mode == cam::PartInstances::Mode::Pattern
+                                                   ? QStringLiteral("pattern")
+                                                   : QStringLiteral("offsets");
+        values_[QStringLiteral("partsOrder")] =
+            p.order == cam::PartInstances::Order::ByTool ? QStringLiteral("byTool") : QStringLiteral("byPart");
+        std::vector<int> offsets;
+        for (const cam::PartCopy& c : p.copies)
+            offsets.push_back(c.workOffset);
+        values_[QStringLiteral("partOffsets")] =
+            offsets.empty() ? QStringLiteral("G55") : camui::workOffsetsText(offsets);
+        values_[QStringLiteral("partCountX")] = p.mode == cam::PartInstances::Mode::Pattern ? p.countX : 2;
+        values_[QStringLiteral("partCountY")] = p.mode == cam::PartInstances::Mode::Pattern ? p.countY : 1;
+        values_[QStringLiteral("partPitchX")] = p.pitchX != 0 ? mm(p.pitchX) : QString();
+        values_[QStringLiteral("partPitchY")] = p.pitchY != 0 ? mm(p.pitchY) : QString();
+        values_[QStringLiteral("partSpacing")] =
+            !p.copies.empty() && p.copies.front().x != 0 ? mm(p.copies.front().x) : QString();
+    }
     values_[QStringLiteral("programNumber")] = QString::number(s.programNumber);
     values_[QStringLiteral("flipX")] = s.wcs.flipX;
     values_[QStringLiteral("flipZ")] = s.wcs.flipZ;
@@ -844,6 +879,13 @@ camui::SetupInput SetupToolModel::input() const
     in.fromSetup = values_.value(QStringLiteral("fromSetup")).toString(); // T-074
     in.origin = values_.value(QStringLiteral("origin")).toString();
     in.workOffset = values_.value(QStringLiteral("workOffset")).toInt();
+    // Gap 6: the parts.
+    in.partsMode = values_.value(QStringLiteral("partsMode")).toString();
+    in.partsOrder = values_.value(QStringLiteral("partsOrder")).toString();
+    in.partOffsets = values_.value(QStringLiteral("partOffsets")).toString();
+    in.partCountX = values_.value(QStringLiteral("partCountX")).toInt();
+    in.partCountY = values_.value(QStringLiteral("partCountY")).toInt();
+    in.clearParts = hadParts_;
     in.programNumber = values_.value(QStringLiteral("programNumber")).toString();
     in.zFace = zFace_;
     in.xEdge = xEdge_;
@@ -1435,6 +1477,7 @@ void SetupToolModel::updateWcs()
     wcsState_ = state;
     wcsBuild_ = build;
     wcsOffset_ = setup->wcs.workOffset;
+    wcsParts_ = cam::partInstances(*setup); // gap 6: a triad at every part
     IJobSystem* jobs = scene_ ? scene_->jobs() : nullptr;
     if (jobs == nullptr)
         return;
@@ -1501,8 +1544,23 @@ void SetupToolModel::resolveWcs(const doc::DocStatePtr& state, const doc::BuildR
             camui::triadGeometry(p.origin, p.x, p.y, p.z, camui::triadLength(p.resolved.stockBounds) * 0.5);
         const render::Token tokens[] = {render::Token::AxisX, render::Token::AxisY, render::Token::AxisZ};
         const char* keys[] = {"wcs.x", "wcs.y", "wcs.z"};
+        self->wcsLines_->clear(); // gap 6: as many triads as the setup has parts now
         for (std::size_t i = 0; i < 3; ++i)
             self->wcsLines_->set(QLatin1String(keys[i]), triad.segments[i], tokens[i], 2.0f);
+        // Gap 6: the zero of every other part that has a place of its own (a pattern, or an offset's view position).
+        const double len = camui::triadLength(p.resolved.stockBounds) * 0.5;
+        for (std::size_t k = 1; k < self->wcsParts_.size(); ++k) {
+            const cam::PartInstance& part = self->wcsParts_[k];
+            if (part.dx == 0 && part.dy == 0)
+                continue;
+            const double dx = toMm(part.dx), dy = toMm(part.dy);
+            const Vec3 at{p.origin.x + p.x.x * dx + p.y.x * dy, p.origin.y + p.x.y * dx + p.y.y * dy,
+                          p.origin.z + p.x.z * dx + p.y.z * dy};
+            const camui::Triad copy = camui::triadGeometry(at, p.x, p.y, p.z, len);
+            for (std::size_t i = 0; i < 3; ++i)
+                self->wcsLines_->set(QStringLiteral("wcs.%1.%2").arg(k).arg(QLatin1Char("xyz"[i])), copy.segments[i],
+                                     tokens[i], 2.0f);
+        }
         emit self->markersChanged();
     });
 }

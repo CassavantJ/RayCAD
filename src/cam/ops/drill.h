@@ -64,7 +64,10 @@ inline constexpr double kThreadDiameterTolMm = 0.01;       // tap and thread nom
 inline constexpr Nm kThreadPitchTolNm = 1000;              // tap and thread pitches match within 1 um
 inline constexpr double kHolderClearanceMm = 1.0;          // the holder stays this far above a hole's top
 
-enum class DrillCycle { Spot, Drill, Peck, ChipBreak, Tap, Bore, Ream };
+// FineBore (CycleFineBore, G76) and BackBore (CycleBackBore, G87 / Haas G77) added by feature gap 10, at the end: both
+// with a boring bar and a shift (param "shift", the cycle's Q in cyclePeck). BackBore needs a through hole: the tool
+// goes down through it to "backBoreBelow" under its exit and cuts UP "backBoreDepth" into it (cam.h "Canned cycles").
+enum class DrillCycle { Spot, Drill, Peck, ChipBreak, Tap, Bore, Ream, FineBore, BackBore };
 
 // The point length L of a tool (see DEPTH above), in nanometres.
 Nm pointLengthNm(double diameterMm, double tipAngleDeg, double tipDiameterMm);

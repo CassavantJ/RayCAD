@@ -30,6 +30,8 @@ add_library(ray_ui STATIC
     sketch/sketch_geom.cpp
     sketch/sketch_tools.h
     sketch/sketch_tools.cpp
+    sketch/sketch_pattern.h
+    sketch/sketch_pattern.cpp
     sketch/sketch_drag.h
     sketch/sketch_drag.cpp
     sketch/dimensions.h
@@ -155,7 +157,8 @@ set(RAY_UI_QML_FILES
     qml/cam/SetupSheetDialog.qml # T-076
     qml/cam/Fixtures.qml # T-077
     qml/cam/SimPanel.qml # T-074
-    qml/cam/Timeline.qml)
+    qml/cam/Timeline.qml
+    qml/cam/NcProgramView.qml) # feature gap 9
 qt_add_qml_module(ray_ui
     URI RayCad.Ui
     VERSION 1.0
@@ -236,6 +239,8 @@ qt_add_qml_module(ray_ui
         cam/fixtures_tool.cpp
         cam/sim_tool.h # T-074
         cam/sim_tool.cpp
+        cam/nc_program.h # feature gap 9: open, backplot and edit an outside NC program
+        cam/nc_program.cpp
     QML_FILES ${RAY_UI_QML_FILES}
     DEPENDENCIES
         QtQuick

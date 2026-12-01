@@ -18,6 +18,10 @@
 // always read it); capabilities.rigidTap removed: the host never acted on it (a post that still declares it is
 // accepted, and the value is only reported in PostInfo::caps); the comments of Section.clearanceZ, CycleMove.first,
 // ProgramContext.date, Writer.comment, Writer.axis and FormatSpec corrected.
+// Feature gap 10 (additions only): CycleKind "fineBore" (G76) and "backBore" (G87; Haas G77), with what CycleMove's
+// fields mean for them. The host never expands either into plain moves: a post that does not list one refuses it.
+// Gap 6 (several parts per setup): Section.workOffset, workOffsetChanged, part and partCount. Additive; a setup of one
+// part gives every section the setup's work offset, workOffsetChanged false and part 1 of 1.
 
 declare function definePost(post: PostDefinition): void;
 
@@ -70,7 +74,7 @@ type PropertySpec =
   | { type: "enum"; title: string; default: string; values: string[]; group?: string; description?: string }
   | { type: "string"; title: string; default: string; group?: string; description?: string };
 
-type CycleKind = "drill" | "peck" | "chipBreak" | "tap" | "bore" | "ream";
+type CycleKind = "drill" | "peck" | "chipBreak" | "tap" | "bore" | "ream" | "fineBore" | "backBore";
 type MoveRole = "cut" | "plunge" | "ramp" | "leadIn" | "leadOut" | "link" | "retract" | "approach";
 
 interface MoveXYZ { x: number; y: number; z: number; }      // output units (inch or mm), already converted by the host
@@ -96,6 +100,10 @@ interface CycleMove {
   // At a run's first hole the tool's Z is `clearance` (when it was higher, the host has already emitted rapids over
   // the hole and down to it), so the control's initial level is `clearance`. After each hole the tool is at
   // (x, y, return level).
+  // fineBore (G76): peck is the SHIFT (Q) away from the wall after the oriented stop, not a peck; the rest as bore.
+  // backBore (G87; Haas G77): bottom is the lowest point, below the face that is bored (the R of G87); top is the level
+  // the feed goes UP to (the Z of G87); retract equals clearance (no upper R plane); returnLevel is "clearance"; peck
+  // is the shift (Q). The tool is at clearance over the hole when the cycle starts.
 }
 
 interface ToolInfo {
@@ -110,6 +118,12 @@ interface Section {
   start: MoveXYZ; clearanceZ: number; minZ: number; maxZ: number;   // clearanceZ: the operation's clearance plane, a
                                                                    // Z in work coordinates (where the toolpath starts)
   cutDistance: number; estimatedSeconds: number;
+  // Gap 6 (several parts per setup; always present, additive): the work offset this section runs at (1 => G54; the
+  // setup's own, ProgramContext.workOffset, unless the setup runs parts at several offsets), whether it differs from
+  // the previous section's (false for the first), and which part of how many it machines (1 of 1 for one part; the
+  // name then ends " - part n of m"). A post changes the work offset only with the tool clear of the parts: retract,
+  // then restate the modes as after a tool change.
+  workOffset: number; workOffsetChanged: boolean; part: number; partCount: number;
 }
 interface ProgramContext {
   programNumber: number; programComment: string; documentName: string; setupName: string; userName: string;

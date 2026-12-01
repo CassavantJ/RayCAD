@@ -846,6 +846,86 @@ Result<cam::Embedded<lib::MachineDef>> readMachine(const Value& value, const Sou
     return itemFromValue<cam::Embedded<lib::MachineDef>>(value, source, field, &cam::embeddedMachineFromJson);
 }
 
+// ---------- Several parts per setup (gap 6) ----------
+
+namespace {
+constexpr std::pair<const char*, cam::PartInstances::Mode> kPartModes[] = {
+    {"offsets", cam::PartInstances::Mode::Offsets}, {"pattern", cam::PartInstances::Mode::Pattern}};
+constexpr std::pair<const char*, cam::PartInstances::Order> kPartOrders[] = {
+    {"byPart", cam::PartInstances::Order::ByPart}, {"byTool", cam::PartInstances::Order::ByTool}};
+constexpr int kMaxParts = 400; // a grid of 20 by 20, or that many work offsets
+} // namespace
+
+Value toJson(const cam::PartInstances& p)
+{
+    Value::Object members{{"mode", text(nameOf(p.mode, kPartModes))}, {"order", text(nameOf(p.order, kPartOrders))}};
+    if (p.mode == cam::PartInstances::Mode::Offsets) {
+        Value::Array copies;
+        for (const cam::PartCopy& c : p.copies) {
+            copies.push_back(Value::object(
+                {{"workOffset", Value::number(c.workOffset)}, {"x", Value::number(c.x)}, {"y", Value::number(c.y)}}));
+        }
+        members.push_back({"copies", Value::array(std::move(copies))});
+    } else {
+        members.push_back({"countX", Value::number(p.countX)});
+        members.push_back({"countY", Value::number(p.countY)});
+        members.push_back({"pitchX", Value::number(p.pitchX)});
+        members.push_back({"pitchY", Value::number(p.pitchY)});
+    }
+    return Value::object(std::move(members));
+}
+
+Result<cam::PartInstances> readParts(const Value& value, const Source& source, std::string_view field)
+{
+    RAY_CAMJSON_TRY(o, Obj::of(value, source, std::string(field)));
+    RAY_CAMJSON_CHECK(o->only({"copies", "countX", "countY", "mode", "order", "pitchX", "pitchY"}));
+    cam::PartInstances p;
+    RAY_CAMJSON_TRY(mode, enumOf(*o, "mode", kPartModes, std::optional(cam::PartInstances::Mode::Offsets)));
+    RAY_CAMJSON_TRY(order, enumOf(*o, "order", kPartOrders, std::optional(cam::PartInstances::Order::ByPart)));
+    p.mode = *mode;
+    p.order = *order;
+    if (const Value* copies = o->get("copies")) {
+        if (!copies->isArray()) {
+            return o->error("copies", "must be an array");
+        }
+        if (copies->asArray().size() >= static_cast<std::size_t>(kMaxParts)) {
+            return o->error("copies", "may list at most " + std::to_string(kMaxParts - 1) + " parts");
+        }
+        for (std::size_t i = 0; i < copies->asArray().size(); ++i) {
+            RAY_CAMJSON_TRY(c, Obj::of(copies->asArray()[i], source, o->path("copies[" + std::to_string(i) + "]")));
+            RAY_CAMJSON_CHECK(c->only({"workOffset", "x", "y"}));
+            cam::PartCopy copy;
+            RAY_CAMJSON_TRY(offset, c->integer("workOffset", std::nullopt, 1, 999));
+            RAY_CAMJSON_TRY(x, c->number("x", 0.0));
+            RAY_CAMJSON_TRY(y, c->number("y", 0.0));
+            copy.workOffset = *offset;
+            copy.x = *x;
+            copy.y = *y;
+            p.copies.push_back(copy);
+        }
+    }
+    RAY_CAMJSON_TRY(countX, o->integer("countX", 1, 1, kMaxParts));
+    RAY_CAMJSON_TRY(countY, o->integer("countY", 1, 1, kMaxParts));
+    if (*countX * *countY > kMaxParts) {
+        return o->error("countY", "makes more than " + std::to_string(kMaxParts) + " parts");
+    }
+    RAY_CAMJSON_TRY(pitchX, o->number("pitchX", 0.0));
+    RAY_CAMJSON_TRY(pitchY, o->number("pitchY", 0.0));
+    if (std::abs(*pitchX) > 1e5 || std::abs(*pitchY) > 1e5) {
+        return o->error("pitchX", "and pitchY must be within 100 m");
+    }
+    p.countX = *countX;
+    p.countY = *countY;
+    p.pitchX = *pitchX;
+    p.pitchY = *pitchY;
+    if (p.mode == cam::PartInstances::Mode::Pattern && p.countX * p.countY > 1) {
+        if ((p.countX > 1 && p.pitchX == 0) || (p.countY > 1 && p.pitchY == 0)) {
+            return o->error("pitchX", "and pitchY must not be 0 along a direction with more than one part");
+        }
+    }
+    return p;
+}
+
 // ---------- Whole objects ----------
 
 Value toJson(const cam::Setup& s)
@@ -868,6 +948,10 @@ Value toJson(const cam::Setup& s)
     // T-045: written only when set, so a setup without one keeps the bytes (and hash) it had before the member.
     if (s.material.value != Uuid{}) {
         members.push_back({"material", idValue(s.material.value)});
+    }
+    // Gap 6: written only for more than one part, so a setup of one part keeps the bytes (and hash) it had.
+    if (!s.parts.single()) {
+        members.push_back({"parts", toJson(s.parts)});
     }
     Value known = Value::object(std::move(members));
     return withExtras(std::move(known), s.extraJson);
@@ -917,6 +1001,10 @@ Result<cam::Setup> readSetup(const Value& value, const Source& source)
             RAY_CAMJSON_TRY(op, o->uuidOf(ops->asArray()[i], "operations[" + std::to_string(i) + "]"));
             s.operations.push_back(OperationId{*op});
         }
+    }
+    if (const Value* partsValue = o->get("parts")) { // gap 6; absent in older documents: one part
+        RAY_CAMJSON_TRY(readP, readParts(*partsValue, source, "parts"));
+        s.parts = std::move(*readP);
     }
     s.extraJson = extrasOf(value, toJson(s));
     return s;

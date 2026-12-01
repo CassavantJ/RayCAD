@@ -138,3 +138,15 @@ straight up.
 ## Review record
 
 (empty: no program from this post has been run on a control yet)
+
+## Fine boring and back boring (feature gap 10, not reviewed)
+
+Added after the review above; no machinist has checked these blocks. The drilling operation's cycles "Fine bore" and
+"Back bore" reach the post as the cycle kinds `fineBore` and `backBore` (post_api.d.ts). The shift Q is a positive
+amount; its direction is set on the control, not in the program, so the boring bar must be set to match and the first
+hole proved single block. The backplot and the simulation leave the shift out; the simulation does not check a back
+bore's passes through the hole.
+| Cycle | Output | Source |
+|---|---|---|
+| Fine bore | refused: the post does not declare `fineBore`, and the host never expands it (an oriented stop and shift cannot be written safely without the control's cycle) | src/post/engine_motion.cpp |
+| Back bore | refused, for the same reason | src/post/engine_motion.cpp |

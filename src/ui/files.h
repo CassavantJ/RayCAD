@@ -71,7 +71,7 @@ public:
     QStringList openFilters() const;
     QStringList importFilters() const;
     QStringList documentFilters() const;
-    Q_INVOKABLE QStringList exportFilters(const QString& kind) const; // kind: "step", "iges" or "stl"
+    Q_INVOKABLE QStringList exportFilters(const QString& kind) const; // kind: "step", "iges", "stl" or "dxf"
     bool useNativeDialogs() const { return nativeDialogs_; }
     void setUseNativeDialogs(bool on);
     bool promptVisible() const { return prompt_.has_value(); }
@@ -109,6 +109,13 @@ public:
     Q_INVOKABLE void requestQuit();
     // "save", "discard" or "cancel".
     Q_INVOKABLE void answerPrompt(const QString& choice);
+
+    // ---- sketches (feature gap A1) ----
+    // The sketch mode's hooks. `intoSketch(path)`: a DXF file imported while a sketch is being edited goes into that
+    // sketch (true: taken). `sketchToExport()`: the sketch a "dxf" export writes (the one being edited, else the
+    // selected one), none when there is no such sketch.
+    void setSketchHooks(std::function<bool(const QString&)> intoSketch,
+                        std::function<std::optional<FeatureId>()> sketchToExport);
 
     // ---- crash recovery ----
     // Recovers a pending recovery (IRecoverySource::recover, i.e. IApp::recover): the document reopens with its
@@ -168,6 +175,8 @@ private:
     qint64 openJobId_ = 0;
     std::uint64_t openSerial_ = 0;
     QString openingName_;
+    std::function<bool(const QString&)> intoSketch_;
+    std::function<std::optional<FeatureId>()> sketchToExport_;
 };
 
 } // namespace ray::ui

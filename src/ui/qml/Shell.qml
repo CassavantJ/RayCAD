@@ -111,7 +111,10 @@ FocusScope {
                                                                             : null
                 const ws = loader ? loader.item : null
                 const left = ws && ws.coverLeft !== undefined ? ws.coverLeft : 0
-                const right = ws && ws.coverRight !== undefined ? ws.coverRight : 0
+                // Feature gap 9: the NC program viewer on the right, in any workspace.
+                const right = Math.max(ws && ws.coverRight !== undefined ? ws.coverRight : 0,
+                                       ncProgramLoader.visible && ncProgramLoader.item
+                                       ? ncProgramLoader.item.coverRight : 0)
                 // T-074: the Simulate workspace's timeline along the bottom.
                 const bottom = ws && ws.coverBottom !== undefined ? ws.coverBottom : 0
                 const top = Scene.bodyCount > 0 ? Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap : 0
@@ -337,7 +340,7 @@ FocusScope {
         StartScreen {
             id: startScreen
             anchors.fill: parent
-            visible: !Session.hasDocument
+            visible: !Session.hasDocument && !NcProgram.open // feature gap 9: an NC program needs no document
         }
 
         // The view cube, the view buttons and the axis triad (T-020).
@@ -345,7 +348,7 @@ FocusScope {
             id: viewCube
             anchors.fill: parent
             view: viewport.view
-            visible: Session.hasDocument || !AppContext.hasSession
+            visible: Session.hasDocument || !AppContext.hasSession || NcProgram.open
             // T-103: hidden while the panels on the left would reach it (a narrow view at a large scale).
             columnShown: viewportArea.panelsLeft + Theme.spacingS <= width - columnWidth - Theme.spacingS
             // A narrow view: the selection filter (top centre) would reach under the cube (top right), so the cube
@@ -429,6 +432,25 @@ FocusScope {
                                                                      : parent.height - Theme.spacingL) - y)) : 0
             sourceComponent: Component {
                 ReplaceImport {}
+            }
+        }
+
+        // Feature gap 9: the NC program viewer (cam/NcProgramView.qml), on the right in any workspace, with or without a
+        // document; made the first time it is shown (NcProgram is made at start, so nc.open is there from the start).
+        Loader {
+            id: ncProgramLoader
+            objectName: "ncProgramLoader"
+            z: 1
+            anchors.fill: parent
+            property bool used: NcProgram.open
+            onUsedChanged: if (used) used = true // stays once made
+            active: used
+            visible: NcProgram.open
+            sourceComponent: Component {
+                NcProgramView {
+                    view: viewport.view
+                    topInset: viewportArea.rightTop
+                }
             }
         }
 

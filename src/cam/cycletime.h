@@ -103,6 +103,16 @@ Point expandCycle(const Move& mv, Point from, const lib::MachineDef* machine, Em
         step(StepKind::Rapid, MoveRole::Retract, {x, y, level}, 0);
         return cur;
     }
+    if (mv.kind == MoveKind::CycleBackBore) {
+        // Feature gap 10 (cam.h): down through the hole to z, feed UP to cycleTop, out to the initial level. The
+        // oriented stops and shifts are left out.
+        step(StepKind::Rapid, MoveRole::Approach, {x, y, bottom}, 0);
+        step(StepKind::Feed, MoveRole::Cut, {x, y, clampCycleNm(mv.cycleTop)}, feed);
+        dwell();
+        step(StepKind::Rapid, MoveRole::Retract, {x, y, level}, 0);
+        return cur;
+    }
+    // CycleFineBore (G76) moves as G82 here: feed in, dwell, rapid out (its shift is left out; cam.h).
     step(StepKind::Feed, MoveRole::Plunge, {x, y, bottom}, feed);
     dwell();
     if (mv.kind == MoveKind::CycleTap || mv.kind == MoveKind::CycleBore || mv.kind == MoveKind::CycleReam)
@@ -120,6 +130,8 @@ inline bool isCycleMotion(MoveKind k)
     case MoveKind::CycleTap:
     case MoveKind::CycleBore:
     case MoveKind::CycleReam:
+    case MoveKind::CycleFineBore: // feature gap 10
+    case MoveKind::CycleBackBore:
         return true;
     default:
         return false;

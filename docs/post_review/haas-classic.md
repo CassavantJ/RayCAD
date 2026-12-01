@@ -39,3 +39,15 @@ The same set as the NGC post (`01`-`20`; no `32-arcs-r`), plus:
 ## Review record
 
 (empty: no program from this post has been run on a control yet)
+
+## Fine boring and back boring (feature gap 10, not reviewed)
+
+Added after the review above; no machinist has checked these blocks. The drilling operation's cycles "Fine bore" and
+"Back bore" reach the post as the cycle kinds `fineBore` and `backBore` (post_api.d.ts). The shift Q is a positive
+amount; its direction is set on the control, not in the program, so the boring bar must be set to match and the first
+hole proved single block. The backplot and the simulation leave the shift out; the simulation does not check a back
+bore's passes through the hole.
+| Cycle | Output (inch, first hole of a run) | Source |
+|---|---|---|
+| Fine bore | `G17 G76 G99 X.. Y.. Z<bottom> Q<shift> P<dwell s, 3 decimals> R<R plane> F..` | Haas mill manual G76, not read for this post, unverified; shift direction Setting 27 |
+| Back bore | `G17 G77 G98 X.. Y.. Z<top of the cut> Q<shift> R<start below the part> F..`; a dwell is not posted (warned) | Haas mill manual G77, not read, unverified; Setting 27 |

@@ -56,6 +56,14 @@ const ThreadSeries* findSeries(const ThreadTable& table, std::string_view series
 // size ("M6", "1/4") is accepted when the series has one size of it. Null if none.
 const ThreadSize* findThread(const ThreadTable& table, std::string_view series, std::string_view designation);
 
+// Feature gap 10: the screw table, resources/standards/screws.json (tools/gen_screw_table.py; sources and rules in
+// the file and in resources/standards/README.md): clearance holes (close, normal, loose), counterbores for socket head
+// cap screws and countersinks for flat head screws, metric and inch, by screw size. Compiled in like the thread table.
+std::string_view screwTableText();
+// The result of the standards.screws.list action: the file's JSON, canonical (FormatError if the compiled-in file is
+// damaged).
+Result<std::string> screwListJson();
+
 // The result of the standards.threads.list action: canonical JSON
 //   {"series": [{"id", "name", "system", "standard", "sizes": [<size as in threads.json>, ...]}, ...],
 //    "method": {...}, "sources": [...]}

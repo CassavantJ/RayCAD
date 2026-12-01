@@ -1,5 +1,6 @@
 # cam unit tests: the CAM state, the cam.* commands and the staleness engine (task T-032).
 add_executable(ray_cam_engine_tests
+    clipboard_test.cpp # duplicate, copy and paste of operations and setups (gap 5)
     engine_api_test.cpp
     engine_directedit_test.cpp # operation references through the direct-edit features (T-082)
     engine_document_test.cpp
@@ -81,6 +82,7 @@ add_executable(ray_cam_drill_tests
     drill_golden_test.cpp
     drill_test_util.h
     drill_validate_test.cpp
+    holemaking_extras_test.cpp # feature gap 10: fine and back boring, the helical bore
     toolpath_dump.h
     invariants/toolpath_invariants.h
 )

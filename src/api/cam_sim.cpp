@@ -1,4 +1,5 @@
 // The simulation program of a setup, and the simulator that carries stock between setups (ray_api/cam_sim.h, T-075).
+#include <ray_api/cam_parts.h>
 #include <ray_api/cam_sim.h>
 
 #include <algorithm>
@@ -176,6 +177,41 @@ Result<SimProgramData> buildSimProgram(const cam::CamSnapshot& snapshot, const n
                     return tl::unexpected(st.error());
                 }
                 p.fixtureSolids.push_back(std::move(soup));
+            }
+        }
+        // Gap 6: the program over every part of the setup, each part's stock and part solid moved to its place.
+        if (options.parts && cam_parts::partCount(setup) > 1) {
+            std::vector<int> numbers;
+            for (const cam::Operation* o : p.ops)
+                numbers.push_back(o->tool.toolNumber);
+            const std::vector<cam_parts::Laid> laid = cam_parts::layout(setup, p.toolpaths, numbers, true);
+            sim::SimProgram one = p;
+            p.ops.clear();
+            p.toolpaths.clear();
+            p.tools.clear();
+            p.toolDefs.clear();
+            for (const cam_parts::Laid& l : laid) {
+                p.ops.push_back(one.ops[l.op]);
+                p.toolpaths.push_back(l.toolpath);
+                p.tools.push_back(one.tools[l.op]);
+                p.toolDefs.push_back(one.toolDefs[l.op]);
+            }
+            const auto moved = [](const kernel::TriSoup& soup, double dx, double dy, kernel::TriSoup& into) {
+                const auto base = static_cast<std::uint32_t>(into.positions.size() / 3);
+                for (std::size_t i = 0; i + 2 < soup.positions.size(); i += 3) {
+                    into.positions.push_back(soup.positions[i] + dx);
+                    into.positions.push_back(soup.positions[i + 1] + dy);
+                    into.positions.push_back(soup.positions[i + 2]);
+                }
+                for (const std::uint32_t k : soup.indices)
+                    into.indices.push_back(base + k);
+            };
+            for (const cam::PartInstance& part : cam::partInstances(setup)) {
+                if (part.dx == 0 && part.dy == 0)
+                    continue; // drawn on top of the first: its material is the first part's
+                const double dx = toMm(part.dx), dy = toMm(part.dy);
+                moved(one.stockSolid, dx, dy, p.stockSolid);
+                moved(one.partSolid, dx, dy, p.partSolid);
             }
         }
         resolved.stockSolid = kernel::Shape{};

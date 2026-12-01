@@ -46,6 +46,11 @@ struct ProgramOptions {
     const cam::CarriedStock* startStock = nullptr; // the stock a FromSetupStock setup starts from
     const cam::ResolvedSetup* resolved = nullptr;  // the setup already resolved (with stockSolid, or carriedStock):
                                                    // used as it is instead of resolving it again
+    // Gap 6: the program over every part of a setup of several parts (ray_api/cam_parts.h layout with `display`):
+    // ops, toolpaths, tools and toolDefs repeated in the setup's order, each toolpath moved to its part; the stock and
+    // part solids repeated at every part that has a place of its own. Fixture bodies stay as the document has them.
+    // Off (the default; the carried stock between setups): the first part only, as before.
+    bool parts = false;
 };
 
 struct SimProgramData {

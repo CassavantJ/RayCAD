@@ -7,7 +7,7 @@
 //   CAM       {"operations":[Operation...],"schema":1,"setups":[Setup...]}    operations sorted by id
 //   Setup     {"fixtureBodies":["<uuid>"],"id","machine":"<uuid>"|null,"name","operations":["<uuid>"],
 //              "partBodies":["<uuid>"],"post":"haas-ngc","programComment":"","programNumber":1001,"stock":Stock,
-//              "wcs":Wcs}
+//              "wcs":Wcs, "parts"?:Parts (gap 6: only for more than one part)}
 //   Stock     {"type":"box","xNeg","xPos","yNeg","yPos","zNeg","zPos"} | {"type":"cylinder","axis":"x"|"y"|"z",
 //              "diameter","endOffset","length"} | {"type":"solid","body":"<uuid>"} | {"type":"fromSetup",
 //              "setup":"<uuid>"}
@@ -86,6 +86,11 @@ Result<cam::Embedded<lib::Tool>> readTool(const json::Value&, const Source&, std
 Result<cam::Embedded<lib::Holder>> readHolder(const json::Value&, const Source&, std::string_view field);
 Result<cam::Embedded<lib::MachineDef>> readMachine(const json::Value&, const Source&, std::string_view field);
 Result<cam::Embedded<lib::Material>> readMaterial(const json::Value&, const Source&, std::string_view field);
+
+// Gap 6: Setup::parts, {"mode":"offsets","order":"byPart"|"byTool","copies":[{"workOffset","x","y"}]} or
+// {"mode":"pattern","order",...,"countX","countY","pitchX","pitchY"}; a setup writes it only for more than one part.
+Result<cam::PartInstances> readParts(const json::Value&, const Source&, std::string_view field);
+json::Value toJson(const cam::PartInstances&);
 
 // ---------- Whole objects ----------
 json::Value toJson(const cam::Setup&);

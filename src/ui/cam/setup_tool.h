@@ -237,6 +237,8 @@ private:
     doc::BuildResultPtr wcsBuild_;
     std::optional<api::cam_setup::Preview> wcsShown_;
     int wcsOffset_ = 1;
+    std::vector<cam::PartInstance> wcsParts_; // gap 6: the shown setup's parts (a triad at each that has a place)
+    bool hadParts_ = false;                   // gap 6: the setup being edited has several parts
     std::uint64_t wcsSerial_ = 0;
     JobHandle<std::shared_ptr<const api::cam_setup::Preview>> wcsJob_;
     std::unique_ptr<camui::CarriedStockRequest> wcsCarried_; // T-074

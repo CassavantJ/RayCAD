@@ -44,6 +44,8 @@ add_library(ray_cam STATIC
     ops/threadmill.cpp
     ops/threadmill.h
     ops/threadmill_plan.cpp
+    ops/helicalbore.cpp # feature gap 10: "helicalbore", a hole bored with an end mill on a helix
+    ops/helicalbore.h
     ops/face.cpp        # "face" (task T-052)
     ops/face.h
     ops/face_plan.cpp
@@ -114,6 +116,7 @@ list(APPEND RAY_CAM_OP_SCHEMAS slot chamfer2d) # T-055
 list(APPEND RAY_CAM_OP_SCHEMAS pocket2d) # T-054
 list(APPEND RAY_CAM_OP_SCHEMAS adaptive2d) # T-061
 list(APPEND RAY_CAM_OP_SCHEMAS adaptive3d) # gap B3
+list(APPEND RAY_CAM_OP_SCHEMAS helicalbore) # feature gap 10
 set(_entries "")
 set(_arrays "")
 foreach(_name IN LISTS RAY_CAM_OP_SCHEMAS)

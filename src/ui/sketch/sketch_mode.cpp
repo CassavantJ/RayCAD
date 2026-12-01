@@ -1,6 +1,10 @@
 #include "sketch_mode.h"
 
+#include "sketch_pattern.h"
+
 #include "../app_context.h"
+#include "../files.h"
+#include "../model/feature_tree.h"
 #include "../palette_commands.h"
 #include "../scene_controller.h"
 #include "../selection_model.h"
@@ -16,6 +20,7 @@
 #include <ray_render/viewport.h>
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QFileInfo>
 #include <QtCore/QVariantMap>
 #include <QtGui/QKeyEvent>
 
@@ -80,6 +85,27 @@ constexpr UiCommand kSketchCommands[] = {
     {"sketch.tool.offset", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Offset"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copies a chain of curves at a distance"), "O", CommandContext::Sketch, "sketch.offset"},
+    {"sketch.file.importDxf", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Import DXF"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Reads a DXF drawing into the sketch being edited, or into a new sketch on the XY plane"), "", CommandContext::Global, ""},
+    {"sketch.file.exportDxf", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Export DXF"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Writes the sketch being edited, or the selected sketch, as a DXF drawing"), "", CommandContext::Global, ""},
+    {"sketch.tool.polygon", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Polygon"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Draws a regular polygon from its centre and a corner or the middle of a side"), "", CommandContext::Sketch, ""},
+    {"sketch.tool.mirror", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Mirror"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Mirrors the selection about the X or Y axis or a construction line, kept symmetric"), "", CommandContext::Sketch, ""},
+    {"sketch.tool.linearPattern", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Linear Pattern"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copies the selection in a row at a spacing you can dimension later"), "", CommandContext::Sketch, ""},
+    {"sketch.tool.circularPattern", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Circular Pattern"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Copies the selection round a centre, such as a bolt circle of points"), "", CommandContext::Sketch, ""},
+    {"sketch.tool.project", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Project Model Geometry"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Brings model edges, faces (their edges) or vertices into the sketch; they follow the model"), "", CommandContext::Sketch, ""},
     {"sketch.tool.fillet", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Fillet"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Rounds the corner of two lines"), "Shift+C", CommandContext::Sketch, "sketch.fillet"},
@@ -200,10 +226,13 @@ SketchModel::SketchModel(SceneController* scene, SelectionModel* selection, Sess
 SketchModel::~SketchModel()
 {
     if (commands_) {
-        for (const char* prefix : {"sketch.tool.", "sketch.mode.", "feature.sketch.add", "view.toggleSketchGrid"})
+        for (const char* prefix :
+             {"sketch.tool.", "sketch.mode.", "sketch.file.", "feature.sketch.add", "view.toggleSketchGrid"})
             commands_->setUiHandler(QString::fromLatin1(prefix), {});
         commands_->setContextProbe({});
     }
+    if (files_)
+        files_->setSketchHooks({}, {});
     drag_.reset();
     unsubscribe();
 }
@@ -218,6 +247,7 @@ SketchModel* SketchModel::create(QQmlEngine* qml, QJSEngine*)
     UnitsObject* units = nullptr;
     ThemeObject* theme = nullptr;
     SettingsObject* settings = nullptr;
+    Files* files = nullptr;
     if (qml != nullptr) {
         const QString uri = QStringLiteral("RayCad.Ui");
         scene = qml->singletonInstance<SceneController*>(uri, QStringLiteral("Scene"));
@@ -228,13 +258,90 @@ SketchModel* SketchModel::create(QQmlEngine* qml, QJSEngine*)
         units = qml->singletonInstance<UnitsObject*>(uri, QStringLiteral("Units"));
         theme = qml->singletonInstance<ThemeObject*>(uri, QStringLiteral("Theme"));
         settings = qml->singletonInstance<SettingsObject*>(uri, QStringLiteral("AppSettings"));
+        files = qml->singletonInstance<Files*>(uri, QStringLiteral("Files"));
     }
     auto* model = new SketchModel(scene, selection, session, context);
     model->setCommands(commands);
     model->setUnits(units);
     model->setTheme(theme);
     model->setSettings(settings);
+    model->setFiles(files, qml);
     return model; // owned by the engine
+}
+
+void SketchModel::setFiles(Files* files, QQmlEngine* engine)
+{
+    if (files_)
+        files_->setSketchHooks({}, {});
+    files_ = files;
+    engine_qml_ = engine;
+    if (!files_)
+        return;
+    QPointer<SketchModel> self(this);
+    files_->setSketchHooks([self](const QString& path) { return self && self->importDxf(path); },
+                           [self]() { return self ? self->sketchToExport() : std::nullopt; });
+}
+
+bool SketchModel::importDxf(const QString& path)
+{
+    if (!active_)
+        return false;
+    api::OpenDocument* od = document();
+    const UnitSystem unit = od != nullptr ? od->document->state()->settings.units : UnitSystem::Metric;
+    auto read = api::sketch_edit::readDxf(path.toStdString(), unit, true);
+    if (!read) {
+        if (context_)
+            context_->showMessage(
+                trs("Could not read %1: %2").arg(QFileInfo(path).fileName(), qs(read.error().message)), true);
+        return true;
+    }
+    if (read->sketch.entities.empty()) {
+        if (context_)
+            context_->showMessage(
+                trs("%1 holds no lines, arcs, circles or splines RayCAD can read").arg(QFileInfo(path).fileName()),
+                true);
+        return true;
+    }
+    su::Action add;
+    add.kind = su::Action::Kind::Add;
+    add.batch.entities = std::move(read->sketch.entities);
+    add.batch.constraints = std::move(read->sketch.constraints);
+    add.label = "Import " + QFileInfo(path).fileName().toStdString();
+    apply(add);
+    if (context_) {
+        QString text = trs("Imported %1").arg(QFileInfo(path).fileName());
+        if (!read->warnings.empty())
+            text += QStringLiteral(" (") + qs(read->warnings.front()) +
+                    (read->warnings.size() > 1 ? trs("; %1 more notes in the log").arg(read->warnings.size() - 1)
+                                               : QString()) +
+                    QStringLiteral(")");
+        for (const std::string& w : read->warnings)
+            ray::log(LogLevel::Warn, "ui", QFileInfo(path).fileName().toStdString() + ": " + w);
+        context_->showMessage(text, !read->warnings.empty());
+    }
+    return true;
+}
+
+std::optional<FeatureId> SketchModel::sketchToExport() const
+{
+    if (active_ && !pending_)
+        return feature_;
+    if (active_)
+        return std::nullopt; // a new sketch with nothing in it yet
+    auto* tree = engine_qml_ ? engine_qml_->singletonInstance<FeatureTreeModel*>(QStringLiteral("RayCad.Ui"),
+                                                                                 QStringLiteral("FeatureTree"))
+                             : nullptr;
+    api::OpenDocument* od = document();
+    if (tree == nullptr || od == nullptr)
+        return std::nullopt;
+    const std::optional<FeatureId> id = tree->featureAt(tree->currentIndex());
+    if (!id)
+        return std::nullopt;
+    for (const doc::Feature& f : od->document->state()->features) {
+        if (f.id == *id && f.type == "sketch")
+            return id;
+    }
+    return std::nullopt;
 }
 
 void SketchModel::setUnits(UnitsObject* units)
@@ -309,7 +416,8 @@ void SketchModel::setCommands(CommandCatalog* commands)
                                                             : trs("The sketch tools are not available");
                                             },
                                             [self](const QString& id) { return self && self->runCommand(id); }};
-    for (const char* prefix : {"sketch.tool.", "sketch.mode.", "feature.sketch.add", "view.toggleSketchGrid"})
+    for (const char* prefix :
+         {"sketch.tool.", "sketch.mode.", "sketch.file.", "feature.sketch.add", "view.toggleSketchGrid"})
         commands_->setUiHandler(QString::fromLatin1(prefix), handler);
     // Which shortcuts work: the sketch tools' while a sketch is edited, the model tools' otherwise (ui_commands.h).
     commands_->setContextProbe(
@@ -700,6 +808,8 @@ void SketchModel::enter(FeatureId id, QString name, std::string planeJson, kerne
     }
     engine_.setKind(pending ? su::ToolKind::Line : su::ToolKind::Select);
     setModel(std::move(model));
+    if (!pending)
+        refreshProjections();
     turnView();
     emit placingChanged();
     emit activeChanged();
@@ -713,6 +823,10 @@ void SketchModel::enter(FeatureId id, QString name, std::string planeJson, kerne
 void SketchModel::leave()
 {
     const bool was = active_;
+    if (!operation_.isEmpty()) {
+        operation_.clear();
+        emit operationChanged();
+    }
     drag_.reset();
     dragging_ = false;
     dragSketch_.reset();
@@ -1147,6 +1261,199 @@ QStringList SketchModel::selection() const
 }
 
 // ---------- tools ----------
+void SketchModel::openOperation(const QString& name)
+{
+    if (!active_)
+        return;
+    if (engine_.kind() != su::ToolKind::Select)
+        setTool(QStringLiteral("select")); // the operation acts on the selection
+    if (name == operation_)
+        return;
+    operation_ = name;
+    emit operationChanged();
+}
+
+void SketchModel::cancelOperation()
+{
+    if (operation_.isEmpty())
+        return;
+    operation_.clear();
+    emit operationChanged();
+}
+
+QString SketchModel::applyOperation(const QVariantMap& options)
+{
+    if (!active_ || operation_.isEmpty())
+        return trs("Open a sketch first (New Sketch)");
+    if (operation_ == QLatin1String("project"))
+        return projectSelection();
+    if (pending_ || model_.entities.empty())
+        return trs("Draw something to copy first");
+    if (selected_.empty())
+        return trs("Select the geometry first");
+    const sketch::Sketch shape = shownSolved().value_or(model_);
+    const SketchEntId origin = api::sketch_edit::originIdOf(feature_);
+    const int count = options.value(QStringLiteral("count"), 2).toInt();
+    su::PatternResult result;
+    if (operation_ == QLatin1String("mirror")) {
+        result =
+            su::mirrorSelection(shape, selected_, origin,
+                                options.value(QStringLiteral("axis"), QStringLiteral("y")).toString().toStdString());
+    } else if (operation_ == QLatin1String("linearPattern")) {
+        const QString text = options.value(QStringLiteral("spacing")).toString();
+        const double spacing = units_ ? units_->parseLength(text) : text.toDouble();
+        if (!std::isfinite(spacing))
+            return trs("The spacing '%1' is not a length").arg(text);
+        result = su::linearPattern(
+            shape, selected_, origin,
+            options.value(QStringLiteral("direction"), QStringLiteral("x")).toString().toStdString(), count, spacing);
+    } else if (operation_ == QLatin1String("circularPattern")) {
+        const double degrees = options.value(QStringLiteral("angle"), 360.0).toDouble();
+        result = su::circularPattern(
+            shape, selected_, origin,
+            options.value(QStringLiteral("center"), QStringLiteral("origin")).toString().toStdString(), count,
+            degrees * su::kPi / 180.0);
+    } else {
+        return trs("Unknown sketch operation");
+    }
+    if (!result.error.empty())
+        return trs(result.error.c_str());
+    su::Action add;
+    add.kind = su::Action::Kind::Add;
+    add.batch = std::move(result.batch);
+    add.label = result.label;
+    apply(add);
+    operation_.clear();
+    emit operationChanged();
+    return {};
+}
+
+QString SketchModel::projectSelection()
+{
+    std::vector<api::sketch_edit::ProjectPick> picks;
+    if (selection_ && scene_) {
+        for (const SelectionEntry& e : selection_->entries()) {
+            const api::viewer::Body* body = scene_->body(e.body);
+            if (e.pending || !e.sub || body == nullptr)
+                continue;
+            picks.push_back(api::sketch_edit::ProjectPick{body->id, body->shape, body->map, *e.sub});
+        }
+    }
+    if (picks.empty())
+        return trs("Alt+click model edges, faces or vertices in the view first");
+    IJobSystem* jobs = scene_ ? scene_->jobs() : nullptr;
+    if (jobs == nullptr)
+        return trs("There is no session");
+    const kernel::Plane plane = plane_;
+    const FeatureId feature = feature_;
+    JobHandle<api::sketch_edit::Projection> job = jobs->submit<api::sketch_edit::Projection>(
+        JobInfo{"Project into sketch", JobPriority::Interactive, false},
+        [picks = std::move(picks), plane](JobContext&) { return api::sketch_edit::projectPicks(picks, plane); });
+    QPointer<SketchModel> self(this);
+    job.then([self, feature](Result<api::sketch_edit::Projection> r) {
+        if (!self || !self->active_ || self->feature_ != feature)
+            return;
+        if (!r) {
+            if (self->context_)
+                self->context_->showMessage(trs("Project failed: %1").arg(qs(r.error().message)), true);
+            return;
+        }
+        self->commitProjection(std::move(*r));
+    });
+    operation_.clear();
+    emit operationChanged();
+    return {};
+}
+
+void SketchModel::commitProjection(api::sketch_edit::Projection p)
+{
+    const QString refused =
+        p.refused.empty() ? QString() : trs("%1 not projected: %2").arg(p.refused.size()).arg(qs(p.refused.front()));
+    if (p.entities.empty()) {
+        if (context_)
+            context_->showMessage(refused.isEmpty() ? trs("Nothing to project") : refused, true);
+        return;
+    }
+    api::OpenDocument* od = document();
+    if (od != nullptr && od->readOnly) {
+        if (context_)
+            context_->showMessage(trs("The document is read-only"), true);
+        return;
+    }
+    sketch::Sketch next = model_;
+    next.entities.insert(next.entities.end(), p.entities.begin(), p.entities.end());
+    next.constraints.insert(next.constraints.end(), p.constraints.begin(), p.constraints.end());
+    std::sort(next.entities.begin(), next.entities.end(),
+              [](const sketch::Entity& x, const sketch::Entity& y) { return x.id < y.id; });
+    if (pending_) {
+        run(QStringLiteral("feature.sketch.add"),
+            api::sketch_edit::sketchAddArgs(feature_, name_.toStdString(), planeJson_, next, p.projectionsJson),
+            trs("New sketch"));
+        pending_ = false;
+    } else {
+        run(QStringLiteral("sketch.entity.add"),
+            api::sketch_edit::entityAddArgs(feature_, p.entities, p.constraints, p.projectionsJson), trs("Project"));
+    }
+    setModel(std::move(next));
+    if (selection_)
+        selection_->clear();
+    if (context_ && !refused.isEmpty())
+        context_->showMessage(refused, true);
+}
+
+void SketchModel::refreshProjections()
+{
+    // Feature gap A4: projected geometry stored where the model was when it was projected; the rebuild follows the
+    // model, and so does the sketch shown here: one step that stores the coordinates as the model is now.
+    api::IApp* a = app();
+    doc::Document* d = liveDoc();
+    IJobSystem* jobs = scene_ ? scene_->jobs() : nullptr;
+    if (a == nullptr || d == nullptr || jobs == nullptr || pending_)
+        return;
+    const doc::DocStatePtr state = d->state();
+    const std::string docId = docId_;
+    const FeatureId feature = feature_;
+    JobHandle<std::optional<sketch::Sketch>> job = jobs->submit<std::optional<sketch::Sketch>>(
+        JobInfo{"Projected sketch geometry", JobPriority::Interactive, false},
+        [a, docId, state, feature](JobContext& ctx) {
+            return api::sketch_edit::refreshedProjections(*a, docId, state, feature, ctx);
+        });
+    QPointer<SketchModel> self(this);
+    job.then([self, feature](Result<std::optional<sketch::Sketch>> r) {
+        if (!self || !self->active_ || self->feature_ != feature)
+            return;
+        if (!r) {
+            if (self->context_ && r.error().code != ErrorCode::Cancelled)
+                self->context_->showMessage(
+                    trs("Projected geometry: %1 (Model > Review References)").arg(qs(r.error().message)), true);
+            return;
+        }
+        if (!*r)
+            return;
+        self->run(QStringLiteral("sketch.set"), api::sketch_edit::sketchSetArgs(feature, **r),
+                  trs("Update projected geometry"));
+        self->setModel(std::move(**r));
+    });
+}
+
+void SketchModel::setPolygonSides(int sides)
+{
+    if (sides == engine_.polygonSides())
+        return;
+    engine_.setPolygon(sides, engine_.polygonInscribed());
+    emit toolChanged();
+    updateOverlay();
+}
+
+void SketchModel::setPolygonInscribed(bool on)
+{
+    if (on == engine_.polygonInscribed())
+        return;
+    engine_.setPolygon(engine_.polygonSides(), on);
+    emit toolChanged();
+    updateOverlay();
+}
+
 QString SketchModel::tool() const
 {
     return qs(su::toolName(engine_.kind()));
@@ -1223,6 +1530,10 @@ QString SketchModel::hint() const
                                              : trs("Click on the side to offset to, or type the distance");
     case su::ToolKind::Fillet:
         return trs("Click the corner of two lines; type the radius first to change it");
+    case su::ToolKind::Polygon:
+        return started
+                   ? trs("Click a corner (inscribed) or the middle of a side (circumscribed), or type the diameter")
+                   : trs("Click the polygon's centre; the side count and inscribed or circumscribed are in the panel");
     }
     return {};
 }
@@ -1870,6 +2181,19 @@ QString SketchModel::commandReason(const QString& id) const
     if (id.startsWith(QLatin1String("view.toggleSketchGrid"))) // the grid and Snap to Grid
         return active_ ? QString() : trs("Open a sketch first (New Sketch)");
     api::IApp* a = app();
+    if (id == QLatin1String("sketch.file.importDxf") || id == QLatin1String("sketch.file.exportDxf")) {
+        if (files_ == nullptr || a == nullptr)
+            return trs("There is no session");
+        api::OpenDocument* od = a->active();
+        if (id == QLatin1String("sketch.file.exportDxf")) {
+            if (od == nullptr)
+                return trs("Open or create a document first");
+            return sketchToExport() ? QString() : trs("Edit or select a sketch first");
+        }
+        if (od != nullptr && od->readOnly)
+            return trs("The document is read-only");
+        return {};
+    }
     if (id == QLatin1String("feature.sketch.add") || id == QLatin1String("sketch.mode.new")) {
         if (a == nullptr)
             return trs("There is no session");
@@ -1913,11 +2237,29 @@ bool SketchModel::runCommand(const QString& id)
         finish();
         return true;
     }
+    if (id == QLatin1String("sketch.file.importDxf")) {
+        if (!files_)
+            return false;
+        files_->requestImport();
+        return true;
+    }
+    if (id == QLatin1String("sketch.file.exportDxf")) {
+        if (!files_)
+            return false;
+        files_->requestExport(QStringLiteral("dxf"));
+        return true;
+    }
     if (id == QLatin1String("sketch.tool.construction")) {
         toggleConstruction();
         return true;
     }
+    if (id == QLatin1String("sketch.tool.mirror") || id == QLatin1String("sketch.tool.linearPattern") ||
+        id == QLatin1String("sketch.tool.circularPattern") || id == QLatin1String("sketch.tool.project")) {
+        openOperation(id.mid(12));
+        return true;
+    }
     if (id.startsWith(QLatin1String("sketch.tool."))) {
+        cancelOperation(); // a drawing tool closes the mirror / pattern options
         setTool(id.mid(12));
         return true;
     }

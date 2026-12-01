@@ -77,7 +77,12 @@ TEST_CASE("the hole commands and the thread table are actions", "[api][hole]")
     REQUIRE(all);
     const json::Value* series = all->find("series");
     REQUIRE(series != nullptr);
-    REQUIRE(series->asArray().size() == 4);
+    REQUIRE(series->asArray().size() == 5); // feature gap 10 added NPT
+    // Feature gap 10: the screw table.
+    auto screws = json::parse(invoke(*app, "standards.screws.list", "{}"));
+    REQUIRE(screws);
+    REQUIRE(screws->find("series") != nullptr);
+    CHECK(screws->find("series")->asArray().size() == 4);
     auto unc = json::parse(invoke(*app, "standards.threads.list", R"({"series":"unc"})"));
     REQUIRE(unc);
     const json::Value& sizes = *unc->find("series")->asArray()[0].find("sizes");
