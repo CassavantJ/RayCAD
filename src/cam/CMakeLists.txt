@@ -62,6 +62,8 @@ add_library(ray_cam STATIC
     ops/pocket2d.cpp    # "pocket2d" (task T-054)
     ops/pocket2d.h
     ops/pocket2d_plan.cpp
+    ops/rest.cpp        # rest machining within a setup, shared by pocket2d and adaptive2d (gap A2)
+    ops/rest.h
     # T-060: the constant-engagement engine of adaptive clearing; engine_adaptive* is a modified fork of FreeCAD's
     # Adaptive.cpp (LGPL-2.1-or-later, THIRD_PARTY.md)
     ops/adaptive2d/engine.cpp

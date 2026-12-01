@@ -58,6 +58,17 @@
 // cleared area; linking gets, for every listed Z, the box less the union of the slices at that Z and above as
 // Stock::cleared. Absent: the stock box everywhere, as before.
 //
+// REST MACHINING (gap A2; ../rest.h says the rules, "restMachining", off by default: the type as above). "previous":
+// the material left is that of the stock slices, which the engine fills with what the operations before this one in
+// the setup leave; "tool": the stock box (or the slices) less what a larger tool of the given diameter and corner
+// radius can have cleared of the area at the depth (keeping stockToLeaveWall from the walls), which linking also gets
+// as Stock::cleared at that depth. When it is known at a depth: the part of it worth cutting is found (rest.h, inside
+// the reach of the tool, material thinner than 2 rest::kThinNm left); a depth with none is not cut (no engine call);
+// else the engine's regions are cut to the zone within 2 r + rest::kThinNm + rest::kKeepMarginNm of it, its stock is
+// the material left (with the grown part, as above), its cleared area the box less that, and the finishing pass along
+// the walls is off (it would run the length of every wall in air). Nothing worth cutting at any depth: a warning and no
+// moves (the toolpath starts at the clearance height). "previous" with no slice at or below a depth: as without rest.
+//
 // PASSES (link.h; keepOrder: the engine's order is the order of cutting, which its engagement depends on). Areas in
 // selection order, each depth top down, each region in the engine's order. A region's paths become one link::Pass
 // at z, cut where a path is LinkRetract (a link that must leave the material): linking then retracts, or stays down

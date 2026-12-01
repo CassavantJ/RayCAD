@@ -76,7 +76,8 @@ Result<Toolpath> adaptive2dToolpath(const Adaptive2dPlan& plan, JobContext& ctx)
         Toolpath path;
         path.startX = linked->start.x;
         path.startY = linked->start.y;
-        path.startZ = linked->start.z;
+        path.startZ = plan.passes.empty() ? plan.options.clearance : linked->start.z; // rest: nothing to cut
+        linked->start.z = path.startZ;
         path.moves = std::move(linked->moves);
         const link::Lengths lengths = link::lengthsOf(path.moves, linked->start);
         path.stats.cutLengthMm = lengths.feed / kNmPerMm;
