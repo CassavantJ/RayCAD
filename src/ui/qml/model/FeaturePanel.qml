@@ -33,6 +33,23 @@ Item {
                                       || (type === "linear_pattern" && values["direction"] === "edge")
                                       || (type === "circular_pattern" && values["axis"] === "pick")
                                       || type === "shell" || type === "draft"
+                                      || (type === "datum_plane" && values["mode"] !== undefined
+                                          && values["mode"] !== "offset")
+                                      || (type === "datum_axis" && values["mode"] !== "planes")
+                                      || (type === "datum_point" && values["mode"] !== "xyz")
+    // Feature gap B9: the axis choices with the datum axes.
+    function axisChoices(withPick, pickText) {
+        const out = [
+            { value: "x", text: qsTr("X axis") },
+            { value: "y", text: qsTr("Y axis") },
+            { value: "z", text: qsTr("Z axis") }
+        ]
+        for (const a of FeatureTool.datumAxes)
+            out.push({ value: a.key, text: a.title })
+        if (withPick !== "")
+            out.push({ value: withPick, text: pickText })
+        return out
+    }
     readonly property real labelWidth: Theme.controlHeight * 3.4
     readonly property real fieldWidth: Theme.controlHeight * 5.5
 
@@ -133,6 +150,11 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 secondary: true
                 text: root.sweep ? qsTr("Regions") : root.type === "hole" ? qsTr("Points")
+                      : root.type === "datum_plane" && root.values["mode"] === "three_points" ? qsTr("Points")
+                      : root.type === "datum_plane" && root.values["mode"] !== "offset" ? qsTr("Picks")
+                      : root.type === "datum_axis" ? (root.values["mode"] === "points" ? qsTr("Points")
+                                                      : root.values["mode"] === "edge" ? qsTr("Edge") : qsTr("Face"))
+                      : root.type === "datum_point" ? (root.values["mode"] === "vertex" ? qsTr("Vertex") : qsTr("Edge"))
                       : root.type === "datum_plane" || root.type === "mirror" || root.type === "split_body" ? qsTr("Face")
                       : root.type === "shell" || root.type === "draft" ? qsTr("Faces")
                       : root.type === "linear_pattern" ? qsTr("Edge")
@@ -215,7 +237,9 @@ Item {
                         name: root.type === "datum_plane" ? "datum" : root.type === "fillet" ? "fillet3d"
                               : root.type === "linear_pattern" ? "linearPattern"
                               : root.type === "circular_pattern" ? "circularPattern"
-                              : root.type === "split_body" ? "splitBody" : root.type
+                              : root.type === "split_body" ? "splitBody"
+                              : root.type === "datum_axis" ? "datumAxis"
+                              : root.type === "datum_point" ? "datumPoint" : root.type
                         color: Theme.accentText
                     }
                     Label {
@@ -485,23 +509,13 @@ Item {
                     visible: root.type === "linear_pattern"
                     key: "direction"
                     label: qsTr("Direction")
-                    choices: [
-                        { value: "x", text: qsTr("X axis") },
-                        { value: "y", text: qsTr("Y axis") },
-                        { value: "z", text: qsTr("Z axis") },
-                        { value: "edge", text: qsTr("Selected edge") }
-                    ]
+                    choices: root.type === "linear_pattern" ? root.axisChoices("edge", qsTr("Selected edge")) : []
                 }
                 ChoiceRow {
                     visible: root.type === "circular_pattern"
                     key: "axis"
                     label: qsTr("Axis")
-                    choices: [
-                        { value: "x", text: qsTr("X axis") },
-                        { value: "y", text: qsTr("Y axis") },
-                        { value: "z", text: qsTr("Z axis") },
-                        { value: "pick", text: qsTr("Selected edge or face") }
-                    ]
+                    choices: root.type === "circular_pattern" ? root.axisChoices("pick", qsTr("Selected edge or face")) : []
                 }
                 FieldRow {
                     visible: root.type === "linear_pattern" || root.type === "circular_pattern"
@@ -587,17 +601,104 @@ Item {
                     toolTipText: qsTr("Off: the mirror image becomes a new body")
                 }
 
-                // Datum plane.
+                // Datum plane (feature gap B9: its modes).
                 ChoiceRow {
                     visible: root.type === "datum_plane"
+                    key: "mode"
+                    label: qsTr("Plane")
+                    choices: [
+                        { value: "offset", text: qsTr("Offset from a plane") },
+                        { value: "angle", text: qsTr("At an angle about an axis") },
+                        { value: "three_points", text: qsTr("Through three points") },
+                        { value: "mid_plane", text: qsTr("Between two planes") },
+                        { value: "tangent", text: qsTr("Tangent to a cylinder") }
+                    ]
+                }
+                ChoiceRow {
+                    visible: root.type === "datum_plane" && root.values["mode"] !== "three_points"
                     key: "base"
                     label: qsTr("Base")
                     choices: root.type === "datum_plane" ? root.listChoices(FeatureTool.planes, "key", "title") : []
+                }
+                ChoiceRow {
+                    visible: root.type === "datum_plane" && root.values["mode"] === "mid_plane"
+                    key: "base2"
+                    label: qsTr("Second plane")
+                    choices: root.type === "datum_plane" ? root.listChoices(FeatureTool.planes, "key", "title") : []
+                }
+                ChoiceRow {
+                    visible: root.type === "datum_plane" && root.values["mode"] === "angle"
+                    key: "axis"
+                    label: qsTr("Axis")
+                    choices: root.type === "datum_plane" ? root.axisChoices("edge", qsTr("Selected edge")) : []
+                }
+                FieldRow {
+                    visible: root.type === "datum_plane" && root.values["mode"] === "angle"
+                    key: "angle"
+                    label: qsTr("Angle")
                 }
                 FieldRow {
                     visible: root.type === "datum_plane"
                     key: "offset"
                     label: qsTr("Offset")
+                }
+
+                // Datum axis and datum point.
+                ChoiceRow {
+                    visible: root.type === "datum_axis"
+                    key: "mode"
+                    label: qsTr("Axis")
+                    choices: [
+                        { value: "edge", text: qsTr("Along an edge") },
+                        { value: "face", text: qsTr("Axis of a cylinder") },
+                        { value: "points", text: qsTr("Through two points") },
+                        { value: "planes", text: qsTr("Where two planes meet") }
+                    ]
+                }
+                ChoiceRow {
+                    visible: root.type === "datum_axis" && root.values["mode"] === "planes"
+                    key: "plane1"
+                    label: qsTr("First plane")
+                    choices: root.type === "datum_axis"
+                             ? root.listChoices(FeatureTool.planes, "key", "title").filter(c => c.value !== "face") : []
+                }
+                ChoiceRow {
+                    visible: root.type === "datum_axis" && root.values["mode"] === "planes"
+                    key: "plane2"
+                    label: qsTr("Second plane")
+                    choices: root.type === "datum_axis"
+                             ? root.listChoices(FeatureTool.planes, "key", "title").filter(c => c.value !== "face") : []
+                }
+                SwitchRow {
+                    visible: root.type === "datum_axis"
+                    key: "flip"
+                    text: qsTr("Reverse the axis")
+                }
+                ChoiceRow {
+                    visible: root.type === "datum_point"
+                    key: "mode"
+                    label: qsTr("Point")
+                    choices: [
+                        { value: "vertex", text: qsTr("At a vertex") },
+                        { value: "xyz", text: qsTr("At coordinates") },
+                        { value: "center", text: qsTr("Centre of a round edge") },
+                        { value: "midpoint", text: qsTr("Middle of an edge") }
+                    ]
+                }
+                FieldRow {
+                    visible: root.type === "datum_point" && root.values["mode"] === "xyz"
+                    key: "x"
+                    label: qsTr("X")
+                }
+                FieldRow {
+                    visible: root.type === "datum_point" && root.values["mode"] === "xyz"
+                    key: "y"
+                    label: qsTr("Y")
+                }
+                FieldRow {
+                    visible: root.type === "datum_point" && root.values["mode"] === "xyz"
+                    key: "z"
+                    label: qsTr("Z")
                 }
                 SwitchRow {
                     visible: root.type === "datum_plane"

@@ -56,6 +56,8 @@ QString typeTitle(const QString& type)
         {"shell", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Shell")},
         {"draft", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Draft")},
         {"split_body", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Split body")},
+        {"datum_axis", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Datum axis")}, // feature gap B9
+        {"datum_point", QT_TRANSLATE_NOOP("ray::ui::FeatureTreeModel", "Datum point")},
     };
     for (const auto& [t, title] : titles) {
         if (type == QLatin1String(t))
@@ -95,6 +97,10 @@ QString iconOf(const QString& type)
         return QStringLiteral("draft");
     if (type == QLatin1String("split_body"))
         return QStringLiteral("splitBody");
+    if (type == QLatin1String("datum_axis"))
+        return QStringLiteral("datumAxis");
+    if (type == QLatin1String("datum_point"))
+        return QStringLiteral("datumPoint");
     return QStringLiteral("document");
 }
 
@@ -388,7 +394,7 @@ void FeatureTreeModel::sync()
             row.type = qs(f.type);
             row.suppressed = f.suppressed;
             row.sketch = f.type == "sketch";
-            row.datum = f.type == "datum_plane";
+            row.datum = f.type == "datum_plane" || f.type == "datum_axis" || f.type == "datum_point"; // shown or not
             const auto it = reports.find(f.id);
             if (bar >= 0 && static_cast<int>(rows.size()) > bar) {
                 row.status = QStringLiteral("rolledBack");
@@ -962,16 +968,61 @@ void FeatureTreeModel::updateDatumLines()
 {
     datumJob_.cancel();
     datumJob_ = {};
+    marksJob_.cancel();
+    marksJob_ = {};
     const std::uint64_t serial = ++datumSerial_;
     doc::Document* d = liveDoc();
     IJobSystem* jobs = scene_ ? scene_->jobs() : nullptr;
     if (d == nullptr || jobs == nullptr) {
         datums_.clear();
+        marks_.clear();
         datumLines_->clear();
         return;
     }
     const doc::DocStatePtr state = d->state();
     const doc::BuildResultPtr build = d->build();
+    // Feature gap B9: the datum axes and points, worked out on a worker like the planes.
+    {
+        std::vector<std::pair<FeatureId, bool>> marks;
+        for (std::size_t i = 0; i < state->features.size(); ++i) {
+            const doc::Feature& f = state->features[i];
+            if ((f.type != "datum_axis" && f.type != "datum_point") || f.suppressed)
+                continue;
+            if ((rollback_ >= 0 && static_cast<int>(i) > rollback_) || !datumShown(f.id))
+                continue;
+            marks.emplace_back(f.id, f.type == "datum_point");
+        }
+        if (marks.empty()) {
+            marks_.clear();
+        } else {
+            marksJob_ = jobs->submit<std::shared_ptr<const std::vector<DatumMark>>>(
+                JobInfo{"Datum axes and points", JobPriority::Interactive, false},
+                [state, build, marks](JobContext& ctx) -> Result<std::shared_ptr<const std::vector<DatumMark>>> {
+                    auto out = std::make_shared<std::vector<DatumMark>>();
+                    for (const auto& [id, point] : marks) {
+                        if (auto ok = ctx.cancel.check(); !ok)
+                            return tl::unexpected(ok.error());
+                        if (point) {
+                            if (auto p = api::sketch_edit::resolveDatumPoint(*state, build.get(), id, ctx))
+                                out->push_back(DatumMark{id, true, *p, Vec3{}});
+                        } else if (auto a = api::sketch_edit::resolveDatumAxis(*state, build.get(), id, ctx)) {
+                            out->push_back(DatumMark{id, false, a->first, a->second});
+                        }
+                    }
+                    return std::shared_ptr<const std::vector<DatumMark>>(std::move(out));
+                });
+            QPointer<FeatureTreeModel> self(this);
+            marksJob_.then([self, serial](Result<std::shared_ptr<const std::vector<DatumMark>>> result) {
+                if (!self || serial != self->datumSerial_)
+                    return;
+                self->marksJob_ = {};
+                if (!result)
+                    return;
+                self->marks_ = **result;
+                self->drawDatums();
+            });
+        }
+    }
     // The datum plane tool's own datum is drawn by its preview.
     std::optional<FeatureId> edited;
     if (tool_ && tool_->active() && tool_->editing() && tool_->type() == QLatin1String("datum_plane"))
@@ -1072,6 +1123,26 @@ void FeatureTreeModel::drawDatums()
         datumLines_->set(base + QStringLiteral(":inner"), square(h * 0.85), colour, 1.0f, true);
         datumLines_->set(base + QStringLiteral(":normal"), {c, add(c, mul(p.normal, h * 0.2))}, colour,
                          wanted ? 2.0f : 1.25f);
+        keys.insert(base);
+    }
+    // Feature gap B9: an axis as a dashed line across the model, a point as a small cross.
+    const Vec3 centre =
+        box ? Vec3{(box->min.x + box->max.x) / 2, (box->min.y + box->max.y) / 2, (box->min.z + box->max.z) / 2}
+            : Vec3{0, 0, 0};
+    for (const DatumMark& m : marks_) {
+        const QString base = QStringLiteral("datum:") + idText(m.id.value);
+        if (m.point) {
+            const double s = datumHalf_ * 0.04;
+            std::vector<Vec3> segs{sub(m.at, Vec3{s, 0, 0}), add(m.at, Vec3{s, 0, 0}), sub(m.at, Vec3{0, s, 0}),
+                                   add(m.at, Vec3{0, s, 0}), sub(m.at, Vec3{0, 0, s}), add(m.at, Vec3{0, 0, s})};
+            datumLines_->set(base + QStringLiteral(":point"), std::move(segs), colour, 2.0f);
+        } else {
+            // Centred on the point of the axis nearest the model's centre.
+            const Vec3 c = add(m.at, mul(m.dir, dot(sub(centre, m.at), m.dir)));
+            const double h = datumHalf_;
+            datumLines_->set(base + QStringLiteral(":axis"), {sub(c, mul(m.dir, h)), add(c, mul(m.dir, h))}, colour,
+                             1.5f, true);
+        }
         keys.insert(base);
     }
     for (const QString& key : datumLines_->keys()) {

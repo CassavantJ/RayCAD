@@ -112,6 +112,8 @@ class FeatureToolModel : public QObject {
     // Feature gap 7: the earlier features a mirror or pattern can copy [{id, name}] (extrudes and revolves that join or
     // cut, holes).
     Q_PROPERTY(QVariantList seeds READ seeds NOTIFY optionsChanged)
+    // Feature gap B9: the datum axes [{key: "datum:<id>", title}], for the axis and direction choices.
+    Q_PROPERTY(QVariantList datumAxes READ datumAxes NOTIFY optionsChanged)
     // What is picked: "2 of 3 regions", "All 4 points", "3 edges"; pickHint says what a click does.
     Q_PROPERTY(QString pickText READ pickText NOTIFY picksChanged)
     Q_PROPERTY(QString pickHint READ pickHint NOTIFY picksChanged)
@@ -156,6 +158,7 @@ public:
     QVariantList screwSizes() const;
     QString threadNote() const;
     QVariantList seeds() const;
+    QVariantList datumAxes() const;
     QString pickText() const;
     QString pickHint() const;
     int pickCount() const;

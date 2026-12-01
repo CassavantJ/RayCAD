@@ -83,6 +83,11 @@ var paths = {
     "chamfer": { d: "M 2.5 13.5 V 8.5 L 8.5 2.5 H 13.5 V 13.5 Z" },
     "hole": { d: "M 13.5 8 A 5.5 5.5 0 1 1 2.5 8 A 5.5 5.5 0 1 1 13.5 8 Z M 10.5 8 A 2.5 2.5 0 1 1 5.5 8 A 2.5 2.5 0 1 1 10.5 8 Z" },
     "datum": { d: "M 1.5 11.5 L 5 4.5 H 14.5 L 11 11.5 Z" },
+    // Feature gap B9: a dashed line with its two ends marked, and a point with crosshairs.
+    "datumAxis": { d: "M 2 14 L 4 12 M 5.5 10.5 L 7.25 8.75 M 8.75 7.25 L 10.5 5.5 M 12 4 L 14 2 "
+                      + "M 1 12 L 4 15 M 12 1 L 15 4" },
+    "datumPoint": { d: "M 10 8 A 2 2 0 1 1 6 8 A 2 2 0 1 1 10 8 Z M 8 1.5 V 4.5 M 8 11.5 V 14.5 M 1.5 8 H 4.5 "
+                       + "M 11.5 8 H 14.5" },
     // Feature gap 7: a shape and its image across a dashed mirror line.
     "mirror": { d: "M 8 1.5 V 3 M 8 5 V 7 M 8 9 V 11 M 8 13 V 14.5 M 6 4 L 2 12 H 6 Z M 10 4 L 14 12 H 10 Z" },
     // Three squares in a row along an arrow.
