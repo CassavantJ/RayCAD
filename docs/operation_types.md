@@ -356,3 +356,16 @@ sketch curve to find it from). Not yet: chamfer2d (it needs the wall under the e
 picking single curves (a whole sketch is added), setups without a part body. Proven by tests so far: contour2d and
 pocket2d (tests/unit/cam/sketch_geometry_test.cpp); engrave, adaptive2d and slot take the curves the same way but are
 untested.
+
+## Repeating an operation (gap row 2.10)
+
+Any operation can repeat its toolpath (Operation::pattern, cam.h OpPattern; the operation panel's Repeat section; the
+commands' "pattern"): on a grid (copies along X and Y with their spacing) or round a centre (copies, the angle between
+them, 0 for a whole turn spread evenly, and the centre in the WCS). The type generates the first copy from its geometry
+as always; the CAM engine adds the others (src/cam/pattern.h), each linked by a rapid up to the toolpath's highest
+point, across and down to the next copy's start. The pattern is in the operation's input hash only when it has one, so
+every other operation keeps its hash. The type checks the first copy only, and the toolpath says so in a warning: the
+setup's simulation checks the others against the part, the fixtures and the stock. Copies turned about the centre
+refuse arcs outside the XY plane (they cannot be turned about Z). No mirror: a mirrored path would cut the other way
+(climb becomes conventional) and swap G41 and G42; draw or pick the mirrored feature instead. Tests:
+tests/unit/cam/pattern_test.cpp, and the panel in tests/ui/cam/operation_test.cpp ("a pattern of an operation").

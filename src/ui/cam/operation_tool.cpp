@@ -121,6 +121,56 @@ bool sameRecord(const std::optional<cam::CalculatedFeeds>& a, const std::optiona
     return camui::calculatedJson(*a) == camui::calculatedJson(*b);
 }
 
+// Gap row 2.10: the form of an operation's pattern (cam.h OpPattern; the command's "pattern", cam_json.h readPattern).
+constexpr const char* kPatternFormSchema = R"json({
+  "type": "object",
+  "x-propertyOrder": ["mode", "countX", "pitchX", "countY", "pitchY", "count", "angle", "centerX", "centerY"],
+  "properties": {
+    "mode": { "type": "string", "title": "Repeat the toolpath", "enum": ["none", "linear", "circular"],
+      "x-enumTitles": ["None", "Grid", "Circular"], "default": "none",
+      "x-enumDescriptions": ["The toolpath once", "Copies on a grid along X and Y",
+        "Copies turned about a centre"],
+      "description": "Repeats the toolpath where the part has the same feature again. The operation checks the first copy only: simulate the setup to check the others" },
+    "countX": { "type": "integer", "title": "Copies along X", "minimum": 1, "maximum": 1000, "default": 1,
+      "x-relevantWhen": { "mode": ["linear"] } },
+    "pitchX": { "type": "number", "title": "Spacing along X", "minimum": -100000, "maximum": 100000, "default": 0,
+      "x-unit": "length", "x-relevantWhen": { "mode": ["linear"] } },
+    "countY": { "type": "integer", "title": "Copies along Y", "minimum": 1, "maximum": 1000, "default": 1,
+      "x-relevantWhen": { "mode": ["linear"] } },
+    "pitchY": { "type": "number", "title": "Spacing along Y", "minimum": -100000, "maximum": 100000, "default": 0,
+      "x-unit": "length", "x-relevantWhen": { "mode": ["linear"] } },
+    "count": { "type": "integer", "title": "Copies", "minimum": 1, "maximum": 1000, "default": 4,
+      "x-relevantWhen": { "mode": ["circular"] } },
+    "angle": { "type": "number", "title": "Angle between copies", "minimum": -360, "maximum": 360, "default": 0,
+      "x-unit": "angle", "description": "Counter-clockwise; 0 spreads the copies over a whole turn",
+      "x-relevantWhen": { "mode": ["circular"] } },
+    "centerX": { "type": "number", "title": "Centre X", "minimum": -100000, "maximum": 100000, "default": 0,
+      "x-unit": "length", "description": "In the setup's WCS", "x-relevantWhen": { "mode": ["circular"] } },
+    "centerY": { "type": "number", "title": "Centre Y", "minimum": -100000, "maximum": 100000, "default": 0,
+      "x-unit": "length", "description": "In the setup's WCS", "x-relevantWhen": { "mode": ["circular"] } }
+  }
+})json";
+
+// An operation's pattern as the form's values.
+QJsonObject patternFormValues(const cam::OpPattern& p)
+{
+    QJsonObject o;
+    if (p.mode == cam::OpPattern::Mode::Linear) {
+        o.insert(QStringLiteral("mode"), QStringLiteral("linear"));
+        o.insert(QStringLiteral("countX"), p.countX);
+        o.insert(QStringLiteral("countY"), p.countY);
+        o.insert(QStringLiteral("pitchX"), p.pitchX);
+        o.insert(QStringLiteral("pitchY"), p.pitchY);
+    } else {
+        o.insert(QStringLiteral("mode"), QStringLiteral("circular"));
+        o.insert(QStringLiteral("count"), p.count);
+        o.insert(QStringLiteral("angle"), p.angleDeg);
+        o.insert(QStringLiteral("centerX"), p.centerX);
+        o.insert(QStringLiteral("centerY"), p.centerY);
+    }
+    return o;
+}
+
 } // namespace
 
 std::span<const UiCommand> camOperationUiCommands()
@@ -132,9 +182,16 @@ std::span<const UiCommand> camOperationUiCommands()
 OperationToolModel::OperationToolModel(SceneController* scene, SelectionModel* selection, Session* session,
                                        AppContext* context, QObject* parent)
     : QObject(parent), scene_(scene), selection_(selection), session_(session), context_(context),
-      form_(new SchemaFormModel(this))
+      form_(new SchemaFormModel(this)), patternForm_(new SchemaFormModel(this))
 {
     form_->setExprFn(exprFn());
+    // Gap row 2.10: the pattern form (a schema of its own; the toolpath repeated by the CAM engine, cam/pattern.h).
+    patternForm_->setSchemaJson(QString::fromLatin1(kPatternFormSchema));
+    patternForm_->setExprFn(exprFn());
+    connect(patternForm_, &SchemaFormModel::edited, this, [this](const QString&) {
+        if (active())
+            schedulePreview();
+    });
     connect(form_, &SchemaFormModel::edited, this, [this](const QString&) {
         if (!active())
             return;
@@ -557,9 +614,12 @@ void OperationToolModel::open(const SetupId& setup, const std::optional<Operatio
     fullText_.clear();
     form_->setLengthUnit(inch() ? QStringLiteral("in") : QStringLiteral("mm"));
     form_->setExprFn(exprFn());
+    patternForm_->setLengthUnit(inch() ? QStringLiteral("in") : QStringLiteral("mm"));
+    patternForm_->setExprFn(exprFn());
     if (units_) {
         QPointer<UnitsObject> units = units_;
         form_->setLengthFormat([units](double mm) { return units ? units->formatLength(mm) : QString(); });
+        patternForm_->setLengthFormat([units](double mm) { return units ? units->formatLength(mm) : QString(); });
     }
     applyType(type, false);
     subscribeLibrary();
@@ -790,6 +850,7 @@ void OperationToolModel::defaults(const doc::DocState& state)
     values_[QStringLiteral("stickOut")] = QString();
     values_[QStringLiteral("toolNumber")] = QString();
     form_->load({});
+    patternForm_->load({});
 }
 
 void OperationToolModel::loadOperation(const doc::DocState& state, const cam::Operation& op)
@@ -820,6 +881,7 @@ void OperationToolModel::loadOperation(const doc::DocState& state, const cam::Op
     toolId_ = idText(op.tool.tool.value);
     holderId_ = op.tool.holder.value == Uuid{} ? QString() : idText(op.tool.holder.value);
     form_->load(jsonObject(op.paramsJson));
+    patternForm_->load(op.pattern ? patternFormValues(*op.pattern) : QJsonObject{});
     record_ = op.calculated;
     loadedRecord_ = op.calculated;
     if (op.calculated && op.calculated->material.value != Uuid{}) {
@@ -1968,6 +2030,24 @@ std::optional<QJsonObject> OperationToolModel::arguments(QString* error, QString
         return fail(trs("%1: %2").arg(f ? f->title : bad->first, bad->second), QStringLiteral("params/") + bad->first);
     }
     in.params = form_->params();
+    // Gap row 2.10: the pattern, or none.
+    if (const auto bad = patternForm_->firstError()) {
+        const camui::FormField* f = nullptr;
+        for (const camui::FormField& x : patternForm_->schema().fields) {
+            if (x.key == bad->first)
+                f = &x;
+        }
+        return fail(trs("%1: %2").arg(f ? f->title : bad->first, bad->second), QStringLiteral("pattern/") + bad->first);
+    }
+    {
+        QJsonObject p = patternForm_->params();
+        const QString mode = p.value(QStringLiteral("mode")).toString();
+        if (mode == QLatin1String("linear") || mode == QLatin1String("circular")) {
+            in.pattern = p;
+        } else if (editing_) {
+            in.pattern = QJsonValue(QJsonValue::Null);
+        }
+    }
     // The record of "Use calculated", when it changed.
     if (!sameRecord(record_, loadedRecord_))
         in.calculated = record_ ? QJsonValue(camui::calculatedJson(*record_)) : QJsonValue(QJsonValue::Null);

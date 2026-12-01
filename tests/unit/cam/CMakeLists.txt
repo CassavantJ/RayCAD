@@ -3,6 +3,7 @@ add_executable(ray_cam_engine_tests
     clipboard_test.cpp # duplicate, copy and paste of operations and setups (gap 5)
     engine_api_test.cpp
     sketch_geometry_test.cpp # machining sketch curves directly (gap B7)
+    pattern_test.cpp # a pattern of an operation (gap row 2.10)
     sort_test.cpp # sorting a setup's operations by tool (gap B6)
     engine_directedit_test.cpp # operation references through the direct-edit features (T-082)
     engine_document_test.cpp
@@ -17,7 +18,7 @@ target_link_libraries(ray_cam_engine_tests PRIVATE ray_api ray_store ray_doc ray
 # tests/unit/core_jobs for the UI-thread double, src/api for its schema validator (schema.h; listed last, as its
 # json.h would otherwise shadow the doc one for the doc test headers).
 target_include_directories(ray_cam_engine_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/doc" "${CMAKE_SOURCE_DIR}/tests/unit/doc"
-    "${CMAKE_SOURCE_DIR}/tests/unit/core_jobs" "${CMAKE_SOURCE_DIR}/src/api")
+    "${CMAKE_SOURCE_DIR}/tests/unit/core_jobs" "${CMAKE_SOURCE_DIR}/src/api" "${CMAKE_SOURCE_DIR}/src") # src: cam/pattern.h
 target_compile_definitions(ray_cam_engine_tests PRIVATE RAY_DOC_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/unit/doc/golden"
     RAY_SCHEMA_DIR="${CMAKE_SOURCE_DIR}/schemas" RAY_DOC_KERNEL_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/unit/kernel/data")
 ray_add_test(ray_cam_engine_tests)

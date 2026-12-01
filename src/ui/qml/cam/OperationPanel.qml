@@ -546,6 +546,22 @@ Item {
                     onPointPickToggled: (key, on) => CamOperation.setPointPicking(on ? key : "")
                 }
 
+                // ---- Pattern (gap row 2.10): the toolpath repeated on a grid or round a centre ----
+                Heading {
+                    objectName: "operationSection.pattern"
+                    text: qsTr("Repeat")
+                }
+                SchemaForm {
+                    id: patternForm
+                    objectName: "operationPatternForm"
+                    form: CamOperation.patternForm
+                    labelWidth: root.labelWidth
+                    fieldWidth: root.fieldWidth
+                    fieldWidthLimit: root.maxFieldWidth
+                    onAccepted: CamOperation.commit()
+                    onCancelled: CamOperation.cancel()
+                }
+
                 // ---- Feeds and speeds ----
                 Heading {
                     objectName: "operationSection.feeds"

@@ -224,7 +224,7 @@ operation types exist in `src/cam/ops/`.
 | Smoothing codes in the post | NC | NC | NC | Present: a property in every shipped post (Haas G187, Mazak G61.1 or G05 P2, FANUC G05.1 Q1 or G08 P1, generic ISO G64 with an optional P tolerance, or G61); all unverified on a control | `resources/library/posts/*.post.js` |
 | Operation order | NC-b | P (hole templates group by tool) | NC-b | Partial: manual move up and down; no sort by tool | `cam.tree.moveUp/moveDown` |
 | Duplicate, copy and paste an operation | NC-b | NC-b | NC-b | Absent. Templates are the only reuse. | `src/doc/commands/cam_commands.cpp`, `src/ui/cam/` |
-| Pattern or transform of operations | NC-b | NC-b | NC-b | Absent | none found |
+| Pattern or transform of operations | NC-b | NC-b | NC-b | Present: an operation's toolpath repeated on a grid or round a centre (the Repeat section of the operation panel); no mirror | `OpPattern` in `include/ray/cam.h`, `src/cam/pattern.h` |
 | Toolpath trim or edit | NC | P (Ext) | Y | Absent | none found |
 | Rest material within a setup | Y | Y | Y | Partial: only stock from an earlier setup is known; operations in one setup do not see each other's cuts. Rest machining is v2 in the brief. | `docs/operation_types.md` "Known limits", `src/cam/ops/adaptive2d/engine.h` |
 | Feed optimisation by material removal | P | P (Ext) | Y | Absent. Deliberately Later. | `BRIEF.md` |
@@ -248,7 +248,7 @@ operation types exist in `src/cam/ops/`.
 | Gouge against the design model | NC | NC | NC | Present | `src/sim/simulator_gouge.cpp` |
 | Machine travel limits | NC-b | Y | Y | Present | `TravelLimit` |
 | Machine kinematic simulation | N (CAMWorks add-on) | Y | P (Mill and up) | Absent. Deliberately v2. | `BRIEF.md` |
-| Simulation of the posted G-code | NC | NC | Y (post-driven) | Absent. Deliberately v2. | `BRIEF.md` |
+| Simulation of the posted G-code | NC | NC | Y (post-driven) | Present: Verify Posted Program, and after every post by default: the program read back, compared and simulated (B14) | `src/api/include/ray_api/cam_verify_post.h` |
 | As-machined against design, colour map | NC | NC-b | Y | Absent. Deliberately v2; `DeviationMap` is declared only. | `include/ray/sim.h` |
 | Cycle-time estimate | NC-b | NC-b | NC-b | Present: per-axis acceleration, rapid and feed limits, tool change time | `src/cam/cycletime.cpp` |
 
@@ -258,8 +258,8 @@ operation types exist in `src/cam/ops/`.
 |-|-|-|-|-|-|
 | Post library | P (generic posts; custom through resellers) | Y | Y (3,400+) | Present: Fanuc, Haas classic and NGC, Mazak Matrix and Smooth, generic ISO. None proven on a machine. | `resources/library/posts/`, `docs/reports/m8-status.md` |
 | Editable posts | Y (UPG) | Y (JavaScript) | Y (MP language) | Present: JavaScript in a sandbox, with a full user guide | `docs/user/post-editing.md`, `include/ray/post_api.d.ts` |
-| NC viewer linked to the toolpath | Y (NC editor with backplot) | NC | Y (Code Expert) | Partial: read-only view of the posted program, linked line to move both ways. No editing; no opening of an outside NC file. | `src/ui/cam/post_view.h`, `GcodeView.qml` |
-| Subprograms | NC | NC | NC | Absent | no M97/M98 in `resources/library/posts/` |
+| NC viewer linked to the toolpath | Y (NC editor with backplot) | NC | Y (Code Expert) | Present: the posted program linked line to move both ways; an outside NC program opened, backplotted and edited (gap 9) | `src/ui/cam/post_view.h`, `src/ui/cam/nc_program.h` |
+| Subprograms | NC | NC | NC | Present: the host property `subprograms` on every post writes work repeated over work offsets once, called by M98 (M97 on Haas) | `src/post/engine_subprograms.cpp` |
 | Output to a folder with naming rules | NC | NC | NC | Present | `src/post/output_fs.cpp` |
 | DNC, transfer to the control | P (CIMCO in the CAMWorks matrix) | NC | NC | Absent. Deliberately Later. | `BRIEF.md` |
 

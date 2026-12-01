@@ -46,6 +46,7 @@
 // over them, then detail::carriedSlices. They replace ResolvedGeometry::stockSlices after the resolution. So the order
 // of regeneration follows the setup's: a rest operation's job makes or waits for the toolpaths before it. Without
 // simulateSetup such an operation fails (InvalidArgument), as a FromSetupStock setup does.
+#include "pattern.h"
 #include "state.h"
 #include "stock.h"
 
@@ -431,9 +432,21 @@ Result<ToolpathPtr> runGenerator(const CamSnapshot& snap, const naming::IResolve
     RAY_CAM_TRY(ctx.cancel.check());
     Progress generating = ctx.progress.sub(weights.generate);
     JobContext genCtx{ctx.cancel, generating};
+    if (input.op.pattern) { // gap row 2.10
+        if (auto st = checkPattern(*input.op.pattern); !st) {
+            return tl::unexpected(st.error());
+        }
+    }
     auto made = prepared->type->generate(input, genCtx);
     if (!made) {
         return tl::unexpected(made.error());
+    }
+    if (input.op.pattern) { // gap row 2.10: the copies after the first (pattern.h)
+        auto patterned = applyPattern(*made, *input.op.pattern);
+        if (!patterned) {
+            return tl::unexpected(patterned.error());
+        }
+        made = std::move(*patterned);
     }
     made->operation = id;
     made->inputHash = hash;

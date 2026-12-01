@@ -713,6 +713,14 @@ Result<Hash256> operationHash(const CamSnapshot& snapshot, const naming::IResolv
             }
         }
     }
+    // Gap row 2.10: the pattern of copies; only when there is one, so every other operation keeps its hash.
+    if (op.pattern) {
+        const OpPattern& p = *op.pattern;
+        h.str("pattern");
+        h.i64(static_cast<std::int64_t>(p.mode));
+        h.i64(p.countX).i64(p.countY).f64(p.pitchX).f64(p.pitchY);
+        h.i64(p.count).f64(p.angleDeg).f64(p.centerX).f64(p.centerY);
+    }
     // The setup it runs in.
     RAY_CAM_TRY(putSetup(h, snapshot, resolver, *setup, setupIndex, depth));
     // Rest machining within the setup (stock.h REST STOCK): only for an operation that asks for it, so every other
