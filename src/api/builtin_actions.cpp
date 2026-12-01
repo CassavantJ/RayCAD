@@ -282,12 +282,34 @@ std::string titleCase(std::string_view name)
     return out;
 }
 
-// The command's own schema with an optional "document" property added.
+// The undo step's own name, an optional argument of every document command's action (unless the command has a "label"
+// argument of its own): the UI names the step after what it changed ("Move View Front", "Add Dimension 40"); without
+// it the step is named after the action's title (and the "name" argument, when there is one).
+constexpr std::size_t kMaxUndoLabel = 200;
+Value labelProp()
+{
+    Value p = prop("string", "The name of the undo step this makes; the action's title when omitted");
+    p.set("maxLength", Value::integer(static_cast<std::int64_t>(kMaxUndoLabel)));
+    return p;
+}
+
+// Whether a command's own schema has a top-level "label" argument (then the action passes it on as given).
+bool ownsLabel(std::string_view commandSchemaJson)
+{
+    auto parsed = json::parse(commandSchemaJson);
+    if (!parsed || !parsed->isObject()) {
+        return false;
+    }
+    const Value* properties = parsed->find("properties");
+    return properties != nullptr && properties->isObject() && properties->find("label") != nullptr;
+}
+
+// The command's own schema with an optional "document" property added, and the optional undo "label" (labelProp).
 std::string commandSchema(std::string_view commandSchemaJson)
 {
     auto parsed = json::parse(commandSchemaJson);
     if (!parsed || !parsed->isObject()) {
-        return schemaOf(Value::object({{"document", documentProp()}}));
+        return schemaOf(Value::object({{"document", documentProp()}, {"label", labelProp()}}));
     }
     Value schema = std::move(*parsed);
     Value* properties = schema.find("properties");
@@ -295,8 +317,9 @@ std::string commandSchema(std::string_view commandSchemaJson)
         schema.set("properties", Value::object());
         properties = schema.find("properties");
     }
+    const bool ownLabel = properties->find("label") != nullptr;
     properties->set("document", documentProp());
-    // "minProperties" counted the command's own arguments; "document" must not satisfy it.
+    // "minProperties" counted the command's own arguments; "document" and the undo label must not satisfy it.
     if (Value* minimum = schema.find("minProperties"); minimum && minimum->isNumber()) {
         Value any = Value::array();
         for (const auto& [key, value] : properties->asObject()) {
@@ -308,6 +331,10 @@ std::string commandSchema(std::string_view commandSchemaJson)
         if (!any.asArray().empty()) {
             schema.set("anyOf", std::move(any));
         }
+    }
+    if (!ownLabel) {
+        properties = schema.find("properties");
+        properties->set("label", labelProp());
     }
     return json::canonical(schema);
 }
@@ -580,7 +607,9 @@ Status addCommandActions(AppImpl& app)
         info.changesDocument = true;
         info.changesToolpathsOrGcode = handler->changesToolpathsOrGcode();
         const std::string title = info.title;
-        auto fn = [&app, name, title](std::string_view argsJson, Caller, JobContext& ctx) -> Result<ActionResult> {
+        const bool takesLabel = !ownsLabel(handler->argsSchemaJson());
+        auto fn = [&app, name, title, takesLabel](std::string_view argsJson, Caller,
+                                                  JobContext& ctx) -> Result<ActionResult> {
             auto args = parseArgs(argsJson);
             if (!args) {
                 return tl::unexpected<Error>(args.error());
@@ -590,6 +619,20 @@ Status addCommandActions(AppImpl& app)
             std::string label = title;
             if (const Value* n = args->find("name"); n && n->isString()) {
                 label += " " + n->asString();
+            }
+            // The undo step's own name (labelProp): taken off the arguments before the command reads them.
+            if (const Value* given = takesLabel ? args->find("label") : nullptr; given != nullptr) {
+                if (!given->isString()) {
+                    return fail(ErrorCode::InvalidArgument, name + ": \"label\" must be a string");
+                }
+                if (given->asString().size() > kMaxUndoLabel) {
+                    return fail(ErrorCode::InvalidArgument,
+                                name + ": \"label\" is longer than " + std::to_string(kMaxUndoLabel) + " characters");
+                }
+                if (!given->asString().empty()) {
+                    label = given->asString();
+                }
+                args->erase("label");
             }
             ArgsCheck check;
             if (name == "cam.operation.add" || name == "cam.operation.edit") {

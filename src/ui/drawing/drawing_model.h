@@ -14,7 +14,18 @@
 //              A job no longer wanted is cancelled; a finished one goes into the cache and the sheet is made again.
 //   Edits      move, scale, the hidden, tangent and centre-line switches, sheet size, sheet scale, projection angle,
 //              projected and isometric views and deletion, each one undo step through the document's drawing.*
-//              actions (their undo labels are the actions' titles: "Move Drawing View", "Edit Drawing", ...).
+//              actions, named after what changed ("Move View Front", "Sheet Scale 1:2": the actions' "label").
+//   Annotate   dimensions and annotations (drawing_annotate.cpp): the sheet's annotations are resolved against the
+//              build on the worker that lays the sheet out (api::drawing::resolveAnnotations), so their values follow
+//              the model and a broken one shows as such (brokenCount, its reason). The tools (startTool: smart,
+//              horizontal, vertical, aligned, diameter, radius, angular, ordinate, baseline, chain, holeCallout, note,
+//              surfaceFinish, datum, featureControl, centreMark, centreLine) take clicks on the sheet (toolClick):
+//              each is picked on a worker (api::drawing::pickGeometry within the snap tolerance, nearest point first;
+//              the hover shows the candidate: snap()), then the text is placed with a live preview composed on a
+//              worker (preview()). Enter finishes a set or the note's leaders, Esc drops the picks, then the tool.
+//              Selected annotations are edited (editAnnotation), moved (moveAnnotation), re-attached (reattach: their
+//              references picked again) and deleted, one undo step each, named "Add Dimension 40", "Edit Note", ...
+//              The drawing's dimension style (dimStyle) is edited through drawing.set.
 //   Close      the view closes with the drawing (an undo of its creation, a deleted drawing) and with the document.
 //   Exports    PDF (every sheet, one page each, sheet_painter.h) and DXF (the sheet shown, drawing::exportSheetDxf, in
 //              the drawing's units), written on a worker by api::drawing::makeSheet, which makes any view that is out
@@ -39,6 +50,7 @@
 #include <QtQml/QQmlEngine>
 
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -82,6 +94,37 @@ class DrawingModel : public QObject {
     // The view lists the drawings to open (drawings.open with more than one); cancelChoose() or openDrawing() ends it.
     Q_PROPERTY(bool choosing READ choosing NOTIFY choosingChanged)
     Q_PROPERTY(int revision READ revision NOTIFY sheetChanged)
+    // ---- dimensions and annotations ----
+    // The sheet's: [{id, kind ("linear", "diameter", "radius", "angular", "ordinate", "holeCallout", "note",
+    // "surfaceFinish", "datum", "featureControl", "centreMark", "centreLine"), title ("Dimension 40", "Note"), view,
+    // status ("ok" | "broken" | "pending"), reason, text (one line), x, y, width, height (its box, sheet mm)}]
+    Q_PROPERTY(QVariantList annotations READ annotations NOTIFY sheetChanged)
+    Q_PROPERTY(int brokenCount READ brokenCount NOTIFY sheetChanged)
+    Q_PROPERTY(QString brokenText READ brokenText NOTIFY sheetChanged) // "2 dimensions need attention", "" none
+    Q_PROPERTY(
+        QStringList selectedAnnotations READ selectedAnnotations WRITE setSelectedAnnotations NOTIFY selectionChanged)
+    // The one annotation selected, every field ({} for none or several): the entry of `annotations` (its text as
+    // written there is "shown") and text (its own: a note's, or the value written instead of the measured one),
+    // prefix, suffix, tolerance ("none" | "symmetric" | "deviation" | "limits" | "fit"), upper, lower (in the
+    // drawing's units, or degrees for an angle), fit, roughness, process ("any" | "required" | "prohibited"), label,
+    // characteristic (gdtNames' index), tolValue, diameterZone, modifier ("none" | "mmc" | "lmc"), datums [3], isValue
+    // (a measured dimension), angle, unit ("mm" | "in" | "°").
+    Q_PROPERTY(QVariantMap annotation READ annotation NOTIFY selectionChanged)
+    // The annotation tool in use ("" none), its title, what it asks for now, whether Enter finishes it now, whether it
+    // waits for the note's text (toolTyping), and its options (the note's text, the finish, the datum letter and the
+    // feature control frame: setToolOption).
+    Q_PROPERTY(QString tool READ tool NOTIFY toolChanged)
+    Q_PROPERTY(QString toolTitle READ toolTitle NOTIFY toolChanged)
+    Q_PROPERTY(QString toolPrompt READ toolPrompt NOTIFY toolChanged)
+    Q_PROPERTY(bool toolCanFinish READ toolCanFinish NOTIFY toolChanged)
+    Q_PROPERTY(bool toolTyping READ toolTyping NOTIFY toolChanged)
+    Q_PROPERTY(QVariantMap toolOptions READ toolOptions NOTIFY toolOptionsChanged)
+    // [{id, title, icon, command}] the tools, in the toolbar's order.
+    Q_PROPERTY(QVariantList tools READ tools CONSTANT)
+    Q_PROPERTY(QStringList gdtNames READ gdtNames CONSTANT) // the characteristics, by Gdt order, in words
+    // The drawing's dimension style: {standard ("iso" | "asme"), decimals, angleDecimals, textHeight, arrowLength, unit
+    // (the drawing's: "mm" | "in")}.
+    Q_PROPERTY(QVariantMap dimStyle READ dimStyle NOTIFY drawingChanged)
 
 public:
     DrawingModel(AppContext* context, Session* session, QObject* parent = nullptr);
@@ -138,12 +181,61 @@ public:
     Q_INVOKABLE void chooseExportDxf();
     Q_INVOKABLE bool print();
 
+    // ---- dimensions and annotations (drawing_annotate.cpp) ----
+    QVariantList annotations() const;
+    int brokenCount() const { return brokenCount_; }
+    QString brokenText() const;
+    QStringList selectedAnnotations() const { return selectedAnnotations_; }
+    void setSelectedAnnotations(const QStringList& ids);
+    QVariantMap annotation() const;
+    QString tool() const { return tool_.name; }
+    QString toolTitle() const;
+    QString toolPrompt() const;
+    bool toolCanFinish() const;
+    bool toolTyping() const { return tool_.typing; }
+    QVariantMap toolOptions() const { return toolOptions_; }
+    QVariantList tools() const;
+    QStringList gdtNames() const;
+    QVariantMap dimStyle() const;
+
+    // The annotation whose box holds the sheet point (x, y) within `toleranceMm`, "" none (the smallest box wins).
+    Q_INVOKABLE QString annotationAt(double x, double y, double toleranceMm = 0) const;
+    // A click selects one (`add`: Ctrl or Shift held, toggles it in the selection); "" clears.
+    Q_INVOKABLE void selectAnnotation(const QString& id, bool add = false);
+    Q_INVOKABLE void clearSelection();   // views and annotations
+    Q_INVOKABLE bool selectNextBroken(); // the next annotation that needs attention, after the one selected
+    Q_INVOKABLE bool moveAnnotation(const QString& id, double dx, double dy); // its text by (dx, dy) sheet mm
+    Q_INVOKABLE bool removeAnnotations(const QStringList& ids);               // one undo step
+    Q_INVOKABLE bool removeSelected(); // the selected annotations, else the selected view
+    // One field of the selected annotation (the keys of `annotation`); one undo step.
+    Q_INVOKABLE bool editAnnotation(const QString& id, const QString& field, const QVariant& value);
+    Q_INVOKABLE bool setDimStyle(const QString& field, const QVariant& value);
+    // The tools: start one (an id of `tools`; the same one again ends it), end it, and the sheet's input.
+    Q_INVOKABLE bool startTool(const QString& name);
+    Q_INVOKABLE void cancelTool();                // Esc: drops the picks; with none, ends the tool
+    Q_INVOKABLE bool finishTool();                // Enter
+    Q_INVOKABLE bool reattach(const QString& id); // picks the references of a (broken) annotation again
+    Q_INVOKABLE void setToolOption(const QString& key, const QVariant& value);
+    // Sheet points (mm) under the pointer: toolHover shows the snap and the preview; toolClick picks or places.
+    Q_INVOKABLE void toolHover(double x, double y, double toleranceMm);
+    Q_INVOKABLE void toolClick(double x, double y, double toleranceMm);
+    // A drag of an annotation's text: its preview moved by (dx, dy) sheet mm; endDragPreview drops it.
+    Q_INVOKABLE void dragPreview(const QString& id, double dx, double dy);
+    Q_INVOKABLE void endDragPreview();
+
     // ---- C++ (the sheet item, tests) ----
     std::shared_ptr<const drawing::SheetGraphics> graphics() const { return graphics_; }
     const drawing::Drawing* drawing() const; // in the document's current state
     const drawing::Sheet* sheet() const;
     QString commandReason(const QString& id) const;
     bool runCommand(const QString& id);
+    // The snap the pointer is on while a tool is active (nullopt none), and the annotation being placed or dragged
+    // as it would be drawn (null none; `previewOf` the annotation it stands for, which is then not drawn itself).
+    const std::optional<api::drawing::PickCandidate>& snap() const { return snap_; }
+    std::shared_ptr<const drawing::SheetGraphics> preview() const { return preview_; }
+    std::optional<drawing::AnnotationId> previewOf() const { return previewOf_; }
+    // Whether a pick or a commit of the tool is still on its way (tests wait for none).
+    bool toolBusy() const;
 
 signals:
     void openChanged();
@@ -157,9 +249,59 @@ signals:
     // kind "pdf" | "dxf": the view opens a save dialog in `folder` with `name`.
     void exportDialogRequested(const QString& kind, const QUrl& folder, const QString& name);
     void exportFinished(bool ok, const QString& path, const QString& message);
+    void toolChanged();
+    void toolOptionsChanged();
+    void snapChanged();
+    void previewChanged();
+    // A double-click on an annotation: the view focuses its first field.
+    void editRequested(const QString& id);
 
 private:
-    struct Refreshed;
+    // What a refresh made on a worker: the sheet, what it was made from (the snapshot picks and previews use), and
+    // the views whose lines are still to make.
+    struct Refreshed {
+        drawing::SheetGraphics graphics;
+        drawing::SheetState sheetState; // composeSheet's input: the views' geometry, the annotations resolved
+        doc::DocStatePtr state;
+        doc::BuildResultPtr build;
+        drawing::DrawingId drawingId;
+        std::size_t sheetIndex = 0;
+        struct Missing {
+            drawing::ViewId view;
+            drawing::ViewInput input;
+            Hash256 key;
+        };
+        std::vector<Missing> missing;
+    };
+    // A pick made on a worker: the candidates there, the one the tool takes and its references.
+    struct Picked {
+        std::vector<api::drawing::PickCandidate> candidates;
+        std::optional<api::drawing::PickCandidate> chosen;
+        std::optional<drawing::GeomRef> ref, centre;
+        std::string error; // the chosen one could not be referenced: why
+    };
+    // One pick of the tool in use: a model element (its candidate and reference) or a free point.
+    struct ToolPick {
+        std::optional<api::drawing::PickCandidate> candidate;
+        drawing::GeomRef ref;    // as picked
+        drawing::GeomRef centre; // a circle or arc: its centre (dimensions measure to it); else `ref`
+        Vec2 at{};               // sheet mm
+        drawing::ViewId view;
+    };
+    struct ToolState {
+        QString name;                                  // "" none
+        std::optional<drawing::AnnotationId> reattach; // picking this annotation's references again
+        std::vector<ToolPick> picks;
+        bool leadersDone = false;   // a note: Enter ended its leaders
+        bool typing = false;        // a note: placed, its text being typed
+        Vec2 textAt{};              // a note being typed: where its text goes
+        std::optional<Vec2> cursor; // the pointer's last sheet point
+    };
+    struct PendingClick {
+        Vec2 at{};
+        bool finish = false; // Enter, queued after the clicks before it
+        std::shared_ptr<const Picked> picked;
+    };
     api::IApp* app() const;
     doc::Document* liveDoc() const;
     void attach();
@@ -170,8 +312,24 @@ private:
     void refresh();
     void applyRefresh(std::shared_ptr<const Refreshed> r);
     void cancelJobs();
-    bool runEdit(const std::string& action, const std::string& argsJson);
-    bool setDrawing(const drawing::Drawing& d);
+    bool runEdit(const std::string& action, const std::string& argsJson, const QString& label = QString());
+    bool setDrawing(const drawing::Drawing& d, const QString& label);
+    QString viewName(const QString& id) const;
+    // drawing_annotate.cpp
+    void endTool();
+    void toolUpdated();
+    void startPick(PendingClick* click, Vec2 at, double toleranceMm);
+    void processClicks();
+    void applyClick(const PendingClick& click);
+    bool applyFinish();
+    void requestPreview();
+    void runPreview(const drawing::Annotation& a, std::optional<drawing::AnnotationId> standsFor);
+    std::optional<drawing::Annotation> buildAnnotation(Vec2 textAt, QString* why) const;
+    void commitAnnotation(const drawing::Annotation& a, bool edit, const QString& verb);
+    std::optional<drawing::ViewId> viewFor(Vec2 sheetPoint) const;
+    const drawing::Annotation* findAnnotationById(const QString& id) const;
+    QString annotationTitle(const drawing::Annotation& a, const std::string& text) const;
+    void updateAnnotationState();
     drawing::View* findViewIn(drawing::Drawing& d, const QString& id) const;
     QVariantMap viewEntry(const drawing::PlacedView& placed) const;
     bool startExport(const QString& kind, const QString& path, bool openAfter);
@@ -213,6 +371,26 @@ private:
     bool choosing_ = false;
     JobHandle<QString> exportJob_;
     QString lastExportFolder_;
+
+    // Dimensions and annotations.
+    std::shared_ptr<const Refreshed> shown_; // what graphics_ was made from (the snapshot picks are made on)
+    QStringList selectedAnnotations_;
+    int brokenCount_ = 0;
+    ToolState tool_;
+    QVariantMap toolOptions_;
+    std::deque<std::unique_ptr<PendingClick>> clicks_; // in order; each picked on a worker
+    std::uint64_t toolSerial_ = 0;                     // a new tool (or Esc) drops the picks on their way
+    JobHandle<std::shared_ptr<const Picked>> hoverJob_;
+    std::uint64_t hoverSerial_ = 0;
+    std::optional<api::drawing::PickCandidate> snap_;
+    std::shared_ptr<const drawing::SheetGraphics> preview_;
+    std::optional<drawing::AnnotationId> previewOf_;
+    JobHandle<std::shared_ptr<const drawing::SheetGraphics>> previewJob_;
+    std::uint64_t previewSerial_ = 0;
+    bool previewBusy_ = false;
+    // A dragged annotation's preview stays until the sheet shows it moved there (or a moment passes).
+    std::optional<std::pair<drawing::AnnotationId, Vec2>> pendingMove_;
+    int commitsPending_ = 0;
 };
 
 } // namespace ray::ui

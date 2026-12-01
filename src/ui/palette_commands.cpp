@@ -229,6 +229,8 @@ struct MenuBarEntry {
 // Feature gaps A3 and A4: the sketch's own tools in one submenu of the Model menu (it no longer fits a screen at 250
 // %).
 constexpr const char* kSketchTools = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Tools");
+// 2D drawings: the dimension and annotation tools, in one submenu of the Edit menu.
+constexpr const char* kAnnotate = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Dimension and Annotate");
 constexpr MenuBarEntry kMenuBar[] = {
     // File (T-019's File menu; Undo and Redo moved to Edit).
     {"file", "file.new", 0},
@@ -263,6 +265,24 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"edit", "selection.copyProperties", 3},
     {"edit", "selection.copyCoordinates", 3},
     {"edit", "measure.copyAll", 3},
+    // 2D drawings: the dimension and annotation tools (enabled while a drawing is open).
+    {"edit", "drawings.tool.smart", 5, kAnnotate},
+    {"edit", "drawings.tool.horizontal", 5, kAnnotate},
+    {"edit", "drawings.tool.vertical", 5, kAnnotate},
+    {"edit", "drawings.tool.aligned", 5, kAnnotate},
+    {"edit", "drawings.tool.diameter", 5, kAnnotate},
+    {"edit", "drawings.tool.radius", 5, kAnnotate},
+    {"edit", "drawings.tool.angular", 5, kAnnotate},
+    {"edit", "drawings.tool.ordinate", 5, kAnnotate},
+    {"edit", "drawings.tool.baseline", 5, kAnnotate},
+    {"edit", "drawings.tool.chain", 5, kAnnotate},
+    {"edit", "drawings.tool.holeCallout", 5, kAnnotate},
+    {"edit", "drawings.tool.note", 5, kAnnotate},
+    {"edit", "drawings.tool.surfaceFinish", 5, kAnnotate},
+    {"edit", "drawings.tool.datum", 5, kAnnotate},
+    {"edit", "drawings.tool.featureControl", 5, kAnnotate},
+    {"edit", "drawings.tool.centreMark", 5, kAnnotate},
+    {"edit", "drawings.tool.centreLine", 5, kAnnotate},
     {"edit", "ui.settings", 4},
     {"edit", "ui.keyboardShortcuts", 4},
     // View.
@@ -620,6 +640,8 @@ CommandCatalog::CommandCatalog(AppContext* context, SceneController* scene, Sele
 
 CommandContext CommandCatalog::activeContext() const
 {
+    if (drawingProbe_ && drawingProbe_())
+        return CommandContext::Drawing; // 2D drawings: the drawing's view covers the workspace
     if (context_ && context_->workspace() == kCamWorkspace)
         return CommandContext::Cam;
     if (context_ && context_->workspace() == kSimWorkspace)
@@ -633,6 +655,7 @@ bool CommandCatalog::inPalette(const Command& command) const
     const bool sim = context_ && context_->workspace() == kSimWorkspace; // T-074
     switch (command.context) {
     case CommandContext::Global:
+    case CommandContext::Drawing: // 2D drawings: in any workspace (disabled until a drawing is open)
         return true;
     case CommandContext::Cam:
         return cam;

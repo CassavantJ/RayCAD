@@ -4,8 +4,8 @@ A drawing is a shop print of your part: views on a sheet with a border and a tit
 It lives inside the `.raycad` file, next to the model and the CAM program, and it follows the model: change the part
 and the views are made again.
 
-This is the first cut. It has views, sheets, the title block and output. It does not yet have dimensions, notes,
-tolerances or GD&T symbols, and the title block's fields cannot be edited from the window yet.
+It has views, sheets, the title block, dimensions and annotations (notes, hole callouts, tolerances, surface finish,
+datums and feature control frames), and output. The title block's fields cannot be edited from the window yet.
 
 ## Make a drawing
 
@@ -42,6 +42,53 @@ Making the drawing is one step on the Edit menu's undo list, like any other chan
 
 Every change is undoable.
 
+## Dimensions and annotations
+
+The tools are on the drawing's toolbar after the view buttons, in **Edit > Dimension and Annotate**, and in the
+command palette. Their keys work while a drawing is open:
+
+| Tool | Key | What you pick |
+| --- | --- | --- |
+| Smart Dimension | D | A circle (diameter), an arc (radius), a line (its length), two lines that cross (the angle) or two points (the distance), then where the text goes |
+| Horizontal, Vertical, Aligned | H, V, A | A line, or two points, then the text |
+| Diameter, Radius | Shift+D, R | A circle or an arc, then the text |
+| Angle | Shift+A | Two lines, then the text (the angle is the one on the side of the text) |
+| Ordinate | O | The origin, then the points; Enter (or a click away from the part) places the values |
+| Baseline, Chain | B, C | The base (or first) point, then the next points; Enter (or a click away from the part) places the set |
+| Hole Callout | Shift+H | An edge of a hole made by the Hole feature, in any view, then the text: size, depth, thread and count come from the feature |
+| Note | N | Where its leaders point (on the part, or on empty paper), Enter, then where the text goes; type it and press Enter (Shift+Enter starts a new line) |
+| Surface Finish | Shift+S | The edge it applies to (or none), then where the symbol goes; set the roughness and process in the panel first |
+| Datum Feature | Shift+T | The edge, then where the symbol goes; the letter is the next free one, or what you type in the panel |
+| Feature Control Frame | G | The feature for a leader (or none), then where the frame goes; fill in the characteristic, tolerance, diameter zone, material modifier and up to three datums in the panel first |
+| Centre Mark, Centre Line | Shift+C, Shift+L | A circle; or two circles or two lines (added as soon as the last one is picked) |
+
+- **Snapping:** while a tool is active the pointer is a crosshair and snaps to the part's vertices (a square), edge
+  midpoints (a triangle), circle centres (a ringed cross) and whole edges (drawn over), within a few pixels whatever
+  the zoom. Views being made again after a model change offer nothing to snap to until they are ready; section views
+  never do.
+- **Preview:** once a tool has what it needs, the dimension follows the pointer until you click where it goes.
+- **Enter** finishes a set or a note's leaders. **Esc** drops what you have picked; press it again to put the tool
+  away. Pressing the tool's key or button again also puts it away. A tool stays in use after each dimension, so you
+  can place several.
+- **Select** a dimension or annotation with a click (Ctrl or Shift adds to the selection). **Drag** its text to move
+  it; the arrow keys move it 1 mm (10 mm with Shift). **Delete** removes the selected ones in one step.
+- **Edit** in the panel (or double-click it): the value written instead of the measured one (`<>` stands for the
+  measured value inside other text), a prefix such as `2X` and a suffix such as `TYP`, the tolerance (symmetric,
+  deviation, limits or a fit class such as `H7`), a note's text, a datum's letter, a finish's roughness and process,
+  a frame's fields.
+- **Dimension style:** the toolbar's style button opens the drawing's style: ISO or ASME (switching resets the style
+  to that standard's defaults), decimals for lengths and angles, text height and arrow length.
+- Values are written in the drawing's units (millimetres, or inches for an inch document).
+
+Dimensions are tied to the model's edges and vertices, not to the lines on the sheet: when the part changes, they
+measure the new part. If an edge they were attached to is gone (the hole was deleted, say), the dimension does not
+measure anything else: it turns red, shows `?` instead of a number, and the status line says how many dimensions need
+attention. **Show** selects the next one; its panel says why, and offers **Re-attach** (pick its references again;
+the rest of it is kept) and **Delete**. On PDF and paper a broken dimension is drawn dashed with its `?`.
+
+Every change is one undo step named after what it changed: "Add Dimension 40", "Move View Front", "Edit Note",
+"Sheet Scale 1:2".
+
 ## When the model changes
 
 Views are worked out from the model with an exact hidden-line calculation, on a worker thread. After you edit the
@@ -59,12 +106,14 @@ the model is still rebuilding.
 - **Export DXF:** an R2000 DXF of the sheet at full size (millimetres, or inches for an inch drawing), one layer per
   kind of line: VISIBLE, HIDDEN, TANGENT, CENTER, HATCH, CUTTING, THIN, BORDER and TEXT, with the HIDDEN and CENTER
   line types and the line weights set per layer. Text is plain TEXT entities; a diameter sign is written as `%%c`.
+  Dimensions and annotations are on the DIMENSION layer (broken ones on BROKEN), written as plain lines, arrowheads
+  and text rather than DXF dimension entities.
 - **Print:** RayCAD writes the PDF to a temporary file and opens it in your PDF viewer; print from there.
 
 ## What is not there yet
 
-- Dimensions, hole callouts, notes, tolerances, surface finish and GD&T symbols.
+- Dimensions on section views, a decimals setting per dimension, and dragging a dimension's line apart from its
+  text.
 - Section and detail views from the window (the file format and the sheet already have them).
 - More than one sheet from the window, custom sheet sizes, and editing the title block's fields or making your own
   title block.
-- Undo steps are named after the kind of change ("Move Drawing View"), not after the view.

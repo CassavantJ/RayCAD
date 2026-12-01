@@ -697,6 +697,45 @@ void walkFeatures(Window& w, const Check& check)
     drawings->setSelectedView(drawings->views().front().toMap().value(QStringLiteral("id")).toString());
     QTest::qWait(300);
     check(w, "drawing view, a view selected");
+    // Dimensions and annotations: a tool's options (the feature control frame's form, the note's text), a selected
+    // annotation's panel and the dimension style.
+    REQUIRE(w.run("drawings.tool.featureControl"));
+    REQUIRE(QTest::qWaitFor([&] { return w.find(QStringLiteral("drawingToolCharacteristic")) != nullptr; }, 5000));
+    QTest::qWait(300);
+    check(w, "drawing: feature control frame tool");
+    REQUIRE(w.run("drawings.tool.note"));
+    QTest::qWait(300);
+    check(w, "drawing: note tool");
+    drawings->cancelTool();
+    REQUIRE(drawings->tool().isEmpty());
+    {
+        const drawing::Sheet* s = drawings->sheet();
+        REQUIRE(s != nullptr);
+        drawing::Annotation note;
+        note.id = drawing::AnnotationId{Uuid::generate()};
+        note.view = s->views.front().id;
+        note.kind = drawing::AnnotationKind::Note;
+        note.text = "BREAK SHARP EDGES";
+        note.textPos = {0, -45};
+        const doc::Command cmd = api::drawing::annotationAddCommand(
+            drawing::DrawingId{Uuid::fromString(drawings->drawingId().toStdString())}, s->id, note);
+        w.invoke(cmd.name, cmd.argsJson);
+        REQUIRE(QTest::qWaitFor([&] { return drawings->annotations().size() == 1 && !drawings->busy(); }, kTimeoutMs));
+        drawings->selectAnnotation(QString::fromStdString(note.id.value.toString()));
+    }
+    REQUIRE(QTest::qWaitFor([&] { return w.find(QStringLiteral("drawingAnnotationNote")) != nullptr; }, 5000));
+    QTest::qWait(300);
+    check(w, "drawing: a note selected");
+    drawings->clearSelection();
+    QMetaObject::invokeMethod(w.find(QStringLiteral("drawingDimStyle")), "click");
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            QQuickItem* p = w.find(QStringLiteral("drawingStylePanel"));
+            return p != nullptr && p->isVisible();
+        },
+        5000));
+    QTest::qWait(300);
+    check(w, "drawing: dimension style");
     drawings->close();
 }
 

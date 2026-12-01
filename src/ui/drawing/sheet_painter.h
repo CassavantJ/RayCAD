@@ -27,6 +27,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 #include <vector>
 
 class QPainter;
@@ -36,12 +37,23 @@ namespace ray::ui {
 struct SheetStyle {
     QColor paper;
     QColor ink;
+    // Pen::Broken (an annotation whose reference broke): on screen the theme's error colour; invalid (PDF, print): the
+    // ink, the pen's dashes and the "?" values marking it.
+    QColor broken;
     QString fontFamily;        // empty: the system's general font
     bool minimumPixel = false; // lines at least one device pixel wide (screen); false: true widths (PDF)
     bool fillPaper = true;
 };
 // Black ink on white paper, true widths: PDF and print.
 SheetStyle paperStyle();
+
+// What the screen changes as it paints (all optional): views moved by an offset in sheet mm (a view being dragged),
+// annotations drawn in a colour of their own (selected, hovered) or not at all (one shown by its preview instead).
+struct SheetPaintOptions {
+    const std::map<drawing::ViewId, QPointF>* viewOffsets = nullptr;
+    const std::map<drawing::AnnotationId, QColor>* annotationColours = nullptr;
+    const std::set<drawing::AnnotationId>* hiddenAnnotations = nullptr;
+};
 
 // The transform from sheet millimetres (y up) to device coordinates: `pxPerMm` device units per mm, the sheet's
 // top-left corner at `topLeft`.
@@ -59,11 +71,15 @@ public:
     // it). `offsets`: sheet mm per view (absent: not moved).
     void paint(QPainter& p, const QTransform& sheetToDevice, const SheetStyle& style,
                const std::map<drawing::ViewId, QPointF>* offsets = nullptr) const;
+    void paint(QPainter& p, const QTransform& sheetToDevice, const SheetStyle& style,
+               const SheetPaintOptions& options) const;
     Vec2 size() const { return size_; }
+    bool empty() const { return groups_.empty(); }
 
 private:
     struct Group {
         std::optional<drawing::ViewId> view;
+        std::optional<drawing::AnnotationId> annotation;
         drawing::Pen pen = drawing::Pen::Visible;
         QPainterPath strokes;
         QPainterPath fills;

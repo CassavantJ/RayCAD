@@ -192,7 +192,44 @@ var paths = {
     "view-projected": { d: "M 1.75 5 H 6.25 V 11 H 1.75 Z M 10.25 5 H 14.25 V 11 H 10.25 Z M 7.5 8 H 9" },
     "export": { d: "M 8 10.25 V 2 M 5.25 4.75 L 8 2 L 10.75 4.75 M 2.75 8.5 V 13.75 H 13.25 V 8.5" },
     "print": { d: "M 4.5 6 V 2 H 11.5 V 6 M 4.5 11.5 H 2.25 V 6 H 13.75 V 11.5 H 11.5 M 4.5 9.25 H 11.5 V 14 H 4.5 Z" },
-    "fit": { d: "M 2.25 6 V 2.25 H 6 M 10 2.25 H 13.75 V 6 M 13.75 10 V 13.75 H 10 M 6 13.75 H 2.25 V 10" }
+    "fit": { d: "M 2.25 6 V 2.25 H 6 M 10 2.25 H 13.75 V 6 M 13.75 10 V 13.75 H 10 M 6 13.75 H 2.25 V 10" },
+    // Drawing dimensions and annotations, each by what it draws: extension lines and a dimension line with its
+    // arrowheads (a four-point spark over it: the smart one), along, across or aslant; a circle crossed by its
+    // diameter; an arc and its radius; two lines and the arc between them; ticks from one base line (ordinate), lines
+    // stacked from one base (baseline) or end to end (chain); a hole with a leader to its callout; a leader to lines of
+    // text (note); the surface texture tick; a framed letter on a triangle (datum); a frame of three cells (feature
+    // control); a ringed cross (centre mark); two circles on a chain line (centre line); a letter beside a dimension
+    // (the dimension style).
+    "dim-smart": { d: "M 3 14 V 8.5 M 13 14 V 8.5 M 3 11 H 13 M 5 9.75 L 3 11 L 5 12.25 M 11 9.75 L 13 11 L 11 12.25 "
+                      + "M 8 1.5 L 8.75 3.75 L 11 4.5 L 8.75 5.25 L 8 7.5 L 7.25 5.25 L 5 4.5 L 7.25 3.75 Z" },
+    "dim-horizontal": { d: "M 2.5 13.5 V 4 M 13.5 13.5 V 4 M 2.5 7 H 13.5 M 5 5.5 L 2.5 7 L 5 8.5 M 11 5.5 L 13.5 7 L 11 8.5" },
+    "dim-vertical": { d: "M 13.5 2.5 H 4 M 13.5 13.5 H 4 M 7 2.5 V 13.5 M 5.5 5 L 7 2.5 L 8.5 5 M 5.5 11 L 7 13.5 L 8.5 11" },
+    "dim-aligned": { d: "M 2.5 9.5 L 9.5 2.5 M 2.5 9.5 L 2.9 6.6 M 2.5 9.5 L 5.4 9.1 M 9.5 2.5 L 6.6 2.9 M 9.5 2.5 L 9.1 5.4 "
+                        + "M 6 13.5 L 13.5 6 M 4 11 L 6.75 13.75 M 11 4 L 13.75 6.75" },
+    "dim-diameter": { d: "M 13 8 A 5 5 0 1 1 3 8 A 5 5 0 1 1 13 8 Z M 4.5 11.5 L 11.5 4.5 M 11.5 4.5 L 8.75 5.25 "
+                         + "M 11.5 4.5 L 10.75 7.25 M 4.5 11.5 L 5.25 8.75 M 4.5 11.5 L 7.25 10.75" },
+    "dim-radius": { d: "M 2.5 2.5 A 11 11 0 0 1 13.5 13.5 M 2.75 13.25 L 10.25 5.75 M 10.25 5.75 L 7.25 6.5 "
+                       + "M 10.25 5.75 L 9.5 8.75" },
+    "dim-angular": { d: "M 2 14 H 14 M 2 14 L 11 3 M 10 14 A 8 8 0 0 0 7.1 7.8" },
+    "dim-ordinate": { d: "M 2.5 13.5 H 13.5 M 4 13.5 V 4 M 9 13.5 V 7 M 13 13.5 V 10 M 2.75 2.5 H 5.25 M 7.75 5.5 H 10.25 "
+                         + "M 11.75 8.5 H 14.25" },
+    "dim-baseline": { d: "M 2.5 14 V 3 M 8 14 V 9 M 13.5 14 V 5.5 M 2.5 11.5 H 8 M 2.5 7.5 H 13.5 M 6.5 10.5 L 8 11.5 L 6.5 12.5 "
+                         + "M 12 6.5 L 13.5 7.5 L 12 8.5" },
+    "dim-chain": { d: "M 2.5 13 V 5 M 7.5 13 V 5 M 13.5 13 V 5 M 2.5 8 H 13.5 M 1.75 8.75 L 3.25 7.25 M 6.75 8.75 L 8.25 7.25 "
+                      + "M 12.75 8.75 L 14.25 7.25" },
+    "dim-hole": { d: "M 8.5 10.5 A 3 3 0 1 1 2.5 10.5 A 3 3 0 1 1 8.5 10.5 Z M 7.6 8.4 L 11 4 H 14.5 M 10 2 H 14.5" },
+    "dim-note": { d: "M 2 14 L 6.5 9 H 8 M 2 14 L 2.6 11.2 M 2 14 L 4.8 13 M 8.5 3.5 H 14.5 M 8.5 6.5 H 14.5 M 8.5 9.5 H 12.5" },
+    "dim-finish": { d: "M 2.5 8.5 L 5.5 13.5 L 11 3.5 H 14.5 M 2.5 8.5 H 8.25" },
+    "dim-datum": { d: "M 4.5 1.75 H 11.5 V 8 H 4.5 Z M 8 8 V 11 M 5 14 L 8 11 L 11 14 Z M 6.5 6.5 L 8 3.25 L 9.5 6.5 M 7 5.5 H 9" },
+    "dim-fcf": { d: "M 1.5 5 H 14.5 V 11 H 1.5 Z M 6.25 5 V 11 M 10.5 5 V 11 M 5 8 A 1.25 1.25 0 1 1 2.5 8 "
+                    + "A 1.25 1.25 0 1 1 5 8 Z M 8.4 6.5 V 9.5 M 12.5 6.5 V 9.5" },
+    "dim-centreMark": { d: "M 12 8 A 4 4 0 1 1 4 8 A 4 4 0 1 1 12 8 Z M 8 1.5 V 5.5 M 8 7 V 9 M 8 10.5 V 14.5 M 1.5 8 H 5.5 "
+                           + "M 7 8 H 9 M 10.5 8 H 14.5" },
+    "dim-centreLine": { d: "M 6.25 8 A 2.25 2.25 0 1 1 1.75 8 A 2.25 2.25 0 1 1 6.25 8 Z "
+                           + "M 14.25 8 A 2.25 2.25 0 1 1 9.75 8 A 2.25 2.25 0 1 1 14.25 8 Z "
+                           + "M 0.75 8 H 2.75 M 3.75 8 H 4.25 M 5.25 8 H 10.75 M 11.75 8 H 12.25 M 13.25 8 H 15.25" },
+    "dim-style": { d: "M 2.5 13.5 L 6 3 L 9.5 13.5 M 3.75 10 H 8.25 M 12 13.5 V 3 M 12 3 L 10.75 5 M 12 3 L 13.25 5 "
+                      + "M 12 13.5 L 10.75 11.5 M 12 13.5 L 13.25 11.5" }
 };
 
 function path(name) {
