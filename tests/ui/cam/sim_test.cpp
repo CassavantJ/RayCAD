@@ -833,16 +833,50 @@ TEST_CASE("as machined against the design: colour bands, the summary and a probe
     const auto items = s->compareItems();
     CHECK((items[0] != 0 || items[1] != 0 || items[2] != 0));
     CHECK(items[2] != 0); // the plate's stock above and beside the part is left
+    CHECK(s->compareText().contains(QStringLiteral("At the end of the run")));
+    REQUIRE(s->comparedAt());
+    CHECK(s->result()->timeline.secondsAt(*s->comparedAt()) == Catch::Approx(s->totalSec()));
     w.shown(QStringLiteral("simCompareText"));
-    // Probing: a click on the stock in the middle of the view reads its distance.
+    // Probing: a click on the view reads the distance there; a drag still turns the view and probes nothing.
     s->setProbing(true);
     w.view()->fitAll();
     w.settle();
-    s->probeAt(w.view()->width() / 2, w.view()->height() / 2);
+    QQuickItem* view = w.view();
+    const QPointF centre = view->mapToScene(QPointF(view->width() * 0.6, view->height() / 2));
+    w.clickScene(centre);
+    REQUIRE(s->probesMade() == 1);
     REQUIRE(QTest::qWaitFor([&] { return !s->probeText().isEmpty(); }, 5000));
     INFO(s->probeText().toStdString());
     CHECK((s->probeText().contains(QStringLiteral("mm")) || s->probeText().startsWith(QStringLiteral("Nothing"))));
     w.shot(QStringLiteral("b8_compare"));
+    const auto drag = [&](Qt::MouseButton button) {
+        w.sendMouse(QEvent::MouseButtonPress, centre, button, button);
+        QTest::qWait(80);
+        for (int i = 1; i <= 8; ++i)
+            w.sendMouse(QEvent::MouseMove, centre + QPointF(10 * i, 4 * i), Qt::NoButton, button);
+        w.sendMouse(QEvent::MouseButtonRelease, centre + QPointF(80, 32), button, Qt::NoButton);
+        w.settle();
+    };
+    const Vec3 eyeBefore = w.view()->camera().eye;
+    drag(Qt::MiddleButton); // orbits (the default navigation)
+    drag(Qt::LeftButton);   // a box, not a click
+    CHECK(s->probesMade() == 1);
+    const Vec3 eyeAfter = w.view()->camera().eye;
+    CHECK((eyeAfter.x != eyeBefore.x || eyeAfter.y != eyeBefore.y || eyeAfter.z != eyeBefore.z));
+    s->setProbing(false);
+    // The timeline: halfway the bands give way, then the stock there is compared.
+    s->scrubTo(0.5);
+    w.simIdle();
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            return !s->compareBusy() && s->comparedAt() &&
+                   s->result()->timeline.secondsAt(*s->comparedAt()) == Catch::Approx(s->positionSec());
+        },
+        kTimeoutMs));
+    INFO(s->compareText().toStdString());
+    CHECK(s->positionSec() < s->totalSec() * 0.6);
+    CHECK(s->compareText().contains(QStringLiteral(" of ")));
+    CHECK(s->compareItems()[2] != 0);
     // Off: the bands go, the stock is back.
     s->setCompareOn(false);
     CHECK(s->compareItems()[2] == 0);

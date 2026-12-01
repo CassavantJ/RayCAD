@@ -276,6 +276,7 @@ FocusScope {
                         id: simPanelHost
                         anchors.fill: parent
                         anchors.bottomMargin: parent.coverBottom
+                        view: viewport.view
                     }
                     GcodeView {
                         id: simGcodeHost

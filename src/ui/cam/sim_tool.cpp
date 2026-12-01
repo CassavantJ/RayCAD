@@ -17,6 +17,7 @@
 #include <ray_render/viewport.h>
 
 #include <QtCore/QCoreApplication>
+#include <QtGui/QMouseEvent>
 
 #include <algorithm>
 #include <cmath>
@@ -29,6 +30,14 @@ namespace cs = api::cam_sim;
 namespace cp = api::cam_post;
 
 namespace {
+// Gap B8: one place on the timeline, however it is written ((op, m, 1) is (op, m + 1, 0)).
+bool samePlace(const cs::Timeline& timeline, sim::TimelinePosition a, sim::TimelinePosition b)
+{
+    a = timeline.normalised(a);
+    b = timeline.normalised(b);
+    return a.opIndex == b.opIndex && a.moveIndex == b.moveIndex && a.t01 == b.t01;
+}
+
 // T-074: the Simulate workspace. cam.sim.open works everywhere (it shows the workspace); the rest only there.
 // clang-format off
 constexpr UiCommand kCamSimCommands[] = {
@@ -162,6 +171,9 @@ SimToolModel::SimToolModel(SceneController* scene, Session* session, AppContext*
     playTimer_.setInterval(kTickMs);
     playTimer_.setTimerType(Qt::PreciseTimer);
     connect(&playTimer_, &QTimer::timeout, this, [this] { onTick(); });
+    compareTimer_.setSingleShot(true);
+    compareTimer_.setInterval(kCompareDelayMs);
+    connect(&compareTimer_, &QTimer::timeout, this, [this] { followCompare(true); });
     if (session_) {
         connect(session_, &Session::documentChanged, this, [this] {
             if (session_ && session_->documentId().toStdString() != docId_) {
@@ -200,6 +212,10 @@ SimToolModel::~SimToolModel()
     if (commands_)
         commands_->setUiHandler(QStringLiteral("cam.sim."), {});
     playTimer_.stop();
+    compareTimer_.stop();
+    compareJob_.cancel();
+    if (view_)
+        view_->removeEventFilter(this);
     carriedJob_.cancel();
     runJob_.cancel();
     restoreBodies();
@@ -1047,6 +1063,7 @@ void SimToolModel::applyFrame(const cs::Frame& frame)
     worstSeekMs_ = std::max(worstSeekMs_, frame.seekMs);
     applyVisibility(false);
     followGcode();
+    followCompare(); // gap B8: the bands follow the playhead
     emit positionChanged();
 }
 
@@ -1874,6 +1891,81 @@ void SimToolModel::removeCompareItems()
             v->remove(id);
         id = 0;
     }
+    comparedAt_.reset();
+}
+
+// After a frame and when the playhead has stood still for kCompareDelayMs: the bands are of the place shown, or they go
+// (the plain stock shows) until the playhead stops, and then the stock there is compared.
+void SimToolModel::followCompare(bool stoodStill)
+{
+    if (!compareOn_ || !result_)
+        return;
+    if (comparedAt_ && samePlace(result_->timeline, *comparedAt_, position_)) {
+        compareTimer_.stop();
+        return;
+    }
+    if (comparedAt_) {
+        ++compareSerial_;
+        compareJob_.cancel();
+        compareJob_ = {};
+        removeCompareItems();
+        compareText_ = trs("Compares when the playhead stops");
+        stockShownKnown_ = false;
+        applyVisibility();
+        emit compareChanged();
+    }
+    const bool moving = playing_ || pending_.has_value() || seekJob_.valid();
+    if (moving || !stoodStill) {
+        compareTimer_.start(); // again from now
+        return;
+    }
+    if (compareJob_.valid())
+        return; // one is under way: it checks where it compared when it ends
+    refreshCompare();
+}
+
+QObject* SimToolModel::view() const
+{
+    return view_;
+}
+
+void SimToolModel::setView(QObject* view)
+{
+    auto* item = qobject_cast<QQuickItem*>(view);
+    if (item == view_)
+        return;
+    if (view_) {
+        view_->removeEventFilter(this);
+        if (probing_)
+            view_->unsetCursor();
+    }
+    view_ = item;
+    if (view_) {
+        view_->installEventFilter(this);
+        if (probing_)
+            view_->setCursor(Qt::CrossCursor);
+    }
+    emit viewChanged();
+}
+
+// While probing, a left click on the view (pressed and let go within 4 px) probes there; the view gets every event as
+// well, so a drag still turns, pans and zooms it.
+bool SimToolModel::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == view_ && probing_) {
+        if (event->type() == QEvent::MouseButtonPress) {
+            auto* m = static_cast<QMouseEvent*>(event);
+            pressed_ = m->button() == Qt::LeftButton;
+            pressAt_ = m->position();
+        } else if (event->type() == QEvent::MouseButtonRelease && pressed_) {
+            auto* m = static_cast<QMouseEvent*>(event);
+            pressed_ = false;
+            const QPointF d = m->position() - pressAt_;
+            if (m->button() == Qt::LeftButton && std::hypot(d.x(), d.y()) < 4)
+                probeAt(m->position().x(), m->position().y());
+        }
+    }
+    return QObject::eventFilter(watched, event);
 }
 
 void SimToolModel::setCompareOn(bool on)
@@ -1885,7 +1977,11 @@ void SimToolModel::setCompareOn(bool on)
         ++compareSerial_;
         compareJob_.cancel();
         compareJob_ = {};
+        compareTimer_.stop();
+        if (probing_ && view_)
+            view_->unsetCursor();
         probing_ = false;
+        pressed_ = false;
         probeText_.clear();
         compareText_.clear();
         removeCompareItems();
@@ -1911,6 +2007,13 @@ void SimToolModel::setProbing(bool on)
     if (on == probing_)
         return;
     probing_ = on;
+    pressed_ = false;
+    if (view_) {
+        if (on)
+            view_->setCursor(Qt::CrossCursor);
+        else
+            view_->unsetCursor();
+    }
     emit compareChanged();
 }
 
@@ -1953,6 +2056,16 @@ void SimToolModel::refreshCompare()
             return;
         }
         const cs::SimSession::Deviation& d = **r;
+        if (!self->result_ || !samePlace(self->result_->timeline, d.position, self->position_)) {
+            // The stock moved on while it was compared: compare where it is once it stands still.
+            self->compareText_ = trs("Compares when the playhead stops");
+            self->stockShownKnown_ = false;
+            self->applyVisibility();
+            self->compareTimer_.start();
+            emit self->compareChanged();
+            return;
+        }
+        self->comparedAt_ = d.position;
         render::IRenderViewport* v = self->viewport();
         if (v != nullptr && v == self->itemsViewport_ && self->result_) {
             const std::shared_ptr<const kernel::Mesh> meshes[] = {d.gouge, d.within, d.left};
@@ -1970,10 +2083,16 @@ void SimToolModel::refreshCompare()
         const auto mm = [](double x) {
             return QLocale::c().toString(x, 'f', 3);
         };
-        QString text = trs("Stock left: up to %1 mm%2. Gouges: %3. Tolerance %4 mm.")
-                           .arg(mm(d.maxLeftover), d.maxLeftover >= d.clampMm - 1e-9 ? trs(" or more") : QString(),
-                                d.maxGouge > d.toleranceMm ? trs("up to %1 mm").arg(mm(d.maxGouge)) : trs("none"),
-                                mm(d.toleranceMm));
+        const cs::Timeline& timeline = self->result_->timeline;
+        const double at = timeline.secondsAt(d.position);
+        QString text =
+            trs("Stock left: up to %1 mm%2. Gouges: %3. Tolerance %4 mm. %5")
+                .arg(mm(d.maxLeftover), d.maxLeftover >= d.clampMm - 1e-9 ? trs(" or more") : QString(),
+                     d.maxGouge > d.toleranceMm ? trs("up to %1 mm").arg(mm(d.maxGouge)) : trs("none"),
+                     mm(d.toleranceMm),
+                     at >= timeline.totalSec - 1e-9
+                         ? trs("At the end of the run.")
+                         : trs("At %1 of %2.").arg(camui::formatClock(at), camui::formatClock(timeline.totalSec)));
         self->compareText_ = text;
         self->stockShownKnown_ = false;
         self->applyVisibility();
@@ -1987,6 +2106,7 @@ void SimToolModel::probeAt(qreal x, qreal y)
     render::IRenderViewport* v = viewport();
     if (!probing_ || v == nullptr || !sim_ || !result_)
         return;
+    ++probes_;
     QPointer<SimToolModel> self(this);
     std::shared_ptr<cs::SimSession> session = sim_;
     const Xform toModel = result_->modelFromWcs;
