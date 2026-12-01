@@ -206,6 +206,22 @@ TEST_CASE("importStl keeps the triangles of a mesh too large to merge, as a vali
     CHECK(close(box.max.x - box.min.x, n * h, 1e-6));
     CHECK(anyWarning(r, "Large mesh"));
     CHECK_FALSE(anyWarning(r, "not valid"));
+
+    // Moved rigidly (a quarter turn about Z, then along X, Y and Z): the large-body checks (no BRepCheck, no volumes;
+    // every vertex checked against the move), the same topology, the box where the move puts it, every face Modified.
+    const Xform turn{{0, -1, 0, 5, 1, 0, 0, 6, 0, 0, 1, 7}};
+    const OpResult moved = take(transformed(shape, turn));
+    CHECK(moved.warnings.empty());
+    CHECK(moved.shape.count(SubKind::Face) == shape.count(SubKind::Face));
+    CHECK(moved.shape.count(SubKind::Solid) == 1);
+    const Box3 after = bounds(moved.shape);
+    CHECK(close(after.min.x, 5 - n * h, 1e-6));
+    CHECK(close(after.max.y, 6 + n * h, 1e-6));
+    CHECK(close(after.min.z, 7, 1e-6));
+    std::size_t faces = 0;
+    for (const HistoryEntry& e : moved.history.entries)
+        faces += e.source.kind == SubKind::Face && e.relation == HistoryEntry::Relation::Modified ? 1 : 0;
+    CHECK(faces == tris.size());
 }
 
 TEST_CASE("importStl reads a binary cube in inches as millimetres", "[io][stl]")
