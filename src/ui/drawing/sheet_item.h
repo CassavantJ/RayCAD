@@ -12,18 +12,27 @@
 //              sheet, + and - zoom, Esc clears the selection.
 //   Annotate   a press on an annotation's box selects it (Ctrl or Shift: adds it, or takes it out); a drag moves its
 //              text with a live preview made on a worker and commits one drawing.annotation.move on release; a
-//              double-click asks the view to edit it. Arrows nudge the selected annotation's text, Delete removes
+//              double-click asks the view to edit it (on the title block, away from views: its field or revision
+//              row, DrawingModel::titleEditRequested). Arrows nudge the selected annotation's text, Delete removes
 //              the selected annotations (one step). Broken annotations are drawn in the error colour and say why in
 //              a tooltip (hoverTip). While an annotation tool is active (DrawingModel::tool) the pointer is a
 //              crosshair: the hover is snapped (DrawingModel::toolHover, `snapRadius` pixels at the current zoom)
 //              and marked (a square on a vertex, a triangle on a midpoint, a ringed cross on a centre, the edge
 //              itself drawn over), the annotation being placed is previewed, a left click goes to toolClick, Enter
 //              to finishTool, Esc to cancelTool.
+//   Views      (drawing_views.cpp) the section and detail tools take clicks like the annotation tools; Ctrl held frees
+//              a cutting line from horizontal and vertical, a detail's radius can be dragged out from its centre,
+//              Shift+F turns the section being placed (or the selected one) round. The selected section view's
+//              cutting line has a grip at each end, the selected detail view's circle one at its centre and one on
+//              its rim, drawn on the parent: a drag moves them with a live outline and commits one edit on release
+//              (a cut end stays horizontal or vertical with the other unless Ctrl is held).
 //   Cursors    a crosshair while a tool is active, an open hand while Space is held, a closed hand while panning,
-//              the move cursor over a view or an annotation that a drag moves.
+//              the move cursor over a view, an annotation or a grip that a drag moves (a detail's rim grip: the
+//              resize cursor).
 // Colours are properties (QML binds them to Theme tokens); nothing here names a colour of its own.
 #pragma once
 
+#include "drawing_model.h"
 #include "sheet_painter.h"
 
 #include <QtCore/QPointer>
@@ -67,7 +76,7 @@ public:
     QObject* model() const;
     void setModel(QObject* model);
     double zoom() const { return scale_; }
-    bool dragging() const { return drag_ == Drag::View || drag_ == Drag::Annotation; }
+    bool dragging() const { return drag_ == Drag::View || drag_ == Drag::Annotation || drag_ == Drag::Grip; }
     QString hoverTip() const { return hoverTip_; }
     QPointF hoverPoint() const { return hoverPoint_; }
     // The snap tolerance in sheet mm at the current zoom.
@@ -103,7 +112,7 @@ protected:
     void focusOutEvent(QFocusEvent* event) override;
 
 private:
-    enum class Drag { None, Pan, View, Annotation };
+    enum class Drag { None, Pan, View, Annotation, Grip };
     void onSheetChanged();
     void onPreviewChanged();
     void updateHover(QPointF itemPoint);
@@ -118,6 +127,9 @@ private:
     std::map<drawing::ViewId, QPointF> dragOffsets(QPointF delta) const;
     QPointF constrained(const QString& id, QPointF delta) const;
     void nudge(double dx, double dy);
+    // The grip of the selected view under an item point (within a few pixels), if any.
+    std::optional<DrawingModel::Grip> gripAt(QPointF itemPoint) const;
+    void paintGrips(QPainter* p, const QTransform& t) const;
 
     QPointer<DrawingModel> model_;
     SheetPicture picture_;
@@ -128,6 +140,11 @@ private:
     QPointF hoverPoint_;
     QString hoverAnnotation_; // the annotation under the pointer (no tool), "" none
     bool hoverDraggable_ = false;
+    std::optional<DrawingModel::Grip> hoverGrip_; // the grip under the pointer
+    std::optional<DrawingModel::Grip> dragGrip_;  // the grip being dragged
+    QPointF gripTo_;                              // sheet mm: where it is dragged to
+    bool gripFree_ = false;                       // Ctrl held while dragging it
+    int pressStage_ = -1;                         // the view tool's stage when the button went down
     QString dragAnnotation_;
     double scale_ = 1;    // device px per mm
     QPointF origin_;      // the item point of the sheet's top-left corner

@@ -452,3 +452,54 @@ holes. The type cuts the reflected feature as its parameters say, and the two to
 second is checked against the reflected part, which is the real part only where the part is symmetric about the plane;
 a warning says so, and the simulation checks it against the real part. Tests: tests/unit/cam/pattern_test.cpp, and the
 panel in tests/ui/cam/operation_test.cpp ("a pattern of an operation").
+
+## Trimming a toolpath (gap B16)
+
+Any operation but drilling can have passes and regions removed from its generated toolpath (the CAM workspace's
+"Edit toolpath..." trim mode; the command `cam.operation.trim`, `{"id", "edits": [...]}`, which replaces the list whole,
+`[]` clearing it). The edits are not parameters of the type: they are stored in the operation's `extraJson` under
+`"toolpathEdits"` (an array, in the order made), never in `params`, so no schema has them, the form never shows them,
+`OpSchema::read` never sees them, and a template made from the operation does not carry them. Each is
+`{"kind": "pass", "x", "y", "z", "pass"?, "moves"?}` (remove the pass through that WCS point, mm: the middle of the
+picked pass's nearest Cut move; its index and move count when picked) or `{"kind": "region", "polygon": [[x, y], ...],
+"zMin"?, "zMax"?}` (remove the cutting moves, or the parts of them, inside the polygon of the WCS XY plane, between the
+Z limits when given). The input hash covers them only when an operation has some, so every other operation keeps its
+hash; clearing them gives the operation its old bytes and hash back.
+
+The CAM engine applies them after the type (and a pattern) made the toolpath (src/cam/toolpath_edit.h has every rule),
+so they apply again after any regeneration. A type does nothing for this, but what it relies on:
+
+- A pass is a run of cutting moves (roles Cut, Plunge, Ramp, LeadIn, LeadOut); a rapid or a Link, Retract or Approach
+  move ends it. A type that links through linking (link.h) already makes its toolpaths this way.
+- A pass edit removes the pass whose Cut moves pass within 0.05 mm of its point (a quarter of the tool radius for a tool
+  under 0.4 mm); when a parameter change moves or removes that pass, the edit is reported in the toolpath's warnings
+  and removes nothing.
+- Everything before the first removal stays as the type made it. After it, the kept pieces are linked again through
+  linking on the stock box, with only the kept cuts counted as cut: entries into material ramp along the piece at the
+  type's `rampAngle` (else the steepest of its own ramps, else 2 degrees), or plunge only with a tool that cuts at its
+  centre; a piece no entry reaches is left out with a warning. The 3D finishing types (parallel3d, waterline3d,
+  scallop3d, pencil3d, flatarea3d), whose linking takes the part alone as material, keep their links where nothing
+  was removed between two passes and otherwise go straight up, across at the travel height and straight down over the
+  next piece's start.
+- Compensation in the control: a compensated pass is kept only whole (its own lead-in and lead-out).
+- Canned cycles and dwells are never trimmed: the command refuses edits on a `drill` operation, and the engine leaves
+  any toolpath with cycles as it is, with a warning.
+- Not checked again: the load of a cut after a removed one (it may meet material the removed cut would have taken; a
+  warning says so) and the engagement statistics.
+- Patterns (a linear or circular pattern's copies, a mirrored copy): the edits apply to the whole toolpath after the
+  pattern, in the setup's WCS. A pass edit holds a point of the pass picked, so it removes that pass of the copy the
+  user picked and the same pass of every other copy stays; a region removes what lies inside it, whichever copy that
+  is (one drawn over one copy trims that copy only; to trim every copy alike, draw one over each). Several parts in a
+  setup (the setup's parts, by work offsets or moved in the program) run the one toolpath, so they all get its edits.
+- What the edits did ("Trimmed: 1 pass removed: ... of the ... mm of cut taken out ...") is a note, not a warning:
+  it is the one entry of the toolpath's warnings that begins with "Trimmed: " (the toolpath has no list of notes), and
+  the CAM tree shows it in the neutral colour under the row, the operation panel not at all. The warnings that call for
+  attention stay warnings (an edit that no longer matches, a piece left out, the load not checked again).
+- The engine keeps the toolpath before the edits too, under the input hash the operation would have without them (the
+  hash it has when they are cleared): a change of the edits alone (Apply in the trim mode, its undo, clearing them)
+  applies them to that toolpath and does not generate it again, to the same bytes as a generation from scratch.
+
+Tests: tests/unit/cam/toolpath_edit_test.cpp (pocket2d, contour2d and parallel3d through the invariant checker; a
+pass and a region on a linear pattern's and a mirror's copy), tests/unit/cam/trim_document_test.cpp (the command,
+undo, save, the hash, the engine, the post; a change of the edits alone not generating again), and the trim mode in
+tests/ui/cam/trim_test.cpp (the note under the row; the list following undo and redo while the mode is open).

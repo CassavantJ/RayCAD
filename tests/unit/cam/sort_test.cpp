@@ -111,3 +111,59 @@ TEST_CASE("sort by tool moves operations on separate geometry, applied as one un
     CHECK_FALSE(cs::toolChangeAdvice(*s->cam, setup));
     CHECK_THAT(cs::reorderBatchJson(sorted->order), ContainsSubstring("cam.operation.reorder"));
 }
+
+// Testing pass: sort by tool with repeated and mirrored operations and with operations on sketch curves (gap B7). A
+// sketch operation works its curves, not the whole part; two on the same curve keep their order; a pattern changes
+// nothing (the copies are the operation's own).
+TEST_CASE("sort by tool with repeated, mirrored and sketch-curve operations", "[cam][sort][sketch]")
+{
+    auto s = base();
+    const Uuid sketch = Uuid::fromString("f5000000-0000-4000-8000-000000000001");
+    {
+        auto withSketch = std::make_shared<doc::DocState>(*s);
+        withSketch->features.push_back(doc::Feature{FeatureId{sketch}, "sketch", "Sketch 1", "{}", false, ""});
+        s = withSketch;
+    }
+    const auto curve = [](int k) {
+        return Uuid::fromString("e5000000-0000-4000-8000-00000000000" + std::to_string(k)).toString();
+    };
+    const auto onSketch = [&](std::uint64_t n, const std::string& type, std::uint64_t tool, int k,
+                              const std::string& extra = "") {
+        return command("cam.operation.add", R"({"id":")" + id('c', n) + R"(","setup":")" + id('a', 1) +
+                                                R"(","type":")" + type + R"(","name":"Op )" + std::to_string(n) +
+                                                R"(","tool":{"tool":")" + id('d', tool) + R"("},"cutting":)" +
+                                                kCutting + R"(,"heights":)" + kHeights +
+                                                R"(,"params":{},"sketchGeometry":[{"sketch":")" + sketch.toString() +
+                                                R"(","entities":[")" + curve(k) + R"("]}])" + extra + "}");
+    };
+    const auto ref = [](int k) {
+        return R"([{"body":")" + id('b', 1) + R"(","kind":"edge","names":[")" + std::string(64, char('0' + k)) +
+               R"("]}])";
+    };
+    // 1 engrave T1 on curve 1, repeated on a grid; 2 contour T2 on a model edge, mirrored; 3 engrave T1 on curve 2;
+    // 4 contour T2 on curve 1 (shares op 1's curve: stays after it); 5 engrave T1 on curve 3, round a centre.
+    s = exec(s, onSketch(1, "engrave", 1, 1, R"(,"pattern":{"mode":"linear","countX":3,"pitchX":20})"));
+    s = exec(s, command("cam.operation.add", R"({"id":")" + id('c', 2) + R"(","setup":")" + id('a', 1) +
+                                                 R"(","type":"contour2d","name":"Op 2","tool":{"tool":")" + id('d', 2) +
+                                                 R"("},"cutting":)" + kCutting + R"(,"heights":)" + kHeights +
+                                                 R"(,"geometry":)" + ref(1) +
+                                                 R"(,"params":{},"pattern":{"mode":"mirror","axis":"x","at":50}})"));
+    s = exec(s, onSketch(3, "engrave", 1, 2));
+    s = exec(s, onSketch(4, "contour2d", 2, 1));
+    s = exec(s, onSketch(5, "engrave", 1, 3, R"(,"pattern":{"mode":"circular","count":4,"centerX":50,"centerY":30})"));
+    REQUIRE(s->cam->operations.at(opId(1)).pattern.has_value());
+    REQUIRE(s->cam->operations.at(opId(2)).pattern.has_value());
+    const SetupId setup{Uuid::fromString(id('a', 1))};
+    auto sorted = cs::sortByTool(*s->cam, setup);
+    REQUIRE(sorted);
+    CHECK(sorted->changesBefore == 5);
+    CHECK(sorted->changesAfter == 2);
+    // T1's three engravings first (none shares a curve with op 2), then T2's: op 2 and op 4 (after op 1, as it shares
+    // its curve).
+    CHECK(numbers(sorted->order) == std::vector<std::uint64_t>{1, 3, 5, 2, 4});
+    // A facing pass (the whole part) added last stays last: nothing moves past it.
+    s = exec(s, op(6, "face", 3));
+    sorted = cs::sortByTool(*s->cam, setup);
+    REQUIRE(sorted);
+    CHECK(numbers(sorted->order).back() == 6);
+}

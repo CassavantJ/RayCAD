@@ -46,9 +46,19 @@
 // over them, then detail::carriedSlices. They replace ResolvedGeometry::stockSlices after the resolution. So the order
 // of regeneration follows the setup's: a rest operation's job makes or waits for the toolpaths before it. Without
 // simulateSetup such an operation fails (InvalidArgument), as a FromSetupStock setup does.
+//
+// UNTRIMMED (feature gap B16, toolpath_edit.h). An operation with toolpath edits has the toolpath of its type (and
+// pattern) before the edits filed in the cache too, under detail::untrimmedInputHash: the input hash it would have
+// without the edits, which is exactly the hash of that operation with its edits cleared, and what it would generate
+// then. runGenerator takes it from the cache when it is there and only applies the edits; otherwise it generates it,
+// files it (no listener is told: no operation's current inputs changed) and applies the edits. So a change of the
+// edits alone (the trim mode's Apply, an undo of it, clearing them) never runs the type again while that toolpath is
+// kept; the result is the same bytes, stats and warnings as a whole generation (the edits are a function of that
+// toolpath and the operation). The trimmed toolpath stays filed under the full input hash as any toolpath is.
 #include "pattern.h"
 #include "state.h"
 #include "stock.h"
+#include "toolpath_edit.h"
 
 #include <algorithm>
 #include <chrono>
@@ -416,6 +426,8 @@ Result<Prepared> prepare(const CamSnapshot& snap, const naming::IResolver& resol
     return out;
 }
 
+Result<Toolpath> generateWhole(const Prepared& prepared, const GenerateInput& input, JobContext& genCtx);
+
 // The worker side of a generation: setup resolution, validation and the generator.
 Result<ToolpathPtr> runGenerator(const CamSnapshot& snap, const naming::IResolver& resolver, const Parts& parts,
                                  const OperationId& id, const Hash256& hash, JobContext& ctx)
@@ -432,12 +444,65 @@ Result<ToolpathPtr> runGenerator(const CamSnapshot& snap, const naming::IResolve
     RAY_CAM_TRY(ctx.cancel.check());
     Progress generating = ctx.progress.sub(weights.generate);
     JobContext genCtx{ctx.cancel, generating};
+    // UNTRIMMED (the header of this file): the toolpath before the edits, from the cache when it is there.
+    std::optional<Hash256> untrimmedKey;
+    if (!trim::editsHashText(input.op).empty()) {
+        if (auto key = detail::untrimmedInputHash(snap, resolver, id); key && *key != hash) {
+            untrimmedKey = *key;
+        }
+    }
+    Result<Toolpath> made = failure(ErrorCode::Internal, "No toolpath was made");
+    ToolpathPtr untrimmed;
+    if (untrimmedKey) {
+        std::lock_guard<std::mutex> lock(parts.s->mutex);
+        if (auto cached = parts.s->toolpaths.find(*untrimmedKey); cached != parts.s->toolpaths.end()) {
+            cached->second.used = ++parts.s->clock;
+            untrimmed = cached->second.toolpath;
+        }
+    }
+    if (untrimmed) {
+        made = *untrimmed;
+    } else {
+        auto whole = generateWhole(*prepared, input, genCtx);
+        if (!whole) {
+            return tl::unexpected(whole.error());
+        }
+        made = std::move(*whole);
+        if (untrimmedKey) {
+            Toolpath filed = *made;
+            filed.operation = id;
+            filed.inputHash = *untrimmedKey;
+            std::lock_guard<std::mutex> lock(parts.s->mutex);
+            parts.s->toolpaths[*untrimmedKey] =
+                Shared::Cached{std::make_shared<const Toolpath>(std::move(filed)), ++parts.s->clock};
+            parts.s->failures.erase(*untrimmedKey);
+            parts.s->trim(parts.s->toolpaths);
+        }
+    }
+    // Feature gap B16: the operation's toolpath edits, after the pattern, so they apply again after every generation
+    // (toolpath_edit.h).
+    if (auto edited = trim::applyOperationEdits(*made, trim::Context{input.op, input.tool, input.geom}, genCtx);
+        !edited) {
+        return tl::unexpected(edited.error());
+    } else {
+        made = std::move(*edited);
+    }
+    made->operation = id;
+    made->inputHash = hash;
+    ctx.progress.set(1.0, "Done");
+    return std::make_shared<const Toolpath>(std::move(*made));
+}
+
+// The type's toolpath of a prepared operation with its pattern's copies (or its mirrored copy): everything of a
+// generation but the toolpath edits.
+Result<Toolpath> generateWhole(const Prepared& prepared, const GenerateInput& input, JobContext& genCtx)
+{
     if (input.op.pattern) { // gap row 2.10
         if (auto st = checkPattern(*input.op.pattern); !st) {
             return tl::unexpected(st.error());
         }
     }
-    auto made = prepared->type->generate(input, genCtx);
+    auto made = prepared.type->generate(input, genCtx);
     if (!made) {
         return tl::unexpected(made.error());
     }
@@ -448,12 +513,12 @@ Result<ToolpathPtr> runGenerator(const CamSnapshot& snap, const naming::IResolve
             return tl::unexpected(mirrored.error());
         }
         const GenerateInput second{input.op, input.tool, input.holder, input.machine, *mirrored};
-        if (auto valid = prepared->type->validate(second); !valid) {
+        if (auto valid = prepared.type->validate(second); !valid) {
             Error e = valid.error();
             e.message = "The mirrored copy: " + e.message;
             return tl::unexpected(e);
         }
-        auto copy = prepared->type->generate(second, genCtx);
+        auto copy = prepared.type->generate(second, genCtx);
         if (!copy) {
             if (copy.error().code == ErrorCode::Cancelled) {
                 return tl::unexpected(copy.error());
@@ -470,10 +535,7 @@ Result<ToolpathPtr> runGenerator(const CamSnapshot& snap, const naming::IResolve
         }
         made = std::move(*patterned);
     }
-    made->operation = id;
-    made->inputHash = hash;
-    ctx.progress.set(1.0, "Done");
-    return std::make_shared<const Toolpath>(std::move(*made));
+    return made;
 }
 
 // The UI-thread side of a generation: files the result under the hash it was made for.

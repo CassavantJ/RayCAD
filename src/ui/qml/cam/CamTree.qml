@@ -198,6 +198,8 @@ Item {
                             required property string cycleTime    // T-059: a setup's estimate, "est. h:mm:ss"
                             required property string cycleTimeTip // and in full, with what it assumed
                             required property bool selected       // gap 5: one of the selected rows
+                            required property int trimEdits       // gap B16: its toolpath edits
+                            required property string notes        // gap B16: what its edits did (neutral)
 
                             readonly property bool isSetup: rowKind === "setup"
                             readonly property bool current: CamTreeModel.currentIndex === index
@@ -225,6 +227,7 @@ Item {
                             objectName: (isSetup ? "setupRow." : "operationRow.") + index
                             width: rowColumn.width
                             implicitHeight: main.height + (details.visible ? details.implicitHeight + Theme.spacingXs : 0)
+                                            + (notesLine.visible ? notesLine.implicitHeight + Theme.spacingXs : 0)
                             height: implicitHeight
                             Accessible.role: Accessible.TreeItem
                             Accessible.name: rowName + (statusText !== "" ? ", " + statusText : "")
@@ -301,6 +304,7 @@ Item {
                                     // Clear of the slot and of the warning mark beside it, however wide the badge.
                                     anchors.right: slot.left
                                     anchors.rightMargin: Theme.spacingXs + (row.marked ? warning.width + Theme.spacingXs : 0)
+                                                         + (trimMark.visible ? trimMark.width + Theme.spacingXs : 0)
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: row.rowName
                                     font.family: Theme.uiFont.family
@@ -471,6 +475,35 @@ Item {
                                     }
                                 }
 
+                                // Gap B16: an operation whose toolpath has passes or regions removed: a mark beside
+                                // the warning mark (its tooltip says how many edits).
+                                Item {
+                                    id: trimMark
+                                    objectName: "camRowTrimmed." + row.index
+                                    visible: !row.isSetup && row.trimEdits > 0 && !row.renaming
+                                    x: marks.x - (row.marked ? width + Theme.spacingXs : 0) - width - Theme.spacingXs
+                                    width: Theme.iconSize
+                                    height: Theme.iconSize
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    readonly property bool hovered: trimHover.hovered
+                                    readonly property bool pressed: false
+                                    Icon {
+                                        anchors.fill: parent
+                                        name: "path-trim"
+                                        color: Theme.textSecondary
+                                    }
+                                    HoverHandler {
+                                        id: trimHover
+                                    }
+                                    HoverToolTip {
+                                        target: trimMark
+                                        text: row.trimEdits === 1
+                                              ? qsTr("Trimmed: 1 toolpath edit (a pass or region removed)")
+                                              : qsTr("Trimmed: %1 toolpath edits (passes or regions removed)")
+                                                    .arg(row.trimEdits)
+                                    }
+                                }
+
                                 // The warning mark, right beside the badge (or beside the row's tools while they are
                                 // in its place), whatever the slot's width: its tooltip says why the row failed, or
                                 // (amber) what the generator warns of.
@@ -541,6 +574,31 @@ Item {
                                     text: row.bad ? "" : row.cycleTimeTip
                                 }
                             }
+
+                            // Gap B16: what the operation's toolpath edits did ("Trimmed: 1 pass removed: ..."), in
+                            // the neutral colour: a note, not a warning (no warning mark; src/cam/toolpath_edit.h).
+                            Label {
+                                id: notesLine
+                                objectName: "camRowNotes." + row.index
+                                visible: !row.bad && !row.isSetup && row.notes !== ""
+                                anchors.top: details.visible ? details.bottom : main.bottom
+                                anchors.topMargin: details.visible ? Theme.spacingXs : 0
+                                x: icon.x
+                                width: row.width - x - Theme.spacingS
+                                wrapMode: Text.Wrap
+                                elide: Text.ElideRight
+                                maximumLineCount: 2
+                                font: Theme.smallFont
+                                color: Theme.textSecondary
+                                text: row.notes
+                                readonly property bool hovered: notesHover.hovered
+                                HoverHandler {
+                                    id: notesHover
+                                }
+                                HoverToolTip {
+                                    text: notesLine.truncated ? row.notes : ""
+                                }
+                            }
                         }
                     }
                 }
@@ -570,6 +628,33 @@ Item {
                     iconName: "close"
                     toolTipText: qsTr("Dismiss")
                     onClicked: CamTreeModel.dismissMessage()
+                }
+            }
+            // Gap B16: what Apply or Clear of the trim mode did (or why it failed), while the mode is closed.
+            Item {
+                visible: !CamTrim.active && CamTrim.message !== ""
+                width: content.width
+                height: trimMessage.implicitHeight + Theme.spacingS
+                Label {
+                    id: trimMessage
+                    objectName: "camTreeTrimMessage"
+                    x: Theme.spacingS
+                    width: parent.width - 2 * Theme.spacingS - trimDismiss.width
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                    font: Theme.smallFont
+                    color: Theme.textSecondary
+                    text: CamTrim.message
+                }
+                ToolButton {
+                    id: trimDismiss
+                    objectName: "camTreeTrimDismiss"
+                    anchors.right: parent.right
+                    anchors.rightMargin: Theme.spacingXs
+                    compact: true
+                    iconName: "close"
+                    toolTipText: qsTr("Dismiss")
+                    onClicked: CamTrim.dismissMessage()
                 }
             }
             // T-057: what a template action started from a row did (re-apply), while the template panel is closed.

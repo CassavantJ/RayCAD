@@ -1,0 +1,144 @@
+{
+  "block": {
+    "cells": [
+      {
+        "field": "company",
+        "height": 10,
+        "label": "Company",
+        "width": 180,
+        "x": 0,
+        "y": 30
+      },
+      {
+        "field": "title",
+        "height": 10,
+        "label": "Title",
+        "textHeight": 5,
+        "width": 125,
+        "x": 0,
+        "y": 20
+      },
+      {
+        "field": "units",
+        "height": 10,
+        "label": "Units",
+        "width": 25,
+        "x": 125,
+        "y": 20
+      },
+      {
+        "field": "tolerance",
+        "height": 10,
+        "label": "Tolerances",
+        "textHeight": 2.5,
+        "width": 30,
+        "x": 150,
+        "y": 20
+      },
+      {
+        "field": "material",
+        "height": 10,
+        "label": "Material",
+        "width": 70,
+        "x": 0,
+        "y": 10
+      },
+      {
+        "field": "partNumber",
+        "height": 10,
+        "label": "Part number",
+        "width": 55,
+        "x": 70,
+        "y": 10
+      },
+      {
+        "field": "revision",
+        "height": 10,
+        "label": "Revision",
+        "width": 25,
+        "x": 125,
+        "y": 10
+      },
+      {
+        "height": 20,
+        "label": "Projection",
+        "projectionSymbol": true,
+        "width": 30,
+        "x": 150,
+        "y": 0
+      },
+      {
+        "field": "drawnBy",
+        "height": 10,
+        "label": "Drawn by",
+        "width": 40,
+        "x": 0,
+        "y": 0
+      },
+      {
+        "field": "date",
+        "height": 10,
+        "label": "Date",
+        "width": 30,
+        "x": 40,
+        "y": 0
+      },
+      {
+        "field": "scale",
+        "height": 10,
+        "label": "Scale",
+        "width": 25,
+        "x": 70,
+        "y": 0
+      },
+      {
+        "field": "sheet",
+        "height": 10,
+        "label": "Sheet",
+        "width": 30,
+        "x": 95,
+        "y": 0
+      },
+      {
+        "field": "size",
+        "height": 10,
+        "label": "Size",
+        "width": 25,
+        "x": 125,
+        "y": 0
+      }
+    ],
+    "height": 40,
+    "width": 180
+  },
+  "comment": "RayCAD's default title block, drawn for RayCAD.",
+  "id": "raycad-metric",
+  "name": "RayCAD metric (ISO style)",
+  "revisions": {
+    "anchor": "aboveTitle",
+    "columns": [
+      {
+        "key": "rev",
+        "title": "Rev",
+        "width": 15
+      },
+      {
+        "key": "description",
+        "title": "Description",
+        "width": 95
+      },
+      {
+        "key": "date",
+        "title": "Date",
+        "width": 30
+      },
+      {
+        "key": "approved",
+        "title": "Approved",
+        "width": 40
+      }
+    ],
+    "rowHeight": 6
+  },
+  "schema": 1
+}

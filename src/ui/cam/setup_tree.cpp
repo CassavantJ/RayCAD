@@ -13,6 +13,7 @@
 #include <ray_api/cam_clipboard.h>
 #include <ray_api/cam_setup.h>
 #include <ray_api/cam_sort.h>
+#include <ray_api/cam_trim.h>
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QJsonArray>
@@ -328,6 +329,7 @@ void SetupTreeModel::sync()
                 o.detail = o.type;
                 o.suppressed = op->second.suppressed;
                 o.templateId = op->second.templateId;
+                o.trimEdits = static_cast<int>(api::cam_trim::storedEdits(op->second).size()); // gap B16
                 o.index = static_cast<int>(j);
                 o.siblings = static_cast<int>(s.operations.size());
                 rows.push_back(o);
@@ -688,14 +690,27 @@ QVariant SetupTreeModel::data(const QModelIndex& index, int role) const
         if (it == statuses_.ops.end() || it->second.status != cam::OpStatus::UpToDate || !it->second.toolpath)
             return QString();
         QStringList lines;
-        for (const std::string& w : it->second.toolpath->warnings)
+        for (const std::string& w : api::cam_trim::withoutNotes(it->second.toolpath->warnings))
             lines << QString::fromStdString(w);
+        return lines.join(QLatin1Char('\n'));
+    }
+    case NotesRole: {
+        if (r->setup)
+            return QString();
+        const auto it = statuses_.ops.find(r->opId);
+        if (it == statuses_.ops.end() || it->second.status != cam::OpStatus::UpToDate || !it->second.toolpath)
+            return QString();
+        QStringList lines;
+        for (const std::string& n : api::cam_trim::notesOf(it->second.toolpath->warnings))
+            lines << QString::fromStdString(n);
         return lines.join(QLatin1Char('\n'));
     }
     case ProgressRole:
         return progress;
     case SelectedRole:
         return index.row() == current_ || selected_.count(rowIdOf(*r)) != 0;
+    case TrimmedRole:
+        return r->trimEdits;
     case SuppressedRole:
         return r->suppressed;
     case DepthRole:
@@ -749,6 +764,7 @@ QHash<int, QByteArray> SetupTreeModel::roleNames() const
             {StatusTextRole, "statusText"},
             {MessageRole, "message"},
             {WarningsRole, "warnings"},
+            {NotesRole, "notes"},
             {ProgressRole, "progress"},
             {SuppressedRole, "suppressed"},
             {DepthRole, "rowDepth"},
@@ -759,7 +775,8 @@ QHash<int, QByteArray> SetupTreeModel::roleNames() const
             {TemplateRole, "rowTemplate"},
             {CycleTimeRole, "cycleTime"},
             {CycleTimeTipRole, "cycleTimeTip"},
-            {SelectedRole, "selected"}};
+            {SelectedRole, "selected"},
+            {TrimmedRole, "trimEdits"}};
 }
 
 QVariantMap SetupTreeModel::get(int row) const

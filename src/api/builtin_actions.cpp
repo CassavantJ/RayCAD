@@ -243,6 +243,11 @@ constexpr CommandText kCommandTexts[] = {
     {"cam.operation.remove", "Delete Operation", "Deletes an operation", "CAM"},
     {"cam.operation.reorder", "Reorder Operation", "Moves an operation within its setup or to another setup", "CAM"},
     {"cam.operation.suppress", "Suppress Operation", "Suppresses or unsuppresses an operation", "CAM"},
+    // Gap B16: toolpath trimming and pass deletion.
+    {"cam.operation.trim", "Trim Toolpath",
+     "Sets the passes and regions removed from an operation's toolpath (applied again after every regeneration, the "
+     "links rebuilt); an empty list restores the whole toolpath",
+     "CAM"},
     // Gap 5: duplicate, copy and paste of operations and setups.
     {"cam.operation.paste", "Paste Operations",
      "Adds copies of operations to a setup: parameters, tool and heights kept; geometry to re-select where the setup "
@@ -261,9 +266,17 @@ constexpr CommandText kCommandTexts[] = {
      "Drawing"},
     {"drawing.annotation.add", "Add Dimension",
      "Adds a dimension, note, hole callout, datum, feature control frame or other annotation to a view", "Drawing"},
-    {"drawing.annotation.edit", "Edit Dimension", "Replaces a dimension or annotation with an edited one", "Drawing"},
+    {"drawing.annotation.edit", "Edit Drawing Annotation", "Replaces a dimension or annotation with an edited one",
+     "Drawing"},
     {"drawing.annotation.remove", "Delete Dimensions", "Deletes dimensions and annotations from a drawing", "Drawing"},
     {"drawing.annotation.move", "Move Dimension Text", "Moves the text of a dimension or annotation", "Drawing"},
+    {"drawing.titleblock.field", "Edit Title Block Field",
+     "Sets the text of one title block field of a drawing, or makes it automatic again", "Drawing"},
+    {"drawing.titleblock.template", "Set Drawing Title Block Template",
+     "Gives a drawing, or one of its sheets, a title block template (a copy kept in the document)", "Drawing"},
+    {"drawing.revision.add", "Add Drawing Revision", "Adds a row to a drawing's revision table", "Drawing"},
+    {"drawing.revision.edit", "Edit Drawing Revision", "Changes a row of a drawing's revision table", "Drawing"},
+    {"drawing.revision.remove", "Delete Drawing Revision", "Deletes a row of a drawing's revision table", "Drawing"},
     // T-057: several CAM commands as one undo step (applying a template set).
     {"cam.batch", "Several CAM Changes",
      "Applies several CAM commands (operations, library items, a setup edit, fixture moves) in order as one undo step",

@@ -238,6 +238,8 @@ struct MenuBarEntry {
 constexpr const char* kSketchTools = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Sketch Tools");
 // 2D drawings: the dimension and annotation tools, in one submenu of the Edit menu.
 constexpr const char* kAnnotate = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Dimension and Annotate");
+// 2D drawings: the section and detail view tools and a new sheet, in one submenu of the Edit menu.
+constexpr const char* kDrawingViews = QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing Views and Sheets");
 constexpr MenuBarEntry kMenuBar[] = {
     // File (T-019's File menu; Undo and Redo moved to Edit).
     {"file", "file.new", 0},
@@ -254,6 +256,7 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"file", "file.exportStl", 2},
     {"file", "drawings.exportPdf", 2}, // 2D drawings
     {"file", "drawings.exportDxf", 2},
+    {"file", "drawings.exportDxfAll", 2},
     {"file", "drawings.print", 2},
     {"file", "drawings.close", 3},
     {"file", "file.close", 3},
@@ -276,7 +279,11 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"edit", "selection.copyProperties", 3},
     {"edit", "selection.copyCoordinates", 3},
     {"edit", "measure.copyAll", 3},
-    // 2D drawings: the dimension and annotation tools (enabled while a drawing is open).
+    // 2D drawings: the view tools and sheets, then the dimension and annotation tools (enabled while a drawing is
+    // open).
+    {"edit", "drawings.tool.section", 5, kDrawingViews},
+    {"edit", "drawings.tool.detail", 5, kDrawingViews},
+    {"edit", "drawings.sheet.add", 5, kDrawingViews},
     {"edit", "drawings.tool.smart", 5, kAnnotate},
     {"edit", "drawings.tool.horizontal", 5, kAnnotate},
     {"edit", "drawings.tool.vertical", 5, kAnnotate},
@@ -379,6 +386,8 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"cam", "cam.templates.saveFrom", 3},
     {"cam", "cam.templates.reapply", 3},
     {"cam", "cam.fixtures.open", 3},
+    {"cam", "cam.trim.edit", 3}, // gap B16
+    {"cam", "cam.trim.clear", 3},
     {"cam", "cam.post.open", 4},
     {"cam", "cam.post.gcode", 4},
     {"cam", "cam.post.verify", 4}, // feature B14
@@ -413,6 +422,8 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"camTree", "cam.tree.duplicate", 1, nullptr, kCam},
     {"camTree", "cam.tree.delete", 1, nullptr, kCam},
     {"camTree", "cam.tree.suppress", 2, nullptr, kCam},
+    {"camTree", "cam.trim.edit", 2, nullptr, kCam}, // gap B16
+    {"camTree", "cam.trim.clear", 2, nullptr, kCam},
     {"camTree", "cam.tree.moveUp", 2, nullptr, kCam},
     {"camTree", "cam.tree.moveDown", 2, nullptr, kCam},
     {"camTree", "cam.tree.sortByTool", 2, nullptr, kCam}, // gap B6
@@ -621,6 +632,8 @@ const std::vector<UiCommand>& allUiCommands()
         out.insert(out.end(), sheets.begin(), sheets.end());
         const std::span<const UiCommand> fixtures = camFixturesUiCommands(); // T-077
         out.insert(out.end(), fixtures.begin(), fixtures.end());
+        const std::span<const UiCommand> trim = camTrimUiCommands(); // gap B16
+        out.insert(out.end(), trim.begin(), trim.end());
         const std::span<const UiCommand> sim = camSimUiCommands(); // T-074
         out.insert(out.end(), sim.begin(), sim.end());
         const std::span<const UiCommand> directEdit = directEditUiCommands(); // T-083

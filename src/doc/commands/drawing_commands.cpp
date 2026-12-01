@@ -16,6 +16,15 @@
 //   drawing.annotation.remove  {"drawing", "ids": ["<annotation>"...]}  one or more, from any sheet
 //   drawing.annotation.move    {"drawing", "id", "position": [x, y]}  its text position, sheet mm from its view's
 //                                                                     position
+// The title block, each a change of the drawing as it is when the command runs (so quick edits of several fields one
+// after another all land):
+//   drawing.titleblock.field     {"drawing", "key", "text"}          a field's text; "" removes it (automatic again)
+//   drawing.titleblock.template  {"drawing", "template": T|null, "sheet"?}  the drawing's template (null: the
+//                                default; the sheets' own are dropped), or with "sheet" that sheet's own (null: none)
+//   drawing.revision.add         {"drawing", "revision": {"rev","description","date","approved"}}  after the last
+//   drawing.revision.edit        {"drawing", "index", "revision"}    the members of the row given ({"date": "..."}
+//                                                                    changes the date only)
+//   drawing.revision.remove      {"drawing", "index"}
 #include "args.h"
 #include "commands.h"
 #include "drawing_json.h"
@@ -79,6 +88,11 @@ constexpr std::string_view kAnnAdd = "drawing.annotation.add";
 constexpr std::string_view kAnnEdit = "drawing.annotation.edit";
 constexpr std::string_view kAnnRemove = "drawing.annotation.remove";
 constexpr std::string_view kAnnMove = "drawing.annotation.move";
+constexpr std::string_view kTitleField = "drawing.titleblock.field";
+constexpr std::string_view kTitleTemplate = "drawing.titleblock.template";
+constexpr std::string_view kRevAdd = "drawing.revision.add";
+constexpr std::string_view kRevEdit = "drawing.revision.edit";
+constexpr std::string_view kRevRemove = "drawing.revision.remove";
 
 // The state being edited: a copy of the snapshot with its own copy of the drawings.
 struct Edit {
@@ -371,6 +385,141 @@ Result<DocStatePtr> annotationMove(const DocState& before, std::string_view args
     return e.finish();
 }
 
+// ---------- The title block ----------
+bool fieldKeyOk(const std::string& s)
+{
+    if (s.empty() || s.size() > 64 || !((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z'))) {
+        return false;
+    }
+    return std::all_of(s.begin(), s.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' ||
+               c == '-';
+    });
+}
+
+Result<DocStatePtr> titleField(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kTitleField, argsJson, {"drawing", "key", "text"}));
+    Edit e = edit(before);
+    RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
+    RAY_DRW_TRY(key, args->text("key"));
+    if (!fieldKeyOk(*key)) {
+        return args->error("key", "must be a field name: a letter, then letters, digits, '_', '.' or '-'");
+    }
+    RAY_DRW_TRY(text, args->string("text"));
+    if (text->size() > 2000) {
+        return args->error("text", "is too long (at most 2000 bytes)");
+    }
+    if (text->empty()) {
+        (*d)->fields.erase(*key);
+    } else {
+        (*d)->fields[*key] = *text;
+    }
+    return e.finish();
+}
+
+Result<DocStatePtr> titleTemplate(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kTitleTemplate, argsJson, {"drawing", "sheet", "template"}));
+    Edit e = edit(before);
+    RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
+    if (!args->has("template")) {
+        return args->error("template", "is missing (a template, or null for the default)");
+    }
+    RAY_DRW_TRY(v, args->optValue("template"));
+    std::optional<TitleTemplate> t;
+    if (!(*v)->isNull()) {
+        RAY_DRW_TRY(read, drawingjson::readTitleBlock(**v, args->command() + " template", true));
+        t = std::move(*read);
+    }
+    if (args->has("sheet")) {
+        RAY_DRW_TRY(sheetId, args->id("sheet"));
+        Sheet* sheet = nullptr;
+        for (Sheet& s : (*d)->sheets) {
+            if (s.id.value == *sheetId) {
+                sheet = &s;
+            }
+        }
+        if (sheet == nullptr) {
+            return args->error("sheet", "names no sheet of the drawing (" + sheetId->toString() + ")");
+        }
+        sheet->titleBlock = std::move(t);
+        return e.finish();
+    }
+    // The whole drawing: the default is not stored, and no sheet keeps one of its own.
+    (*d)->titleBlock = t && *t == defaultTitleTemplate() ? std::nullopt : std::move(t);
+    for (Sheet& s : (*d)->sheets) {
+        s.titleBlock.reset();
+    }
+    return e.finish();
+}
+
+Result<Revision> revisionArg(const Args& args)
+{
+    RAY_DRW_TRY(v, args.optValue("revision"));
+    if (*v == nullptr) {
+        return args.error("revision", "is missing");
+    }
+    return drawingjson::readRevision(**v, args.command() + " revision", true);
+}
+
+Result<DocStatePtr> revisionAdd(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kRevAdd, argsJson, {"drawing", "revision"}));
+    Edit e = edit(before);
+    RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
+    RAY_DRW_TRY(r, revisionArg(*args));
+    if ((*d)->revisions.size() >= 1000) {
+        return args->error("revision", "is one too many (a drawing keeps at most 1000)");
+    }
+    (*d)->revisions.push_back(std::move(*r));
+    return e.finish();
+}
+
+Result<DocStatePtr> revisionEdit(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kRevEdit, argsJson, {"drawing", "index", "revision"}));
+    Edit e = edit(before);
+    RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
+    RAY_DRW_TRY(index, args->optIndex("index", 999));
+    if (!*index || **index >= (*d)->revisions.size()) {
+        return args->error("index", "names no revision row of the drawing");
+    }
+    RAY_DRW_TRY(r, revisionArg(*args));
+    // Only the members given change (quick edits of two fields of one row both land).
+    RAY_DRW_TRY(v, args->optValue("revision"));
+    Revision& row = (*d)->revisions[**index];
+    if ((*v)->find("rev") != nullptr) {
+        row.rev = r->rev;
+    }
+    if ((*v)->find("description") != nullptr) {
+        row.description = r->description;
+    }
+    if ((*v)->find("date") != nullptr) {
+        row.date = r->date;
+    }
+    if ((*v)->find("approved") != nullptr) {
+        row.approved = r->approved;
+    }
+    if (!r->extraJson.empty()) {
+        row.extraJson = r->extraJson;
+    }
+    return e.finish();
+}
+
+Result<DocStatePtr> revisionRemove(const DocState& before, std::string_view argsJson)
+{
+    RAY_DRW_TRY(args, Args::parse(kRevRemove, argsJson, {"drawing", "index"}));
+    Edit e = edit(before);
+    RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
+    RAY_DRW_TRY(index, args->optIndex("index", 999));
+    if (!*index || **index >= (*d)->revisions.size()) {
+        return args->error("index", "names no revision row of the drawing");
+    }
+    (*d)->revisions.erase((*d)->revisions.begin() + static_cast<std::ptrdiff_t>(**index));
+    return e.finish();
+}
+
 std::string schema(std::string_view required, std::string_view properties)
 {
     return R"({"type":"object","additionalProperties":false,"required":[)" + std::string(required) +
@@ -418,6 +567,28 @@ std::vector<std::unique_ptr<ICommandHandler>> makeDrawingCommandHandlers()
         kAnnMove,
         schema(R"("drawing","id","position")", R"("drawing":)" + uuid + R"(,"id":)" + uuid + R"(,"position":)" + point),
         &annotationMove));
+    const std::string text = R"({"type":"string"})";
+    const std::string index = R"({"type":"integer","minimum":0})";
+    out.push_back(std::make_unique<DrawingCommand>(
+        kTitleField,
+        schema(R"("drawing","key","text")", R"("drawing":)" + uuid + R"(,"key":)" + text + R"(,"text":)" + text),
+        &titleField));
+    out.push_back(std::make_unique<DrawingCommand>(
+        kTitleTemplate,
+        schema(
+            R"("drawing","template")",
+            R"("drawing":)" + uuid + R"(,"sheet":)" + uuid +
+                R"x(,"template":{"type":["object","null"],"description":"A title block template (ray_drawing/titleblock.h), null for the default"})x"),
+        &titleTemplate));
+    out.push_back(std::make_unique<DrawingCommand>(
+        kRevAdd, schema(R"("drawing","revision")", R"("drawing":)" + uuid + R"(,"revision":)" + object), &revisionAdd));
+    out.push_back(std::make_unique<DrawingCommand>(
+        kRevEdit,
+        schema(R"("drawing","index","revision")",
+               R"("drawing":)" + uuid + R"(,"index":)" + index + R"(,"revision":)" + object),
+        &revisionEdit));
+    out.push_back(std::make_unique<DrawingCommand>(
+        kRevRemove, schema(R"("drawing","index")", R"("drawing":)" + uuid + R"(,"index":)" + index), &revisionRemove));
     return out;
 }
 

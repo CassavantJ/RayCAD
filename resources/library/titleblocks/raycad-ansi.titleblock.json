@@ -1,0 +1,200 @@
+{
+  "block": {
+    "cells": [
+      {
+        "align": "centre",
+        "field": "company",
+        "height": 10,
+        "lineWeight": "thick",
+        "textHeight": 5,
+        "width": 180,
+        "x": 0,
+        "y": 38
+      },
+      {
+        "field": "title",
+        "height": 14,
+        "label": "TITLE",
+        "textHeight": 5,
+        "width": 125,
+        "x": 0,
+        "y": 24
+      },
+      {
+        "field": "partNumber",
+        "height": 14,
+        "label": "DWG NO.",
+        "textHeight": 4,
+        "width": 55,
+        "x": 125,
+        "y": 24
+      },
+      {
+        "field": "material",
+        "height": 12,
+        "label": "MATERIAL",
+        "textHeight": 3,
+        "width": 60,
+        "x": 0,
+        "y": 12
+      },
+      {
+        "field": "drawnBy",
+        "height": 12,
+        "label": "DRAWN",
+        "textHeight": 2.5,
+        "width": 30,
+        "x": 60,
+        "y": 12
+      },
+      {
+        "field": "checkedBy",
+        "height": 12,
+        "label": "CHECKED",
+        "textHeight": 2.5,
+        "width": 30,
+        "x": 90,
+        "y": 12
+      },
+      {
+        "align": "centre",
+        "field": "size",
+        "height": 12,
+        "label": "SIZE",
+        "width": 25,
+        "x": 120,
+        "y": 12
+      },
+      {
+        "align": "centre",
+        "field": "revision",
+        "height": 12,
+        "label": "REV",
+        "width": 35,
+        "x": 145,
+        "y": 12
+      },
+      {
+        "field": "date",
+        "height": 12,
+        "label": "DATE",
+        "textHeight": 2.5,
+        "width": 30,
+        "x": 0,
+        "y": 0
+      },
+      {
+        "field": "approvedBy",
+        "height": 12,
+        "label": "APPROVED",
+        "textHeight": 2.5,
+        "width": 30,
+        "x": 30,
+        "y": 0
+      },
+      {
+        "align": "centre",
+        "field": "scale",
+        "height": 12,
+        "label": "SCALE",
+        "textHeight": 3,
+        "width": 30,
+        "x": 60,
+        "y": 0
+      },
+      {
+        "align": "centre",
+        "field": "sheet",
+        "height": 12,
+        "label": "SHEET",
+        "textHeight": 3,
+        "width": 30,
+        "x": 90,
+        "y": 0
+      },
+      {
+        "align": "centre",
+        "field": "units",
+        "height": 12,
+        "label": "UNITS",
+        "textHeight": 3,
+        "width": 25,
+        "x": 120,
+        "y": 0
+      },
+      {
+        "height": 12,
+        "label": "PROJECTION",
+        "projectionSymbol": true,
+        "width": 35,
+        "x": 145,
+        "y": 0
+      }
+    ],
+    "height": 48,
+    "width": 180
+  },
+  "comment": "RayCAD's inch title block, drawn for RayCAD: zones, revisions at the top right, general notes.",
+  "id": "raycad-ansi",
+  "name": "RayCAD inch (ANSI style)",
+  "notes": {
+    "lines": [
+      {
+        "text": "UNLESS OTHERWISE SPECIFIED:"
+      },
+      {
+        "field": "unitsNote"
+      },
+      {
+        "field": "toleranceNote"
+      },
+      {
+        "field": "edgeNote"
+      },
+      {
+        "field": "finishNote"
+      },
+      {
+        "field": "standardNote"
+      }
+    ],
+    "width": 108,
+    "x": -112,
+    "y": 0
+  },
+  "revisions": {
+    "anchor": "topRight",
+    "columns": [
+      {
+        "key": "rev",
+        "title": "REV",
+        "width": 12
+      },
+      {
+        "key": "description",
+        "title": "DESCRIPTION",
+        "width": 88
+      },
+      {
+        "key": "date",
+        "title": "DATE",
+        "width": 25
+      },
+      {
+        "key": "approved",
+        "title": "APPROVED",
+        "width": 25
+      }
+    ],
+    "maxRows": 10,
+    "rowHeight": 6,
+    "showEmpty": true,
+    "title": "REVISIONS"
+  },
+  "schema": 1,
+  "zones": {
+    "from": "bottomRight",
+    "size": 50,
+    "textHeight": 3
+  }
+}

@@ -66,6 +66,7 @@ TEST_CASE("the built-in registry has the seven model commands and document.impor
                                                         "cam.operation.remove",
                                                         "cam.operation.reorder",
                                                         "cam.operation.suppress",
+                                                        "cam.operation.trim", // gap B16
                                                         "cam.setup.add",
                                                         "cam.setup.edit",
                                                         "cam.setup.paste",
@@ -78,7 +79,12 @@ TEST_CASE("the built-in registry has the seven model commands and document.impor
                                                         "drawing.annotation.move",
                                                         "drawing.annotation.remove",
                                                         "drawing.remove",
+                                                        "drawing.revision.add", // title block templates
+                                                        "drawing.revision.edit",
+                                                        "drawing.revision.remove",
                                                         "drawing.set",
+                                                        "drawing.titleblock.field",
+                                                        "drawing.titleblock.template",
                                                         "drawing.view.add",
                                                         "drawing.view.move",
                                                         "drawing.view.remove",

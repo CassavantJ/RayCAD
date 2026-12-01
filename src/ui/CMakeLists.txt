@@ -163,12 +163,14 @@ set(RAY_UI_QML_FILES
     qml/cam/Templates.qml # T-057
     qml/cam/SetupSheetDialog.qml # T-076
     qml/cam/Fixtures.qml # T-077
+    qml/cam/TrimPanel.qml # gap B16
     qml/cam/SimPanel.qml # T-074
     qml/cam/Timeline.qml
     qml/cam/NcProgramView.qml # feature gap 9
     qml/drawing/DrawingView.qml # 2D drawings
     qml/drawing/AnnotationFields.qml
-    qml/drawing/FcfFields.qml)
+    qml/drawing/FcfFields.qml
+    qml/drawing/TitleBlockFields.qml)
 qt_add_qml_module(ray_ui
     URI RayCad.Ui
     VERSION 1.0
@@ -247,6 +249,8 @@ qt_add_qml_module(ray_ui
         cam/setupsheet_tool.cpp
         cam/fixtures_tool.h # T-077
         cam/fixtures_tool.cpp
+        cam/trim_tool.h # gap B16: the trim mode
+        cam/trim_tool.cpp
         cam/sim_tool.h # T-074
         cam/sim_tool.cpp
         cam/nc_program.h # feature gap 9: open, backplot and edit an outside NC program
@@ -254,6 +258,8 @@ qt_add_qml_module(ray_ui
         drawing/drawing_model.h # 2D drawings: the open drawing, its views, edits and exports
         drawing/drawing_model.cpp
         drawing/drawing_annotate.cpp # dimensions and annotations: the tools, selection and edits
+        drawing/drawing_views.cpp # section and detail view tools, grips, view labels, sheets
+        drawing/drawing_titleblock.cpp # the title block: fields, revisions, templates from the libraries
         drawing/sheet_item.h
         drawing/sheet_item.cpp
     QML_FILES ${RAY_UI_QML_FILES}

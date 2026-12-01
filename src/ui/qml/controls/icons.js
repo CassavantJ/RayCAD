@@ -192,6 +192,9 @@ var paths = {
     // Flat area: a stepped block seen from the side, rings drawn above its two flat tops.
     "op-flatarea3d": { d: "M 1.75 13.5 H 14.25 V 9.5 H 8.5 V 6.5 H 1.75 Z "
                           + "M 2.5 4.5 H 7.75 M 9.25 7.5 H 13.5 M 3.5 2.5 H 6.75" },
+    // Gap B16: toolpath trimming, three passes with the middle one cut out of (the trim mode, the CAM tree's mark).
+    "path-trim": { d: "M 1.75 3.5 H 14.25 M 1.75 12.5 H 14.25 M 1.75 8 H 5 M 11 8 H 14.25 "
+                      + "M 6.5 6 L 9.5 10 M 9.5 6 L 6.5 10" },
     // 2D drawings: a sheet (its border, a view on it, the title block in the corner); a view and the view projected
     // from it, on one line; an arrow up out of a tray (export); a printer with its sheet; four corners (fit).
     "drawing": { d: "M 1.75 3 H 14.25 V 13 H 1.75 Z M 8.75 13 V 10.25 H 14.25 M 3.75 5 H 7.25 V 8.5 H 3.75 Z" },
@@ -199,6 +202,18 @@ var paths = {
     "export": { d: "M 8 10.25 V 2 M 5.25 4.75 L 8 2 L 10.75 4.75 M 2.75 8.5 V 13.75 H 13.25 V 8.5" },
     "print": { d: "M 4.5 6 V 2 H 11.5 V 6 M 4.5 11.5 H 2.25 V 6 H 13.75 V 11.5 H 11.5 M 4.5 9.25 H 11.5 V 14 H 4.5 Z" },
     "fit": { d: "M 2.25 6 V 2.25 H 6 M 10 2.25 H 13.75 V 6 M 13.75 10 V 13.75 H 10 M 6 13.75 H 2.25 V 10" },
+    // Drawing views and sheets: a square cut across by a line that runs past it, hatched below the cut (section); a
+    // small circle and a large one joined (detail: a circle shown enlarged); two arrows turning round (look the other
+    // way); a sheet with arrows out of two corners (the sheet's size and settings).
+    "view-section": { d: "M 3 3 H 13 V 13 H 3 Z M 0.75 7.5 H 15.25 M 3 11 L 6.5 7.5 M 6 13 L 11.5 7.5 M 10.5 13 L 13 10.5" },
+    "view-detail": { d: "M 6 5.5 A 3 3 0 1 1 0 5.5 A 3 3 0 1 1 6 5.5 Z M 15.25 10.25 A 4.25 4.25 0 1 1 6.75 10.25 "
+                        + "A 4.25 4.25 0 1 1 15.25 10.25 Z M 5.3 7.4 L 7.6 8.4" },
+    "flip": { d: "M 2.5 5.5 H 13 M 10.5 3 L 13 5.5 L 10.5 8 M 13.5 10.5 H 3 M 5.5 8 L 3 10.5 L 5.5 13" },
+    "sheet-size": { d: "M 1.75 3.5 H 14.25 V 12.5 H 1.75 Z M 4 5.75 L 7 8 M 4 5.75 H 6 M 4 5.75 V 7.25 M 12 10.25 L 9 8 "
+                       + "M 12 10.25 H 10 M 12 10.25 V 8.75" },
+    // A drawing's title block: a sheet with a block of cells in its bottom-right corner.
+    "title-block": { d: "M 1.75 3.5 H 14.25 V 12.5 H 1.75 Z M 7.5 12.5 V 8.75 H 14.25 M 7.5 10.75 H 14.25 "
+                        + "M 10.75 8.75 V 10.75" },
     // Drawing dimensions and annotations, each by what it draws: extension lines and a dimension line with its
     // arrowheads (a four-point spark over it: the smart one), along, across or aslant; a circle crossed by its
     // diameter; an arc and its radius; two lines and the arc between them; ticks from one base line (ordinate), lines

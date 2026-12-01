@@ -911,7 +911,20 @@ void ViewportItem::mouseReleaseEvent(QMouseEvent* event)
     if (drag.action == DragAction::Select && selection_) {
         const Qt::KeyboardModifiers mods = drag.modifiers;
         QPointer<ViewportItem> self(this);
-        if (boxActive_) {
+        if (boxActive_ && selection_->pathBoxPicking()) {
+            // Gap B16: the box picks a region of a toolpath (the trim mode): its corners as rays from the camera.
+            const QRectF r = boxRect_;
+            cancelBox();
+            const render::Camera cam = camera();
+            std::vector<Vec3> rays;
+            for (const QPointF& p : {r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft()}) {
+                const render::Ray ray =
+                    render::cameraRay(cam, p.x(), p.y(), int(std::lround(width())), int(std::lround(height())));
+                rays.push_back(ray.origin);
+                rays.push_back(ray.dir);
+            }
+            selection_->applyPathBox(rays);
+        } else if (boxActive_) {
             const QRect r = boxRect_.toAlignedRect();
             cancelBox();
             front_->pickRect(r.left(), r.top(), r.right(), r.bottom(), pickMask(),

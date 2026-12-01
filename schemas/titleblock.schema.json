@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raycad.org/schemas/titleblock.schema.json",
+  "title": "RayCAD title block template",
+  "description": "A drawing's sheet format: the file titleblocks/<id>.titleblock.json of a library folder (src/drawing/include/ray_drawing/titleblock.h; docs/user/drawings.md). A drawing keeps a copy of the template it uses under its \"titleBlock\" key in the same form. Lengths are millimetres; cell positions are from the title block's lower-left corner, the title block sits in the border's bottom-right corner. RayCAD reads it strictly: an unknown key is an error, not kept.",
+  "type": "object",
+  "required": ["schema", "id", "name", "block"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": 1, "description": "Version of this file's format. A larger value means a newer RayCAD wrote it." },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$", "description": "The file's name without .titleblock.json." },
+    "name": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Shown in the drawing window's list of templates." },
+    "comment": { "type": "string", "maxLength": 2000 },
+    "margins": {
+      "type": "object",
+      "description": "The border's distance from each edge of the sheet (default 10 each).",
+      "additionalProperties": false,
+      "properties": {
+        "left": { "$ref": "#/$defs/margin" },
+        "bottom": { "$ref": "#/$defs/margin" },
+        "right": { "$ref": "#/$defs/margin" },
+        "top": { "$ref": "#/$defs/margin" }
+      }
+    },
+    "zones": {
+      "type": "object",
+      "description": "Zone markers in the margin: the border divided into equal zones about `size` wide and tall, numbered along the top and bottom, lettered (A to Z without I and O) along the sides.",
+      "required": ["size"],
+      "additionalProperties": false,
+      "properties": {
+        "size": { "type": "number", "minimum": 10, "maximum": 1000 },
+        "textHeight": { "type": "number", "minimum": 0.5, "maximum": 20, "default": 3.5 },
+        "from": { "enum": ["topLeft", "bottomRight"], "default": "topLeft", "description": "The corner zone 1 and zone A are counted from." }
+      }
+    },
+    "block": {
+      "type": "object",
+      "required": ["width", "height", "cells"],
+      "additionalProperties": false,
+      "properties": {
+        "width": { "$ref": "#/$defs/size" },
+        "height": { "$ref": "#/$defs/size" },
+        "cells": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/cell" } }
+      }
+    },
+    "revisions": {
+      "type": "object",
+      "description": "The revision table: a header row (and a title row when `title` is set) and one row per revision of the drawing, the newest kept when there are more than `maxRows`.",
+      "required": ["anchor", "columns", "rowHeight"],
+      "additionalProperties": false,
+      "properties": {
+        "anchor": { "enum": ["aboveTitle", "topRight"], "description": "aboveTitle: on the title block, growing up; topRight: in the border's top-right corner, growing down." },
+        "title": { "type": "string", "maxLength": 200 },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "required": ["key", "title", "width"],
+            "additionalProperties": false,
+            "properties": {
+              "key": { "enum": ["rev", "description", "date", "approved"] },
+              "title": { "type": "string", "maxLength": 200 },
+              "width": { "$ref": "#/$defs/size" }
+            }
+          }
+        },
+        "rowHeight": { "type": "number", "minimum": 2, "maximum": 50 },
+        "textHeight": { "type": "number", "minimum": 0.5, "maximum": 50, "default": 2.5, "description": "Less than rowHeight." },
+        "maxRows": { "type": "integer", "minimum": 1, "maximum": 100, "default": 8 },
+        "showEmpty": { "type": "boolean", "default": false, "description": "Draw the header when the drawing has no revisions." }
+      }
+    },
+    "notes": {
+      "type": "object",
+      "description": "The general notes, one line per entry from the top, the block growing up from its lower-left corner (x, y from the title block's lower-left corner; negative x is left of it).",
+      "required": ["x", "y", "width", "lines"],
+      "additionalProperties": false,
+      "properties": {
+        "x": { "type": "number", "minimum": -2000, "maximum": 2000 },
+        "y": { "type": "number", "minimum": -2000, "maximum": 2000 },
+        "width": { "$ref": "#/$defs/size" },
+        "textHeight": { "type": "number", "minimum": 0.5, "maximum": 50, "default": 2.5 },
+        "lineSpacing": { "type": "number", "minimum": 1, "maximum": 5, "default": 1.6, "description": "The line pitch as a multiple of textHeight." },
+        "frame": { "type": "boolean", "default": true },
+        "lines": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 40,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Fixed text, or a field's text after `text` (the line is left out when the field has no text).",
+            "properties": {
+              "text": { "type": "string", "maxLength": 200 },
+              "field": { "$ref": "#/$defs/field" },
+              "comment": { "type": "string", "maxLength": 2000 }
+            },
+            "anyOf": [{ "required": ["text"] }, { "required": ["field"] }]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "margin": { "type": "number", "minimum": 0, "maximum": 200 },
+    "size": { "type": "number", "exclusiveMinimum": 0, "maximum": 2000 },
+    "field": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$",
+      "description": "A field of the drawing: company, title, partNumber, material, drawnBy, checkedBy, approvedBy, date, revision, tolerance, scale, sheet, size, units, projection, unitsNote, toleranceNote, edgeNote, finishNote, standardNote, or a name of your own."
+    },
+    "cell": {
+      "type": "object",
+      "required": ["x", "y", "width", "height"],
+      "additionalProperties": false,
+      "description": "A rectangle of the title block (inside it) with a small label at its top left and a field's text, fixed text or the projection symbol.",
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 2000 },
+        "y": { "type": "number", "minimum": 0, "maximum": 2000 },
+        "width": { "$ref": "#/$defs/size" },
+        "height": { "$ref": "#/$defs/size" },
+        "label": { "type": "string", "maxLength": 200 },
+        "labelHeight": { "type": "number", "minimum": 0.5, "maximum": 20, "default": 1.8 },
+        "field": { "$ref": "#/$defs/field" },
+        "text": { "type": "string", "maxLength": 200, "description": "Fixed text (not with field)." },
+        "textHeight": { "type": "number", "minimum": 0.5, "maximum": 50, "default": 3.5 },
+        "align": { "enum": ["left", "centre", "right"], "default": "left" },
+        "lineWeight": { "enum": ["thin", "thick"], "default": "thin", "description": "thin: 0.25 mm on the THIN layer; thick: 0.7 mm on the BORDER layer." },
+        "projectionSymbol": { "type": "boolean", "default": false },
+        "comment": { "type": "string", "maxLength": 2000 }
+      }
+    }
+  }
+}
