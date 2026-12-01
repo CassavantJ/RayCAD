@@ -301,6 +301,22 @@ Hash256 ViewInput::key() const
     return h.finish();
 }
 
+Result<Vec2> viewAnchor(const ViewInput& in)
+{
+    if (in.kind == ViewKind::Detail) {
+        return in.detailCentre;
+    }
+    // The centre of the (uncut) bodies' box, so a section lines up with its parent.
+    auto box = kernel::projectedBounds(in.shapes, kernel::HlrView{in.frame.dir, in.frame.up});
+    if (!box) {
+        return tl::unexpected(box.error());
+    }
+    if (box->min.x <= box->max.x) {
+        return Vec2{(box->min.x + box->max.x) / 2, (box->min.y + box->max.y) / 2};
+    }
+    return Vec2{};
+}
+
 Result<ViewGeometryPtr> makeViewGeometry(const ViewInput& in, JobContext& ctx)
 {
     auto out = std::make_shared<ViewGeometry>();
@@ -364,6 +380,7 @@ SheetInputs sheetInputs(const Sheet& sheet, const std::vector<std::pair<BodyId, 
             if (source->bodies.empty() ||
                 std::find(source->bodies.begin(), source->bodies.end(), id) != source->bodies.end()) {
                 in.shapes.push_back(shape);
+                in.bodies.push_back(id);
             }
         }
         if (v.kind == ViewKind::Section) {
@@ -377,10 +394,12 @@ SheetInputs sheetInputs(const Sheet& sheet, const std::vector<std::pair<BodyId, 
             in.planePoint = plus(scaled(v.cutA.x, r), scaled(v.cutA.y, pf.up));
             in.planeNormal = scaled(-1, in.frame.dir); // the material between the eye and the plane goes
             in.shapes.clear();
+            in.bodies.clear();
             for (const auto& [id, shape] : bodyShapes) {
                 if (parent->bodies.empty() ||
                     std::find(parent->bodies.begin(), parent->bodies.end(), id) != parent->bodies.end()) {
                     in.shapes.push_back(shape);
+                    in.bodies.push_back(id);
                 }
             }
         } else if (v.kind == ViewKind::Detail) {

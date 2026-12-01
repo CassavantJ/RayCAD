@@ -4,9 +4,15 @@
 //
 // Units: sheet coordinates are millimetres from the sheet's lower-left corner, y up. Model coordinates are millimetres.
 // A view's frame (ViewFrame) maps model points onto the sheet: x along `right`, y along `up`, looking along `dir`.
+//
+// Dimensions and annotations (Annotation, DimStyle) are stored on the sheet; their geometry references are persistent
+// names (naming::TopoRef) of model edges and vertices, resolved against the current build by src/api
+// (ray_api/drawing.h resolveAnnotations), so a dimension follows the model and reports Broken rather than measure
+// another edge (PLAN.md 3.3).
 #pragma once
 
 #include <ray/core.h>
+#include <ray/naming.h>
 
 #include <array>
 #include <map>
@@ -20,6 +26,7 @@ namespace ray::drawing {
 using DrawingId = Id<struct DrawingTag>;
 using SheetId = Id<struct SheetTag>;
 using ViewId = Id<struct ViewTag>;
+using AnnotationId = Id<struct AnnotationTag>;
 
 // ---------- Sheets ----------
 // ISO 216 A sizes and ANSI/ASME Y14.1 sizes, landscape width x height in mm; Custom uses Sheet::width/height.
@@ -89,6 +96,130 @@ struct View {
 // Keys the template does not show are kept. "scale", "sheet" and "title" are filled in by the sheet when absent.
 using Fields = std::map<std::string, std::string>;
 
+// ---------- Dimension style ----------
+// One per drawing. Lengths are sheet mm. Values are written in the drawing's units (Drawing::units: mm or inches).
+// Zeros follow the standard and the units: ISO, and ASME in mm, write "0.5" (a leading zero, trailing zeros removed);
+// ASME in inches writes ".500" (no leading zero, trailing zeros kept to `decimals`).
+enum class DimStandard : std::uint8_t { Iso, Asme };
+enum class ArrowStyle : std::uint8_t {
+    Filled,
+    Open,
+    Oblique,
+    Dot
+}; // closed filled, open (two strokes), a 45 degree
+   // stroke, a filled dot
+enum class TextPlacement : std::uint8_t {
+    Above,
+    InLine
+}; // above the dimension line (ISO) or in a break
+   // of it (ASME)
+struct DimStyle {
+    DimStandard standard = DimStandard::Iso;
+    int decimals = 2;        // of lengths, 0 to 8
+    int angleDecimals = 1;   // of angles in degrees, 0 to 8 (trailing zeros always removed)
+    double textHeight = 3.5; // cap height
+    double arrowLength = 3;  // and an arrow's width is a third of it (a closed arrow of about 18 degrees)
+    ArrowStyle arrow = ArrowStyle::Filled;
+    double extensionGap = 1;       // between the geometry and an extension line
+    double extensionOvershoot = 2; // of an extension line past the dimension line
+    TextPlacement placement = TextPlacement::Above;
+    bool unidirectional = false; // text always horizontal (ASME); false: aligned with the dimension line (ISO)
+    double baselineSpacing = 7;  // between the lines of a baseline set
+    std::string extraJson;
+    auto operator<=>(const DimStyle&) const = default;
+};
+// The style a standard starts from (ASME: text in line and horizontal, 1.5 mm gaps; inches: 3 decimals).
+DimStyle defaultDimStyle(DimStandard, UnitSystem);
+
+// ---------- Annotations ----------
+enum class AnnotationKind : std::uint8_t {
+    Linear,         // a distance (one line edge: its length; two references: between them); Arrangement: sets
+    Diameter,       // of a circle or arc edge
+    Radius,         // of a circle or arc edge
+    Angular,        // between two line edges, in the sector the text is in
+    Ordinate,       // refs[0] the origin, refs[1..] the points; `dir` Horizontal measures x, Vertical y
+    HoleCallout,    // refs[0] an edge of a hole: its size from the hole feature that made it
+    Note,           // `text` (lines split at '\n'), a leader to each reference (none: no leader)
+    SurfaceFinish,  // the symbol, `roughness` and `process`; a leader to refs[0] when given
+    Datum,          // the datum feature symbol `label` on refs[0]
+    FeatureControl, // a feature control frame; a leader to refs[0] when given
+    CentreMark,     // on refs[0], a circle or arc edge
+    CentreLine,     // between refs[0] and refs[1]: two circles (through their centres) or two lines (between them)
+};
+enum class LinearDir : std::uint8_t { Horizontal, Vertical, Aligned };
+// Linear only: one dimension (refs: one line edge or two references), a baseline set (every reference measured from
+// refs[0], one line above the other baselineSpacing apart) or a chain (refs[i-1] to refs[i], in one line).
+enum class Arrangement : std::uint8_t { Single, Baseline, Chain };
+// Which point of a referenced edge: the whole edge, its start or end, its midpoint, its centre (circles and arcs).
+// A vertex is always its point.
+enum class RefPoint : std::uint8_t { Edge, Start, End, Mid, Centre };
+
+// A reference: a model edge or vertex seen in the annotation's view (by persistent name), or a free point (sheet mm
+// from the view's position, like Annotation::textPos), which only leaders may use.
+struct GeomRef {
+    std::optional<naming::TopoRef> topo; // none: the free point
+    RefPoint point = RefPoint::Edge;
+    Vec2 free{};
+};
+
+struct Tolerance {
+    enum class Kind : std::uint8_t {
+        None,
+        Symmetric, // +- upper
+        Deviation, // + upper, lower (signed: -0.1 is "-0.1")
+        Limits,    // value + upper over value + lower
+        Fit,       // `fit`: "H7", "H7/g6"
+    } kind = Kind::None;
+    double upper = 0, lower = 0; // mm (lengths) or radians (angles)
+    std::string fit;
+    auto operator<=>(const Tolerance&) const = default;
+};
+
+enum class FinishProcess : std::uint8_t { Any, RemovalRequired, RemovalProhibited };
+// Geometric characteristics (ISO 1101 / ASME Y14.5), drawn as vector symbols.
+enum class Gdt : std::uint8_t {
+    Straightness,
+    Flatness,
+    Circularity,
+    Cylindricity,
+    LineProfile,
+    SurfaceProfile,
+    Perpendicularity,
+    Parallelism,
+    Angularity,
+    Position,
+    Concentricity,
+    Symmetry,
+    CircularRunout,
+    TotalRunout,
+};
+enum class MaterialModifier : std::uint8_t { None, Mmc, Lmc }; // (M), (L)
+
+struct Annotation {
+    AnnotationId id;
+    ViewId view; // the view it belongs to: its references are seen there, and it moves with it
+    AnnotationKind kind = AnnotationKind::Linear;
+    std::vector<GeomRef> refs;
+    // Where the text is (a dimension: its dimension line passes through it), sheet mm from the view's position.
+    Vec2 textPos{};
+    std::string text;           // Note: the text; others: replaces the measured value (empty: the value)
+    std::string prefix, suffix; // around the value ("2X ", " TYP")
+    Tolerance tolerance;
+    LinearDir dir = LinearDir::Horizontal; // Linear, Ordinate
+    Arrangement arrangement = Arrangement::Single;
+    // SurfaceFinish
+    double roughness = 0; // Ra, micrometres; 0: none written
+    FinishProcess process = FinishProcess::Any;
+    // Datum: the letter; FeatureControl: datum references ("A", "B(M)") in `datums`, at most three
+    std::string label;
+    Gdt characteristic = Gdt::Position;
+    double tolValue = 0; // FeatureControl, mm
+    bool diameterZone = false;
+    MaterialModifier modifier = MaterialModifier::None;
+    std::vector<std::string> datums;
+    std::string extraJson;
+};
+
 struct Sheet {
     SheetId id;
     std::string name; // "Sheet 1"
@@ -98,6 +229,7 @@ struct Sheet {
     Scale scale;
     ProjectionAngle projection = ProjectionAngle::Third;
     std::vector<View> views;
+    std::vector<Annotation> annotations; // each on a view of this sheet
     std::string extraJson;
 };
 
@@ -105,6 +237,7 @@ struct Drawing {
     DrawingId id;
     std::string name;                      // "Drawing 1"
     UnitSystem units = UnitSystem::Metric; // dimension and title block units
+    DimStyle style;
     Fields fields;
     std::vector<Sheet> sheets;
     std::string extraJson;
@@ -135,6 +268,7 @@ Result<std::map<ViewId, ViewFrame>> viewFrames(const Sheet&);
 // The scale a view is drawn at: its own, else its parent's (projected and section views), else the sheet's.
 Scale viewScale(const Sheet&, const View&);
 const View* findView(const Sheet&, const ViewId&);
+const Annotation* findAnnotation(const Sheet&, const AnnotationId&);
 // "1:2", "2:1", "1:1".
 std::string scaleText(Scale);
 
