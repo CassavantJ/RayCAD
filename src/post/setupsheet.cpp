@@ -589,6 +589,8 @@ void writeSheet(Html& h, const SetupSheetInput& in, bool newPage, const std::vec
                           ") has not been checked against the real machine.");
     for (const std::string& n : jobNotices)
         notices.push_back(n);
+    for (const std::string& n : in.notes) // gap B6
+        notices.push_back(escapeHtml(n));
     if (in.post == nullptr)
         notices.push_back("No post was chosen for this setup: the program this sheet describes may not exist yet.");
     for (const auto& [number, use] : tools) {

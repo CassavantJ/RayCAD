@@ -16,6 +16,9 @@ add_executable(ray_post_tests
 # ray_cam for Toolpath::deserialize: the shipped-post matrix (T-040, T-041) posts the drilling operation's golden
 # toolpaths (tests/golden/toolpaths).
 target_link_libraries(ray_post_tests PRIVATE ray_post ray_cam ray_core Catch2::Catch2WithMain)
+# Feature B14 item 2: the subprogram test reads its programs back with the product's G-code reader (src/gcode). The
+# round trip of the goldens keeps its own, independent reader (roundtrip/).
+target_link_libraries(ray_post_tests PRIVATE ray_gcode)
 # The private headers of src/post (engine.h, engine_motion.h, writer.h, format.h); none includes quickjs.h.
 target_include_directories(ray_post_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/post")
 target_compile_definitions(ray_post_tests PRIVATE

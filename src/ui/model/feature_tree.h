@@ -237,6 +237,15 @@ private:
     double datumHalf_ = 25;          // half the frame's side (mm), from the model's size
     JobHandle<std::shared_ptr<const std::vector<DatumPlane>>> datumJob_;
     std::uint64_t datumSerial_ = 0;
+    // Feature gap B9: datum axes (a line through the model) and datum points (a small cross), drawn with the planes.
+    struct DatumMark {
+        FeatureId id;
+        bool point = false;
+        Vec3 at;  // the point, or a point on the axis
+        Vec3 dir; // the axis direction
+    };
+    std::vector<DatumMark> marks_;
+    JobHandle<std::shared_ptr<const std::vector<DatumMark>>> marksJob_;
 };
 
 } // namespace ray::ui

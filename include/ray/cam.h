@@ -75,6 +75,9 @@
 // Amended for several parts per setup (gap 6; also in docs/interfaces/cam.h; additions only): PartCopy, PartInstances
 // and Setup::parts (last member, single() by default); PartInstance, partInstances, programOrder and translatedToolpath
 // (inline, after Toolpath). No input hash reads them.
+// Amended for gap B7 (machining sketch curves; also in docs/interfaces/cam.h; additions only): SketchChainRef,
+// Operation::sketchGeometry (last member), SketchCurves and CamSnapshot::sketches (last member). The input hash covers
+// each referenced curve and its sketch plane; resolveSetupGeometry gives the curves as edges (see there).
 #pragma once
 #include "core.h"
 #include "kernel.h"
@@ -184,6 +187,16 @@ struct CalculatedFeeds {
     double spindleRpm = 0, feedCut = 0, feedPlunge = 0, feedRamp = 0;   // the values written
 };
 
+// Added for gap B7 (machining sketch curves; also in docs/interfaces/cam.h): curves of a sketch an operation machines,
+// without a solid made from them. `entities`: ids (SketchEntId values) of the sketch's line, arc, circle and spline
+// entities; each is one curve (an edge to the generator), wherever it sits in the sketch now, so the operation follows
+// edits of the sketch. A curve that is no longer in the sketch, or a sketch that is gone or does not build, makes the
+// operation's reference broken (operationInputHash).
+struct SketchChainRef {
+    FeatureId sketch;
+    std::vector<Uuid> entities;
+};
+
 struct Operation {
     OperationId id;
     std::string type;          // "face","contour2d","pocket2d","adaptive2d","slot","chamfer2d","engrave",
@@ -198,6 +211,8 @@ struct Operation {
     bool suppressed = false;
     std::optional<CalculatedFeeds> calculated; // T-045: set by "Use calculated"; empty when the values are typed
     std::string extraJson;                     // unknown keys, kept and written back (document.h)
+    // Gap B7: sketch curves machined like picked edges (after `geometry`, in this order; resolveSetupGeometry).
+    std::vector<SketchChainRef> sketchGeometry = {};
 };
 
 // A library item embedded in the document (PLAN.md 3.1 "embedded", libraries.h): the copy its operations and setups
@@ -494,6 +509,16 @@ struct ResolvedGeometry {
     // (holeOptionsFor, in the hole recognition section). Empty maps where the caller has none.
     std::vector<naming::ElementMap> partNames;
     std::map<FeatureId, HoleThread> holeThreads;
+    // Added for gap B7: partShapes from this index on are sketch curves (free edges, no faces), not bodies; the
+    // largest value (the default) when there are none.
+    std::size_t sketchShapesFrom = static_cast<std::size_t>(-1);
+    // Gap B7: places to drill from the sketch: each standalone point and each circle the operation names, at its
+    // centre (WCS, mm; z the sketch plane there) with its diameter (0 for a point), in the order named.
+    struct SketchHole {
+        Vec3 at;
+        double diameter = 0;
+    };
+    std::vector<SketchHole> sketchHoles = {};
 };
 // The engine hands a generator the embedded tool, holder and machine reduced to what the input hash covers
 // (generatorTool, generatorHolder, generatorMachine below): ids, names, vendor text, presets, comments and the
@@ -604,6 +629,14 @@ public:
 // ---------- The engine (task T-032) ----------
 // The CAM view of one document snapshot and its build. src/cam may not include document.h (PLAN.md 1.1), so the
 // engine reads snapshots through a function that makes this view; for documents that is doc::camSnapshot.
+// Gap B7: one sketch's curves for CamSnapshot::sketches.
+struct SketchCurves {
+    kernel::Plane plane;
+    std::map<Uuid, kernel::ProfileCurve> curves;
+    // The sketch's points that stand alone (no curve uses them), by entity id: places to drill (Operation::
+    // sketchGeometry may name them; a drill operation drills there, and at the centre of each circle it names).
+    std::map<Uuid, Vec2> points = {};
+};
 struct CamSnapshot {
     std::shared_ptr<const CamState> cam;        // null: the document has no CAM state
     bool built = false;                         // false: no build yet; every operation is Stale until there is one
@@ -616,6 +649,11 @@ struct CamSnapshot {
     // one among its part bodies and an operation geometry reference on one, before anything is generated. Empty in
     // snapshots made before it (nothing is refused then that was not before).
     std::vector<BodyId> documentFixtures = {};
+    // Added for gap B7: the sketches operations machine curves of (SketchChainRef), as they are in this build: the
+    // sketch plane in the model and each curve entity's curve in the plane (ProfileCurve, mm), by entity id. Filled by
+    // the app's snapshot function (doc::camSnapshot leaves it empty: a document without such operations needs none);
+    // a sketch that is not here does not resolve.
+    std::map<FeatureId, SketchCurves> sketches = {};
 };
 using CamSnapshotFn = std::function<CamSnapshot(const doc::DocStatePtr&, const doc::BuildResultPtr&)>;
 
@@ -647,6 +685,9 @@ using CamSnapshotFn = std::function<CamSnapshot(const doc::DocStatePtr&, const d
 // confirmed; Split or Merged, which change what is machined and need review: naming.h postableWithoutReview), or a
 // body the operation needs is not built; NotFound when the operation, its setup or an embedded item it names is
 // missing; InvalidArgument for a FromSetupStock chain that does not lead to an earlier setup.
+// Gap B7: with sketch curves (Operation::sketchGeometry), each sketch's plane and each listed curve as it is in
+// CamSnapshot::sketches, in order; ReferenceBroken for a sketch that is not there or a curve it no longer has. An
+// operation without sketch curves hashes as before.
 Result<Hash256> operationInputHash(const CamSnapshot&, const naming::IResolver&, const OperationId& op);
 // The items as GenerateInput carries them: copies with only what the input hash covers. A tool keeps its type,
 // flutes, diameters, lengths, corner radius, tip, thread pitch, neck and centreCutting (read it as cutsAtCentre()); a
@@ -742,6 +783,13 @@ using ResolveGeometryFn = std::function<Result<ResolvedGeometry>(const GeometryR
 // rounded down to a whole cell), so the material above a depth is the slice at the highest level at or below it.
 // Coarser than the stock only toward more material, except a wall or fin thinner than one cell, which the simulation
 // itself can lose (src/cam/stock.h). Other setups: stockSlices empty, as before.
+// Gap B7: the operation's sketch curves (Operation::sketchGeometry, from CamSnapshot::sketches) come after its
+// references: each reference one more shape, kernel::profileEdges of its curves in order, appended to partShapes (with
+// an empty partNames map; sketchShapesFrom says where they start), each curve one entry of `selected` (that shape's
+// edge) with its shape's index in selectedShapeIndex. An operation with sketch curves and no model references has no
+// part body shapes at all: the sketch, not a body, says what is cut (the part bodies are not checked against;
+// fixtures still are). Each named standalone point and circle is also in sketchHoles (for drilling); a reference that
+// names only points makes no shape. An operation without sketch curves resolves as before.
 Result<ResolvedGeometry> resolveSetupGeometry(const GeometryRequest&, JobContext&);
 
 // ---------- In-process stock (task T-075) ----------

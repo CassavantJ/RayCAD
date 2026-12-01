@@ -11,6 +11,7 @@
 #include "setup_tree.h"
 
 #include <ray_api/cam_setup.h>
+#include <ray_api/cam_verify_post.h>
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDate>
@@ -42,6 +43,10 @@ constexpr UiCommand kCamPostCommands[] = {
     {"cam.post.gcode", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Show G-code"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "CAM"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shows the last program posted in the G-code viewer"), "", CommandContext::Cam, ""},
+    // Feature B14.
+    {"cam.post.verify", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Verify Posted Program"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "CAM"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Posts the selected setup in memory, reads the program back, compares it with the toolpaths it was posted from and simulates it: the check that sees what a post does wrong"), "", CommandContext::Cam, ""},
 };
 // clang-format on
 
@@ -1102,7 +1107,98 @@ bool PostToolModel::runCommand(const QString& id)
         return true;
     }
     // cam.post.open, and the cam.post action from the palette: the dialog for the current row's setup.
+    if (id == QLatin1String("cam.post.verify")) // feature B14: the dialog, verifying at once
+        return open(idText(tree_->currentSetup()->value)) && verify();
     return open(idText(tree_->currentSetup()->value));
+}
+
+} // namespace ray::ui
+
+namespace ray::ui {
+
+// ---------- Feature B14: verify the posted program ----------
+bool PostToolModel::verify()
+{
+    namespace cv = api::cam_verify_post;
+    // The gate as for posting, but no folder is needed: nothing is written.
+    if (busy() || !setup_ || !blockers_.empty()) {
+        verifyState_ = QStringLiteral("failed");
+        verifyText_ = busy() ? trp("A setup is being posted") : postBlockedReason();
+        emit verifyChanged();
+        return false;
+    }
+    doc::Document* d = liveDoc();
+    IJobSystem* jobs = scene_ ? scene_->jobs() : nullptr;
+    cam::ICamEngine* engine = app() ? app()->cam() : nullptr;
+    if (d == nullptr || jobs == nullptr || engine == nullptr)
+        return false;
+    const cp::Settings s = settings();
+    cp::Inputs in;
+    in.setup = *setup_;
+    in.state = d->state();
+    in.build = d->build();
+    in.libraryRoots = libraryRoots();
+    in.documentName = ss(documentName());
+    // A setup that starts from an earlier setup's stock needs that stock to simulate.
+    std::optional<JobHandle<std::shared_ptr<const cam::CarriedStock>>> carried;
+    if (const cam::Setup* setup = findSetup(*in.state, in.setup);
+        setup != nullptr && std::holds_alternative<cam::FromSetupStock>(setup->stock))
+        carried = engine->carriedStock(in.state, in.build, in.setup);
+    const std::uint64_t serial = ++verifySerial_;
+    verifyJob_.cancel();
+    verifyState_ = QStringLiteral("running");
+    verifyText_ = trp("Posting in memory, reading the program back and simulating it…");
+    verifyFirstLine_ = -1;
+    emit verifyChanged();
+    verifyStatusJob_ = engine->statusAsync(in.state, in.build);
+    QPointer<PostToolModel> self(this);
+    verifyStatusJob_.then([self, serial, in, s, jobs, carried](Result<std::map<OperationId, cam::OpState>> r) mutable {
+        if (!self || serial != self->verifySerial_)
+            return;
+        if (!r) {
+            self->verifyState_ = QStringLiteral("failed");
+            self->verifyText_ = QString::fromStdString(r.error().message);
+            emit self->verifyChanged();
+            return;
+        }
+        in.statuses = std::move(*r);
+        self->verifyJob_ = jobs->submit<std::shared_ptr<const VerifyRun>>(
+            JobInfo{"Verify posted program", JobPriority::Interactive, true},
+            [in, s, jobs, carried](JobContext& ctx) mutable -> Result<std::shared_ptr<const VerifyRun>> {
+                auto posted = cp::run(in, s, ctx);
+                if (!posted)
+                    return tl::unexpected(posted.error());
+                cv::Options o;
+                if (carried) {
+                    auto stock = carried->wait();
+                    if (!stock)
+                        return tl::unexpected(stock.error());
+                    o.startStock = *stock;
+                }
+                auto report = cv::verify(*posted, in.state, in.build, o, *jobs, ctx);
+                if (!report)
+                    return tl::unexpected(report.error());
+                auto run = std::make_shared<VerifyRun>();
+                run->text = cv::reportText(*report, o.toleranceMm);
+                run->firstLine = report->firstDifferingLine;
+                run->matches = report->matches(o.toleranceMm) && report->newEvents == 0;
+                return std::shared_ptr<const VerifyRun>(std::move(run));
+            });
+        self->verifyJob_.then([self, serial](Result<std::shared_ptr<const VerifyRun>> run) {
+            if (!self || serial != self->verifySerial_)
+                return;
+            if (!run) {
+                self->verifyState_ = QStringLiteral("failed");
+                self->verifyText_ = QString::fromStdString(run.error().message);
+            } else {
+                self->verifyState_ = (*run)->matches ? QStringLiteral("matches") : QStringLiteral("differs");
+                self->verifyText_ = QString::fromStdString((*run)->text);
+                self->verifyFirstLine_ = (*run)->firstLine;
+            }
+            emit self->verifyChanged();
+        });
+    });
+    return true;
 }
 
 } // namespace ray::ui

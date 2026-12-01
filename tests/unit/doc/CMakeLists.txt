@@ -1,6 +1,7 @@
 # doc unit tests: canonical JSON, number formatting, expressions, snapshot serialisation (task T-008); commands,
 # undo, previews and change listeners (task T-009); the rebuilder, the import feature and rebuild scheduling (T-010).
 add_executable(ray_doc_tests
+    b9_reference_test.cpp # feature gap B9: reference geometry and extents
     commands_document_test.cpp
     commands_handlers_test.cpp
     commands_random_test.cpp
@@ -23,6 +24,7 @@ add_executable(ray_doc_tests
     sketch_dimension_commands_test.cpp
     sketch_origin_test.cpp
     sketch_projection_test.cpp # feature gap A4
+    sketch_ellipse_test.cpp # feature gap A3
     sketch_solved_store_test.cpp
     state_test.cpp
     transform_body_test.cpp # T-077

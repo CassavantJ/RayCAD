@@ -42,7 +42,7 @@ struct Builder {
     Sketch s;
     std::uint64_t next = 1;
 
-    SketchEntId add(std::variant<Point, Line, Arc, Circle, Spline, Slot> g, bool construction = false)
+    SketchEntId add(decltype(Entity::geom) g, bool construction = false)
     {
         SketchEntId id{orderedUuid(next++, 0x10)};
         s.entities.push_back(Entity{id, std::move(g), construction});

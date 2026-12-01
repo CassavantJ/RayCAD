@@ -7,6 +7,8 @@
 // The axis is a line of the same sketch (usually a construction line), running from its first point to its second,
 // or a world axis through the origin; it must lie in the sketch plane and the profile on one side of it. "reverse"
 // turns the other way. Regions, operations and naming as extrude_feature.h, with the role "revolve".
+// Feature gap B9 (additive): "symmetric": true turns half the angle to each side of the sketch (mid-plane);
+// "extent": "up_to_face" with "to": <planar face holding the axis> turns from the profile to that face.
 #pragma once
 
 #include <ray/document.h>

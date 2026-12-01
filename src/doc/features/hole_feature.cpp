@@ -507,6 +507,9 @@ std::set<SketchEntId> usedByCurves(const sketch::Sketch& s)
                     used.insert(g.end);
                 } else if constexpr (std::is_same_v<T, sketch::Circle>) {
                     used.insert(g.center);
+                } else if constexpr (std::is_same_v<T, sketch::Ellipse>) {
+                    used.insert(g.center);
+                    used.insert(g.majorEnd);
                 } else if constexpr (std::is_same_v<T, sketch::Spline>) {
                     used.insert(g.controlPoints.begin(), g.controlPoints.end());
                 }

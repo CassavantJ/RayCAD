@@ -214,7 +214,7 @@ TEST_CASE("inspect reads the declaration block", "[post][engine]")
         keys.push_back(p.key);
     }
     CHECK(keys == std::vector<std::string>{"numberBlocks", "numberStep", "homeZ", "coolantStyle", "header",
-                                           "lineEnding", "includeDate"});
+                                           "lineEnding", "includeDate", "subprograms"});
     CHECK(info->properties[0].type == PostProperty::Type::Bool);
     CHECK(info->properties[0].defaultValue == "true");
     CHECK(info->properties[0].group == "Format");
@@ -227,6 +227,8 @@ TEST_CASE("inspect reads the declaration block", "[post][engine]")
     CHECK(info->properties[4].defaultValue == "made by the host test");
     CHECK(info->properties[5].defaultValue == "crlf"); // the host's own
     CHECK(info->properties[6].defaultValue == "false");
+    CHECK(info->properties[7].type == PostProperty::Type::Bool); // the host's own, off
+    CHECK(info->properties[7].defaultValue == "false");
     CHECK(engine.lastRun().heapAfterFreeBytes == 0);
 
     const auto plain = engine.inspect(postPath("plain-test.post.js"));
@@ -236,10 +238,11 @@ TEST_CASE("inspect reads the declaration block", "[post][engine]")
     CHECK(plain->caps.arcsR);
     CHECK_FALSE(plain->caps.cannedCycles);
     CHECK(plain->caps.maxArcDeg == 90);
-    REQUIRE(plain->properties.size() == 3);
+    REQUIRE(plain->properties.size() == 4);
     CHECK(plain->properties[0].key == "lineEnding"); // declared by the post, with its own default
     CHECK(plain->properties[0].defaultValue == "lf");
     CHECK(plain->properties[2].key == "includeDate");
+    CHECK(plain->properties[3].key == "subprograms");
 
     const auto missing = engine.inspect(postPath("no-such.post.js"));
     REQUIRE_FALSE(missing.has_value());

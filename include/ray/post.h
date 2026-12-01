@@ -11,6 +11,7 @@
 // T-076: SetupSheetInput's optional members and renderSetupSheetsHtml (the setup sheet section below). Additive.
 // Gap 6 (several parts per setup): PostSection::workOffset, part and partCount, defaulted (a job of one part is posted
 // exactly as before). Additive.
+// Gap B6: SetupSheetInput::notes (defaulted, empty: a sheet as before). Additive.
 #pragma once
 #include "core.h"
 #include "cam.h"
@@ -116,6 +117,8 @@ struct SetupSheetInput {
     bool postShipped = true;                  // a post shipped with RayCAD: an empty verifiedOn gets the "not proven" notice
     const lib::Material* material = nullptr;  // the setup's stock material (cam::Setup::material); null: none chosen
     std::string partName;                     // the part bodies' names; job->documentName is the file's
+    // Gap B6: advice shown in the sheet's notice box after its own notices (e.g. tool changes sorting would save).
+    std::vector<std::string> notes = {};
 };
 Result<std::string> renderSetupSheetHtml(const SetupSheetInput&);   // self-contained HTML; PDF is produced by the UI layer from this HTML
 // Several setups (a whole job) in one document, in the order given, each starting on a new page. InvalidArgument when

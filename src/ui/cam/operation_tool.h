@@ -49,6 +49,7 @@
 #include <QtCore/QVariantList>
 #include <QtCore/QVariantMap>
 #include <QtQml/QQmlEngine>
+#include <QtQuick/QQuickItem>
 
 #include <cstdint>
 #include <map>
@@ -113,6 +114,20 @@ class OperationToolModel : public QObject {
     Q_PROPERTY(QStringList geometryKinds READ geometryKinds NOTIFY typeChanged)
     Q_PROPERTY(QString geometryPrompt READ geometryPrompt NOTIFY typeChanged)
     Q_PROPERTY(QVariantList picks READ picks NOTIFY picksChanged)
+    // Gap B7: sketch curves machined like picked edges (types that pick edges): the document's sketches with curves
+    // [{id, name, curves}], and those added [{index, text}].
+    Q_PROPERTY(bool takesSketch READ takesSketch NOTIFY typeChanged)
+    Q_PROPERTY(QVariantList sketchChoices READ sketchChoices NOTIFY picksChanged)
+    Q_PROPERTY(QVariantList sketchPicks READ sketchPicks NOTIFY picksChanged)
+    // Gap B7: clicking sketch curves and points in the view. While on, the document's sketches are drawn and every
+    // curve and standalone point has a marker in view coordinates [{index, x, y, picked, point, text}]; a click on
+    // one adds it or takes it away (toggleSketchItem), with `chain` every curve joined to it end to end.
+    Q_PROPERTY(bool sketchPicking READ sketchPicking WRITE setSketchPicking NOTIFY picksChanged)
+    Q_PROPERTY(QVariantList sketchMarkers READ sketchMarkers NOTIFY sketchMarkersChanged)
+    // Sketch curves and no model picks: the part bodies are not checked for gouges by this operation (said in the panel
+    // and on the setup sheet, never a silent exemption).
+    Q_PROPERTY(bool sketchOnly READ sketchOnly NOTIFY picksChanged)
+    Q_PROPERTY(QObject* view READ view WRITE setView NOTIFY sketchMarkersChanged)
     Q_PROPERTY(bool picking READ picking NOTIFY picksChanged)
     // How many are picked, in words for the panel's fixed header ("3 holes", "No faces picked", "2 edges, 1 face");
     // "" when the type picks nothing. Every pick is highlighted in the view (SelectionModel::setToolHighlight: a hole
@@ -219,6 +234,19 @@ public:
     Q_INVOKABLE void setPicking(bool on);
     Q_INVOKABLE void removePick(int index);
     Q_INVOKABLE void clearPicks();
+    // Gap B7: every curve of a sketch (its non-construction lines, arcs, circles and splines), as one reference.
+    Q_INVOKABLE bool addSketch(const QString& sketchId);
+    Q_INVOKABLE void removeSketch(int index);
+    Q_INVOKABLE void toggleSketchItem(int index, bool chain);
+    bool sketchPicking() const { return sketchPicking_; }
+    bool sketchOnly() const { return !sketchRefs_.isEmpty() && picks_.empty(); }
+    void setSketchPicking(bool on);
+    QVariantList sketchMarkers() const;
+    QObject* view() const;
+    void setView(QObject* view);
+    bool takesSketch() const;
+    QVariantList sketchChoices() const;
+    QVariantList sketchPicks() const;
     // Clicks in the view add points to points parameter `key` ("" stops; picking geometry stops while it does).
     Q_INVOKABLE void setPointPicking(const QString& key);
     Q_INVOKABLE void useCalculated();
@@ -259,6 +287,7 @@ signals:
     void toolsChanged();
     void optionsChanged(); // the holders and materials on offer
     void picksChanged();
+    void sketchMarkersChanged(); // gap B7
     void feedsChanged();
     void statusChanged();
     void committed(const QString& operationId);
@@ -356,6 +385,26 @@ private:
     QVariantList holderList_;
     bool showAllTools_ = false;
     std::vector<Pick> picks_;
+    QJsonArray sketchRefs_; // gap B7: [{"sketch", "entities"}]
+    // Gap B7: the sketches' curves and points as the view shows them while picking them.
+    struct SketchItem {
+        QString sketch; // feature id
+        QString entity; // entity id (a slot's curve: its derived id)
+        bool point = false;
+        std::vector<Vec3> poly;   // model frame, a polyline
+        Vec3 mark;                // where its marker goes
+        std::optional<Vec2> a, b; // its ends in the sketch plane (none for a circle or a point)
+        QString text;
+    };
+    std::vector<SketchItem> sketchItems_;
+    bool sketchPicking_ = false;
+    QPointer<QQuickItem> view_;
+    QList<QMetaObject::Connection> viewConnections_;
+    std::unique_ptr<LineOverlay> sketchLines_;
+    void loadSketchItems();
+    void drawSketchLines();
+    bool sketchPicked(const SketchItem& item) const;
+    bool hadSketch_ = false; // gap B7: the operation edited had sketch curves
     int hoveredPick_ = -1;
     bool picking_ = false;
     std::uint8_t savedFilter_ = 0;

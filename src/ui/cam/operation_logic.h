@@ -100,6 +100,8 @@ struct OperationInput {
     QString coolant = QStringLiteral("off");
     std::map<QString, double> heights; // all five
     QJsonArray geometry;               // TopoRef JSON
+    QJsonArray sketchGeometry;         // gap B7: [{"sketch", "entities"}]; given when not empty, or `clearSketch`
+    bool clearSketch = false;          // gap B7: an edit that takes every sketch curve away
     QJsonObject params;
     QJsonValue calculated = QJsonValue(QJsonValue::Undefined); // an object, null (forget it) or undefined (as it is)
     QJsonArray libraryTools, libraryHolders;                   // items to embed in the same step

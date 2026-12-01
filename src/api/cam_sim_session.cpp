@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <new>
 #include <utility>
 
@@ -439,6 +440,10 @@ struct SimSession::Impl {
     std::unique_ptr<sim::ISimulator> simulator;
     Box3 stockBounds{};
     bool ready = false;
+    // Gap B8: the design part of the run (WCS), the field made from it, and one simulator call at a time.
+    kernel::TriSoup part;
+    std::shared_ptr<const sim::DeviationField> field;
+    mutable std::mutex mutex;
 };
 
 SimSession::SimSession(IJobSystem& jobs) : impl_(std::make_unique<Impl>())
@@ -504,6 +509,8 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
         if (!data)
             return tl::unexpected(data.error());
         const sim::SimProgram& program = data->program;
+        impl_->part = program.partSolid; // gap B8
+        impl_->field.reset();
         out->programSec = msSince(t0) / 1000.0;
         std::uint64_t moves = 0;
         for (const auto& p : program.toolpaths)
@@ -620,6 +627,7 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
 
 Result<Frame> SimSession::seek(const sim::TimelinePosition& to, const MeshAsk& ask)
 {
+    std::lock_guard<std::mutex> lock(impl_->mutex); // gap B8: not during deviation()
     if (!impl_->ready || !impl_->simulator)
         return failure(ErrorCode::InvalidArgument, "Nothing has been simulated yet");
     try {
@@ -637,6 +645,7 @@ Result<Frame> SimSession::seek(const sim::TimelinePosition& to, const MeshAsk& a
 
 Result<Frame> SimSession::refresh(const MeshAsk& ask)
 {
+    std::lock_guard<std::mutex> lock(impl_->mutex); // gap B8: not during deviation()
     if (!impl_->ready || !impl_->simulator)
         return failure(ErrorCode::InvalidArgument, "Nothing has been simulated yet");
     try {
@@ -644,6 +653,85 @@ Result<Frame> SimSession::refresh(const MeshAsk& ask)
     } catch (const std::bad_alloc&) {
         return failure(ErrorCode::Internal, "Out of memory while simulating");
     }
+}
+
+// ---------- Gap B8: as-machined against design ----------
+Result<SimSession::Deviation> SimSession::deviation(double toleranceMm, double clampMm, JobContext& ctx)
+{
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (!impl_->ready || !impl_->simulator)
+        return failure(ErrorCode::InvalidArgument, "Nothing has been simulated yet");
+    if (!(toleranceMm >= 0) || !(clampMm > toleranceMm))
+        return failure(ErrorCode::InvalidArgument, "The tolerance must be 0 or more and below the largest distance");
+    try {
+        ctx.progress.set(0, "Comparing with the design");
+        if (!impl_->field || impl_->field->maxDistanceMm() != clampMm) {
+            auto field = sim::DeviationField::make(impl_->part, clampMm);
+            if (!field)
+                return tl::unexpected(field.error());
+            impl_->field = *field;
+        }
+        const kernel::TriSoup stock = impl_->simulator->finalStock();
+        if (stock.indices.empty())
+            return failure(ErrorCode::InvalidArgument, "The simulation has no stock to compare");
+        ctx.progress.set(0.2, "Measuring the stock");
+        auto map = impl_->field->map(stock.positions, ctx);
+        if (!map)
+            return tl::unexpected(map.error());
+        Deviation out;
+        out.maxLeftover = map->maxLeftover;
+        out.maxGouge = map->maxGouge;
+        out.toleranceMm = toleranceMm;
+        out.clampMm = clampMm;
+        auto gouge = std::make_shared<kernel::Mesh>(), within = std::make_shared<kernel::Mesh>(),
+             left = std::make_shared<kernel::Mesh>();
+        const auto put = [&](kernel::Mesh& m, std::uint32_t a, std::uint32_t b, std::uint32_t c) {
+            const auto p = [&](std::uint32_t k) {
+                return Vec3{stock.positions[k * 3], stock.positions[k * 3 + 1], stock.positions[k * 3 + 2]};
+            };
+            const Vec3 pa = p(a), pb = p(b), pc = p(c);
+            const Vec3 u{pb.x - pa.x, pb.y - pa.y, pb.z - pa.z}, v{pc.x - pa.x, pc.y - pa.y, pc.z - pa.z};
+            Vec3 n{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+            const double l = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+            if (l > 0)
+                n = Vec3{n.x / l, n.y / l, n.z / l};
+            for (const Vec3& q : {pa, pb, pc}) {
+                m.indices.push_back(static_cast<std::uint32_t>(m.positions.size() / 3));
+                m.positions.insert(m.positions.end(),
+                                   {static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z)});
+                m.normals.insert(m.normals.end(),
+                                 {static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)});
+            }
+        };
+        const std::vector<float>& d = map->perVertexMm;
+        for (std::size_t t = 0; t + 2 < stock.indices.size(); t += 3) {
+            const std::uint32_t a = stock.indices[t], b = stock.indices[t + 1], c = stock.indices[t + 2];
+            const double da = d[a], db = d[b], dc = d[c];
+            const double low = std::min({da, db, dc}), mean = (da + db + dc) / 3;
+            put(low < -toleranceMm ? *gouge : mean > toleranceMm ? *left : *within, a, b, c);
+        }
+        for (const auto& m : {gouge, within, left}) {
+            if (!m->indices.empty())
+                m->faces.push_back(kernel::FaceRange{kernel::SubId{kernel::SubKind::Face, 0}, 0,
+                                                     static_cast<std::uint32_t>(m->indices.size())});
+        }
+        out.triangles = stock.indices.size() / 3;
+        out.gouge = std::move(gouge);
+        out.within = std::move(within);
+        out.left = std::move(left);
+        ctx.progress.set(1);
+        return out;
+    } catch (const std::bad_alloc&) {
+        return failure(ErrorCode::Internal, "Out of memory while comparing with the design");
+    }
+}
+
+std::optional<double> SimSession::deviationAt(Vec3 wcs) const
+{
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (!impl_->field)
+        return std::nullopt;
+    return impl_->field->at(wcs);
 }
 
 } // namespace ray::api::cam_sim

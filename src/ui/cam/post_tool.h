@@ -111,6 +111,12 @@ class PostToolModel : public QObject {
     // T-059: the setup's cycle-time estimate as the CAM tree worked it out (camui::cycleTimeDetails: h:mm:ss, marked as
     // an estimate, with what it assumed); "" while there is none.
     Q_PROPERTY(QString cycleTime READ cycleTime NOTIFY cycleTimeChanged)
+    // Feature B14, "Verify posted program": the setup posted in memory (no file), read back by the G-code reader,
+    // compared with its toolpaths and simulated (ray_api/cam_verify_post.h). verifyState: "" (not run), "running",
+    // "matches", "differs", "failed"; verifyText the report; verifyFirstLine the first differing line (0-based, -1).
+    Q_PROPERTY(QString verifyState READ verifyState NOTIFY verifyChanged)
+    Q_PROPERTY(QString verifyText READ verifyText NOTIFY verifyChanged)
+    Q_PROPERTY(int verifyFirstLine READ verifyFirstLine NOTIFY verifyChanged)
 
 public:
     PostToolModel(SceneController* scene, Session* session, AppContext* context, QObject* parent = nullptr);
@@ -172,6 +178,10 @@ public:
     Q_INVOKABLE bool generate(const QString& opId);
     Q_INVOKABLE bool generateAll();
     Q_INVOKABLE void showGcode();
+    Q_INVOKABLE bool verify(); // feature B14
+    QString verifyState() const { return verifyState_; }
+    QString verifyText() const { return verifyText_; }
+    int verifyFirstLine() const { return verifyFirstLine_; }
 
     // ---- the command catalog's hooks (cam.post.*, cam.post) ----
     QString commandReason(const QString& id) const;
@@ -197,6 +207,7 @@ signals:
     void stateChanged();
     void canPostChanged();
     void cycleTimeChanged();
+    void verifyChanged();
     void written(const QString& path);
 
 private:
@@ -268,6 +279,17 @@ private:
     JobHandle<std::shared_ptr<const PostRun>> postJob_;
     JobHandle<api::cam_post::Written> writeJob_;
     JobHandle<std::map<OperationId, cam::OpState>> recheckJob_;
+    // Feature B14.
+    struct VerifyRun {
+        std::string text;
+        int firstLine = -1;
+        bool matches = false;
+    };
+    JobHandle<std::shared_ptr<const VerifyRun>> verifyJob_;
+    JobHandle<std::map<OperationId, cam::OpState>> verifyStatusJob_;
+    QString verifyState_, verifyText_;
+    int verifyFirstLine_ = -1;
+    std::uint64_t verifySerial_ = 0;
     std::uint64_t runSerial_ = 0;
     int runs_ = 0, writes_ = 0;
 };

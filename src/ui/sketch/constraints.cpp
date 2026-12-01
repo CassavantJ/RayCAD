@@ -90,8 +90,9 @@ std::optional<Vec2> curveSpot(const SketchView& view, const SketchEntId& id)
     case ViewCurve::Kind::Arc:
         return polar(c->c, c->r, c->start + (c->ccw ? 1 : -1) * c->sweep * 0.5);
     case ViewCurve::Kind::Spline:
+    case ViewCurve::Kind::Ellipse:
         if (!c->poly.empty())
-            return c->poly[c->poly.size() / 2];
+            return c->poly[c->poly.size() / 4]; // an ellipse: the end of its minor semi-axis
         return std::nullopt;
     }
     return std::nullopt;
@@ -209,9 +210,19 @@ std::vector<sketch::Constraint> planConstraint(GeoKind kind, const SketchView& v
     const Picked p = classify(view, selection);
     const std::size_t n = total(p);
     std::vector<sketch::Constraint> out;
+    // Ellipses (feature gap A3) are among the "other" curves: a point on one, a line tangent to one, equal ones.
+    std::vector<SketchEntId> ellipses;
+    for (const SketchEntId& id : p.other) {
+        if (const ViewCurve* c = view.curve(id); c != nullptr && c->kind == ViewCurve::Kind::Ellipse)
+            ellipses.push_back(id);
+    }
+    const bool onlyEllipses = !ellipses.empty() && ellipses.size() == p.other.size();
     switch (kind) {
     case GeoKind::Coincident:
-        if (n == 2 && p.points.size() == 2) {
+        if (n == 2 && p.points.size() == 1 && onlyEllipses && ellipses.size() == 1) {
+            if (!uses(view, ellipses[0], p.points[0]))
+                out.push_back(make(ConstraintType::PointOnCurve, {p.points[0], ellipses[0]}));
+        } else if (n == 2 && p.points.size() == 2) {
             out.push_back(make(ConstraintType::Coincident, {p.points[0], p.points[1]}));
         } else if (n == 2 && p.points.size() == 1 && (p.lines.size() == 1 || p.circular.size() == 1)) {
             const SketchEntId curve = p.lines.empty() ? p.circular[0] : p.lines[0];
@@ -250,7 +261,9 @@ std::vector<sketch::Constraint> planConstraint(GeoKind kind, const SketchView& v
         }
         break;
     case GeoKind::Tangent:
-        if (n == 2 && !p.circular.empty() && p.points.empty() && p.other.empty()) {
+        if (n == 2 && p.lines.size() == 1 && onlyEllipses && ellipses.size() == 1) {
+            out.push_back(make(ConstraintType::Tangent, {p.lines[0], ellipses[0]}));
+        } else if (n == 2 && !p.circular.empty() && p.points.empty() && p.other.empty()) {
             std::vector<SketchEntId> curves = p.lines;
             curves.insert(curves.end(), p.circular.begin(), p.circular.end());
             const ViewCurve* a = view.curve(curves[0]);
@@ -274,6 +287,9 @@ std::vector<sketch::Constraint> planConstraint(GeoKind kind, const SketchView& v
         } else if (p.circular.size() >= 2 && n == p.circular.size()) {
             for (std::size_t i = 1; i < p.circular.size(); ++i)
                 out.push_back(make(ConstraintType::Equal, {p.circular[0], p.circular[i]}));
+        } else if (onlyEllipses && ellipses.size() >= 2 && n == ellipses.size()) {
+            for (std::size_t i = 1; i < ellipses.size(); ++i)
+                out.push_back(make(ConstraintType::Equal, {ellipses[0], ellipses[i]}));
         }
         break;
     case GeoKind::Midpoint:

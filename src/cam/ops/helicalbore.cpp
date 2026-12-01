@@ -3,6 +3,7 @@
 // recognizeHoles (sorted) and orderHolesShortestPath.
 #include "helicalbore.h"
 #include "op_params.h"
+#include "slot_common.h"
 
 #include <algorithm>
 #include <cmath>
@@ -335,10 +336,18 @@ private:
         for (const RecognizedHole& h : holes_)
             highest = std::max(highest, h.zTop);
         const Nm clearance = highest + toNm(hts.clearance);
-        double safe = in_.geom.stockBounds.max.z;
-        if (std::isfinite(safe) && clearance < toNm(safe))
-            return invalid("The clearance height ends at Z" + mmText(clearance) + ", below the top of the stock (Z" +
-                           mmText(safe) + "): raise it");
+        // The tool travels between holes at the clearance height: above the stock, the parts and the fixtures.
+        bool anyShape = false;
+        for (const std::vector<kernel::Shape>* shapes : {&in_.geom.partShapes, &in_.geom.fixtureShapes})
+            for (const kernel::Shape& s : *shapes)
+                anyShape = anyShape || !s.isNull();
+        if (std::isfinite(in_.geom.stockBounds.max.z) || anyShape) {
+            const Nm safe = mill::highestNm(in_.geom);
+            if (clearance < safe)
+                return invalid("The clearance height ends at Z" + mmText(toMm(clearance)) +
+                               ", below the top of the stock, the part or a fixture (Z" + mmText(toMm(safe)) +
+                               "): raise it so the tool can travel between the holes");
+        }
         if (hts.retract < hts.feedPlane)
             return invalid("The retract height must not be below the feed plane");
 

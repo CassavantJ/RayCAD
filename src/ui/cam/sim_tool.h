@@ -57,6 +57,7 @@
 
 #include "sim_logic.h"
 
+#include <array>
 #include <ray/api.h>
 #include <ray/render.h>
 #include <ray_api/cam_post.h>
@@ -149,6 +150,15 @@ class SimToolModel : public QObject {
     Q_PROPERTY(bool showHolder READ showHolder WRITE setShowHolder NOTIFY visibilityChanged)
     Q_PROPERTY(bool showFixtures READ showFixtures WRITE setShowFixtures NOTIFY visibilityChanged)
     Q_PROPERTY(bool showToolpath READ showToolpath WRITE setShowToolpath NOTIFY visibilityChanged)
+    // Gap B8: the stock at the run's end against the design part, by colour (theme tokens SimGouge, Success,
+    // SimLeftover) with the tolerance given (mm), and in words: the summary and a probed point's value (probing: a
+    // click in the view reads the distance there).
+    Q_PROPERTY(bool compareOn READ compareOn WRITE setCompareOn NOTIFY compareChanged)
+    Q_PROPERTY(double compareTolerance READ compareTolerance WRITE setCompareTolerance NOTIFY compareChanged)
+    Q_PROPERTY(bool compareBusy READ compareBusy NOTIFY compareChanged)
+    Q_PROPERTY(QString compareText READ compareText NOTIFY compareChanged)
+    Q_PROPERTY(bool probing READ probing WRITE setProbing NOTIFY compareChanged)
+    Q_PROPERTY(QString probeText READ probeText NOTIFY compareChanged)
     // The G-code link.
     Q_PROPERTY(QString gcodeState READ gcodeState NOTIFY gcodeChanged)
     Q_PROPERTY(QString gcodeText READ gcodeText NOTIFY gcodeChanged)
@@ -210,6 +220,19 @@ public:
     void setShowToolpath(bool on);
     QString gcodeState() const;
     QString gcodeText() const;
+    // Gap B8.
+    bool compareOn() const { return compareOn_; }
+    void setCompareOn(bool on);
+    double compareTolerance() const { return compareTolerance_; }
+    void setCompareTolerance(double mm);
+    bool compareBusy() const { return compareJob_.valid() && !compareJob_.done(); }
+    QString compareText() const { return compareText_; }
+    bool probing() const { return probing_; }
+    void setProbing(bool on);
+    QString probeText() const { return probeText_; }
+    Q_INVOKABLE void probeAt(qreal x, qreal y); // view coordinates
+    // The band items (gouge, within, left) while shown (tests).
+    std::array<render::ItemId, 3> compareItems() const { return compareItems_; }
 
     // ---- QML ----
     Q_INVOKABLE void open(); // shows the Simulate workspace
@@ -294,6 +317,7 @@ public:
     int gcodeLine() const { return gcodeLine_; }
 
 signals:
+    void compareChanged(); // gap B8
     void setupsChanged();
     void setupChanged();
     void gateChanged();
@@ -397,6 +421,15 @@ private:
     // Result.
     std::shared_ptr<api::cam_sim::SimSession> sim_;
     std::shared_ptr<const api::cam_sim::RunResult> result_;
+    // Gap B8.
+    bool compareOn_ = false, probing_ = false;
+    double compareTolerance_ = 0.05;
+    QString compareText_, probeText_;
+    JobHandle<std::shared_ptr<const api::cam_sim::SimSession::Deviation>> compareJob_;
+    std::uint64_t compareSerial_ = 0;
+    std::array<render::ItemId, 3> compareItems_{};
+    void refreshCompare();
+    void removeCompareItems();
     cam::PartInstances requestedParts_, resultParts_; // gap 6: the setup's parts at the run asked for / shown
     QString outOfDateReason_;
     QString tierName_;

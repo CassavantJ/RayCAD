@@ -135,6 +135,12 @@ class SketchModel : public QObject {
     Q_PROPERTY(QString operation READ operation NOTIFY operationChanged)
     Q_PROPERTY(int polygonSides READ polygonSides WRITE setPolygonSides NOTIFY toolChanged)
     Q_PROPERTY(bool polygonInscribed READ polygonInscribed WRITE setPolygonInscribed NOTIFY toolChanged)
+    // The text tool's options (its panel): the text, the font family (a system font) and the height of its capitals
+    // (display units text); textPlaced: a point was clicked for it, Apply makes the text there.
+    Q_PROPERTY(QString textString READ textString WRITE setTextString NOTIFY textOptionsChanged)
+    Q_PROPERTY(QString textFamily READ textFamily WRITE setTextFamily NOTIFY textOptionsChanged)
+    Q_PROPERTY(QString textHeight READ textHeight WRITE setTextHeight NOTIFY textOptionsChanged)
+    Q_PROPERTY(bool textPlaced READ textPlaced NOTIFY fieldsChanged)
 
 public:
     SketchModel(SceneController* scene, SelectionModel* selection, Session* session, AppContext* context,
@@ -208,6 +214,15 @@ public:
     void setPolygonSides(int sides);
     bool polygonInscribed() const { return engine_.polygonInscribed(); }
     void setPolygonInscribed(bool on);
+    QString textString() const { return textString_; }
+    void setTextString(const QString& text);
+    QString textFamily() const;
+    void setTextFamily(const QString& family);
+    QString textHeight() const;
+    void setTextHeight(const QString& height);
+    bool textPlaced() const { return engine_.textAnchor().has_value(); }
+    // Makes the text at the point clicked (one undo step): "" when done, else why not.
+    Q_INVOKABLE QString applyText();
     // Feature gap A4: the Project operation ("project"): the model edges, faces and vertices selected in the view.
     QString projectSelection();
     void commitProjection(api::sketch_edit::Projection p);
@@ -280,6 +295,7 @@ signals:
     void selectionChanged();
     void viewChanged();
     void operationChanged();
+    void textOptionsChanged();
     // T-093: a double-click on an entity that carries a dimension (the dimension editor hooks in here).
     void constraintEditRequested(const QString& constraintId);
     // T-093: a solve of the model finished (currentSolve() has its diagnosis), or failed.
@@ -326,6 +342,8 @@ private:
     void setStatus(const QString& status, int dof);
     QString nextName(const char* prefix, const char* type) const;
     void placeResolved(std::string planeJson);
+    std::optional<double> textHeightMm() const;
+    void refreshTextPreview();
 
     QPointer<SceneController> scene_;
     QPointer<SelectionModel> selection_;
@@ -374,6 +392,9 @@ private:
     sketchui::SketchView::Hit hover_;
     std::set<SketchEntId> selected_;
     QString operation_;
+    QString textString_ = QStringLiteral("Text");
+    QString textFamily_; // "": the default (sketch_text.h defaultTextFamily)
+    QString textHeight_; // "": 5 mm
 
     // Dragging.
     std::unique_ptr<sketchui::SketchDrag> drag_;

@@ -30,6 +30,15 @@ Item {
         font: Theme.smallFont
     }
 
+    // Gap B8: while probing, a click in the view reads the distance there (the panel stays above it).
+    MouseArea {
+        objectName: "simProbeArea"
+        anchors.fill: parent
+        visible: CamSim.probing
+        cursorShape: Qt.CrossCursor
+        onClicked: mouse => CamSim.probeAt(mouse.x, mouse.y)
+    }
+
     PanelBase {
         id: panel
         objectName: "simPanel"
@@ -278,6 +287,92 @@ Item {
                         checked: CamSim.showToolpath
                         enabled: CamSim.hasResult
                         onToggled: CamSim.showToolpath = checked
+                    }
+                }
+
+                // Gap B8: the stock against the design, by colour and in words.
+                Column {
+                    objectName: "simCompare"
+                    visible: CamSim.hasResult
+                    spacing: Theme.spacingXs
+                    Heading {
+                        text: qsTr("Against the design")
+                    }
+                    CheckBox {
+                        objectName: "simCompareOn"
+                        text: qsTr("Colour the stock by its distance from the part")
+                        checked: CamSim.compareOn
+                        onToggled: CamSim.compareOn = checked
+                    }
+                    Row {
+                        visible: CamSim.compareOn
+                        spacing: Theme.spacingS
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            secondary: true
+                            text: qsTr("Tolerance (mm)")
+                        }
+                        TextField {
+                            objectName: "simCompareTolerance"
+                            width: Theme.controlHeight * 3
+                            text: String(CamSim.compareTolerance)
+                            Accessible.name: qsTr("Tolerance in millimetres")
+                            onEditingFinished: {
+                                const v = Number(text)
+                                if (!isNaN(v) && v >= 0)
+                                    CamSim.compareTolerance = v
+                                else
+                                    text = String(CamSim.compareTolerance)
+                            }
+                        }
+                    }
+                    // The legend: the theme's colours, each named.
+                    Repeater {
+                        model: CamSim.compareOn ? [
+                            { name: qsTr("Gouge: inside the part by more than the tolerance"), color: Theme.simGouge },
+                            { name: qsTr("Within the tolerance"), color: Theme.success },
+                            { name: qsTr("Stock left: more than the tolerance"), color: Theme.simLeftover }
+                        ] : []
+                        delegate: Row {
+                            required property var modelData
+                            spacing: Theme.spacingS
+                            Rectangle {
+                                width: Theme.spacingM
+                                height: width
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: modelData.color
+                                border.width: 1
+                                border.color: Theme.panelBorder
+                                Accessible.ignored: true
+                            }
+                            Label {
+                                width: root.rowWidth - Theme.spacingM - Theme.spacingS
+                                wrapMode: Text.Wrap
+                                elide: Text.ElideNone
+                                font: Theme.smallFont
+                                text: modelData.name
+                            }
+                        }
+                    }
+                    Note {
+                        objectName: "simCompareText"
+                        visible: CamSim.compareOn && text !== ""
+                        text: CamSim.compareText
+                    }
+                    Button {
+                        objectName: "simProbe"
+                        visible: CamSim.compareOn
+                        checkable: true
+                        checked: CamSim.probing
+                        enabled: !CamSim.compareBusy
+                        text: CamSim.probing ? qsTr("Stop probing") : qsTr("Probe a point")
+                        toolTipText: qsTr("Click the stock in the view to read its distance from the part")
+                        onClicked: CamSim.probing = !CamSim.probing
+                    }
+                    Note {
+                        objectName: "simProbeText"
+                        visible: CamSim.probing && text !== ""
+                        text: CamSim.probeText
                     }
                 }
 

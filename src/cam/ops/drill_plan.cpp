@@ -457,8 +457,30 @@ private:
     Status findHoles()
     {
         const ResolvedGeometry& g = in_.geom;
-        if (g.selected.empty()) {
+        if (g.selected.empty() && g.sketchHoles.empty()) {
             return invalid("Pick the holes to machine: select a face of each hole");
+        }
+        // Gap B7: holes at sketch points and circle centres, from the sketch plane down by the depth given.
+        for (const ResolvedGeometry::SketchHole& sh : g.sketchHoles) {
+            if (!p_.depthFromValue && p_.cycle != DrillCycle::Spot) {
+                return invalid("Holes at sketch points have no depth in the model: set Depth from to a value");
+            }
+            RecognizedHole h{};
+            h.x = toNm(sh.at.x);
+            h.y = toNm(sh.at.y);
+            h.zTop = toNm(sh.at.z);
+            h.top = sh.at;
+            h.axis = Vec3{0, 0, 1};
+            const double diameter = sh.diameter > 0 ? sh.diameter : tool().diameter;
+            const Nm depth = toNm(std::max(p_.depth, 0.001));
+            h.zBottom = h.zTop - depth;
+            h.bottom = HoleBottom::Flat;
+            h.through = false;
+            h.segments.push_back(HoleSegment{diameter, toMm(depth), false, 0, diameter, h.zTop, h.zBottom});
+            PlannedHole ph;
+            ph.part = 0;
+            ph.hole = std::move(h);
+            plan_.holes.push_back(std::move(ph));
         }
         if (g.selectedShapeIndex.size() != g.selected.size()) {
             return failure(ErrorCode::Internal, "The selection and its part indices differ in length");
@@ -472,6 +494,9 @@ private:
                 return failure(ErrorCode::Internal, "A selection lies on no part body");
             }
             const std::size_t part = static_cast<std::size_t>(partIndex);
+            if (part >= g.sketchShapesFrom) {
+                continue; // gap B7: sketch curves (their circles are in sketchHoles)
+            }
             if (sub.kind != kernel::SubKind::Face) {
                 return invalid(selectedWords(i) + " is not a face: pick a face of each hole");
             }

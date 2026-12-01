@@ -30,7 +30,8 @@
 // REFUSED, naming the cause: a tool that is not an end mill (flat or bull nose); a counter-clockwise spindle; a tool
 //   not smaller than the bore; a radius under 0.01 mm; flutes or stick-out too short for the depth; a pitch under
 //   0.01 mm or more than 100000 turns; compensation in the control without the finishing pass; a counterbore target on
-//   a hole without one; a clearance below the stock's top (fixtures are not checked here: the simulation does).
+//   a hole without one; a clearance below the highest point of the stock, the part bodies or the fixture bodies (their
+//   boxes in the WCS, mill::highestNm), since the tool travels between the holes at the clearance height.
 #pragma once
 
 #include <ray/cam.h>

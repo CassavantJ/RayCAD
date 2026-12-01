@@ -13,6 +13,7 @@
 #include "app_impl.h"
 
 #include <ray_api/cam_sim.h>
+#include <ray_api/cam_sketch.h>
 
 #include <algorithm>
 #include <set>
@@ -155,7 +156,8 @@ Status AppImpl::initCam(const AppOptions& options)
     // call itself.
     cam::CamEngineOptions engineOptions;
     engineOptions.simulateSetup = cam_sim::makeSetupSimulator(*jobs_);
-    auto engine = cam::makeCamEngine(*jobs_, operationTypes_, &doc::camSnapshot, std::move(engineOptions));
+    auto engine = cam::makeCamEngine(*jobs_, operationTypes_, &cam_sketch::camSnapshot,
+                                     std::move(engineOptions)); // B7: + sketches
     if (!engine) {
         return fail(ErrorCode::Internal, "The CAM engine could not start");
     }
