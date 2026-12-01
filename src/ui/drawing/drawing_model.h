@@ -503,11 +503,6 @@ private:
     const drawing::Annotation* findAnnotationById(const QString& id) const;
     QString annotationTitle(const drawing::Annotation& a, const std::string& text) const;
     void updateAnnotationState();
-    // After a refresh: the text of every annotation that measured is noted; one that measured in the last sheet and
-    // is broken now keeps that text in the document (drawing.annotation.remember, one undo step), and one that
-    // measures while it keeps an old one has it cleared, when the change came from a new step (not undo or redo)
-    // and the build is of the state shown.
-    void keepLastValues(const Refreshed& r);
     // The selected linear dimension's line grip (drawing_annotate.cpp), what dragging it shows, and the edit.
     std::optional<Grip> dimLineGrip() const;
     std::optional<GripShape> dimLinePreview(const Grip& grip, Vec2 at) const;
@@ -594,10 +589,6 @@ private:
     // A dragged annotation's preview stays until the sheet shows it moved there (or a moment passes).
     std::optional<std::pair<drawing::AnnotationId, Vec2>> pendingMove_;
     int commitsPending_ = 0;
-    // The text each annotation showed when it last measured (keepLastValues), and the state a keep step was asked
-    // for (not asked twice).
-    std::map<drawing::AnnotationId, std::vector<std::string>> lastOk_;
-    doc::DocStatePtr keptFor_;
 
     // The title block's templates (drawing_titleblock.cpp).
     struct TemplateEntry {

@@ -559,52 +559,6 @@ void DrawingModel::updateAnnotationState()
     }
 }
 
-void DrawingModel::keepLastValues(const Refreshed& r)
-{
-    doc::Document* d = liveDoc();
-    const Drawing* dr = r.state && r.state->drawings ? r.state->drawings->find(r.drawingId) : nullptr;
-    // Only a sheet made from the document's state and its own build says what measures now.
-    if (d == nullptr || dr == nullptr || r.sheetIndex >= dr->sheets.size() || !r.build || r.state != d->state() ||
-        d->builtState() != r.state)
-        return;
-    // A new step (not an undo or redo, nor a document just opened) may keep or clear values; any other only notes them.
-    const bool fresh = d->undoCount() > 0 && d->redoCount() == 0 && keptFor_ != r.state;
-    std::vector<std::pair<AnnotationId, std::vector<std::string>>> changes;
-    int kept = 0;
-    for (const Annotation& a : dr->sheets[r.sheetIndex].annotations) {
-        const auto res = r.sheetState.annotations.find(a.id);
-        if (res == r.sheetState.annotations.end())
-            continue;
-        if (res->second.status == AnnotationStatus::Ok) {
-            lastOk_[a.id] = res->second.text;
-            if (!a.lastGood.empty())
-                changes.emplace_back(a.id, std::vector<std::string>{}); // it measures again: the old one goes
-        } else if (res->second.status == AnnotationStatus::Broken) {
-            const auto was = lastOk_.find(a.id);
-            if (was != lastOk_.end()) {
-                if (!was->second.empty() && was->second != a.lastGood) {
-                    changes.emplace_back(a.id, was->second);
-                    ++kept;
-                }
-                lastOk_.erase(was); // kept once: an undo of the keep step is not done again
-            }
-        }
-    }
-    api::IApp* a = app();
-    const api::OpenDocument* od = a != nullptr ? a->findDocument(docId_) : nullptr;
-    if (!fresh || changes.empty() || od == nullptr || od->readOnly)
-        return;
-    keptFor_ = r.state;
-    const int n = static_cast<int>(changes.size());
-    QString label;
-    if (kept == 0)
-        label = n == 1 ? tr("Clear Last Value of Dimension") : tr("Clear Last Values of %1 Dimensions").arg(n);
-    else
-        label = n == 1 ? tr("Keep Last Value of Broken Dimension") : tr("Keep Last Values of %1 Dimensions").arg(n);
-    const doc::Command cmd = api::drawing::annotationRememberCommand(r.drawingId, changes);
-    runEdit(cmd.name, cmd.argsJson, label);
-}
-
 // ---------- selection ----------
 QString DrawingModel::annotationAt(double x, double y, double tol) const
 {

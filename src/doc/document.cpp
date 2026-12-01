@@ -361,6 +361,40 @@ public:
         }
     }
 
+    Result<DocStatePtr> amendTop(const Command& command) override
+    {
+        try {
+            DocStatePtr after;
+            std::vector<int> ids;
+            {
+                std::lock_guard<std::mutex> lock(s_->mutex);
+                if (s_->undo.empty() || !s_->redo.empty() || s_->undo.back().after != s_->current) {
+                    return failure(ErrorCode::InvalidArgument,
+                                   command.name + ": only the latest step can take a follow-up change, and there is " +
+                                       (s_->undo.empty() ? "nothing to undo" : "something to redo"));
+                }
+                std::string args;
+                auto result = applyCommand(*registry_, command, s_->current, args);
+                if (!result) {
+                    return result;
+                }
+                after = std::move(*result);
+                ids = idsOf(s_->listeners);
+                // Everything that can fail happened before the first change, as in execute().
+                s_->undo.back().after = after;
+                s_->current = after;
+                dropPreviewLocked();
+                scheduleRebuildLocked();
+            }
+            notify(dispatcher_, s_, after, std::move(ids));
+            return after;
+        } catch (const std::bad_alloc&) {
+            return failure(ErrorCode::Internal, command.name + ": out of memory");
+        } catch (...) {
+            return failure(ErrorCode::Internal, command.name + ": unexpected failure");
+        }
+    }
+
     bool canUndo() const override
     {
         std::lock_guard<std::mutex> lock(s_->mutex);

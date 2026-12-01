@@ -16,8 +16,10 @@
 //   drawing.annotation.remove  {"drawing", "ids": ["<annotation>"...]}  one or more, from any sheet
 //   drawing.annotation.move    {"drawing", "id", "position": [x, y]}  its text position, sheet mm from its view's
 //                                                                     position
-//   drawing.annotation.remember {"drawing", "values": [{"id", "text": ["..."]}...]}  the last good values kept with
-//                                                                     annotations (Annotation::lastGood; [] clears)
+//   drawing.annotation.remember {"drawings": [{"drawing", "values": [{"id", "text": ["..."]}...]}...]}  the last good
+//                                values kept with annotations of one or more drawings (Annotation::lastGood; []
+//                                clears). The app folds it into the step that broke them (Document::amendTop), so it is
+//                                not an action of its own (ray_api/drawing.h lastGoodAmendment).
 // The title block, each a change of the drawing as it is when the command runs (so quick edits of several fields one
 // after another all land):
 //   drawing.titleblock.field     {"drawing", "key", "text"}          a field's text; "" removes it (automatic again)
@@ -388,31 +390,55 @@ Result<DocStatePtr> annotationMove(const DocState& before, std::string_view args
     return e.finish();
 }
 
+// A lower-case UUID other than the nil one, else the nil one.
+Uuid uuidValue(const Value* v)
+{
+    const Uuid u = v != nullptr && v->isString() ? Uuid::fromString(v->asString()) : Uuid{};
+    return u != Uuid{} && u.toString() == v->asString() ? u : Uuid{};
+}
+
 Result<DocStatePtr> annotationRemember(const DocState& before, std::string_view argsJson)
 {
-    RAY_DRW_TRY(args, Args::parse(kAnnRemember, argsJson, {"drawing", "values"}));
+    RAY_DRW_TRY(args, Args::parse(kAnnRemember, argsJson, {"drawings"}));
     Edit e = edit(before);
-    RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
-    RAY_DRW_TRY(v, args->optValue("values"));
-    const Value* values = *v;
-    if (values == nullptr || !values->isArray() || values->asArray().empty()) {
-        return args->error("values", "must be an array of at least one {\"id\", \"text\"}");
+    RAY_DRW_TRY(g, args->optValue("drawings"));
+    const Value* groups = *g;
+    if (groups == nullptr || !groups->isArray() || groups->asArray().empty()) {
+        return args->error("drawings", "must be an array of at least one {\"drawing\", \"values\"}");
     }
-    for (const Value& x : values->asArray()) {
-        const Value* id = x.isObject() ? x.find("id") : nullptr;
-        const Value* text = x.isObject() ? x.find("text") : nullptr;
-        const Uuid u = id != nullptr && id->isString() ? Uuid::fromString(id->asString()) : Uuid{};
-        if (id == nullptr || text == nullptr || !id->isString() || u.toString() != id->asString() || u == Uuid{} ||
-            x.asObject().size() != 2) {
-            return args->error("values", "must be an array of {\"id\": \"<annotation>\", \"text\": [\"...\"]}");
+    std::set<Uuid> drawings;
+    for (const Value& group : groups->asArray()) {
+        const Value* drawingId = group.isObject() ? group.find("drawing") : nullptr;
+        const Value* values = group.isObject() ? group.find("values") : nullptr;
+        const Uuid du = uuidValue(drawingId);
+        if (du == Uuid{} || values == nullptr || group.asObject().size() != 2 || !values->isArray() ||
+            values->asArray().empty()) {
+            return args->error("drawings", "must be an array of {\"drawing\": \"<drawing>\", \"values\": [{\"id\", "
+                                           "\"text\"}...]}, at least one value each");
         }
-        std::size_t index = 0;
-        Sheet* sheet = sheetOfAnnotation(**d, AnnotationId{u}, &index);
-        if (sheet == nullptr) {
-            return args->error("values", "names no annotation of the drawing (" + u.toString() + ")");
+        if (!drawings.insert(du).second) {
+            return args->error("drawings", "names the drawing " + du.toString() + " twice");
         }
-        RAY_DRW_TRY(lines, drawingjson::readLastGood(*text, args->command() + " text", true));
-        sheet->annotations[index].lastGood = std::move(*lines);
+        Drawing* d = findDrawing(*e.set, DrawingId{du});
+        if (d == nullptr) {
+            return args->error("drawings", "names no drawing of this document (" + du.toString() + ")");
+        }
+        for (const Value& x : values->asArray()) {
+            const Value* id = x.isObject() ? x.find("id") : nullptr;
+            const Value* text = x.isObject() ? x.find("text") : nullptr;
+            const Uuid u = uuidValue(id);
+            if (u == Uuid{} || text == nullptr || x.asObject().size() != 2) {
+                return args->error("drawings",
+                                   "values must be an array of {\"id\": \"<annotation>\", \"text\": [\"...\"]}");
+            }
+            std::size_t index = 0;
+            Sheet* sheet = sheetOfAnnotation(*d, AnnotationId{u}, &index);
+            if (sheet == nullptr) {
+                return args->error("drawings", "names no annotation of the drawing (" + u.toString() + ")");
+            }
+            RAY_DRW_TRY(lines, drawingjson::readLastGood(*text, args->command() + " text", true));
+            sheet->annotations[index].lastGood = std::move(*lines);
+        }
     }
     return e.finish();
 }
@@ -601,11 +627,13 @@ std::vector<std::unique_ptr<ICommandHandler>> makeDrawingCommandHandlers()
         &annotationMove));
     out.push_back(std::make_unique<DrawingCommand>(
         kAnnRemember,
-        schema(R"("drawing","values")",
-               R"("drawing":)" + uuid +
+        schema(R"("drawings")",
+               R"("drawings":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,)"
+               R"("required":["drawing","values"],"properties":{"drawing":)" +
+                   uuid +
                    R"(,"values":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,)"
                    R"("required":["id","text"],"properties":{"id":)" +
-                   uuid + R"(,"text":{"type":"array","maxItems":64,"items":{"type":"string"}}}}})"),
+                   uuid + R"(,"text":{"type":"array","maxItems":64,"items":{"type":"string"}}}}}}}})"),
         &annotationRemember));
     const std::string text = R"({"type":"string"})";
     const std::string index = R"({"type":"integer","minimum":0})";

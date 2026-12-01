@@ -235,6 +235,73 @@ TEST_CASE("undo and redo past the last save are recorded as snapshots and replay
     CHECK(recovered->modified);
 }
 
+TEST_CASE("a change folded into the latest step replays into that step; past the save as a snapshot",
+          "[store][journal][amend]")
+{
+    Env env;
+    std::mt19937_64 rng(1205);
+    Session s = startSession(env, "amended.raycad", rng);
+    std::vector<std::string> hashes;
+    for (int i = 0; i < 3; ++i) {
+        const auto command = randomCommand(rng, *s.doc->state());
+        auto executed = s.doc->execute(command);
+        REQUIRE(executed);
+        REQUIRE(s.journal->append(command, *executed));
+        hashes.push_back(s.hash());
+    }
+    const auto fold = randomCommand(rng, *s.doc->state());
+    auto amended = s.doc->amendTop(fold);
+    REQUIRE(amended);
+    REQUIRE(s.journal->appendAmend(fold, *amended));
+    const std::string hash = s.hash();
+    REQUIRE(hash != hashes.back());
+    s.crash();
+
+    auto file = reopen(s.path);
+    auto pending = pendingFor(*file);
+    REQUIRE(pending.records.size() == 4);
+    CHECK(pending.records[3].kind == JournalRecord::Kind::Amend);
+    CHECK(pending.records[3].command.name == fold.name);
+    auto recovered = IRecoveryJournal::recover(pending, *file, env.factory());
+    INFO((recovered ? std::string() : recovered.error().message));
+    REQUIRE(recovered);
+    CHECK(recovered->applied == 4);
+    CHECK_FALSE(recovered->stopped);
+    CHECK(recovered->document->state()->stateHash().hex() == hash);
+    CHECK(recovered->document->undoCount() == 3);
+    // One undo goes back past the step and what was folded into it.
+    REQUIRE(recovered->document->undo());
+    CHECK(recovered->document->state()->stateHash().hex() == hashes[1]);
+    REQUIRE(recovered->document->redo());
+    CHECK(recovered->document->state()->stateHash().hex() == hash);
+
+    // Saved, then a change folded into the step before the save: the replayed document has no such step, so it is
+    // recorded as the state.
+    s.file = std::move(file);
+    s.doc = std::move(recovered->document);
+    s.journal = std::move(recovered->journal);
+    IDocumentFile::SaveRequest request;
+    request.state = s.doc->state();
+    ray::JobContext ctx;
+    auto saved = s.file->save(request, ctx);
+    REQUIRE(saved);
+    REQUIRE(s.journal->markSaved(*saved));
+    const auto late = randomCommand(rng, *s.doc->state());
+    auto lateAmended = s.doc->amendTop(late);
+    REQUIRE(lateAmended);
+    REQUIRE(s.journal->appendAmend(late, *lateAmended));
+    const std::string lateHash = s.hash();
+    s.crash();
+    file = reopen(s.path);
+    pending = pendingFor(*file);
+    REQUIRE(pending.records.size() == 1);
+    CHECK(pending.records[0].kind == JournalRecord::Kind::Snapshot);
+    auto again = IRecoveryJournal::recover(pending, *file, env.factory());
+    REQUIRE(again);
+    CHECK(again->document->state()->stateHash().hex() == lateHash);
+    CHECK(again->modified);
+}
+
 TEST_CASE("steps made while a save ran survive markSaved", "[store][journal]")
 {
     Env env;

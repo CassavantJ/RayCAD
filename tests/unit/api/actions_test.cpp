@@ -248,7 +248,7 @@ TEST_CASE("search ranks deterministically", "[api][actions][search]")
     CHECK(std::is_sorted(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.id < b.id; }));
 }
 
-TEST_CASE("the built-in actions are registered and every document command is an action", "[api][actions]")
+TEST_CASE("the built-in actions are registered and every document command but one is an action", "[api][actions]")
 {
     auto app = makeTestApp("");
     std::set<std::string> ids;
@@ -266,6 +266,11 @@ TEST_CASE("the built-in actions are registered and every document command is an 
     for (const std::string& name : commands.names()) {
         INFO(name);
         auto info = app->actions().find(name);
+        if (name == "drawing.annotation.remember") {
+            // Folded into the step that broke the dimensions by the app (Document::amendTop), never a step of its own.
+            CHECK_FALSE(info);
+            continue;
+        }
         REQUIRE(info);
         CHECK(info->changesDocument);
         CHECK(info->changesToolpathsOrGcode == commands.find(name)->changesToolpathsOrGcode());

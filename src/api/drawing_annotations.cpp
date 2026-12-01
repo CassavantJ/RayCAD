@@ -1274,20 +1274,116 @@ doc::Command annotationMoveCommand(const DrawingId& drawing, const AnnotationId&
                         label};
 }
 
-doc::Command annotationRememberCommand(const DrawingId& drawing,
-                                       const std::vector<std::pair<AnnotationId, std::vector<std::string>>>& values,
+doc::Command annotationRememberCommand(const std::vector<std::pair<DrawingId, RememberedValues>>& drawings,
                                        const std::string& label)
 {
-    json::Value list = json::Value::array();
-    for (const auto& [id, text] : values) {
-        json::Value lines = json::Value::array();
-        for (const std::string& t : text) {
-            lines.push(json::Value::string(t));
+    json::Value groups = json::Value::array();
+    for (const auto& [drawing, values] : drawings) {
+        json::Value list = json::Value::array();
+        for (const auto& [id, text] : values) {
+            json::Value lines = json::Value::array();
+            for (const std::string& t : text) {
+                lines.push(json::Value::string(t));
+            }
+            list.push(
+                json::Value::object({{"id", json::Value::string(id.value.toString())}, {"text", std::move(lines)}}));
         }
-        list.push(json::Value::object({{"id", json::Value::string(id.value.toString())}, {"text", std::move(lines)}}));
+        groups.push(json::Value::object(
+            {{"drawing", json::Value::string(drawing.value.toString())}, {"values", std::move(list)}}));
     }
     return doc::Command{"drawing.annotation.remember",
-                        R"({"drawing":)" + quoted(drawing.value) + R"(,"values":)" + json::write(list) + "}", label};
+                        json::canonical(json::Value::object({{"drawings", std::move(groups)}})), label};
+}
+
+doc::Command annotationRememberCommand(const DrawingId& drawing, const RememberedValues& values,
+                                       const std::string& label)
+{
+    return annotationRememberCommand(std::vector<std::pair<DrawingId, RememberedValues>>{{drawing, values}}, label);
+}
+
+Result<std::optional<doc::Command>> lastGoodAmendment(const doc::DocState& before, const doc::BuildResult& beforeBuild,
+                                                      const doc::DocState& after, const doc::BuildResult& afterBuild,
+                                                      const CancelToken* cancel)
+{
+    std::vector<std::pair<DrawingId, RememberedValues>> changes;
+    if (!after.drawings) {
+        return std::optional<doc::Command>();
+    }
+    for (const Drawing& d : after.drawings->drawings) {
+        RememberedValues values;
+        const Drawing* was = before.drawings ? before.drawings->find(d.id) : nullptr;
+        // The sheets of the drawing as it was, resolved on the old build when first needed (by index).
+        std::map<std::size_t, ResolvedAnnotations> old;
+        const auto measuredBefore = [&](const AnnotationId& id) -> Result<const ResolvedAnnotation*> {
+            if (was == nullptr) {
+                return nullptr;
+            }
+            for (std::size_t s = 0; s < was->sheets.size(); ++s) {
+                if (findAnnotation(was->sheets[s], id) == nullptr) {
+                    continue;
+                }
+                auto it = old.find(s);
+                if (it == old.end()) {
+                    auto r = resolveAnnotations(before, beforeBuild, *was, s, cancel);
+                    if (!r) {
+                        return tl::unexpected(r.error());
+                    }
+                    it = old.emplace(s, std::move(*r)).first;
+                }
+                const auto found = it->second.find(id);
+                return found != it->second.end() ? &found->second : nullptr;
+            }
+            return nullptr;
+        };
+        for (std::size_t s = 0; s < d.sheets.size(); ++s) {
+            if (d.sheets[s].annotations.empty()) {
+                continue;
+            }
+            auto now = resolveAnnotations(after, afterBuild, d, s, cancel);
+            if (!now) {
+                return tl::unexpected(now.error());
+            }
+            for (const Annotation& a : d.sheets[s].annotations) {
+                const auto res = now->find(a.id);
+                if (res == now->end()) {
+                    continue;
+                }
+                if (res->second.status == AnnotationStatus::Ok) {
+                    if (!a.lastGood.empty()) {
+                        values.emplace_back(a.id, std::vector<std::string>{}); // it measures again: the old one goes
+                    }
+                } else if (res->second.status == AnnotationStatus::Broken) {
+                    auto prior = measuredBefore(a.id);
+                    if (!prior) {
+                        return tl::unexpected(prior.error());
+                    }
+                    const ResolvedAnnotation* p = *prior;
+                    if (p != nullptr && p->status == AnnotationStatus::Ok && !p->text.empty() &&
+                        p->text != a.lastGood) {
+                        values.emplace_back(a.id, p->text);
+                    }
+                }
+            }
+        }
+        if (!values.empty()) {
+            changes.emplace_back(d.id, std::move(values));
+        }
+    }
+    if (changes.empty()) {
+        return std::optional<doc::Command>();
+    }
+    std::size_t kept = 0, n = 0;
+    for (const auto& [id, values] : changes) {
+        for (const auto& [annotation, text] : values) {
+            ++n;
+            kept += text.empty() ? 0 : 1;
+        }
+    }
+    const std::string label = kept > 0 ? (n == 1 ? "Keep Last Value of Broken Dimension"
+                                                 : "Keep Last Values of " + std::to_string(n) + " Dimensions")
+                                       : (n == 1 ? "Clear Last Value of Dimension"
+                                                 : "Clear Last Values of " + std::to_string(n) + " Dimensions");
+    return std::optional<doc::Command>(annotationRememberCommand(changes, label));
 }
 
 } // namespace ray::api::drawing

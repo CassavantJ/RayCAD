@@ -50,6 +50,7 @@ add_library(ray_api STATIC
     include/ray_api/drawing.h # 2D drawings: a new drawing from the part, view geometry, sheets, DXF, dimensions
     drawing.cpp
     drawing_annotations.cpp
+    last_good.cpp # the last good values of broken dimensions, folded into the step that broke them
     nc_program.cpp
     include/ray_api/cam_verify_post.h # feature B14: the posted program read back, compared and simulated
     cam_verify_post.cpp

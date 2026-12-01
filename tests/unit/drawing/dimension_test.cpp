@@ -2,7 +2,8 @@
 // block with a 10 mm hole made by the hole feature):
 //   - the last good value: a dimension broken by a model edit keeps the text it last measured (Annotation::lastGood,
 //     drawing.annotation.remember), stored only when kept, drawn after its "?" in parentheses and struck through, all
-//     in Pen::Broken (so PDF and DXF mark it alike), never as a value; cleared again by the same command.
+//     in Pen::Broken (so PDF and DXF mark it alike), never as a value; cleared again by the same command. What a step
+//     does to them over every drawing and sheet (api::drawing::lastGoodAmendment, which the app folds into the step).
 //   - decimals per dimension (Annotation::decimals) and per tolerance (Tolerance::decimals) over the style's: lengths,
 //     angles, tolerances, limits, a hole callout and a feature control frame, ISO and ASME inch; stored only when set.
 //   - the dimension line apart from its text (Annotation::lineOffset): the line and extension lines where the offset
@@ -118,7 +119,7 @@ TEST_CASE("A broken dimension shows the value it last measured, struck through, 
     REQUIRE(ok.status == AnnotationStatus::Ok);
     REQUIRE(ok.text == std::vector<std::string>{"Ø10"});
 
-    // The hole deleted: Broken. The drawing view keeps what it showed (the command it runs).
+    // The hole deleted: Broken. What it showed is kept (the command the app folds into the step).
     d.run("feature.remove", R"({"id":")" + uuidText('f', 5) + R"("})");
     d.build();
     REQUIRE(resolvedOf(d, 1).status == AnnotationStatus::Broken);
@@ -640,6 +641,97 @@ TEST_CASE("A prefix or suffix that is a word is set apart by one space", "[drawi
     CHECK(annotationText(callout, r, iso, UnitSystem::Metric) == std::vector<std::string>{"2X Ø6.6 THRU TYP"});
 }
 
+TEST_CASE("lastGoodAmendment: every drawing and sheet, kept where a change broke one, cleared where one measures",
+          "[drawing][annotations][lastgood]")
+{
+    Doc d;
+    blockWithHole(d);
+    // Drawing 1: an empty first sheet, then the part's views on its second sheet (not the one a view shows first).
+    Drawing first = addDrawing(d, UnitSystem::Metric, "Hole");
+    Sheet blank;
+    blank.id = SheetId{uuidOf('a', 1)};
+    blank.name = "Cover";
+    blank.size = first.sheets[0].size;
+    blank.orientation = first.sheets[0].orientation;
+    blank.projection = first.sheets[0].projection;
+    blank.width = first.sheets[0].width;
+    blank.height = first.sheets[0].height;
+    blank.scale = first.sheets[0].scale;
+    first.sheets.insert(first.sheets.begin(), blank);
+    d.run(api::drawing::setCommand(first, "Add Cover"));
+    // Drawing 2: the part's views on its one sheet.
+    api::drawing::NewDrawingOptions o;
+    o.name = "Second";
+    o.date = "2026-12-01";
+    o.units = UnitSystem::Metric;
+    o.seed = uuidOf('d', 2);
+    auto second = api::drawing::newDrawing(*d.state, *d.built, o);
+    REQUIRE(second);
+    d.run(api::drawing::addCommand(*second, "New Drawing"));
+    const ViewId top1 = first.sheets[1].views[1].id;
+    const ViewId top2 = second->sheets[0].views[1].id;
+    const GeomRef hole = refTo(d, circleEdge(d.shape(), {15, 12, 20}, 5));
+    const GeomRef edge = refTo(d, lineEdge(d.shape(), {0, 0, 20}, {40, 0, 20}));
+    d.run(api::drawing::annotationAddCommand(first.id, first.sheets[1].id,
+                                             annotation(1, AnnotationKind::Diameter, top1, {hole}, {40, 30})));
+    d.run(api::drawing::annotationAddCommand(first.id, first.sheets[1].id,
+                                             annotation(3, AnnotationKind::Linear, top1, {edge}, {20, -15})));
+    d.run(api::drawing::annotationAddCommand(second->id, second->sheets[0].id,
+                                             annotation(2, AnnotationKind::Diameter, top2, {hole}, {40, 30})));
+    // One that measures but still keeps an old value (from a file, a script): cleared.
+    Annotation old = annotation(4, AnnotationKind::Linear, top2, {edge}, {20, -15});
+    old.lastGood = {"OLD"};
+    d.run(api::drawing::annotationAddCommand(second->id, second->sheets[0].id, old));
+    d.build();
+
+    // A step that breaks nothing, with every value as it should be but the old one: only that one is cleared.
+    const doc::DocStatePtr s0 = d.state;
+    const doc::BuildResultPtr b0 = d.built;
+    {
+        auto none = api::drawing::lastGoodAmendment(*s0, *b0, *s0, *b0);
+        REQUIRE(none);
+        REQUIRE(none->has_value());
+        CHECK((*none)->name == "drawing.annotation.remember");
+        CHECK((*none)->label == "Clear Last Value of Dimension");
+        d.run(**none);
+    }
+    const doc::DocStatePtr s1 = d.state;
+    d.build();
+    const doc::BuildResultPtr b1 = d.built;
+    CHECK(findAnnotation(s1->drawings->drawings[1].sheets[0], idOf(4))->lastGood.empty());
+    auto settled = api::drawing::lastGoodAmendment(*s1, *b1, *s1, *b1);
+    REQUIRE(settled);
+    CHECK_FALSE(settled->has_value());
+
+    // The hole deleted: both diameters break, on the second sheet of drawing 1 and in drawing 2; the length stays.
+    d.run("feature.remove", R"({"id":")" + uuidText('f', 5) + R"("})");
+    d.build();
+    auto amendment = api::drawing::lastGoodAmendment(*s1, *b1, *d.state, *d.built);
+    REQUIRE(amendment);
+    REQUIRE(amendment->has_value());
+    CHECK((*amendment)->label == "Keep Last Values of 2 Dimensions");
+    d.run(**amendment);
+    const auto& drawings = d.state->drawings->drawings;
+    CHECK(findAnnotation(drawings[0].sheets[1], idOf(1))->lastGood == std::vector<std::string>{"Ø10"});
+    CHECK(findAnnotation(drawings[1].sheets[0], idOf(2))->lastGood == std::vector<std::string>{"Ø10"});
+    CHECK(findAnnotation(drawings[0].sheets[1], idOf(3))->lastGood.empty());
+    CHECK(findAnnotation(drawings[1].sheets[0], idOf(4))->lastGood.empty());
+    // Asked again from the same start: nothing more (each keeps the value already).
+    auto again = api::drawing::lastGoodAmendment(*s1, *b1, *d.state, *d.built);
+    REQUIRE(again);
+    CHECK_FALSE(again->has_value());
+    // A broken one that did not measure before keeps nothing new: from the broken state to itself.
+    auto stillBroken = api::drawing::lastGoodAmendment(*d.state, *d.built, *d.state, *d.built);
+    REQUIRE(stillBroken);
+    CHECK_FALSE(stillBroken->has_value());
+
+    // A document without drawings: nothing, whatever the states.
+    const doc::DocState plain;
+    auto nothing = api::drawing::lastGoodAmendment(plain, *b1, plain, *b1);
+    REQUIRE(nothing);
+    CHECK_FALSE(nothing->has_value());
+}
+
 TEST_CASE("drawing.annotation.remember refuses what is not an annotation's value", "[drawing][annotations][lastgood]")
 {
     Doc d;
@@ -652,13 +744,20 @@ TEST_CASE("drawing.annotation.remember refuses what is not an annotation's value
     const doc::ICommandHandler* h = doc::builtinCommandRegistry()->find("drawing.annotation.remember");
     REQUIRE(h != nullptr);
     CHECK_FALSE(h->changesToolpathsOrGcode());
-    const std::string drawing = R"({"drawing":")" + dr.id.value.toString() + R"(",)";
-    // No such annotation; a text that is not lines of text; nothing given.
-    CHECK_FALSE(h->apply(d.state, drawing + R"("values":[{"id":")" + uuidText('c', 9) + R"(","text":["1"]}]})"));
-    CHECK_FALSE(h->apply(d.state, drawing + R"("values":[{"id":")" + uuidText('c', 1) + R"(","text":[1]}]})"));
-    CHECK_FALSE(h->apply(d.state, drawing + R"("values":[]})"));
+    const std::string drawing = R"({"drawings":[{"drawing":")" + dr.id.value.toString() + R"(",)";
+    // No such annotation; a text that is not lines of text; nothing given; no such drawing; a drawing twice; the old
+    // single-drawing form.
+    CHECK_FALSE(h->apply(d.state, drawing + R"("values":[{"id":")" + uuidText('c', 9) + R"(","text":["1"]}]}]})"));
+    CHECK_FALSE(h->apply(d.state, drawing + R"("values":[{"id":")" + uuidText('c', 1) + R"(","text":[1]}]}]})"));
+    CHECK_FALSE(h->apply(d.state, drawing + R"("values":[]}]})"));
+    CHECK_FALSE(h->apply(d.state, R"({"drawings":[]})"));
+    CHECK_FALSE(h->apply(d.state, R"({"drawings":[{"drawing":")" + uuidText('d', 77) + R"(","values":[{"id":")" +
+                                      uuidText('c', 1) + R"(","text":["1"]}]}]})"));
+    const std::string one = R"("values":[{"id":")" + uuidText('c', 1) + R"(","text":["1"]}]})";
+    CHECK_FALSE(h->apply(d.state, drawing + one + R"(,{"drawing":")" + dr.id.value.toString() + R"(",)" + one + "]}"));
+    CHECK_FALSE(h->apply(d.state, R"({"drawing":")" + dr.id.value.toString() + R"(",)" + one));
     // Several at once, one step.
-    auto next = h->apply(d.state, drawing + R"("values":[{"id":")" + uuidText('c', 1) + R"(","text":["A","B"]}]})");
+    auto next = h->apply(d.state, drawing + R"("values":[{"id":")" + uuidText('c', 1) + R"(","text":["A","B"]}]}]})");
     REQUIRE(next);
     CHECK(findAnnotation((*next)->drawings->drawings[0].sheets[0], idOf(1))->lastGood ==
           std::vector<std::string>{"A", "B"});

@@ -33,7 +33,8 @@ constexpr std::string_view kSuffix = ".journal";
 
 // Payload kinds. Execute: the command. Undo, Redo: nothing more. Snapshot: the state, its hash first. Object: a
 // source object, Zstandard-compressed. Check: the sequence number of an earlier step and the state hash after it.
-enum class Tag : std::uint8_t { Execute = 0, Undo = 1, Redo = 2, Snapshot = 3, Object = 4, Check = 5 };
+// Amend: a command folded into the step before it (Document::amendTop), like Execute.
+enum class Tag : std::uint8_t { Execute = 0, Undo = 1, Redo = 2, Snapshot = 3, Object = 4, Check = 5, Amend = 6 };
 
 #define RAY_JTRY(expr)                                                                                                 \
     do {                                                                                                               \
@@ -224,7 +225,7 @@ std::string encodeStep(Tag tag, std::string_view command = {})
 {
     Out out;
     out.u8(static_cast<std::uint8_t>(tag));
-    if (tag == Tag::Execute) {
+    if (tag == Tag::Execute || tag == Tag::Amend) {
         out.str(command);
     }
     return out.take();
@@ -296,7 +297,8 @@ bool decodeRecord(std::string_view payload, std::uint32_t seq, Parsed& out, bool
     }
     JournalRecord record;
     switch (tag) {
-    case Tag::Execute: {
+    case Tag::Execute:
+    case Tag::Amend: {
         const std::string_view json = in.str();
         if (!in.ok() || !in.done()) {
             return false;
@@ -305,7 +307,7 @@ bool decodeRecord(std::string_view payload, std::uint32_t seq, Parsed& out, bool
         if (!command) {
             return false;
         }
-        record.kind = JournalRecord::Kind::Execute;
+        record.kind = tag == Tag::Execute ? JournalRecord::Kind::Execute : JournalRecord::Kind::Amend;
         record.command = std::move(*command);
         break;
     }
@@ -466,6 +468,8 @@ struct Depth {
         case JournalRecord::Kind::Snapshot:
             undo = redo = 0;
             break;
+        case JournalRecord::Kind::Amend: // the step before it changed, not the stacks
+            break;
         }
     }
 };
@@ -517,6 +521,35 @@ public:
 
     Status appendUndo(const doc::DocStatePtr& after) override { return appendStep(true, after); }
     Status appendRedo(const doc::DocStatePtr& after) override { return appendStep(false, after); }
+
+    Status appendAmend(const doc::Command& command, const doc::DocStatePtr& after) override
+    {
+        try {
+            if (!after) {
+                return fail(ErrorCode::InvalidArgument, "No state given to the recovery journal");
+            }
+            auto json = doc::commandToJson(command);
+            if (!json) {
+                return tl::unexpected<Error>(json.error());
+            }
+            std::lock_guard<std::mutex> guard(mutex_);
+            std::uint32_t seq = 0;
+            if (depth_.undo > 0 && depth_.redo == 0) {
+                RAY_JTRY(writeRecord(encodeStep(Tag::Amend, *json), true, &seq));
+                depth_.apply(JournalRecord::Kind::Amend);
+                stepped(seq, after, std::nullopt);
+            } else {
+                // The amended step is from before the base: a replayed document has no such step, so record the state.
+                const Snapshot snapshot = encodeSnapshot(*after);
+                RAY_JTRY(writeRecord(snapshot.payload, true, &seq));
+                depth_.apply(JournalRecord::Kind::Snapshot);
+                stepped(seq, after, snapshot.hash);
+            }
+            return {};
+        } catch (const std::exception& e) {
+            return tl::unexpected<Error>(internalError(e.what()));
+        }
+    }
 
     Status appendObject(const Hash256& hash, std::span<const std::byte> bytes) override
     {
@@ -827,6 +860,11 @@ void appendRecord(std::string& content, std::uint64_t generation, std::uint32_t&
     case JournalRecord::Kind::Redo:
         appendFrame(content, generation, seq++, encodeStep(Tag::Redo));
         break;
+    case JournalRecord::Kind::Amend: {
+        auto json = doc::commandToJson(record.command);
+        appendFrame(content, generation, seq++, encodeStep(Tag::Amend, json ? *json : std::string()));
+        break;
+    }
     case JournalRecord::Kind::Snapshot:
         appendFrame(content, generation, seq++, encodeSnapshot(*record.snapshot).payload);
         return;
@@ -863,6 +901,11 @@ std::unique_ptr<doc::Document> replay(const IRecoveryJournal::DocumentFactory& m
             break;
         case JournalRecord::Kind::Redo:
             step = document->redo();
+            break;
+        case JournalRecord::Kind::Amend:
+            if (auto result = document->amendTop(record.command); !result) {
+                step = tl::unexpected<Error>(result.error());
+            }
             break;
         case JournalRecord::Kind::Snapshot:
             if (record.snapshot) {

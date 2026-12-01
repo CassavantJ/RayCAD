@@ -272,9 +272,10 @@ struct Annotation {
     MaterialModifier modifier = MaterialModifier::None;
     std::vector<std::string> datums;
     // The text as written (one string per line or value, ResolvedAnnotation::text) the last time it measured, kept for
-    // while it is Broken: drawn then as stale (in parentheses, struck through, after its "?"), never as a value. Set by
-    // drawing.annotation.remember when the drawing view sees it break, cleared when it measures again or is
-    // re-attached; empty: none kept.
+    // while it is Broken: drawn then as stale (in parentheses, struck through, after its "?"), never as a value. Set
+    // (by drawing.annotation.remember, folded into the change that broke it: ray_api/drawing.h lastGoodAmendment) once
+    // the rebuild after a change shows it broke, cleared the same way when it measures again, and by a re-attach;
+    // empty: none kept.
     std::vector<std::string> lastGood;
     std::string extraJson;
 };
