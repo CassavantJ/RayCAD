@@ -63,6 +63,10 @@ struct Motion {
     double feed = 0;        // mm/min (G93 and G95 converted); 0 for rapids and dwells
     double seconds = 0;     // the estimate's time for it
     int tool = -1;          // the tool in the spindle (the T of the last M6), -1 not known
+    // Feature B14: cutter compensation in force for the move (0 off, 1 left G41, 2 right G42) and its D register (-1
+    // none given). The motion is the programmed path; ray_api/cam_verify_post.h offsets it for simulation.
+    std::uint8_t comp = 0;
+    int dRegister = -1;
 };
 
 inline constexpr std::uint32_t kNoMotion = 0xFFFFFFFFu;

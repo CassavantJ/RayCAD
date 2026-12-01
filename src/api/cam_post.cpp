@@ -618,6 +618,8 @@ Result<Posted> run(const Inputs& in, const Settings& settings, JobContext& ctx)
         posted.sectionOps.push_back(section.op->id);
         posted.sectionNames.push_back(section.op->name + cam_parts::partSuffix(*setup, l.part));
         posted.sectionInputs.push_back(l.toolpath->inputHash);
+        posted.sectionToolpaths.push_back(l.toolpath);
+        posted.sectionParts.push_back(l.part);
     }
     ctx.progress.set(0.1, "Posting");
     auto output = engine->run(script, job, ctx);

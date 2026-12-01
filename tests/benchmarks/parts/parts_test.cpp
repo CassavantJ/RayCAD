@@ -20,10 +20,13 @@
 
 #include <ray/api.h>
 #include <ray/cam.h>
+#include <ray_api/cam_post.h>
 #include <ray_api/cam_setupsheet.h>
+#include <ray_api/cam_verify_post.h>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -31,6 +34,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iostream>
 #include <map>
 #include <set>
 #include <sstream>
@@ -460,6 +464,12 @@ std::string programSummary(const Part& part, const doc::DocState& state,
 }
 
 // ---------- One part's programs ----------
+// Generates every operation of a built part and waits until the engine shows them up to date; their statuses.
+std::map<OperationId, cam::OpState> generateAll(const PartDef& d, Part& part, api::HeadlessApp& app,
+                                                const doc::DocStatePtr& state, const doc::BuildResultPtr& build);
+void checkProgramsWith(const PartDef& d, Part& part, api::HeadlessApp& app, const doc::DocStatePtr& state,
+                       const doc::BuildResultPtr& build, const std::map<OperationId, cam::OpState>& statuses);
+
 void checkPrograms(const PartDef& d)
 {
     auto b = buildPart(d);
@@ -469,7 +479,13 @@ void checkPrograms(const PartDef& d)
     const doc::DocStatePtr state = od.document->state();
     const doc::BuildResultPtr build = od.document->build();
     REQUIRE(state->cam != nullptr);
+    const auto statuses = generateAll(d, part, app, state, build);
+    checkProgramsWith(d, part, app, state, build, statuses);
+}
 
+std::map<OperationId, cam::OpState> generateAll(const PartDef& d, Part& part, api::HeadlessApp& app,
+                                                const doc::DocStatePtr& state, const doc::BuildResultPtr& build)
+{
     // Generate every operation (the engine simulates setup 1 for setup 2's stock).
     std::vector<JobHandle<std::shared_ptr<const cam::Toolpath>>> jobs;
     for (const OpRecord& op : part.ops()) {
@@ -501,7 +517,12 @@ void checkPrograms(const PartDef& d)
         INFO(op.name << ": " << it->second.message);
         REQUIRE(it->second.status == cam::OpStatus::UpToDate);
     }
+    return statuses;
+}
 
+void checkProgramsWith(const PartDef& d, Part& part, api::HeadlessApp& app, const doc::DocStatePtr& state,
+                       const doc::BuildResultPtr& build, const std::map<OperationId, cam::OpState>& statuses)
+{
     std::map<std::string, std::string> produced; // relative path -> bytes
 
     // Setup sheets, one per setup, as the setup-sheet dialog makes them (no picture: no 3D view headless).
@@ -610,6 +631,93 @@ void checkPrograms(const PartDef& d)
 
 } // namespace
 
+// Feature B14: every setup of BP1-BP3 posted with every shipped post (in inch, as checkPrograms posts them), the
+// program read back by the product's G-code reader (src/gcode), compared with its toolpaths and simulated
+// (ray_api/cam_verify_post.h). Findings are printed; the program must match within 0.01 mm, the reader must run every
+// line, and the simulation of the program must not find what the toolpaths' own simulation does not.
+void verifyPosts(const PartDef& d)
+{
+    auto b = buildPart(d);
+    Part& part = *b->part;
+    api::HeadlessApp& app = *b->app;
+    api::OpenDocument& od = part.document();
+    const doc::DocStatePtr state = od.document->state();
+    const doc::BuildResultPtr build = od.document->build();
+    const auto statuses = generateAll(d, part, app, state, build);
+    std::vector<std::string> roots;
+    for (const lib::LibraryStack::RootInfo& r : app.libraries()->roots()) {
+        roots.push_back(r.dir);
+    }
+    for (const char* post : kPosts) {
+        for (const cam::Setup& setup : state->cam->setups) {
+            api::cam_post::Inputs in;
+            in.setup = setup.id;
+            in.state = state;
+            in.build = build;
+            in.statuses = statuses;
+            in.libraryRoots = roots;
+            in.documentName = d.name;
+            api::cam_post::Settings s;
+            s.postId = post;
+            s.units = UnitSystem::Inch;
+            JobContext ctx;
+            auto posted = api::cam_post::run(in, s, ctx);
+            if (!posted) {
+                FAIL(d.name << " " << setup.name << " with " << post << ": " << posted.error().message);
+            }
+            api::cam_verify_post::Options o;
+            if (std::holds_alternative<cam::FromSetupStock>(setup.stock)) {
+                auto carried = app.wait(app.cam()->carriedStock(state, build, setup.id), kWait);
+                if (!carried) {
+                    FAIL(d.name << " " << setup.name << ": carried stock: " << carried.error().message);
+                }
+                o.startStock = *carried;
+            }
+            auto report = api::cam_verify_post::verify(*posted, state, build, o, app.jobs(), ctx);
+            if (!report) {
+                FAIL(d.name << " " << setup.name << " with " << post << ": verify: " << report.error().message);
+            }
+            const std::string text = api::cam_verify_post::reportText(*report, o.toleranceMm);
+            std::cout << "== " << d.name << " " << setup.name << " " << post << "\n" << text;
+            INFO(d.name << " " << setup.name << " " << post << "\n" << text);
+            CHECK(report->matches(o.toleranceMm));
+            CHECK(report->unrecognisedLines.empty());
+            CHECK(report->simulated);
+            CHECK(report->newEvents == 0);
+            if (std::string(post) == "fanuc" && setup.name == "OP1" && std::string(d.name) == "BP1") {
+                // The check sees a post's mistakes: an arc written the wrong way round, and a feed into the part
+                // written as a rapid.
+                api::cam_post::Posted bad = *posted;
+                std::string& t = bad.output.text;
+                const std::size_t arc = t.find("\nG2 ") != std::string::npos ? t.find("\nG2 ") : t.find(" G2 ");
+                REQUIRE(arc != std::string::npos);
+                const std::size_t g2 = t.find("G2", arc);
+                t[g2 + 1] = '3';
+                const int arcLine =
+                    static_cast<int>(std::count(t.begin(), t.begin() + static_cast<std::ptrdiff_t>(g2), '\n'));
+                auto wrongArc = api::cam_verify_post::verify(bad, state, build, o, app.jobs(), ctx);
+                REQUIRE(wrongArc);
+                CHECK_FALSE(wrongArc->matches(o.toleranceMm));
+                CHECK(wrongArc->firstDifferingLine == arcLine);
+                bad = *posted;
+                std::string& u = bad.output.text;
+                const std::size_t feed = u.find("G1 Z-");
+                REQUIRE(feed != std::string::npos);
+                u[feed + 1] = '0';
+                auto rapid = api::cam_verify_post::verify(bad, state, build, o, app.jobs(), ctx);
+                REQUIRE(rapid);
+                CHECK(rapid->newEvents > 0);
+            }
+        }
+    }
+}
+
+TEST_CASE("BP1-BP3: every posted program read back, compared and simulated (B14)", "[bench][parts][verifypost]")
+{
+    for (const PartDef& d : kParts) {
+        verifyPosts(d);
+    }
+}
 TEST_CASE("the benchmark documents rebuild from nothing to the stored documents", "[bench][parts][documents]")
 {
     for (const PartDef& d : kParts) {

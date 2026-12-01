@@ -40,6 +40,8 @@ add_library(ray_api STATIC
     references.cpp
     include/ray_api/nc_program.h # an outside NC program read for the backplot (feature gap 9)
     nc_program.cpp
+    include/ray_api/cam_verify_post.h # feature B14: the posted program read back, compared and simulated
+    cam_verify_post.cpp
     include/ray_api/replace_import.h # replacing an imported part with a new revision of its file (T-084)
     replace_import_actions.h
     replace_import.cpp
