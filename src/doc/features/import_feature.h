@@ -37,6 +37,10 @@ Result<kernel::ImportResult> importSourceFile(const std::string& path, ImportFor
 bool isMeshBody(const Body& body);
 // The Body::extraJson document.import gives the bodies of an STL import.
 inline constexpr std::string_view kMeshBodyExtra = R"({"mesh":true})";
+// ... and of an STL body that is no closed solid (ImportBody::open): it cannot be a setup's stock.
+inline constexpr std::string_view kOpenMeshBodyExtra = R"({"mesh":true,"open":true})";
+// True for a body marked so.
+bool isOpenMeshBody(const Body& body);
 struct StoredBody {
     kernel::Shape shape;
     std::vector<std::byte> bytes;

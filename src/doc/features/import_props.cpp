@@ -18,7 +18,7 @@ using json::Value;
 constexpr std::string_view kKnownKeys[] = {"bodies",     "fileHash",    "format",   "options", "role",
                                            "sourceFile", "sourceUnits", "stlUnits", "warnings"};
 constexpr std::string_view kOptionKeys[] = {"heal", "sew", "sewTolerance"};
-constexpr std::string_view kBodyKeys[] = {"blob", "color", "id", "name", "names"};
+constexpr std::string_view kBodyKeys[] = {"blob", "color", "id", "name", "names", "open"};
 
 class Reader {
 public:
@@ -234,6 +234,12 @@ Status readBodies(const Reader& r, const Value& props, bool strict, ImportProps&
             }
             b.names = *names;
         }
+        if (const Value* open = body.find("open")) { // B17: an STL mesh that is no closed solid
+            if (!open->isBool()) {
+                return r.error(at + ".open", "must be true or false");
+            }
+            b.open = open->asBool();
+        }
         for (const ImportBody& other : list) {
             if (other.id == b.id) {
                 return r.error(at + ".id", "is used by another body of this import");
@@ -437,6 +443,9 @@ std::string writeImportProps(const ImportProps& p)
                                {"name", text(b.name)}};
             if (b.names) {
                 body.push_back({"names", text(b.names->hex())});
+            }
+            if (b.open) {
+                body.push_back({"open", Value::boolean(true)}); // only when true: other props are written as before
             }
             bodies.push_back(Value::object(std::move(body)));
         }

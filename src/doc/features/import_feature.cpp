@@ -401,6 +401,20 @@ bool isMeshBody(const Body& body)
     }
 }
 
+bool isOpenMeshBody(const Body& body)
+{
+    if (!isMeshBody(body) || body.extraJson.find("\"open\"") == std::string::npos) {
+        return false;
+    }
+    try {
+        auto parsed = json::parse(body.extraJson);
+        const json::Value* open = parsed && parsed->isObject() ? parsed->find("open") : nullptr;
+        return open != nullptr && open->isBool() && open->asBool();
+    } catch (...) {
+        return false;
+    }
+}
+
 ImportCounters& importCounters()
 {
     static ImportCounters counters;
@@ -558,6 +572,8 @@ Result<PreparedImport> prepareImport(const ImportRequest& request, JobContext& c
             b.id = importedBodyId(request.feature, i);
             b.name = body.name.empty() ? "Body " + std::to_string(i + 1) : body.name;
             b.color = body.color;
+            // B17: an STL mesh that did not close into a solid stays a shell; it is marked so it is never stock.
+            b.open = *format == ImportFormat::Stl && body.shape.count(kernel::SubKind::Solid) == 0;
             auto stored = features::canonical(body.shape, b.name);
             if (!stored) {
                 return where(stored.error());

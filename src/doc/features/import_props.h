@@ -23,6 +23,9 @@ struct ImportBody {
     // T-084: the body's element map (naming::ElementMap::serialize bytes, by BLAKE3) when the import replaced an
     // earlier revision (feature.import.replace): the names rematchImported carried over. nullopt: nameImported.
     std::optional<Hash256> names;
+    // Feature gap B17: an STL mesh that did not close into a solid (a shell; "open": true, written only when true). Its
+    // Body is marked so (kOpenMeshBodyExtra) and cannot be a setup's stock.
+    bool open = false;
 };
 
 struct ImportProps {

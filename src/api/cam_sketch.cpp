@@ -182,6 +182,19 @@ Uuid ellipseCurveId(const Uuid& ellipse, int k)
     return derivedCurveId("raycad.cam.sketch.ellipse", ellipse, k);
 }
 
+std::map<Uuid, PieceOwner> pieceOwners(const sketch::Sketch& model)
+{
+    std::map<Uuid, PieceOwner> out;
+    for (const sketch::Entity& e : model.entities) {
+        const bool arc = std::holds_alternative<sketch::EllipseArc>(e.geom);
+        if (!arc && !std::holds_alternative<sketch::Ellipse>(e.geom))
+            continue;
+        for (int k = 0; k < kEllipsePieces; ++k)
+            out[ellipseCurveId(e.id.value, k)] = PieceOwner{e.id.value, !arc};
+    }
+    return out;
+}
+
 std::map<Uuid, Vec2> pointsOf(const sketch::Sketch& model)
 {
     std::set<Uuid> used;

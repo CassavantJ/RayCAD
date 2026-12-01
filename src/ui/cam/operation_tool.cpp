@@ -21,8 +21,6 @@
 #include <ray_api/feature_edit.h>
 #include <ray_api/sketch_edit.h>
 
-#include <ray/sketch.h>
-
 #include <QtCore/QCoreApplication>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
@@ -2566,17 +2564,7 @@ void OperationToolModel::loadSketchItems()
         const QString sketchId = idText(s.id.value);
         const auto curves = api::cam_sketch::curvesOf(*model);
         // An ellipse's or elliptical arc's pieces are one item (picked together); an arc chains by its ends.
-        std::map<Uuid, Uuid> pieceOf;
-        std::set<Uuid> arcs;
-        for (const sketch::Entity& en : model->entities) {
-            const bool arc = std::holds_alternative<sketch::EllipseArc>(en.geom);
-            if (arc || std::holds_alternative<sketch::Ellipse>(en.geom)) {
-                for (int k = 0; k < api::cam_sketch::kEllipsePieces; ++k)
-                    pieceOf[api::cam_sketch::ellipseCurveId(en.id.value, k)] = en.id.value;
-                if (arc)
-                    arcs.insert(en.id.value);
-            }
-        }
+        const std::map<Uuid, api::cam_sketch::PieceOwner> pieceOf = api::cam_sketch::pieceOwners(*model);
         std::map<Uuid, std::size_t> ellipseItem;
         for (const Uuid& e : s.curves) {
             const auto it = curves.find(e);
@@ -2588,8 +2576,8 @@ void OperationToolModel::loadSketchItems()
                 std::vector<Vec3> poly;
                 for (const Vec2& p : sampleSpline(c.pts))
                     poly.push_back(at(p));
-                const bool arc = arcs.count(piece->second) != 0;
-                if (const auto known = ellipseItem.find(piece->second); known != ellipseItem.end()) {
+                const bool arc = !piece->second.closed;
+                if (const auto known = ellipseItem.find(piece->second.entity); known != ellipseItem.end()) {
                     SketchItem& whole = sketchItems_[known->second];
                     whole.more << idText(e);
                     whole.poly.insert(whole.poly.end(), poly.begin() + 1, poly.end());
@@ -2607,7 +2595,7 @@ void OperationToolModel::loadSketchItems()
                     item.a = c.pts.front();
                     item.b = c.pts.back();
                 }
-                ellipseItem[piece->second] = sketchItems_.size();
+                ellipseItem[piece->second.entity] = sketchItems_.size();
                 sketchItems_.push_back(std::move(item));
                 continue;
             }
@@ -2820,17 +2808,7 @@ void OperationToolModel::pickSketchAt(QPointF at, bool chain)
         [self, serial, candidates, cam, at, chain](std::optional<render::PickHit> hit) {
             if (!self || serial != self->sketchPickSerial_ || !self->sketchPicking_)
                 return;
-            std::optional<double> hitDepth;
-            // Only the model's bodies hide sketch curves (not a stock preview or other overlays).
-            if (hit && self->scene_ && self->scene_->bodyIndexForItem(hit->item) >= 0) {
-                Vec3 fwd{cam.target.x - cam.eye.x, cam.target.y - cam.eye.y, cam.target.z - cam.eye.z};
-                const double fl = std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z);
-                if (fl > 0)
-                    hitDepth = ((hit->point.x - cam.eye.x) * fwd.x + (hit->point.y - cam.eye.y) * fwd.y +
-                                (hit->point.z - cam.eye.z) * fwd.z) /
-                               fl;
-            }
-            int index = camui::visibleSketchPick(candidates, hitDepth);
+            int index = camui::visibleSketchPick(candidates, self->bodyDepth(hit, cam));
             const QPointF d = at - self->hiddenOfferAt_;
             if (index < 0) {
                 if (self->hiddenOffer_ == candidates.front().index && std::hypot(d.x(), d.y()) < kSketchPickPx) {
@@ -2854,6 +2832,45 @@ void OperationToolModel::pickSketchAt(QPointF at, bool chain)
         });
 }
 
+// The depth along the view of a pick's point when it is on one of the model's bodies (only they hide sketch curves, not
+// a stock preview or other overlays).
+std::optional<double> OperationToolModel::bodyDepth(const std::optional<render::PickHit>& hit,
+                                                    const render::Camera& cam) const
+{
+    if (!hit || !scene_ || scene_->bodyIndexForItem(hit->item) < 0)
+        return std::nullopt;
+    const Vec3 fwd{cam.target.x - cam.eye.x, cam.target.y - cam.eye.y, cam.target.z - cam.eye.z};
+    const double fl = std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z);
+    if (!(fl > 0))
+        return std::nullopt;
+    return ((hit->point.x - cam.eye.x) * fwd.x + (hit->point.y - cam.eye.y) * fwd.y +
+            (hit->point.z - cam.eye.z) * fwd.z) /
+           fl;
+}
+
+// The pointer over the drawing: the curve a click there would take is marked (the same depth rule as a click); when
+// every curve within reach is behind the model none is, and the panel says a second click reaches it.
+void OperationToolModel::hoverSketchAt(QPointF at)
+{
+    auto* v = qobject_cast<ViewportItem*>(view_.data());
+    std::vector<camui::SketchCandidate> candidates = sketchCandidates(at.x(), at.y());
+    if (v == nullptr || candidates.empty() || v->viewport() == nullptr) {
+        ++sketchHoverSerial_;
+        setSketchHover(-1, -1);
+        return;
+    }
+    const render::Camera cam = v->camera();
+    QPointer<OperationToolModel> self(this);
+    const std::uint64_t serial = ++sketchHoverSerial_;
+    v->viewport()->pick(int(std::floor(at.x())), int(std::floor(at.y())), std::uint8_t(render::PickFilter::Faces),
+                        [self, serial, candidates, cam](std::optional<render::PickHit> hit) {
+                            if (!self || serial != self->sketchHoverSerial_ || !self->sketchPicking_)
+                                return;
+                            const int index = camui::visibleSketchPick(candidates, self->bodyDepth(hit, cam));
+                            self->setSketchHover(index, candidates.front().index);
+                        });
+}
+
 std::optional<QPointF> OperationToolModel::sketchItemPlace(int index) const
 {
     auto* v = qobject_cast<ViewportItem*>(view_.data());
@@ -2866,6 +2883,10 @@ QString OperationToolModel::sketchHoverText() const
 {
     if (!sketchNotice_.isEmpty())
         return sketchNotice_;
+    if (sketchHover_ < 0 && sketchHoverNearest_ >= 0 &&
+        static_cast<std::size_t>(sketchHoverNearest_) < sketchItems_.size())
+        return trs("%1 is behind the model: click it twice to pick it")
+            .arg(sketchItems_[static_cast<std::size_t>(sketchHoverNearest_)].text);
     if (sketchHover_ < 0 || static_cast<std::size_t>(sketchHover_) >= sketchItems_.size())
         return {};
     const SketchItem& item = sketchItems_[static_cast<std::size_t>(sketchHover_)];
@@ -2875,12 +2896,13 @@ QString OperationToolModel::sketchHoverText() const
                       : trs("%1: click to add it, Shift+click for its chain").arg(item.text);
 }
 
-void OperationToolModel::setSketchHover(int index)
+void OperationToolModel::setSketchHover(int index, int nearest)
 {
-    if (index == sketchHover_)
+    if (index == sketchHover_ && nearest == sketchHoverNearest_)
         return;
     sketchHover_ = index;
-    if (index != hiddenOffer_)
+    sketchHoverNearest_ = nearest;
+    if (nearest != hiddenOffer_)
         sketchNotice_.clear(); // the pointer moved on from the curve the notice was about
     if (view_) {
         if (index >= 0)
@@ -2902,12 +2924,12 @@ bool OperationToolModel::eventFilter(QObject* watched, QEvent* event)
     switch (event->type()) {
     case QEvent::HoverEnter:
     case QEvent::HoverMove: {
-        const QPointF p = static_cast<QHoverEvent*>(event)->position();
-        setSketchHover(sketchItemAt(p.x(), p.y()));
+        hoverSketchAt(static_cast<QHoverEvent*>(event)->position());
         break;
     }
     case QEvent::HoverLeave:
-        setSketchHover(-1);
+        ++sketchHoverSerial_;
+        setSketchHover(-1, -1);
         break;
     case QEvent::MouseButtonPress: {
         auto* m = static_cast<QMouseEvent*>(event);

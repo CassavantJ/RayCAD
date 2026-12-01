@@ -199,3 +199,58 @@ TEST_CASE("STL import props: the unit defaults to mm and STEP props are unchange
         R"({"sourceFile":"a.step","format":"step","stlUnits":"mm","fileHash":")" + hash + "\"}", true, "t"));
     CHECK(fx::formatFromPath("C:/parts/Bracket.STL") == ImportFormat::Stl);
 }
+
+TEST_CASE("an open STL mesh imports as a shell marked open, and cannot be a setup's stock", "[doc][import][stl][cam]")
+{
+    // The cube without its top: open.
+    std::string stl = cubeStl();
+    {
+        // The two top triangles are the third and fourth facets (cubeStl's order): drop them.
+        const auto nth = [&](const std::string& what, int n) {
+            std::size_t at = std::string::npos;
+            for (int k = 0; k <= n; ++k)
+                at = stl.find(what, at == std::string::npos ? 0 : at + 1);
+            return at;
+        };
+        const std::size_t from = nth("facet normal", 2);
+        const std::size_t to = nth("endfacet\n", 3) + std::string("endfacet\n").size();
+        stl.erase(from, to - from);
+    }
+    TempDir dir;
+    const std::string path = dir.file("open.stl");
+    write(path, stl);
+    Model m;
+    ImportRequest request;
+    request.feature = featureId(1);
+    request.path = path;
+    JobContext ctx;
+    auto prepared = prepareImport(request, ctx);
+    REQUIRE(prepared);
+    for (const auto& [hash, bytes] : prepared->objects)
+        REQUIRE(m.env.pool->put(bytes));
+    m.run(prepared->command);
+    REQUIRE(m.state->bodies.size() == 1);
+    const Body body = m.state->bodies.front();
+    CHECK(body.extraJson == R"({"mesh":true,"open":true})");
+    CHECK(fx::isMeshBody(body));
+    CHECK(fx::isOpenMeshBody(body));
+    CHECK_THAT(m.state->features.front().propsJson, ContainsSubstring(R"("open":true)"));
+    BuildResultPtr built = m.env.rebuild(m.state);
+    CHECK(built->bodies.at(body.id).shape.count(kernel::SubKind::Solid) == 0);
+    // As the stock of a setup with no part body: refused, saying why.
+    const Error refused = m.fails(Command{
+        "cam.setup.add",
+        R"({"id":"a1000000-0000-4000-8000-000000000001","name":"Plate","partBodies":[],"stock":{"type":"solid","body":")" +
+            body.id.value.toString() + R"("},"machine":"91000000-0000-4000-8000-000000000001"})",
+        ""});
+    CHECK_THAT(refused.message, ContainsSubstring("an open mesh (not a closed solid)"));
+    // The closed cube is no open mesh: its props have no "open".
+    write(path, cubeStl());
+    Model closed;
+    request.feature = featureId(2);
+    auto again = prepareImport(request, ctx);
+    REQUIRE(again);
+    closed.run(again->command);
+    CHECK_FALSE(fx::isOpenMeshBody(closed.state->bodies.front()));
+    CHECK_THAT(closed.state->features.front().propsJson, !ContainsSubstring("\"open\""));
+}

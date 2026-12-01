@@ -85,6 +85,16 @@ Result<DocStatePtr> applyReplace(const DocState& before, std::string_view argsJs
     auto next = std::make_shared<DocState>(before);
     const auto at = static_cast<std::size_t>(it - before.features.begin());
     next->features[at].propsJson = std::move(**propsJson);
+    // B17: an STL body that is (or is no longer) a closed solid is marked as the new file makes it.
+    if (props->format == ImportFormat::Stl) {
+        for (const ImportBody& imported : *props->bodies) {
+            for (Body& body : next->bodies) {
+                if (body.id == imported.id && features::isMeshBody(body))
+                    body.extraJson =
+                        std::string(imported.open ? features::kOpenMeshBodyExtra : features::kMeshBodyExtra);
+            }
+        }
+    }
     return DocStatePtr(std::move(next));
 }
 
@@ -413,6 +423,7 @@ Result<PreparedReplace> prepareReplaceImport(const DocState& state, const IObjec
             std::vector<std::byte> mapBytes = rematched.map.serialize();
             body.blob = features::objectHash(stored->bytes);
             body.names = features::objectHash(mapBytes);
+            body.open = *format == ImportFormat::Stl && stored->shape.count(kernel::SubKind::Solid) == 0;
             out.objects.emplace_back(body.blob, std::move(stored->bytes));
             out.objects.emplace_back(*body.names, std::move(mapBytes));
 

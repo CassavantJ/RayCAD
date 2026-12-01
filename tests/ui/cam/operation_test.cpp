@@ -3128,29 +3128,41 @@ TEST_CASE("the operation panel's sketch row: a whole sketch, then curves picked 
         REQUIRE(p);
         return view->mapToScene(*p);
     };
-    // The pointer over the first line: it is named, and a click takes it.
-    w.sendMouse(QEvent::MouseMove, placeOf(0), Qt::NoButton, Qt::NoButton);
-    QCoreApplication::processEvents();
-    INFO("hover: " << w.op()->sketchHoverText().toStdString());
-    CHECK(w.op()->sketchHoverText().contains(QStringLiteral("a line")));
-    CHECK(w.find(QStringLiteral("operationSketchHint"))->property("text").toString() == w.op()->sketchHoverText());
-    // Seen from above, the sketch (on the plate's bottom, Z 0) is behind the plate: the first click says so and takes
-    // nothing, a second click in the same place takes it.
     const auto look = [&](const char* view) {
         REQUIRE(w.view()->setStandardView(QString::fromLatin1(view)));
         w.view()->setCamera(w.view()->framed(w.view()->camera(), Box3{{0, 0, 0}, {40, 30, 10}}));
         w.settle();
     };
+    const auto hover = [&](QPointF at) {
+        w.sendMouse(QEvent::MouseMove, at + QPointF(2, 0), Qt::NoButton, Qt::NoButton);
+        w.sendMouse(QEvent::MouseMove, at, Qt::NoButton, Qt::NoButton);
+        QCoreApplication::processEvents();
+    };
+    const auto hint = [&] {
+        return w.find(QStringLiteral("operationSketchHint"))->property("text").toString();
+    };
+    // Seen from above, the sketch (on the plate's bottom, Z 0) is behind the plate: the pointer over a line marks
+    // nothing and says a click will not take it at once; the first click says so and takes nothing, a second click in
+    // the same place takes it.
     look("top");
+    hover(placeOf(0));
+    REQUIRE(QTest::qWaitFor(
+        [&] { return w.op()->sketchHoverText().contains(QStringLiteral("behind the model: click it twice")); }, 5000));
+    CHECK(hint() == w.op()->sketchHoverText());
     w.clickScene(placeOf(0));
-    REQUIRE(
-        QTest::qWaitFor([&] { return w.op()->sketchHoverText().contains(QStringLiteral("behind the model")); }, 5000));
+    REQUIRE(QTest::qWaitFor(
+        [&] { return w.op()->sketchHoverText().contains(QStringLiteral("behind the model: click again")); }, 5000));
     CHECK(w.op()->sketchPicks().isEmpty());
     w.clickScene(placeOf(0));
     REQUIRE(QTest::qWaitFor([&] { return w.op()->sketchPicks().size() == 1; }, 5000));
     CHECK(w.op()->sketchPicks().front().toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("1")));
-    // From below it is in front: one click takes it. Shift+click on the next: the rest of the chain.
+    // From below it is in front: the pointer over a line names it, and one click takes it. Shift+click on the next: the
+    // rest of the chain.
     look("bottom");
+    hover(placeOf(2));
+    REQUIRE(QTest::qWaitFor(
+        [&] { return w.op()->sketchHoverText().contains(QStringLiteral("a line: click to add it")); }, 5000));
+    CHECK(hint() == w.op()->sketchHoverText());
     const QPointF next = placeOf(1);
     for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
         QMouseEvent e(type, next, w.window()->mapToGlobal(next), Qt::LeftButton,
