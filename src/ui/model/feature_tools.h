@@ -114,6 +114,8 @@ class FeatureToolModel : public QObject {
     Q_PROPERTY(QVariantList seeds READ seeds NOTIFY optionsChanged)
     // Feature gap B9: the datum axes [{key: "datum:<id>", title}], for the axis and direction choices.
     Q_PROPERTY(QVariantList datumAxes READ datumAxes NOTIFY optionsChanged)
+    // Feature gap B9: what an extrude or revolve ends at ("A face", or what to select); "" when nothing is asked.
+    Q_PROPERTY(QString endPick READ endPick NOTIFY picksChanged)
     // What is picked: "2 of 3 regions", "All 4 points", "3 edges"; pickHint says what a click does.
     Q_PROPERTY(QString pickText READ pickText NOTIFY picksChanged)
     Q_PROPERTY(QString pickHint READ pickHint NOTIFY picksChanged)
@@ -159,6 +161,7 @@ public:
     QString threadNote() const;
     QVariantList seeds() const;
     QVariantList datumAxes() const;
+    QString endPick() const;
     QString pickText() const;
     QString pickHint() const;
     int pickCount() const;

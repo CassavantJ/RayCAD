@@ -225,6 +225,14 @@ PickSpec pickSpecOf(const QString& type, const QVariantMap& values)
     };
     if (blendType(type))
         return {true, false, false};
+    // Feature gap B9: the face or vertex an extrude or a revolve ends at.
+    if (type == QLatin1String("extrude") || type == QLatin1String("revolve")) {
+        if (is("extent", "up_to_face") || is("extent", "offset_from_face"))
+            return {false, true, true};
+        if (is("extent", "up_to_vertex"))
+            return PickSpec{false, false, true, true};
+        return {};
+    }
     if (type == QLatin1String("datum_plane")) {
         // Several picks at once are told apart by kind: the face is the base, the edge the axis (angle mode).
         PickSpec s;
@@ -810,7 +818,7 @@ void FeatureToolModel::open(const QString& type, std::optional<FeatureId> editId
                 storedRefs_.append(faceRef_);
             selection_->clear();
         }
-    } else if (gapType(type_) || datumMode(type_, values_)) {
+    } else if (gapType(type_) || datumMode(type_, values_) || sweepType(type_)) {
         if (selection_) {
             savedFilter_ = selection_->filterMask();
             filterSaved_ = true;
@@ -931,9 +939,13 @@ void FeatureToolModel::defaults()
         values_[QStringLiteral("distance")] = len;
         values_[QStringLiteral("symmetric")] = false;
         values_[QStringLiteral("draft")] = QString();
+        values_[QStringLiteral("offset")] = QString(); // feature gap B9
+        values_[QStringLiteral("distance2")] = QString();
     } else if (type_ == QLatin1String("revolve")) {
         values_[QStringLiteral("axis")] = QStringLiteral("x");
         values_[QStringLiteral("angle")] = QStringLiteral("360 deg");
+        values_[QStringLiteral("extent")] = QStringLiteral("angle"); // feature gap B9
+        values_[QStringLiteral("symmetric")] = false;
     } else if (type_ == QLatin1String("fillet")) {
         values_[QStringLiteral("radius")] = inch ? QStringLiteral("0.0625 in") : QStringLiteral("1 mm");
     } else if (type_ == QLatin1String("chamfer")) {
@@ -1083,8 +1095,13 @@ void FeatureToolModel::loadFeature(const doc::Feature& f)
             newBody_ = BodyId{Uuid::fromString(str("target").toStdString())};
     }
     if (type_ == QLatin1String("extrude")) {
-        values_[QStringLiteral("extent")] =
-            str("extent") == QLatin1String("through_all") ? QStringLiteral("through_all") : QStringLiteral("distance");
+        values_[QStringLiteral("extent")] = str("extent").isEmpty() ? QStringLiteral("distance") : str("extent");
+        faceRef_ = p.value(QStringLiteral("to")).toObject(); // feature gap B9
+        values_[QStringLiteral("offset")] =
+            p.contains(QStringLiteral("offset")) ? storedText(p.value(QStringLiteral("offset")), false) : QString();
+        values_[QStringLiteral("distance2")] = p.contains(QStringLiteral("distance2"))
+                                                   ? storedText(p.value(QStringLiteral("distance2")), false)
+                                                   : QString();
         if (p.contains(QStringLiteral("distance")))
             values_[QStringLiteral("distance")] = storedText(p.value(QStringLiteral("distance")), false);
         values_[QStringLiteral("symmetric")] = p.value(QStringLiteral("symmetric")).toBool();
@@ -1099,6 +1116,9 @@ void FeatureToolModel::loadFeature(const doc::Feature& f)
         values_[QStringLiteral("angle")] = p.contains(QStringLiteral("angle"))
                                                ? storedText(p.value(QStringLiteral("angle")), true)
                                                : QStringLiteral("360 deg");
+        values_[QStringLiteral("symmetric")] = p.value(QStringLiteral("symmetric")).toBool(); // feature gap B9
+        values_[QStringLiteral("extent")] = str("extent").isEmpty() ? QStringLiteral("angle") : str("extent");
+        faceRef_ = p.value(QStringLiteral("to")).toObject();
     } else if (blendType(type_)) {
         edges_ = p.value(QStringLiteral("edges")).toArray();
         const char* size = type_ == QLatin1String("fillet") ? "radius" : "distance";
@@ -1837,9 +1857,10 @@ void FeatureToolModel::setValue(const QString& key, const QVariant& value)
         loadSketch();
     } else if (key == QLatin1String("base") && value.toString() == QLatin1String("face")) {
         applyEdges();
-    } else if ((gapType(type_) || type_ == QLatin1String("datum_plane")) &&
-               (key == QLatin1String("plane") || key == QLatin1String("direction") || key == QLatin1String("axis") ||
-                key == QLatin1String("mode") || key == QLatin1String("base") || key == QLatin1String("base2"))) {
+    } else if (((gapType(type_) || type_ == QLatin1String("datum_plane")) &&
+                (key == QLatin1String("plane") || key == QLatin1String("direction") || key == QLatin1String("axis") ||
+                 key == QLatin1String("mode") || key == QLatin1String("base") || key == QLatin1String("base2"))) ||
+               (sweepType(type_) && key == QLatin1String("extent"))) {
         // What the view picks changed (a face for the plane, an edge for the direction...): the old picks go.
         ++edgeSerial_;
         edgesPending_ = false;
@@ -1950,10 +1971,27 @@ Result<std::string> FeatureToolModel::propsJson() const
                  values_.value(QStringLiteral("flip")).toBool() ? QStringLiteral("reverse") : QStringLiteral("normal"));
         if (type_ == QLatin1String("extrude")) {
             // Through all stores the extent (the length comes from the body at every rebuild), never a distance.
-            if (values_.value(QStringLiteral("extent")).toString() == QLatin1String("through_all"))
+            const QString extent = values_.value(QStringLiteral("extent")).toString();
+            if (extent == QLatin1String("through_all")) {
                 p.insert(QStringLiteral("extent"), QStringLiteral("through_all"));
-            else if (!setExpr(p, "distance", QStringLiteral("distance"), false))
-                return fail(trf("'distance' is empty: give a length"));
+            } else if (extent == QLatin1String("distance") || extent.isEmpty()) {
+                if (!setExpr(p, "distance", QStringLiteral("distance"), false))
+                    return fail(trf("'distance' is empty: give a length"));
+                if (!values_.value(QStringLiteral("symmetric")).toBool())
+                    setExpr(p, "distance2", QStringLiteral("distance2"), false); // feature gap B9: two directions
+            } else {
+                // Feature gap B9: up to a face, the next material, a vertex, or short of a face.
+                p.insert(QStringLiteral("extent"), extent);
+                if (extent != QLatin1String("up_to_next")) {
+                    if (faceRef_.isEmpty())
+                        return fail(extent == QLatin1String("up_to_vertex") ? trf("Select the vertex in the view")
+                                                                            : trf("Select the face in the view"));
+                    p.insert(QStringLiteral("to"), faceRef_);
+                }
+                if (extent == QLatin1String("offset_from_face") &&
+                    !setExpr(p, "offset", QStringLiteral("offset"), false))
+                    return fail(trf("'offset' is empty: give a length"));
+            }
             p.insert(QStringLiteral("symmetric"), values_.value(QStringLiteral("symmetric")).toBool());
             setExpr(p, "draft", QStringLiteral("draft"), true);
         } else {
@@ -1962,7 +2000,17 @@ Result<std::string> FeatureToolModel::propsJson() const
                 p.insert(QStringLiteral("axis"), QJsonObject{{QStringLiteral("entity"), axis.mid(5)}});
             else
                 p.insert(QStringLiteral("axis"), QJsonObject{{QStringLiteral("principal"), axis}});
-            setExpr(p, "angle", QStringLiteral("angle"), true);
+            // Feature gap B9: up to a face through the axis, or half the angle each side.
+            if (values_.value(QStringLiteral("extent")).toString() == QLatin1String("up_to_face")) {
+                if (faceRef_.isEmpty())
+                    return fail(trf("Select the face to turn up to in the view"));
+                p.insert(QStringLiteral("extent"), QStringLiteral("up_to_face"));
+                p.insert(QStringLiteral("to"), faceRef_);
+            } else {
+                setExpr(p, "angle", QStringLiteral("angle"), true);
+                if (values_.value(QStringLiteral("symmetric")).toBool())
+                    p.insert(QStringLiteral("symmetric"), true);
+            }
         }
     } else if (blendType(type_)) {
         if (edges_.isEmpty())
@@ -2350,14 +2398,14 @@ void FeatureToolModel::setStatus(const QString& status, const QString& message, 
 QString FeatureToolModel::fieldOfMessage(const QString& message) const
 {
     static const std::pair<const char*, const char*> fields[] = {
-        {"'distance'", "distance"},       {"'draft'", "draft"},       {"'angle'", "angle"},
-        {"'radius'", "radius"},           {"'depth'", "depth"},       {"'diameter'", "diameter"},
-        {"'offset'", "offset"},           {"'tipAngle'", "tipAngle"}, {"counterbore", "cboreDiameter"},
-        {"countersink", "csinkDiameter"}, {"'thread", "size"},        {"/props/distance", "distance"},
-        {"/props/radius", "radius"},      {"/props/angle", "angle"},  {"/props/depth", "depth"},
-        {"/props/diameter", "diameter"},  {"'extent'", "extent"},     {"'count2'", "count2"},
-        {"'spacing2'", "spacing2"},       {"'count'", "count"},       {"'spacing'", "spacing"},
-        {"'thickness'", "thickness"},
+        {"'distance'", "distance"},       {"'draft'", "draft"},         {"'angle'", "angle"},
+        {"'radius'", "radius"},           {"'depth'", "depth"},         {"'diameter'", "diameter"},
+        {"'offset'", "offset"},           {"'tipAngle'", "tipAngle"},   {"counterbore", "cboreDiameter"},
+        {"countersink", "csinkDiameter"}, {"'thread", "size"},          {"/props/distance", "distance"},
+        {"/props/radius", "radius"},      {"/props/angle", "angle"},    {"/props/depth", "depth"},
+        {"/props/diameter", "diameter"},  {"'extent'", "extent"},       {"'distance2'", "distance2"},
+        {"'count2'", "count2"},           {"'spacing2'", "spacing2"},   {"'count'", "count"},
+        {"'spacing'", "spacing"},         {"'thickness'", "thickness"},
     };
     for (const auto& [needle, key] : fields) {
         if (message.contains(QLatin1String(needle)))
@@ -2640,6 +2688,17 @@ QVariantList FeatureToolModel::planes() const
     return out;
 }
 
+QString FeatureToolModel::endPick() const
+{
+    if (!sweepType(type_) || !pickSpecOf(type_, values_).any())
+        return {};
+    if (faceRef_.isEmpty())
+        return pickSpecOf(type_, values_).vertex ? trf("Select the vertex in the view")
+                                                 : trf("Select the face in the view");
+    return faceRef_.value(QStringLiteral("kind")).toString() == QLatin1String("vertex") ? trf("A vertex")
+                                                                                        : trf("A face");
+}
+
 QVariantList FeatureToolModel::datumAxes() const
 {
     QVariantList out;
@@ -2677,7 +2736,7 @@ QVariantList FeatureToolModel::seeds() const
 
 void FeatureToolModel::updatePickFilter()
 {
-    if (!selection_ || !filterSaved_ || !(gapType(type_) || type_ == QLatin1String("datum_plane")))
+    if (!selection_ || !filterSaved_ || !(gapType(type_) || type_ == QLatin1String("datum_plane") || sweepType(type_)))
         return;
     const PickSpec spec = pickSpecOf(type_, values_);
     std::uint8_t mask = 0;
@@ -3047,8 +3106,8 @@ std::optional<Vec3> FeatureToolModel::handleBase(const QString& key, Vec3* dir) 
         return std::nullopt;
     if (type_ == QLatin1String("extrude") && key == QLatin1String("distance")) {
         if (!plane_ || regions_.empty() ||
-            values_.value(QStringLiteral("extent")).toString() == QLatin1String("through_all"))
-            return std::nullopt; // through all has no length to drag
+            values_.value(QStringLiteral("extent")).toString() != QLatin1String("distance"))
+            return std::nullopt; // through all and the "up to" extents have no length to drag
         // The centre of the picked regions' outlines (all regions when none is picked).
         Vec2 c{0, 0};
         int n = 0;

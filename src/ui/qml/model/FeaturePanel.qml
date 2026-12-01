@@ -288,13 +288,48 @@ Item {
                     label: qsTr("End")
                     choices: [
                         { value: "distance", text: qsTr("Distance") },
-                        { value: "through_all", text: qsTr("Through all") }
+                        { value: "through_all", text: qsTr("Through all") },
+                        { value: "up_to_face", text: qsTr("Up to face") },
+                        { value: "up_to_next", text: qsTr("Up to next") },
+                        { value: "up_to_vertex", text: qsTr("Up to vertex") },
+                        { value: "offset_from_face", text: qsTr("Offset from face") }
                     ]
                 }
+                // Feature gap B9: the face or vertex it ends at, picked in the view.
+                Row {
+                    objectName: "featureEndPick"
+                    visible: (root.type === "extrude" || root.type === "revolve") && FeatureTool.endPick !== ""
+                    spacing: Theme.spacingS
+                    Label {
+                        width: root.labelWidth
+                        anchors.verticalCenter: parent.verticalCenter
+                        secondary: true
+                        text: qsTr("Ends at")
+                    }
+                    Label {
+                        width: root.fieldWidth
+                        anchors.verticalCenter: parent.verticalCenter
+                        wrapMode: Text.Wrap
+                        text: FeatureTool.endPick
+                        Accessible.name: qsTr("Ends at: %1").arg(FeatureTool.endPick)
+                    }
+                }
                 FieldRow {
-                    visible: root.type === "extrude" && root.values["extent"] !== "through_all"
+                    visible: root.type === "extrude" && root.values["extent"] === "distance"
                     key: "distance"
                     label: qsTr("Distance")
+                }
+                FieldRow {
+                    visible: root.type === "extrude" && root.values["extent"] === "offset_from_face"
+                    key: "offset"
+                    label: qsTr("Offset")
+                }
+                FieldRow {
+                    visible: root.type === "extrude" && root.values["extent"] === "distance"
+                             && root.values["symmetric"] !== true
+                    key: "distance2"
+                    label: qsTr("Other side")
+                    placeholder: qsTr("none")
                 }
                 ChoiceRow {
                     visible: root.type === "revolve"
@@ -302,10 +337,25 @@ Item {
                     label: qsTr("Axis")
                     choices: root.type === "revolve" ? root.listChoices(FeatureTool.axes, "key", "title") : []
                 }
-                FieldRow {
+                ChoiceRow {
                     visible: root.type === "revolve"
+                    key: "extent"
+                    label: qsTr("End")
+                    choices: [
+                        { value: "angle", text: qsTr("Angle") },
+                        { value: "up_to_face", text: qsTr("Up to face") }
+                    ]
+                }
+                FieldRow {
+                    visible: root.type === "revolve" && root.values["extent"] !== "up_to_face"
                     key: "angle"
                     label: qsTr("Angle")
+                }
+                SwitchRow {
+                    visible: root.type === "revolve" && root.values["extent"] !== "up_to_face"
+                    key: "symmetric"
+                    text: qsTr("Mid-plane")
+                    toolTipText: qsTr("Half the angle to each side of the sketch")
                 }
                 SwitchRow {
                     visible: root.sweep || root.type === "hole"
@@ -315,6 +365,7 @@ Item {
                 SwitchRow {
                     readonly property bool through: root.values["extent"] === "through_all"
                     visible: root.type === "extrude"
+                             && (root.values["extent"] === "distance" || root.values["extent"] === "through_all")
                     key: "symmetric"
                     text: through ? qsTr("Both sides") : qsTr("Symmetric")
                     toolTipText: through ? qsTr("Through the whole body on both sides of the sketch")

@@ -196,3 +196,185 @@ TEST_CASE("an old datum plane (no mode) reads and builds as before", "[doc][b9]"
     // Flipped: the normal points to -x, so the new body is the part below x = 15.
     CHECK(volumeOf(*b, 'a') == Catch::Approx(15 * 20 * 10).epsilon(1e-6));
 }
+
+namespace {
+
+std::string ref(const BuildResult& b, char body, kernel::SubId sub)
+{
+    return refJson(refTo(b, body, sub));
+}
+
+kernel::SubId planarFaceAt(const BuildResult& b, char body, const std::function<bool(const kernel::SurfaceInfo&)>& p)
+{
+    const auto face = findFace(bodyOf(b, body).shape, [&](const kernel::SurfaceInfo& s) {
+        return s.type == kernel::SurfaceType::Plane && p(s);
+    });
+    REQUIRE(face);
+    return *face;
+}
+
+// Block 'b' (z 0..10) and a plate 'c' above it (z 20..25), with a datum at z = 10 (4) and one at z = 20 (5).
+void blockAndPlate(Model& m)
+{
+    block(m);
+    m.run(addFeature("datum_plane", 4, R"({"base":{"principal":"xy"},"offset":10})"));
+    m.run(addFeature("datum_plane", 5, R"({"base":{"principal":"xy"},"offset":20})"));
+    m.run(addFeature("sketch", 6, sketchProps(datum(5), SketchJson().rect(1, 0, 0, 40, 20))));
+    m.run(addFeature("extrude", 7, extrudeProps(6, "5", "new", 'c')));
+    m.run(addFeature("sketch", 8, sketchProps(datum(4), SketchJson().circleAt(1, 20, 10, 3))));
+}
+
+std::string bossProps(const std::string& extent)
+{
+    return R"({"sketch":")" + uuid('f', 8) + R"(","operation":"join","target":")" + uuid('b', 1) + R"(",)" + extent +
+           "}";
+}
+
+const double kBoss = kPi * 9; // the boss's section
+
+} // namespace
+
+TEST_CASE("extrude up to a face, short of it, and up to a vertex", "[doc][b9][extent]")
+{
+    Model m;
+    blockAndPlate(m);
+    const BuildResultPtr before = m.build();
+    const std::string under = ref(
+        *before, 'c', planarFaceAt(*before, 'c', [](const kernel::SurfaceInfo& s) { return near(s.centroid.z, 20); }));
+    SECTION("up to face")
+    {
+        m.run(addFeature("extrude", 9, bossProps(R"("extent":"up_to_face","to":)" + under)));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 9).status == FeatureStatus::Ok);
+        CHECK(volumeOf(*b, 'b') == Catch::Approx(40 * 20 * 10 + kBoss * 10).epsilon(1e-6));
+    }
+    SECTION("offset from face")
+    {
+        m.run(addFeature("extrude", 9, bossProps(R"("extent":"offset_from_face","offset":2,"to":)" + under)));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 9).status == FeatureStatus::Ok);
+        CHECK(volumeOf(*b, 'b') == Catch::Approx(40 * 20 * 10 + kBoss * 8).epsilon(1e-6));
+    }
+    SECTION("up to vertex")
+    {
+        const auto corner = [&] {
+            const kernel::Shape& c = bodyOf(*before, 'c').shape;
+            for (std::uint32_t i = 0; i < c.count(kernel::SubKind::Vertex); ++i) {
+                auto p = kernel::vertexPoint(c, kernel::SubId{kernel::SubKind::Vertex, i});
+                if (p && near(p->z, 20)) {
+                    return kernel::SubId{kernel::SubKind::Vertex, i};
+                }
+            }
+            FAIL_CHECK("no vertex at z = 20");
+            return kernel::SubId{};
+        }();
+        m.run(addFeature("extrude", 9, bossProps(R"("extent":"up_to_vertex","to":)" + ref(*before, 'c', corner))));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 9).status == FeatureStatus::Ok);
+        CHECK(volumeOf(*b, 'b') == Catch::Approx(40 * 20 * 10 + kBoss * 10).epsilon(1e-6));
+    }
+}
+
+TEST_CASE("extrude up to next, and two directions", "[doc][b9][extent]")
+{
+    Model m;
+    blockAndPlate(m);
+    SECTION("a cut from above the block goes through its first run of material")
+    {
+        m.run(addFeature("sketch", 10, sketchProps(datum(5), SketchJson().circleAt(1, 20, 10, 3))));
+        m.run(addFeature("extrude", 11,
+                         R"({"sketch":")" + uuid('f', 10) + R"(","operation":"cut","target":")" + uuid('b', 1) +
+                             R"(","direction":"reverse","extent":"up_to_next"})"));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 11).status == FeatureStatus::Ok);
+        CHECK(volumeOf(*b, 'b') == Catch::Approx(40 * 20 * 10 - kBoss * 10).epsilon(1e-6));
+    }
+    SECTION("a join with nothing of its body in the way says so")
+    {
+        m.run(addFeature("extrude", 9, bossProps(R"("extent":"up_to_next")")));
+        const BuildResultPtr b = m.build();
+        CHECK(report(*b, 9).status == FeatureStatus::Failed);
+        CHECK(report(*b, 9).message.find("nothing in the way") != std::string::npos);
+    }
+    SECTION("two directions")
+    {
+        m.run(addFeature("extrude", 9,
+                         R"({"sketch":")" + uuid('f', 8) + R"(","operation":"new","target":")" + uuid('d', 1) +
+                             R"(","distance":5,"distance2":3})"));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 9).status == FeatureStatus::Ok);
+        const Box3 box = kernel::bounds(bodyOf(*b, 'd').shape);
+        CHECK(box.min.z == Catch::Approx(7).margin(1e-6));
+        CHECK(box.max.z == Catch::Approx(15).margin(1e-6));
+    }
+}
+
+TEST_CASE("extrude up to a face at an angle", "[doc][b9][extent]")
+{
+    Model m;
+    // A wedge 'c': the triangle (0, 20), (40, 40), (0, 40) in X and Z, 30 deep across Y; its sloped face faces down.
+    m.run(addFeature(
+        "sketch", 2,
+        sketchProps(
+            R"({"principal":"xz"})",
+            SketchJson().point(1, 0, 20).point(2, 40, 40).point(3, 0, 40).line(4, 1, 2).line(5, 2, 3).line(6, 3, 1))));
+    m.run(addFeature("extrude", 3, extrudeProps(2, "30", "new", 'c', R"(,"symmetric":true)")));
+    const BuildResultPtr before = m.build();
+    INFO(reports(*before));
+    const std::string slope = ref(*before, 'c', planarFaceAt(*before, 'c', [](const kernel::SurfaceInfo& s) {
+        return near(s.centroid.x, 20, 1e-3) && near(s.centroid.z, 30, 1e-3);
+    }));
+    m.run(addFeature("sketch", 4, sketchProps(R"({"principal":"xy"})", SketchJson().circleAt(1, 20, 0, 3))));
+    m.run(addFeature("extrude", 5,
+                     R"({"sketch":")" + uuid('f', 4) + R"(","operation":"new","target":")" + uuid('d', 1) +
+                         R"(","extent":"up_to_face","to":)" + slope + "}"));
+    const BuildResultPtr b = m.build();
+    INFO(reports(*b));
+    REQUIRE(report(*b, 5).status == FeatureStatus::Ok);
+    // Up to z = 20 + x / 2 over the disc about x = 20: its mean height, 30.
+    CHECK(volumeOf(*b, 'd') == Catch::Approx(kBoss * 30).epsilon(1e-6));
+}
+
+TEST_CASE("revolve mid-plane and up to a face", "[doc][b9][extent]")
+{
+    Model m;
+    // A 10 x 10 square from x = 10 to 20 on the XZ plane, turned about Z.
+    m.run(addFeature("sketch", 2, sketchProps(R"({"principal":"xz"})", SketchJson().rect(1, 10, 0, 20, 10))));
+    const std::string revolve = R"({"sketch":")" + uuid('f', 2) +
+                                R"(","axis":{"principal":"z"},"operation":"new",)"
+                                R"("target":")" +
+                                uuid('b', 1) + "\"";
+    const double ring = kPi * (400 - 100) * 10; // the full turn
+    SECTION("mid-plane: 90 degrees, half each side")
+    {
+        m.run(addFeature("revolve", 3, revolve + R"(,"angle":"90 deg","symmetric":true})"));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 3).status == FeatureStatus::Ok);
+        CHECK(volumeOf(*b, 'b') == Catch::Approx(ring / 4).epsilon(1e-6));
+        // Symmetric about the sketch plane (XZ): as far to -Y as to +Y.
+        const Box3 box = kernel::bounds(bodyOf(*b, 'b').shape);
+        CHECK(box.min.y == Catch::Approx(-box.max.y).margin(1e-6));
+    }
+    SECTION("up to a face through the axis")
+    {
+        // A plate 'c' on the YZ plane (x = 0 face holds the Z axis), reaching along +Y.
+        m.run(addFeature("sketch", 4, sketchProps(R"({"principal":"yz"})", SketchJson().rect(1, 5, 0, 30, 10))));
+        m.run(addFeature("extrude", 5, extrudeProps(4, "2", "new", 'c')));
+        const BuildResultPtr before = m.build();
+        const std::string face =
+            ref(*before, 'c',
+                planarFaceAt(*before, 'c', [](const kernel::SurfaceInfo& s) { return near(s.centroid.x, 0, 1e-6); }));
+        m.run(addFeature("revolve", 6, revolve + R"(,"extent":"up_to_face","to":)" + face + "}"));
+        const BuildResultPtr b = m.build();
+        INFO(reports(*b));
+        REQUIRE(report(*b, 6).status == FeatureStatus::Ok);
+        // From the +X side of the XZ plane to the +Y half of the YZ plane: a quarter turn.
+        CHECK(volumeOf(*b, 'b') == Catch::Approx(ring / 4).epsilon(1e-6));
+    }
+}
