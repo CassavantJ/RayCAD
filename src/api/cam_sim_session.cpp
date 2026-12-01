@@ -490,6 +490,35 @@ Frame SimSession::frameNow(const MeshAsk& ask)
     return f;
 }
 
+// ---------- Moves as the control runs them, and the toolpath's ----------
+std::uint32_t RunResult::toolpathMove(std::size_t op, std::uint32_t move) const
+{
+    if (op < sourceMove.size() && move < sourceMove[op].size())
+        return sourceMove[op][move];
+    return move;
+}
+
+std::optional<std::uint32_t> RunResult::lastRunMove(std::size_t op, std::uint32_t move) const
+{
+    if (op >= sourceMove.size() || sourceMove[op].empty()) {
+        if (op < timeline.ops.size() && move >= timeline.ops[op].moves())
+            return std::nullopt;
+        return move;
+    }
+    const std::vector<std::uint32_t>& s = sourceMove[op];
+    for (std::size_t k = s.size(); k-- > 0;)
+        if (s[k] == move)
+            return static_cast<std::uint32_t>(k);
+    return std::nullopt;
+}
+
+std::uint32_t RunResult::toolpathMoves(std::size_t op) const
+{
+    if (op < sourceMove.size() && !sourceMove[op].empty())
+        return sourceMove[op].back() + 1;
+    return op < timeline.ops.size() ? static_cast<std::uint32_t>(timeline.ops[op].moves()) : 0;
+}
+
 Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, JobContext& ctx)
 {
     try {
@@ -502,6 +531,9 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
         ProgramOptions po;
         po.startStock = request.startStock.get();
         po.parts = true; // gap 6: every part of the setup
+        // Cutter compensation in the control moves the tool as the control would (the moves added at corners are
+        // mapped back to the toolpath's through RunResult::sourceMove).
+        po.controlCompensation = true;
         Progress building = ctx.progress.sub(0.1);
         building.set(0, "Preparing the program");
         JobContext buildCtx{ctx.cancel, building};
@@ -572,7 +604,9 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
                 const int number = asked && i < request.toolNumbers.size() ? request.toolNumbers[i]
                                    : program.ops[i] != nullptr             ? program.ops[i]->tool.toolNumber
                                                                            : 0;
-                ops.push_back({program.toolpaths[i].get(), number});
+                // The toolpath as given: the CAM tree's estimate is made of it.
+                const auto& given = i < data->programmed.size() ? data->programmed[i] : program.toolpaths[i];
+                ops.push_back({given.get(), number});
             }
             estimate = cam::estimateCycleTime(ops, *program.machine);
         }
@@ -594,6 +628,7 @@ Result<std::shared_ptr<RunResult>> SimSession::run(const RunRequest& request, Jo
             out->inputs.push_back(program.toolpaths[i] ? program.toolpaths[i]->inputHash : Hash256{});
         }
         out->tools = program.tools;
+        out->sourceMove = data->sourceMove;
         out->modelFromWcs = program.modelFromWcs;
         // The toolpaths to draw, as the CAM workspace draws them (cam_operation::backplot's parameters).
         for (const auto& path : program.toolpaths) {

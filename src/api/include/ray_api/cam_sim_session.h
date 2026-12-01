@@ -163,6 +163,17 @@ struct RunResult {
     std::vector<std::string> opNames;  // parallel
     std::vector<Hash256> inputs;       // their toolpaths' input hashes (what the run was made of)
     std::vector<sim::ToolShape> tools; // parallel: the tool glyph of each
+    // Parallel (cam_sim.h SimProgramData::sourceMove): the run simulates cutter compensation done by the control, which
+    // adds moves at corners, so the timeline, the events and the backplots count the moves as the control runs them;
+    // for each of them, the toolpath's own move (empty: the same). The posted program's lines and the CAM tree count
+    // the toolpath's moves: toolpathMove and lastRunMove go between the two.
+    std::vector<std::vector<std::uint32_t>> sourceMove;
+    // The toolpath's move that run move `move` of operation `op` (index into ops) comes from.
+    std::uint32_t toolpathMove(std::size_t op, std::uint32_t move) const;
+    // The last run move of operation `op` that comes from the toolpath's move `move` (nullopt: none).
+    std::optional<std::uint32_t> lastRunMove(std::size_t op, std::uint32_t move) const;
+    // How many moves the toolpath of operation `op` has (the run's count when nothing was added).
+    std::uint32_t toolpathMoves(std::size_t op) const;
     // Parallel: each toolpath's backplot in the model frame, made as the CAM workspace's (api::cam_operation::backplot:
     // sim::buildBackplot with modelFromWcs and the setup's machine, arcs within 0.01 mm), for the Simulate workspace to
     // draw with IViewport::addBackplot (added after T-074). Null for an operation without a toolpath.
