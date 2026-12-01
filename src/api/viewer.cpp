@@ -43,6 +43,11 @@ bool isIges(std::string_view path)
     return ext == "iges" || ext == "igs";
 }
 
+bool isStl(std::string_view path)
+{
+    return lowerExtension(path) == "stl";
+}
+
 double distance(Vec3 a, Vec3 b)
 {
     const double dx = a.x - b.x;
@@ -58,17 +63,20 @@ constexpr double kImportShare = 0.92; // of the job's progress; naming takes the
 
 bool isImportable(std::string_view path)
 {
-    return isStep(path) || isIges(path);
+    return isStep(path) || isIges(path) || isStl(path);
 }
 
 Result<ImportedModel> importModel(const std::string& utf8Path, JobContext& ctx)
 {
     if (!isImportable(utf8Path))
-        return tl::unexpected(Error{ErrorCode::InvalidArgument, "Only STEP and IGES files can be opened here.", {}});
+        return tl::unexpected(
+            Error{ErrorCode::InvalidArgument, "Only STEP, IGES and STL files can be opened here.", {}});
     JobContext importCtx{ctx.cancel, ctx.progress.sub(kImportShare)};
     const kernel::ImportOptions options;
-    Result<kernel::ImportResult> imported = isStep(utf8Path) ? kernel::importStep(utf8Path, options, importCtx)
-                                                             : kernel::importIges(utf8Path, options, importCtx);
+    // An STL file has no units: the viewer reads it in millimetres (feature gap B17).
+    Result<kernel::ImportResult> imported = isStep(utf8Path)  ? kernel::importStep(utf8Path, options, importCtx)
+                                            : isStl(utf8Path) ? kernel::importStl(utf8Path, 1.0, importCtx)
+                                                              : kernel::importIges(utf8Path, options, importCtx);
     if (!imported)
         return tl::unexpected(imported.error());
     if (auto ok = ctx.cancel.check(); !ok)

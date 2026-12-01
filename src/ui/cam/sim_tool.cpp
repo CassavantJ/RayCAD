@@ -1913,10 +1913,15 @@ void SimToolModel::followCompare(bool stoodStill)
         compareTimer_.stop();
         return;
     }
-    if (comparedAt_) {
+    // Bands of another place, or a comparison under way for a place the playhead has left: they go.
+    const bool leftBehind =
+        compareJob_.valid() && compareAskedAt_ && !samePlace(result_->timeline, *compareAskedAt_, position_);
+    if (comparedAt_ || leftBehind) {
+        comparesCancelled_ += leftBehind ? 1 : 0;
         ++compareSerial_;
         compareJob_.cancel();
         compareJob_ = {};
+        compareAskedAt_.reset();
         removeCompareItems();
         compareText_ = trs("Compares when the playhead stops");
         stockShownKnown_ = false;
@@ -1986,6 +1991,7 @@ void SimToolModel::setCompareOn(bool on)
         ++compareSerial_;
         compareJob_.cancel();
         compareJob_ = {};
+        compareAskedAt_.reset();
         compareTimer_.stop();
         if (probing_ && view_)
             view_->unsetCursor();
@@ -2038,6 +2044,8 @@ void SimToolModel::refreshCompare()
     IJobSystem* jobs = scene_ ? scene_->jobs() : nullptr;
     if (jobs == nullptr)
         return;
+    compareAskedAt_ = position_;
+    ++comparesStarted_;
     const double tol = compareTolerance_;
     const double clamp = std::max(2.0, 20 * tol); // values past it read "at least"
     std::shared_ptr<cs::SimSession> session = sim_;
@@ -2056,6 +2064,7 @@ void SimToolModel::refreshCompare()
         if (!self || serial != self->compareSerial_)
             return;
         self->compareJob_ = {};
+        self->compareAskedAt_.reset();
         self->removeCompareItems();
         if (!r) {
             self->compareText_ = r.error().code == ErrorCode::Cancelled

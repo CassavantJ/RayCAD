@@ -108,7 +108,7 @@ Repository paths are relative to the root.
 | Cosmetic or modelled threads | Y (cosmetic) | Y (both) | NC | Partial: spec stored; thread not modelled; no thread display found | `hole_feature.h` |
 | Shell, draft | Y | Y | NC-b | Absent. Deliberately v1.x. A draft angle exists on extrude only. | `PLAN.md` 0.2 row 3 |
 | Linear and circular pattern, mirror feature | Y | Y | NC | Absent. Deliberately v1.x. | `PLAN.md` 0.2 row 3, 12 |
-| Rib, loft, sweep | Y | Y | NC-b | Absent. Not planned; surfacing is a brief non-goal. | `BRIEF.md` |
+| Rib, loft, sweep | Y | Y | NC-b | Being built: solid rib, sweep along a path and loft between sections (join, cut, intersect, new body). These are solid features, not surfacing; the brief's non-goal is industrial-design surfacing only, and the owner asked for them. | `BRIEF.md` (non-goals), `src/doc/features/sweep_features.h` |
 | Datum planes | Y | Y | NC | Partial: offset from a principal plane, datum or face, with flip. No angled, three-point or mid-plane planes; no datum axes or points. | `src/doc/features/datum_plane_feature.h` |
 | Parameters and expressions | Y | NC-b | N-b | Present: parameter table, expressions in dimensions, features and operation fields | `model.parameters`, `src/doc/expr.cpp`, `docs/operation_types.md` |
 | Configurations or design tables | Y | NC-b | N-b | Absent. Deliberately v2. | `BRIEF.md` CAD table |

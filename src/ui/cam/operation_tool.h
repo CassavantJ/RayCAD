@@ -123,8 +123,10 @@ class OperationToolModel : public QObject {
     Q_PROPERTY(QVariantList sketchChoices READ sketchChoices NOTIFY picksChanged)
     Q_PROPERTY(QVariantList sketchPicks READ sketchPicks NOTIFY picksChanged)
     // Gap B7: clicking sketch curves and points in the view. While on, the document's sketches are drawn; a click on a
-    // drawn curve (within kSketchPickPx of it; the nearest wins) or a point adds it or takes it away
-    // (toggleSketchItem), with Shift every curve joined to it end to end, and the curve under the pointer is drawn
+    // drawn curve (within kSketchPickPx of it; the nearest the model does not hide wins, camui::visibleSketchPick; when
+    // all are behind the model a second click in the same place takes the nearest, sketchHoverText saying so) or a
+    // point adds it or takes it away (toggleSketchItem), with Shift every curve joined to it end to end, and the curve
+    // under the pointer is drawn
     // stronger (sketchHoverText names it). Markers in view coordinates [{index, x, y, picked, point, text}] are the
     // fallback where a click on the drawing cannot reach: every point, and every curve shorter than kSketchMarkerPx on
     // screen.
@@ -421,6 +423,13 @@ private:
     int sketchHover_ = -1;
     bool sketchPressed_ = false;
     QPointF sketchPressAt_;
+    // A click whose curves within reach were all behind the model: the nearest, where, and what the panel says.
+    int hiddenOffer_ = -1;
+    QPointF hiddenOfferAt_;
+    QString sketchNotice_;
+    std::uint64_t sketchPickSerial_ = 0;
+    std::vector<camui::SketchCandidate> sketchCandidates(double x, double y) const;
+    void pickSketchAt(QPointF at, bool chain);
     void setSketchHover(int index);
     bool eventFilter(QObject* watched, QEvent* event) override;
     void loadSketchItems();

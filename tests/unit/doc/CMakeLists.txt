@@ -20,6 +20,7 @@ add_executable(ray_doc_tests
     rebuild_reuse_test.cpp
     rebuild_test.cpp
     sketch_stability_test.cpp
+    sweep_features_test.cpp # rib, sweep and loft
     sketch_tool_commands_test.cpp
     sketch_dimension_commands_test.cpp
     sketch_origin_test.cpp
@@ -27,6 +28,7 @@ add_executable(ray_doc_tests
     sketch_ellipse_test.cpp # feature gap A3
     sketch_solved_store_test.cpp
     state_test.cpp
+    stl_import_test.cpp # feature gap B17: STL as a reference mesh body
     transform_body_test.cpp # T-077
 )
 # The rebuild tests use kernel shapes and element maps directly (PLAN.md 1.1 lets doc depend on kernel and naming).

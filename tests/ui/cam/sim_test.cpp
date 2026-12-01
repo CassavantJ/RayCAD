@@ -877,6 +877,23 @@ TEST_CASE("as machined against the design: colour bands, the summary and a probe
     CHECK(s->positionSec() < s->totalSec() * 0.6);
     CHECK(s->compareText().contains(QStringLiteral(" of ")));
     CHECK(s->compareItems()[2] != 0);
+    // A comparison the playhead leaves while it runs is cancelled, and the bands end up of where the playhead is.
+    s->scrubTo(0.25);
+    w.simIdle();
+    REQUIRE(QTest::qWaitFor([&] { return s->compareBusy(); }, 5000));
+    const bool busy = s->compareBusy();
+    const int cancelledBefore = s->comparesCancelled();
+    s->scrubTo(0.75);
+    w.simIdle();
+    if (busy && s->comparesCancelled() == cancelledBefore)
+        WARN("the comparison at 0.25 ended before the frame at 0.75 came: no cancel to see");
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            return !s->compareBusy() && s->comparedAt() &&
+                   s->result()->timeline.secondsAt(*s->comparedAt()) == Catch::Approx(s->positionSec());
+        },
+        kTimeoutMs));
+    CHECK(s->positionSec() > s->totalSec() * 0.6);
     // Off: the bands go, the stock is back.
     s->setCompareOn(false);
     CHECK(s->compareItems()[2] == 0);

@@ -4,14 +4,15 @@
 // Building, per body (in parallel through IJobSystem::parallelChunks when the rebuilder offers a job system; the
 // result is assembled in body order, so it never depends on the worker count):
 //   restore:  RebuildContext::blob(blob) -> verify BLAKE3 -> kernel::deserialize -> the body's names;
-//   re-import (no stored bodies, or a stored object is missing): hashFile == fileHash -> kernel::importStep or
-//             importIges -> the body's names.
+//   re-import (no stored bodies, or a stored object is missing): hashFile == fileHash -> kernel::importStep,
+//             importIges or importStl (in the props' stlUnits) -> the body's names.
 // The body's names (T-084): the element map stored with the body ("names", written by feature.import.replace) when it
 // can be read and fits the shape, else naming::nameImported (with a warning when stored names could not be used).
 #include "import_feature.h"
 
 #include "import_props.h"
 
+#include "../json.h"
 #include "../rebuild.h"
 
 #include <ray/naming.h>
@@ -113,10 +114,17 @@ Result<Canonical> canonical(const kernel::Shape& shape, const std::string& body)
 }
 
 Result<kernel::ImportResult> importFile(const std::string& path, ImportFormat format,
-                                        const kernel::ImportOptions& options, JobContext& ctx)
+                                        const kernel::ImportOptions& options, UnitSystem stlUnits, JobContext& ctx)
 {
-    return format == ImportFormat::Iges ? kernel::importIges(path, options, ctx)
-                                        : kernel::importStep(path, options, ctx);
+    switch (format) {
+    case ImportFormat::Iges:
+        return kernel::importIges(path, options, ctx);
+    case ImportFormat::Stl:
+        return kernel::importStl(path, stlUnits == UnitSystem::Inch ? 25.4 : 1.0, ctx);
+    case ImportFormat::Step:
+        break;
+    }
+    return kernel::importStep(path, options, ctx);
 }
 
 // The bodies from their stored BREP objects. NotFound if an object is missing (the caller then tries the file).
@@ -188,7 +196,8 @@ Result<FeatureOutput> reimport(const Feature& feature, const ImportProps& props,
         return explain(Error{ErrorCode::IoError, "its contents have changed since it was imported.", {}});
     }
     JobContext importCtx{ctx.job.cancel, ctx.job.progress.sub(0.85)};
-    auto imported = importFile(path, props.format, props.options, importCtx);
+    auto imported =
+        importFile(path, props.format, props.options, props.stlUnits.value_or(UnitSystem::Metric), importCtx);
     if (!imported) {
         return explain(imported.error());
     }
@@ -249,7 +258,7 @@ Result<FeatureOutput> reimport(const Feature& feature, const ImportProps& props,
 constexpr std::string_view kPropsSchema =
     R"({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object",)"
     R"("required":["sourceFile","format","fileHash"],"properties":{)"
-    R"("sourceFile":{"type":"string","minLength":1},"format":{"enum":["step","iges"]},)"
+    R"("sourceFile":{"type":"string","minLength":1},"format":{"enum":["step","iges","stl"]},)"
     R"("fileHash":{"type":"string","pattern":"^[0-9a-f]{64}$"},)"
     R"("options":{"type":"object","additionalProperties":false,"properties":{)"
     R"("heal":{"enum":["none","reader","full"]},"sew":{"type":"boolean"},)"
@@ -261,7 +270,7 @@ constexpr std::string_view kPropsSchema =
     R"("name":{"type":"string","minLength":1},)"
     R"("color":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number","minimum":0,"maximum":1}},)"
     R"("blob":{"type":"string","pattern":"^[0-9a-f]{64}$"},"names":{"type":"string","pattern":"^[0-9a-f]{64}$"}}}},)"
-    R"("warnings":{"type":"array","items":{"type":"string"}}}})";
+    R"("warnings":{"type":"array","items":{"type":"string"}},"stlUnits":{"enum":["mm","inch"]}}})";
 
 class ImportFeatureType final : public IFeatureType, public detail::BodyDeclaration {
 public:
@@ -314,9 +323,10 @@ public:
 } // namespace
 
 Result<kernel::ImportResult> importSourceFile(const std::string& path, ImportFormat format,
-                                              const kernel::ImportOptions& options, JobContext& ctx)
+                                              const kernel::ImportOptions& options, JobContext& ctx,
+                                              UnitSystem stlUnits)
 {
-    return importFile(path, format, options, ctx);
+    return importFile(path, format, options, stlUnits, ctx);
 }
 
 Result<StoredBody> storedForm(const kernel::Shape& shape, const std::string& bodyName)
@@ -372,6 +382,23 @@ Result<naming::ElementMap> importedBodyMap(const FeatureId& feature, const kerne
                   "); its faces were named afresh, and references to it may need review.";
     }
     return nameBody(feature, shape, body.name);
+}
+
+bool isMeshBody(const Body& body)
+{
+    if (body.extraJson.find("\"mesh\"") == std::string::npos) {
+        return false;
+    }
+    try {
+        auto parsed = json::parse(body.extraJson);
+        if (!parsed || !parsed->isObject()) {
+            return false;
+        }
+        const json::Value* mesh = parsed->find("mesh");
+        return mesh != nullptr && mesh->isBool() && mesh->asBool();
+    } catch (...) {
+        return false;
+    }
 }
 
 ImportCounters& importCounters()
@@ -476,7 +503,8 @@ Result<PreparedImport> prepareImport(const ImportRequest& request, JobContext& c
             request.format ? request.format : features::formatFromPath(request.path);
         if (!format) {
             return failure(ErrorCode::InvalidArgument,
-                           "Import: '" + fileName + "' is not a STEP (.step, .stp) or IGES (.iges, .igs) file.");
+                           "Import: '" + fileName +
+                               "' is not a STEP (.step, .stp), IGES (.iges, .igs) or STL (.stl) file.");
         }
         auto where = [&](const Error& e) {
             return failure(e.code, "Cannot import '" + fileName + "': " + e.message);
@@ -487,7 +515,11 @@ Result<PreparedImport> prepareImport(const ImportRequest& request, JobContext& c
             return where(before.error());
         }
         JobContext importCtx{ctx.cancel, ctx.progress.sub(0.84)};
-        auto imported = features::importFile(request.path, *format, request.options, importCtx);
+        if (*format == ImportFormat::Stl && request.stlUnits != UnitSystem::Metric &&
+            request.stlUnits != UnitSystem::Inch) {
+            return failure(ErrorCode::InvalidArgument, "Import: the units of an STL file are millimetres or inches.");
+        }
+        auto imported = features::importFile(request.path, *format, request.options, request.stlUnits, importCtx);
         if (!imported) {
             return where(imported.error());
         }
@@ -510,6 +542,9 @@ Result<PreparedImport> prepareImport(const ImportRequest& request, JobContext& c
         props.options = request.options;
         props.role = request.role;
         props.sourceUnits = imported->sourceUnits;
+        if (*format == ImportFormat::Stl) {
+            props.stlUnits = request.stlUnits;
+        }
         props.warnings = imported->warnings;
         PreparedImport out;
         std::vector<features::ImportBody> bodies;

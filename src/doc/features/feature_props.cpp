@@ -1,6 +1,8 @@
 // Shared helpers of the parametric feature types (feature_props.h).
 #include "feature_props.h"
 
+#include "import_feature.h"
+
 #include "../commands/args.h"
 #include "../document_impl.h"
 
@@ -603,6 +605,32 @@ Status checkCreatedBodies(const DocState& state, const Feature& self, const std:
     return {};
 }
 
+// Feature gap B17: an imported STL mesh is a reference, not editable geometry. A feature that would write one is
+// refused; Move Body (transform_body) may still move it into place.
+Status refuseMeshBodies(const DocState& state, const Feature& feature, const std::string& command)
+{
+    if (feature.type == "transform_body") {
+        return {};
+    }
+    const auto registry = builtinFeatureRegistry();
+    const auto* declared =
+        dynamic_cast<const detail::BodyDeclaration*>(registry ? registry->find(feature.type) : nullptr);
+    if (declared == nullptr) {
+        return {};
+    }
+    for (const BodyId& id : declared->bodiesWritten(feature)) {
+        const auto it =
+            std::find_if(state.bodies.begin(), state.bodies.end(), [&](const Body& b) { return b.id == id; });
+        if (it != state.bodies.end() && isMeshBody(*it)) {
+            return invalid(
+                command + ": '" + it->name +
+                "' is an STL mesh: a reference, not editable geometry. It can be moved (Move Body), measured "
+                "and used as stock.");
+        }
+    }
+    return {};
+}
+
 void addBodies(DocState& state, const std::vector<BodyId>& created, const std::optional<std::string>& bodyName)
 {
     for (const BodyId& id : created) {
@@ -722,11 +750,17 @@ private:
         if (auto ok = type->validate(*next, at, feature); !ok) {
             return tl::unexpected(ok.error());
         }
+        if (auto ok = refuseMeshBodies(*next, feature, name_); !ok) { // before storedProps, which may build
+            return tl::unexpected(ok.error());
+        }
         auto stored = type->storedProps(*next, feature, job);
         if (!stored) {
             return tl::unexpected(stored.error());
         }
         next->features[at].propsJson = std::move(*stored);
+        if (auto ok = refuseMeshBodies(*next, next->features[at], name_); !ok) {
+            return tl::unexpected(ok.error());
+        }
         const std::vector<BodyId> created = type->createdBodies(feature);
         if (auto ok = checkCreatedBodies(*next, feature, created, name_); !ok) {
             return tl::unexpected(ok.error());
@@ -795,11 +829,17 @@ private:
         if (auto ok = type->validate(*next, at, feature); !ok) {
             return tl::unexpected(ok.error());
         }
+        if (auto ok = refuseMeshBodies(*next, feature, name_); !ok) { // before storedProps, which may build
+            return tl::unexpected(ok.error());
+        }
         auto stored = type->storedProps(*next, feature, job);
         if (!stored) {
             return tl::unexpected(stored.error());
         }
         feature.propsJson = std::move(*stored);
+        if (auto ok = refuseMeshBodies(*next, feature, name_); !ok) {
+            return tl::unexpected(ok.error());
+        }
         const std::vector<BodyId> created = type->createdBodies(feature);
         if (auto ok = checkCreatedBodies(*next, feature, created, name_); !ok) {
             return tl::unexpected(ok.error());

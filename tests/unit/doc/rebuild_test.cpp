@@ -84,10 +84,10 @@ TEST_CASE("FeatureRegistry keeps the first type of a name and ignores null and u
     // Feature gap 7: circular_pattern, draft, linear_pattern, mirror, shell, split_body.
     CHECK(builtin->typeNames() ==
           std::vector<std::string>{
-              "chamfer",    "circular_pattern", "datum_axis",  "datum_plane", "datum_point", "delete_face",
-              "draft",      "extrude",          "fillet",      "hole",        "import",      "linear_pattern",
-              "mirror",     "offset_face",      "resize_hole", "revolve",     "shell",       "sketch",
-              "split_body", "transform_body"});
+              "chamfer", "circular_pattern", "datum_axis",  "datum_plane", "datum_point",   "delete_face",
+              "draft",   "extrude",          "fillet",      "hole",        "import",        "linear_pattern",
+              "loft",    "mirror",           "offset_face", "resize_hole", "revolve",       "rib",
+              "shell",   "sketch",           "split_body",  "sweep",       "transform_body"});
 }
 
 TEST_CASE("an empty document rebuilds to an empty result; a null state is rejected", "[doc][rebuild]")

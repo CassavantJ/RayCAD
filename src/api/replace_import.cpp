@@ -224,13 +224,16 @@ Value summaryOf(const dc::PreparedReplace& prepared, const doc::DocState& state,
 
 Status registerReplaceImportActions(AppImpl& app)
 {
-    Value path = prop("string", "The new revision: a STEP or IGES file (UTF-8)");
+    Value path = prop("string", "The new revision: a STEP or IGES file, or an STL file for an STL mesh (UTF-8)");
     path.set("minLength", Value::integer(1));
     Value feature = prop("string", "The import feature whose file is replaced");
     feature.set("pattern", Value::string(kUuidPattern));
     Value props =
         Value::object({{"feature", std::move(feature)},
                        {"path", std::move(path)},
+                       {"units", Value::object({{"enum", Value::array({Value::string("mm"), Value::string("inch")})},
+                                                {"description", Value::string("STL only: the unit of the new file's "
+                                                                              "numbers; the part's when omitted")}})},
                        {"document", prop("string", "The OpenDocument id; the active document when omitted")}});
     Value schema = Value::object({{"$schema", Value::string("https://json-schema.org/draft/2020-12/schema")},
                                   {"type", Value::string("object")},
@@ -283,6 +286,9 @@ Status registerReplaceImportActions(AppImpl& app)
             dc::ReplaceRequest request;
             request.feature = featureId;
             request.path = path;
+            if (const std::string units = args->stringOr("units", ""); units == "mm" || units == "inch") {
+                request.stlUnits = units == "inch" ? UnitSystem::Inch : UnitSystem::Metric; // B17
+            }
             auto prepared = dc::prepareReplaceImport(*claimed->state, *claimed->objects, request, ctx);
             if (!prepared) {
                 return tl::unexpected<Error>(prepared.error());

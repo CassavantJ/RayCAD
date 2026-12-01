@@ -164,6 +164,18 @@ not a real network. RayCAD's own document code has been tested on a local disk o
 dropped connection or pulled cable, a power cut, clocks that disagree between PCs, and two PCs trying to take over a
 stale lock at the same moment have not been tested. Until they are, keep backups of documents on a share.
 
+## Importing STL meshes
+
+File menu, Import… (or Open, or dropping the file on the window) also takes **STL** files, ASCII or binary. An STL
+file does not say what unit its numbers are in, so RayCAD asks: **Millimetres** or **Inches**. Opened on its own, the
+new document takes that unit.
+
+The mesh becomes one body made of flat triangles (flat areas of a small mesh are merged into one face). It is a
+reference, not editable geometry: you can move it into place (Move Body), measure it and snap to its corners, and use
+it as the stock of a CAM setup, but a fillet, hole, extrude or direct edit on it is refused. Only a closed mesh is a
+solid and can be stock; an open one is kept as surfaces, with a warning. Meshes of more than 100,000 triangles import
+with a warning (they are slow to show and to machine); more than 2,000,000 are refused.
+
 ## Exporting
 
 RayCAD exports the document's built bodies (the solids in the model) as:
