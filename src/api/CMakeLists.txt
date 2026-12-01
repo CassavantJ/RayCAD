@@ -36,6 +36,8 @@ add_library(ray_api STATIC
     cam_clipboard.cpp
     include/ray_api/cam_parts.h # a setup's program laid out over several parts (gap 6)
     cam_parts.cpp
+    include/ray_api/cam_sketch.h # machining sketch curves: the CAM snapshot with sketches (gap B7)
+    cam_sketch.cpp
     include/ray_api/cam_sort.h # sorting a setup's operations by tool, and the advice while it would help (gap B6)
     cam_sort.cpp
     include/ray_api/references.h # every reference of a document and how it resolves, for the reference review (T-083)

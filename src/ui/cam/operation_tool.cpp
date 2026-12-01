@@ -15,6 +15,7 @@
 #include "tools_model.h"
 
 #include <ray_api/cam_setup.h>
+#include <ray_api/cam_sketch.h>
 #include <ray_api/feature_edit.h>
 
 #include <QtCore/QCoreApplication>
@@ -525,6 +526,8 @@ void OperationToolModel::open(const SetupId& setup, const std::optional<Operatio
     values_.clear();
     fieldErrors_.clear();
     picks_.clear();
+    sketchRefs_ = QJsonArray(); // gap B7
+    hadSketch_ = false;
     hoveredPick_ = -1;
     holes_.clear();
     holesReady_ = false;
@@ -571,6 +574,14 @@ void OperationToolModel::open(const SetupId& setup, const std::optional<Operatio
         loadOperation(*state, op);
         for (const naming::TopoRef& r : op.geometry)
             refs.push_back(jsonObject(api::cam_setup::referenceJson(r)));
+        for (const cam::SketchChainRef& r : op.sketchGeometry) { // gap B7
+            QJsonArray entities;
+            for (const Uuid& e : r.entities)
+                entities.append(idText(e));
+            sketchRefs_.append(QJsonObject{{QStringLiteral("sketch"), idText(r.sketch.value)},
+                                           {QStringLiteral("entities"), entities}});
+        }
+        hadSketch_ = !op.sketchGeometry.empty();
     } else {
         defaults(*state);
     }
@@ -616,6 +627,8 @@ void OperationToolModel::close()
     setup_.reset();
     editing_ = false;
     picks_.clear();
+    sketchRefs_ = QJsonArray(); // gap B7
+    hadSketch_ = false;
     hoveredPick_ = -1;
     holes_.clear();
     picking_ = false;
@@ -1869,11 +1882,13 @@ std::optional<QJsonObject> OperationToolModel::arguments(QString* error, QString
                                              tool ? tool->defaultToolNumber : 0);
     }
     // Geometry.
-    if (geometry_.needsOne() && picks_.empty())
+    if (geometry_.needsOne() && picks_.empty() && sketchRefs_.isEmpty())
         return fail(geometryPrompt().isEmpty() ? trs("Pick what to machine") : geometryPrompt(),
                     QStringLiteral("geometry"));
     for (const Pick& p : picks_)
         in.geometry.push_back(p.ref);
+    in.sketchGeometry = sketchRefs_; // gap B7
+    in.clearSketch = hadSketch_;
     // Heights: those the type uses, the others from them (docs/operation_types.md).
     std::map<QString, double> used;
     for (const QString& key : heights_) {
@@ -2253,6 +2268,77 @@ bool OperationToolModel::commit()
         emit self->committed(idString);
     });
     return true;
+}
+
+// ---------- gap B7: sketch curves ----------
+bool OperationToolModel::takesSketch() const
+{
+    return active() && geometry_.kinds.contains(QStringLiteral("edge"));
+}
+
+QVariantList OperationToolModel::sketchChoices() const
+{
+    QVariantList out;
+    doc::Document* d = liveDoc();
+    const doc::DocStatePtr state = d ? d->state() : nullptr;
+    if (!state || !takesSketch())
+        return out;
+    for (const api::cam_sketch::SketchInfo& s : api::cam_sketch::sketchesOf(*state))
+        out << QVariantMap{{QStringLiteral("id"), idText(s.id.value)},
+                           {QStringLiteral("name"), qs(s.name)},
+                           {QStringLiteral("curves"), static_cast<int>(s.curves.size())}};
+    return out;
+}
+
+QVariantList OperationToolModel::sketchPicks() const
+{
+    QVariantList out;
+    doc::Document* d = liveDoc();
+    const doc::DocStatePtr state = d ? d->state() : nullptr;
+    for (int i = 0; i < sketchRefs_.size(); ++i) {
+        const QJsonObject r = sketchRefs_.at(i).toObject();
+        const QString id = r.value(QStringLiteral("sketch")).toString();
+        QString name = id;
+        if (state) {
+            for (const doc::Feature& f : state->features) {
+                if (idText(f.id.value) == id)
+                    name = qs(f.name);
+            }
+        }
+        const int n = static_cast<int>(r.value(QStringLiteral("entities")).toArray().size());
+        out << QVariantMap{{QStringLiteral("index"), i},
+                           {QStringLiteral("text"), trs("%1: %2 curves").arg(name).arg(n)}};
+    }
+    return out;
+}
+
+bool OperationToolModel::addSketch(const QString& sketchId)
+{
+    doc::Document* d = liveDoc();
+    const doc::DocStatePtr state = d ? d->state() : nullptr;
+    if (!state || !takesSketch())
+        return false;
+    for (const api::cam_sketch::SketchInfo& s : api::cam_sketch::sketchesOf(*state)) {
+        if (idText(s.id.value) != sketchId)
+            continue;
+        QJsonArray entities;
+        for (const Uuid& e : s.curves)
+            entities.append(idText(e));
+        sketchRefs_.append(QJsonObject{{QStringLiteral("sketch"), sketchId}, {QStringLiteral("entities"), entities}});
+        emit picksChanged();
+        schedulePreview();
+        return true;
+    }
+    return false;
+}
+
+void OperationToolModel::removeSketch(int index)
+{
+    if (index < 0 || index >= sketchRefs_.size())
+        return;
+    sketchRefs_.removeAt(index);
+    emit picksChanged();
+    schedulePreview();
 }
 
 } // namespace ray::ui
