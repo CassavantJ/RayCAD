@@ -318,12 +318,19 @@ Item {
         width: column.implicitWidth + 2 * Theme.spacingM
         // Clear of the view's axis triad in the bottom left corner (ViewCube.qml), which would otherwise show its
         // labels under the panel's edge; the panel scrolls when the window is too short for it.
-        height: Math.min(root.height - root.topInset - root.triadSpace, column.implicitHeight + 2 * Theme.spacingM)
+        // The fields scroll; OK, Cancel and the messages (footer) stay in sight however short the window is.
+        height: Math.min(root.height - root.topInset - root.triadSpace,
+                         column.implicitHeight + footer.implicitHeight + Theme.spacingS + 2 * Theme.spacingM)
         clip: true
 
         Flickable {
-            anchors.fill: parent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: footer.top
             anchors.margins: Theme.spacingM
+            anchors.bottomMargin: Theme.spacingS
+            clip: true
             contentHeight: column.implicitHeight
             boundsBehavior: Flickable.StopAtBounds
             interactive: contentHeight > height
@@ -609,54 +616,63 @@ Item {
                     label: qsTr("Material")
                     choices: CamSetup.active ? root.listChoices(CamSetup.materials, "id", "name") : []
                 }
+            }
+        }
 
-                // The message about the values that names no field.
-                Label {
-                    objectName: "setupMessage"
-                    visible: CamSetup.message !== "" && CamSetup.messageField === ""
-                    width: root.labelWidth + root.fieldWidth + Theme.spacingS
-                    wrapMode: Text.Wrap
-                    elide: Text.ElideNone
-                    color: CamSetup.previewStatus === "failed" ? Theme.error : Theme.textSecondary
-                    text: CamSetup.message
+        // OK and Cancel with the messages about the values, outside the scrolling fields.
+        Column {
+            id: footer
+            objectName: "setupFooter"
+            anchors.left: parent.left
+            anchors.bottom: parent.bottom
+            anchors.margins: Theme.spacingM
+            spacing: Theme.spacingS
+            // The message about the values that names no field.
+            Label {
+                objectName: "setupMessage"
+                visible: CamSetup.message !== "" && CamSetup.messageField === ""
+                width: root.labelWidth + root.fieldWidth + Theme.spacingS
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
+                color: CamSetup.previewStatus === "failed" ? Theme.error : Theme.textSecondary
+                text: CamSetup.message
+            }
+            Row {
+                spacing: Theme.spacingS
+                layoutDirection: Qt.RightToLeft
+                width: root.labelWidth + root.fieldWidth + Theme.spacingS
+                Button {
+                    objectName: "setupOk"
+                    primary: true
+                    text: CamSetup.editing ? qsTr("Apply") : qsTr("OK")
+                    enabled: CamSetup.canCommit
+                    toolTipText: CamSetup.editing ? qsTr("Change the setup (Enter)") : qsTr("Add the setup (Enter)")
+                    onClicked: CamSetup.commit()
                 }
-                Row {
-                    spacing: Theme.spacingS
-                    layoutDirection: Qt.RightToLeft
-                    width: root.labelWidth + root.fieldWidth + Theme.spacingS
-                    Button {
-                        objectName: "setupOk"
-                        primary: true
-                        text: CamSetup.editing ? qsTr("Apply") : qsTr("OK")
-                        enabled: CamSetup.canCommit
-                        toolTipText: CamSetup.editing ? qsTr("Change the setup (Enter)") : qsTr("Add the setup (Enter)")
-                        onClicked: CamSetup.commit()
-                    }
-                    Button {
-                        objectName: "setupCancel"
-                        text: qsTr("Cancel")
-                        toolTipText: qsTr("Close without changing the document (Esc)")
-                        onClicked: CamSetup.cancel()
-                    }
+                Button {
+                    objectName: "setupCancel"
+                    text: qsTr("Cancel")
+                    toolTipText: qsTr("Close without changing the document (Esc)")
+                    onClicked: CamSetup.cancel()
                 }
-                // Below the buttons, so that OK and Cancel never move while a preview builds.
-                Label {
-                    objectName: "setupPreviewState"
-                    secondary: true
-                    font: Theme.smallFont
-                    // The preview's state, else the next step still missing, else that OK would do it.
-                    text: CamSetup.previewStatus === "building" ? qsTr("Building the preview…")
-                          : CamSetup.previewStatus === "failed" ? qsTr("The preview shows the last values that worked")
-                          : root.values["origin"] === "modelPoint" && !CamSetup.hasVertex
-                            ? qsTr("Click a vertex for the origin")
-                          : CamSetup.pickMode === "face" && !CamSetup.hasZFace ? qsTr("Click the top face of the part")
-                          : CamSetup.pickMode === "edge" && !CamSetup.hasXEdge ? qsTr("Click a straight edge for X")
-                          : CamSetup.canCommit
-                            ? (CamSetup.editing ? qsTr("Ready: Apply changes the setup")
-                                                : qsTr("Ready: OK adds the setup"))
-                          : ""
-                    visible: text !== ""
-                }
+            }
+            // Below the buttons, so that OK and Cancel never move while a preview builds.
+            Label {
+                objectName: "setupPreviewState"
+                secondary: true
+                font: Theme.smallFont
+                // The preview's state, else the next step still missing, else that OK would do it.
+                text: CamSetup.previewStatus === "building" ? qsTr("Building the preview…")
+                      : CamSetup.previewStatus === "failed" ? qsTr("The preview shows the last values that worked")
+                      : root.values["origin"] === "modelPoint" && !CamSetup.hasVertex
+                        ? qsTr("Click a vertex for the origin")
+                      : CamSetup.pickMode === "face" && !CamSetup.hasZFace ? qsTr("Click the top face of the part")
+                      : CamSetup.pickMode === "edge" && !CamSetup.hasXEdge ? qsTr("Click a straight edge for X")
+                      : CamSetup.canCommit
+                        ? (CamSetup.editing ? qsTr("Ready: Apply changes the setup")
+                                            : qsTr("Ready: OK adds the setup"))
+                      : ""
+                visible: text !== ""
             }
         }
     }

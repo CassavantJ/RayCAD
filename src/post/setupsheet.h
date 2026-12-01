@@ -36,8 +36,9 @@ std::string escapeHtml(std::string_view text);
 std::string base64(std::span<const std::byte> bytes);
 // h:mm:ss rounded to the nearest second ("0:00:07", "1:02:03"); "" when negative or not finite.
 std::string duration(double seconds);
-// The work offset's G code: 1..6 G54..G59, then G54.1 P1, P2, ... (the extended offsets of Fanuc and Haas).
-std::string workOffsetCode(int workOffset);
+// The work offset's G code as the post of `dialect` writes it (PostDefinition.dialect): 1..6 G54..G59; beyond, Haas
+// G110..G129 then G154 P27.., generic ISO G59.1..G59.3, else (FANUC, Mazak, none) G54.1 P1, P2, ...
+std::string workOffsetCode(int workOffset, std::string_view dialect = {});
 // Where the WCS origin is, in shop words ("Top front left corner of the stock").
 std::string originWords(const cam::Wcs& wcs);
 // The print style (resources/setupsheet/setupsheet.css), as compiled in.

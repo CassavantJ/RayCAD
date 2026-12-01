@@ -5,6 +5,7 @@
 #include "commands/cam_json.h"
 
 #include <ray_api/cam_clipboard.h>
+#include <ray_api/cam_sim.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -210,6 +211,41 @@ TEST_CASE("several parts per setup: set by cam.setup.edit, stored only when ther
     f.state = exec(
         f.state, command("cam.setup.edit", R"({"id":")" + id('a', 1) + R"(","parts":{"mode":"offsets","copies":[]}})"));
     CHECK(stored(f.state) == before);
+}
+
+TEST_CASE("several parts in the simulation: the program and the stock and part repeated, fixtures as modelled",
+          "[cam][parts]")
+{
+    Fixture f;
+    f.state =
+        exec(f.state, command("cam.setup.edit", R"({"id":")" + id('a', 1) + R"(","fixtureBodies":[")" + id('b', 2) +
+                                                    R"("],"parts":{"mode":"pattern","countX":2,"pitchX":60}})"));
+    auto path = std::make_shared<cam::Toolpath>();
+    path->operation = opId(1);
+    cam::Move m{};
+    m.kind = cam::MoveKind::Rapid;
+    m.x = toNm(5.0);
+    m.y = toNm(5.0);
+    m.z = toNm(20.0);
+    path->moves.push_back(m);
+    const std::vector<std::shared_ptr<const cam::Toolpath>> paths{path};
+    JobContext ctx;
+    api::cam_sim::ProgramOptions one;
+    auto a = api::cam_sim::buildSimProgram(f.state, f.build, f.setupId(1), paths, one, ctx);
+    REQUIRE(a);
+    api::cam_sim::ProgramOptions all;
+    all.parts = true;
+    auto b = api::cam_sim::buildSimProgram(f.state, f.build, f.setupId(1), paths, all, ctx);
+    REQUIRE(b);
+    REQUIRE(b->program.toolpaths.size() == 2);
+    CHECK(b->program.toolpaths[0] == path);
+    CHECK(b->program.toolpaths[1]->moves[0].x == toNm(65.0));
+    CHECK(b->program.ops[1] == b->program.ops[0]);
+    CHECK(b->program.stockSolid.positions.size() == 2 * a->program.stockSolid.positions.size());
+    CHECK(b->program.partSolid.positions.size() == 2 * a->program.partSolid.positions.size());
+    CHECK(b->program.fixtureSolids.size() == a->program.fixtureSolids.size()); // not repeated per part
+    // The carried stock (parts off, the default) is the first part's only.
+    CHECK(a->program.toolpaths.size() == 1);
 }
 
 TEST_CASE("a setup duplicated comes with copies of its operations", "[cam][clipboard]")

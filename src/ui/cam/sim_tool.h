@@ -397,6 +397,7 @@ private:
     // Result.
     std::shared_ptr<api::cam_sim::SimSession> sim_;
     std::shared_ptr<const api::cam_sim::RunResult> result_;
+    cam::PartInstances requestedParts_, resultParts_; // gap 6: the setup's parts at the run asked for / shown
     QString outOfDateReason_;
     QString tierName_;
     std::uint32_t budget_ = 400'000;
