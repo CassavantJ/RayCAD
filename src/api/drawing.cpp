@@ -1,6 +1,8 @@
 // 2D drawings for the UI, scripts and tests (ray_api/drawing.h).
 #include <ray_api/drawing.h>
 
+#include "json.h"
+
 #include <ray/cam.h>
 
 #include <algorithm>
@@ -113,8 +115,14 @@ Result<Drawing> newDrawing(const doc::DocState& state, const doc::BuildResult& b
             break;
         }
     }
-    if (const std::string m = materialName(state); !m.empty()) {
-        d.fields["material"] = m;
+    // The material is not stored: it comes from the document (documentFields) until the drawing is given its own.
+    if (options.titleBlock) {
+        d.titleBlock = *options.titleBlock;
+    } else if (options.units == UnitSystem::Inch) {
+        d.titleBlock = ansiTitleTemplate();
+    }
+    if (d.titleBlock && *d.titleBlock == defaultTitleTemplate()) {
+        d.titleBlock.reset(); // the default is not stored
     }
     if (!options.date.empty()) {
         d.fields["date"] = options.date;
@@ -129,10 +137,23 @@ Result<Drawing> newDrawing(const doc::DocState& state, const doc::BuildResult& b
     sheet.size = options.size ? *options.size : options.units == UnitSystem::Inch ? SheetSize::AnsiB : SheetSize::A3;
     sheet.projection = options.projection;
     const Vec2 size = sheetSizeMm(sheet);
-    const TitleTemplate title = defaultTitleTemplate();
-    // The area for views: inside the border, above the title block.
-    const double x0 = title.margin + 10, x1 = size.x - title.margin - 10;
-    const double y0 = title.margin + title.height + kTitleClear, y1 = size.y - title.margin - 10;
+    const TitleTemplate& title = d.titleBlock ? *d.titleBlock : defaultTitleTemplate();
+    // The area for views: inside the border, above the title block (and the notes beside it), below a revision table
+    // in the top corner.
+    const Margins& mg = title.margins;
+    double blockTop = title.height;
+    if (title.notes) {
+        const NotesBlock& n = *title.notes;
+        const double notesHeight = n.textHeight * (1.2 + n.lineSpacing * static_cast<double>(n.lines.size() - 1)) +
+                                   n.textHeight; // at most every line
+        blockTop = std::max(blockTop, n.y + notesHeight);
+    }
+    double topReserve = 0;
+    if (title.revisions && title.revisions->anchor == RevisionTable::Anchor::TopRight && title.revisions->showEmpty) {
+        topReserve = title.revisions->rowHeight * (title.revisions->title.empty() ? 1 : 2);
+    }
+    const double x0 = mg.left + 10, x1 = size.x - mg.right - 10;
+    const double y0 = mg.bottom + blockTop + kTitleClear, y1 = size.y - mg.top - topReserve - 10;
     const double availW = x1 - x0, availH = y1 - y0;
     // Front, the side view and the top view in an L, centred in the area; the isometric view in the corner the L
     // leaves free, at the sheet's scale or the largest standard scale below it that fits there.
@@ -222,6 +243,15 @@ Result<Drawing> newDrawing(const doc::DocState& state, const doc::BuildResult& b
     return d;
 }
 
+ray::drawing::Fields documentFields(const doc::DocState& state)
+{
+    ray::drawing::Fields out;
+    if (const std::string m = materialName(state); !m.empty()) {
+        out["material"] = m;
+    }
+    return out;
+}
+
 doc::Command addCommand(const Drawing& d, const std::string& label)
 {
     return doc::Command{"drawing.add", R"({"drawing":)" + doc::drawingToJson(d) + "}", label};
@@ -230,6 +260,79 @@ doc::Command addCommand(const Drawing& d, const std::string& label)
 doc::Command setCommand(const Drawing& d, const std::string& label)
 {
     return doc::Command{"drawing.set", R"({"drawing":)" + doc::drawingToJson(d) + "}", label};
+}
+
+namespace {
+
+json::Value revisionValue(const ray::drawing::Revision& r)
+{
+    return json::Value::object({{"rev", json::Value::string(r.rev)},
+                                {"description", json::Value::string(r.description)},
+                                {"date", json::Value::string(r.date)},
+                                {"approved", json::Value::string(r.approved)}});
+}
+
+json::Value drawingIdValue(const DrawingId& id)
+{
+    return json::Value::string(id.value.toString());
+}
+
+} // namespace
+
+doc::Command titleFieldCommand(const DrawingId& id, const std::string& key, const std::string& text,
+                               const std::string& label)
+{
+    const json::Value args = json::Value::object(
+        {{"drawing", drawingIdValue(id)}, {"key", json::Value::string(key)}, {"text", json::Value::string(text)}});
+    return doc::Command{"drawing.titleblock.field", json::write(args), label};
+}
+
+doc::Command titleTemplateCommand(const DrawingId& id, const std::optional<ray::drawing::TitleTemplate>& t,
+                                  const std::optional<ray::drawing::SheetId>& sheet, const std::string& label)
+{
+    json::Value args = json::Value::object({{"drawing", drawingIdValue(id)}});
+    if (t) {
+        auto v = json::parse(ray::drawing::titleTemplateToJson(*t));
+        args.set("template", v ? std::move(*v) : json::Value());
+    } else {
+        args.set("template", json::Value());
+    }
+    if (sheet) {
+        args.set("sheet", json::Value::string(sheet->value.toString()));
+    }
+    return doc::Command{"drawing.titleblock.template", json::write(args), label};
+}
+
+doc::Command revisionAddCommand(const DrawingId& id, const ray::drawing::Revision& r, const std::string& label)
+{
+    const json::Value args = json::Value::object({{"drawing", drawingIdValue(id)}, {"revision", revisionValue(r)}});
+    return doc::Command{"drawing.revision.add", json::write(args), label};
+}
+
+doc::Command revisionEditCommand(const DrawingId& id, std::size_t index, const ray::drawing::Revision& r,
+                                 const std::string& label)
+{
+    const json::Value args = json::Value::object({{"drawing", drawingIdValue(id)},
+                                                  {"index", json::Value::integer(static_cast<std::int64_t>(index))},
+                                                  {"revision", revisionValue(r)}});
+    return doc::Command{"drawing.revision.edit", json::write(args), label};
+}
+
+doc::Command revisionFieldCommand(const DrawingId& id, std::size_t index, const std::string& field,
+                                  const std::string& text, const std::string& label)
+{
+    const json::Value args =
+        json::Value::object({{"drawing", drawingIdValue(id)},
+                             {"index", json::Value::integer(static_cast<std::int64_t>(index))},
+                             {"revision", json::Value::object({{field, json::Value::string(text)}})}});
+    return doc::Command{"drawing.revision.edit", json::write(args), label};
+}
+
+doc::Command revisionRemoveCommand(const DrawingId& id, std::size_t index, const std::string& label)
+{
+    const json::Value args = json::Value::object(
+        {{"drawing", drawingIdValue(id)}, {"index", json::Value::integer(static_cast<std::int64_t>(index))}});
+    return doc::Command{"drawing.revision.remove", json::write(args), label};
 }
 
 // ---------- ViewCache ----------
@@ -341,6 +444,7 @@ Result<SheetGraphics> makeSheet(const doc::DocState& state, const doc::BuildResu
         return tl::unexpected(resolved.error());
     }
     look.state.annotations = std::move(*resolved);
+    look.state.fromDocument = documentFields(state);
     return composeSheet(*d, sheetIndex, look.state);
 }
 

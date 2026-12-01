@@ -40,14 +40,27 @@ constexpr UiCommand kDrawingCommands[] = {
     {"drawings.exportDxf", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Export Drawing Sheet as DXF..."),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "File"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Writes the drawing's sheet shown to a DXF file, one layer per line type"), "", CommandContext::Global, ""},
+    {"drawings.exportDxfAll", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Export All Drawing Sheets as DXF..."),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "File"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Writes every sheet of the drawing to its own DXF file, named after the file you choose with -Sheet1, -Sheet2 and so on"), "", CommandContext::Global, ""},
     {"drawings.print", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Print Drawing..."),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "File"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the drawing as a PDF in the system's PDF viewer, to print from there"), "", CommandContext::Global, ""},
     {"drawings.close", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Close Drawing"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "File"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Closes the drawing view; the drawing stays in the document"), "", CommandContext::Global, ""},
+    // The view tools and sheets (drawing_views.cpp), their keys while a drawing is open.
+    {"drawings.tool.section", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing Section View"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Cuts a view along a line you draw on it and places the section, aligned with the view"), "S", CommandContext::Drawing, ""},
+    {"drawings.tool.detail", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing Detail View"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shows a circle of a view enlarged: pick the view, the circle's centre and radius, then where it goes"), "E", CommandContext::Drawing, ""},
+    {"drawings.sheet.add", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Add Drawing Sheet"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Adds a sheet to the drawing, the size, scale and projection of the one shown"), "", CommandContext::Drawing, ""},
     // The dimension and annotation tools (drawing_annotate.cpp), their keys while a drawing is open.
-    {"drawings.tool.smart", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Smart Dimension"),
+    {"drawings.tool.smart", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing Dimension"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Dimensions what you pick on the drawing: a circle's diameter, an arc's radius, a line's length, the angle of two lines or the distance of two points"), "D", CommandContext::Drawing, "drawing.annotation.add"},
     {"drawings.tool.horizontal", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Horizontal Dimension"),
@@ -265,6 +278,7 @@ DrawingModel::~DrawingModel()
     }
     hoverJob_.cancel();
     previewJob_.cancel();
+    templatesJob_.cancel();
     clicks_.clear();
     cancelJobs();
     exportJob_.cancel();
@@ -366,6 +380,7 @@ void DrawingModel::onDocument()
         close(); // undone, or deleted
         return;
     }
+    syncSheet();
     emit drawingChanged();
     scheduleRefresh();
 }
@@ -422,6 +437,7 @@ void DrawingModel::setSheetIndex(int index)
         return;
     endTool();
     sheet_ = static_cast<std::size_t>(index);
+    sheetId_ = d->sheets[sheet_].id;
     setSelectedView(QString());
     setSelectedAnnotations({});
     emit drawingChanged();
@@ -454,6 +470,7 @@ QStringList DrawingModel::sheetSizeNames() const
     QStringList out;
     for (const SheetSize s : kSizes)
         out << QString::fromLatin1(drawing::sheetSizeName(s));
+    out << QString::fromLatin1(drawing::sheetSizeName(SheetSize::Custom));
     return out;
 }
 
@@ -502,8 +519,25 @@ QVariantMap DrawingModel::viewEntry(const PlacedView& placed) const
         m[QStringLiteral("showTangent")] = v->showTangent;
         m[QStringLiteral("showCentreLines")] = v->showCentreLines;
         m[QStringLiteral("parent")] = v->parent ? qs(v->parent->value.toString()) : QString();
-        if (v->kind == ViewKind::Projected)
-            axis = v->side == Side::Left || v->side == Side::Right ? QStringLiteral("x") : QStringLiteral("y");
+        const AlignAxis align = alignment(*s, *v);
+        if (align != AlignAxis::Free)
+            axis = align == AlignAxis::X ? QStringLiteral("x") : QStringLiteral("y");
+        View own = *v;
+        own.scale.reset();
+        m[QStringLiteral("defaultScale")] = qs(scaleText(viewScale(*s, own)));
+        m[QStringLiteral("letter")] = qs(v->label);
+        m[QStringLiteral("showLabel")] = labelShown(*v);
+        m[QStringLiteral("caption")] = qs(v->caption);
+        View plain = *v;
+        plain.caption.clear();
+        m[QStringLiteral("defaultCaption")] = qs(viewCaption(plain));
+        m[QStringLiteral("showScale")] = v->showScale;
+        m[QStringLiteral("scaleDiffers")] = viewScale(*s, *v) != s->scale;
+        m[QStringLiteral("flip")] = v->flip;
+        const Drawing* d = drawing();
+        const double perMm = d != nullptr && d->units == UnitSystem::Inch ? 1.0 / 25.4 : 1.0;
+        m[QStringLiteral("radius")] = v->detailRadius * perMm;
+        m[QStringLiteral("canMove")] = v->kind == ViewKind::Base;
     }
     m[QStringLiteral("axis")] = axis;
     return m;
@@ -598,7 +632,7 @@ QString DrawingModel::commandReason(const QString& id) const
         return tr("No drawing is open");
     if (id != QLatin1String("drawings.close") && exporting_)
         return tr("The drawing is being exported");
-    if (id.startsWith(QLatin1String("drawings.tool."))) {
+    if (id.startsWith(QLatin1String("drawings.tool.")) || id == QLatin1String("drawings.sheet.add")) {
         if (api::OpenDocument* o = a->findDocument(docId_); o == nullptr || o->readOnly)
             return tr("The document is read-only");
     }
@@ -619,10 +653,12 @@ bool DrawingModel::runCommand(const QString& id)
         chooseExportPdf();
         return true;
     }
-    if (id == QLatin1String("drawings.exportDxf")) {
-        chooseExportDxf();
+    if (id == QLatin1String("drawings.exportDxf") || id == QLatin1String("drawings.exportDxfAll")) {
+        chooseExportDxf(id == QLatin1String("drawings.exportDxfAll"));
         return true;
     }
+    if (id == QLatin1String("drawings.sheet.add"))
+        return addSheet();
     if (id == QLatin1String("drawings.print"))
         return print();
     if (id == QLatin1String("drawings.close")) {
@@ -710,6 +746,9 @@ bool DrawingModel::openDrawing(const QString& id)
     cancelJobs();
     drawing_ = want;
     sheet_ = 0;
+    sheetId_ = state->drawings->find(want)->sheets.front().id;
+    showSheet_.reset();
+    pendingSelect_.clear();
     selected_.clear();
     selectedAnnotations_.clear();
     brokenCount_ = 0;
@@ -752,6 +791,9 @@ void DrawingModel::close()
     cancelJobs();
     drawing_.reset();
     sheet_ = 0;
+    sheetId_.reset();
+    showSheet_.reset();
+    pendingSelect_.clear();
     selected_.clear();
     selectedAnnotations_.clear();
     brokenCount_ = 0;
@@ -821,7 +863,9 @@ void DrawingModel::refresh()
             if (dr == nullptr)
                 return tl::unexpected(Error{ErrorCode::NotFound, "The drawing is gone", {}});
             if (!build) {
-                out->graphics = composeSheet(*dr, sheetIndex, SheetState{});
+                SheetState none;
+                none.fromDocument = api::drawing::documentFields(*state);
+                out->graphics = composeSheet(*dr, sheetIndex, none);
                 return std::shared_ptr<const Refreshed>(out);
             }
             const SheetInputs inputs = api::drawing::sheetInputs(*state, *build, *dr, sheetIndex);
@@ -843,6 +887,7 @@ void DrawingModel::refresh()
                 return tl::unexpected(resolved.error());
             if (resolved)
                 look.state.annotations = std::move(*resolved);
+            look.state.fromDocument = api::drawing::documentFields(*state);
             out->graphics = composeSheet(*dr, sheetIndex, look.state);
             out->sheetState = std::move(look.state);
             return std::shared_ptr<const Refreshed>(out);
@@ -913,6 +958,13 @@ void DrawingModel::applyRefresh(std::shared_ptr<const Refreshed> r)
     for (const PlacedView& p : graphics_->views) {
         if ((p.stale || p.missing) && p.error.empty())
             ++stale;
+        if (!pendingSelect_.isEmpty() && qs(p.id.value.toString()) == pendingSelect_) {
+            // A view just added is selected once it is on the sheet.
+            selected_ = pendingSelect_;
+            selectedAnnotations_.clear();
+            pendingSelect_.clear();
+            selectedThere = true;
+        }
         if (!selectedThere && qs(p.id.value.toString()) == selected_)
             selectedThere = true;
     }
@@ -1003,6 +1055,18 @@ bool DrawingModel::setViewOption(const QString& id, const QString& option, bool 
     } else if (option == QLatin1String("centreLines")) {
         v->showCentreLines = on;
         label = on ? tr("Show Centre Lines in %1") : tr("Hide Centre Lines in %1");
+    } else if (option == QLatin1String("label")) {
+        if (labelShown(*v) == on)
+            return true;
+        // The default again when it matches it (a section's and a detail's are on, others' off): nothing stored.
+        const bool byDefault = v->kind == ViewKind::Section || v->kind == ViewKind::Detail;
+        v->showLabel = on == byDefault ? std::nullopt : std::optional<bool>(on);
+        label = on ? tr("Show Label of %1") : tr("Hide Label of %1");
+    } else if (option == QLatin1String("scaleNote")) {
+        if (v->showScale == on)
+            return true;
+        v->showScale = on;
+        label = on ? tr("Show Scale of %1") : tr("Hide Scale of %1");
     } else {
         return false;
     }
@@ -1057,6 +1121,18 @@ bool DrawingModel::setSheetSize(const QString& name)
             d.sheets[sheet_].size = s;
             return setDrawing(d, tr("Sheet Size %1").arg(name));
         }
+    }
+    if (name == QString::fromLatin1(drawing::sheetSizeName(SheetSize::Custom))) {
+        // Custom starts from the size it has now (orientation applied).
+        Drawing d = *cur;
+        Sheet& s = d.sheets[sheet_];
+        if (s.size == SheetSize::Custom)
+            return true;
+        const Vec2 now = sheetSizeMm(s);
+        s.size = SheetSize::Custom;
+        s.width = now.x;
+        s.height = now.y;
+        return setDrawing(d, tr("Sheet Size Custom"));
     }
     return false;
 }
@@ -1207,15 +1283,15 @@ void DrawingModel::chooseExportPdf()
                                baseFileName() + QStringLiteral(".pdf"));
 }
 
-void DrawingModel::chooseExportDxf()
+void DrawingModel::chooseExportDxf(bool allSheets)
 {
     if (!isOpen())
         return;
     QString file = baseFileName();
-    if (sheetCount() > 1)
+    if (sheetCount() > 1 && !allSheets)
         file += QStringLiteral(" sheet %1").arg(sheet_ + 1);
-    emit exportDialogRequested(QStringLiteral("dxf"), QUrl::fromLocalFile(exportFolder()),
-                               file + QStringLiteral(".dxf"));
+    emit exportDialogRequested(allSheets ? QStringLiteral("dxfAll") : QStringLiteral("dxf"),
+                               QUrl::fromLocalFile(exportFolder()), file + QStringLiteral(".dxf"));
 }
 
 bool DrawingModel::exportPdf(const QVariant& pathOrUrl)
@@ -1223,9 +1299,21 @@ bool DrawingModel::exportPdf(const QVariant& pathOrUrl)
     return startExport(QStringLiteral("pdf"), localPath(pathOrUrl), false);
 }
 
-bool DrawingModel::exportDxf(const QVariant& pathOrUrl)
+bool DrawingModel::exportDxf(const QVariant& pathOrUrl, bool allSheets)
 {
-    return startExport(QStringLiteral("dxf"), localPath(pathOrUrl), false);
+    return startExport(allSheets ? QStringLiteral("dxfAll") : QStringLiteral("dxf"), localPath(pathOrUrl), false);
+}
+
+QStringList DrawingModel::dxfSheetPaths(const QString& path) const
+{
+    QStringList out;
+    const QFileInfo info(path);
+    QString stem = info.fileName();
+    if (stem.endsWith(QLatin1String(".dxf"), Qt::CaseInsensitive))
+        stem.chop(4);
+    for (int i = 1; i <= sheetCount(); ++i)
+        out << info.dir().filePath(QStringLiteral("%1-Sheet%2.dxf").arg(stem).arg(i));
+    return out;
 }
 
 bool DrawingModel::print()
@@ -1259,15 +1347,18 @@ bool DrawingModel::startExport(const QString& kind, const QString& path, bool op
         return false;
     }
     const DrawingId id = dr->id;
-    const std::size_t first = kind == QLatin1String("dxf") ? sheet_ : 0;
-    const std::size_t last = kind == QLatin1String("dxf") ? sheet_ + 1 : dr->sheets.size();
+    const bool oneSheet = kind == QLatin1String("dxf");
+    const std::size_t first = oneSheet ? sheet_ : 0;
+    const std::size_t last = oneSheet ? sheet_ + 1 : dr->sheets.size();
     const UnitSystem units = dr->units;
     const QString title = qs(dr->name);
     const std::shared_ptr<api::drawing::ViewCache> cache = cache_;
-    const bool dxf = kind == QLatin1String("dxf");
+    const bool dxf = kind != QLatin1String("pdf");
+    // DXF holds one sheet: every sheet goes to its own file (dxfSheetPaths).
+    const QStringList dxfPaths = oneSheet ? QStringList{path} : dxfSheetPaths(path);
     exportJob_ = a->jobs().submit<QString>(
         JobInfo{dxf ? "Writing the drawing sheet as DXF" : "Writing the drawing as PDF", JobPriority::Normal, true},
-        [state, build, id, first, last, units, title, cache, dxf, path](JobContext& ctx) -> Result<QString> {
+        [state, build, id, first, last, units, title, cache, dxf, path, dxfPaths](JobContext& ctx) -> Result<QString> {
             std::vector<SheetGraphics> sheets;
             int failedViews = 0;
             for (std::size_t i = first; i < last; ++i) {
@@ -1280,8 +1371,11 @@ bool DrawingModel::startExport(const QString& kind, const QString& path, bool op
                 sheets.push_back(std::move(*s));
             }
             if (dxf) {
-                if (Status st = exportSheetDxf(path.toUtf8().toStdString(), sheets.front(), units); !st)
-                    return tl::unexpected(st.error());
+                for (std::size_t i = 0; i < sheets.size() && i < static_cast<std::size_t>(dxfPaths.size()); ++i) {
+                    const QString file = dxfPaths[static_cast<qsizetype>(i)];
+                    if (Status st = exportSheetDxf(file.toUtf8().toStdString(), sheets[i], units); !st)
+                        return tl::unexpected(st.error());
+                }
             } else {
                 QString error;
                 if (!writePdf(sheets, path, title, &error))
@@ -1295,7 +1389,11 @@ bool DrawingModel::startExport(const QString& kind, const QString& path, bool op
     if (!openAfter)
         lastExportFolder_ = QFileInfo(path).absolutePath();
     QPointer<DrawingModel> self(this);
-    exportJob_.then([self, path, openAfter](Result<QString> r) {
+    const QString written =
+        oneSheet || !dxf
+            ? QDir::toNativeSeparators(path)
+            : tr("%1 files (%2 ...)").arg(dxfPaths.size()).arg(QDir::toNativeSeparators(dxfPaths.value(0)));
+    exportJob_.then([self, path, openAfter, written](Result<QString> r) {
         if (!self)
             return;
         self->exporting_ = false;
@@ -1311,7 +1409,7 @@ bool DrawingModel::startExport(const QString& kind, const QString& path, bool op
         }
         const int failed = r->toInt();
         QString msg = openAfter ? tr("The drawing is open in the system's PDF viewer: print it from there")
-                                : tr("Exported the drawing to %1").arg(QDir::toNativeSeparators(path));
+                                : tr("Exported the drawing to %1").arg(written);
         if (failed > 0)
             msg += failed == 1 ? tr(" (1 view could not be made and shows its error)")
                                : tr(" (%1 views could not be made and show their errors)").arg(failed);

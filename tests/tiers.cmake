@@ -71,7 +71,10 @@ set(RAY_SLOW_TESTS
     ray_cam_finish3d_more_slow
     # The 3D operations in combination through the engine (finishing types with leads, rest, a fixture and toolpath
     # edits through the checker; adaptive3d, waterline3d and pencil3d simulated and measured against the design).
-    ray_cam_combo3d_slow)
+    ray_cam_combo3d_slow
+    # Feature B14: every operation type through every shipped post, read back, compared and simulated (the nearest
+    # thing to machine proving; minutes).
+    ray_bench_parts_verifysweep)
 
 # Disabled in the Debug configuration of an MSVC build only (see MSVC DEBUG above).
 set(RAY_MSVC_DEBUG_DISABLED_TESTS

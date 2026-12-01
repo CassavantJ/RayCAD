@@ -11,8 +11,10 @@
 #include "app_host.h"
 #include "app_options.h"
 #include "cam/nc_program.h"
+#include "cam/operation_form.h"
 #include "cam/post_tool.h"
 #include "cam/setup_tree.h"
+#include "cam/sim_tool.h"
 #include "drawing/drawing_model.h"
 #include "files.h"
 #include "model/feature_tree.h"
@@ -461,6 +463,29 @@ void walkCam(Window& w, const Check& check)
     tree->setCurrentIndex(tree->rowOf(QString::fromStdString(ct::id('c', 1))));
     show(w, "cam.tree.edit", "operationPanel");
     check(w, "operation panel");
+    // Gap row 2.10: the Repeat section with a grid chosen (its copies and spacings shown), then the circular one.
+    {
+        // The operation tool's pattern form (its QML property: the tool's header needs the view's types).
+        auto* form = w.singleton<QObject>("CamOperation")->property("patternForm").value<ui::SchemaFormModel*>();
+        REQUIRE(form != nullptr);
+        for (const char* mode : {"linear", "circular"}) {
+            form->setValue(QStringLiteral("mode"), QString::fromLatin1(mode));
+            QQuickItem* section = w.find(QStringLiteral("operationSection.pattern"));
+            QQuickItem* scroll = w.find(QStringLiteral("operationScroll"));
+            REQUIRE(section != nullptr);
+            REQUIRE(scroll != nullptr);
+            QTest::qWait(200);
+            // Scrolled so the section's heading is at the top (or as far as the panel goes), whole pixels.
+            const qreal top = section->mapToItem(scroll->property("contentItem").value<QQuickItem*>(), QPointF()).y();
+            const qreal most = std::max(0.0, scroll->property("contentHeight").toReal() - scroll->height());
+            scroll->setProperty("contentY", std::round(std::min(top, most)));
+            QTest::qWait(300);
+            const std::string state = std::string("operation panel, repeat: ") + mode;
+            check(w, state.c_str());
+        }
+        auto* scroll = w.find(QStringLiteral("operationScroll"));
+        scroll->setProperty("contentY", 0);
+    }
     escape(w);
     show(w, "cam.toolLibrary.open", "toolLibraryBackground");
     check(w, "tool library", "toolLibraryBackground", true);
@@ -520,6 +545,19 @@ void walkCam(Window& w, const Check& check)
             INFO("post blocked: " << poster->postBlockedReason().toStdString());
             REQUIRE(poster->post());
             REQUIRE(QTest::qWaitFor([&] { return poster->state() == QLatin1String("done"); }, kTimeoutMs));
+            // Feature B14: the program verified after it is written (on by default): the report in the dialog.
+            if (poster->verifyAfterPost()) {
+                REQUIRE(QTest::qWaitFor(
+                    [&] {
+                        return !poster->verifyState().isEmpty() && poster->verifyState() != QLatin1String("running");
+                    },
+                    kTimeoutMs));
+                QTest::qWait(300);
+                INFO("verified: " << poster->verifyState().toStdString());
+                check(w, "post dialog, the program verified after posting", "postDialog");
+            } else {
+                WARN("cam.verifyAfterPost is off here: the verify report is not audited");
+            }
             poster->showGcode();
             QQuickItem* gcode = nullptr;
             REQUIRE(QTest::qWaitFor([&] { return (gcode = w.find(QStringLiteral("gcodeView"))) && gcode->isVisible(); },
@@ -545,6 +583,28 @@ void walkCam(Window& w, const Check& check)
                             kTimeoutMs));
     QTest::qWait(500);
     check(w, "simulate after a run");
+    // Gap B8: the stock coloured by its distance from the part: the colour map's legend and its summary.
+    {
+        auto* sim = w.singleton<ui::SimToolModel>("CamSim");
+        REQUIRE(QTest::qWaitFor([&] { return sim->hasResult() && !sim->running(); }, kTimeoutMs));
+        sim->setCompareOn(true);
+        REQUIRE(QTest::qWaitFor([&] { return sim->compareOn() && !sim->compareBusy(); }, kTimeoutMs));
+        QQuickItem* compare = w.find(QStringLiteral("simCompare"));
+        REQUIRE(compare != nullptr);
+        // The section in view (the panel scrolls when it is taller than the window).
+        for (QQuickItem* p = compare->parentItem(); p != nullptr; p = p->parentItem()) {
+            if (p->inherits("QQuickFlickable")) {
+                QQuickItem* content = p->property("contentItem").value<QQuickItem*>();
+                const qreal top = compare->mapToItem(content, QPointF()).y();
+                const qreal most = std::max(0.0, p->property("contentHeight").toReal() - p->height());
+                p->setProperty("contentY", std::round(std::min(top, most)));
+                break;
+            }
+        }
+        QTest::qWait(500);
+        check(w, "simulate, the stock's colour map");
+        sim->setCompareOn(false);
+    }
 }
 
 // Design with a sketch, an extrude and a parameter (the feature tree), feature tools, the sketch mode.
@@ -617,31 +677,51 @@ void walkFeatures(Window& w, const Check& check)
         20000));
     QTest::qWait(300);
     check(w, "sketch mode");
-    // Drawing a circle: its centre clicked, the pointer moved; the diameter's field shows.
+    // Drawing: the first point clicked (when the tool places one), the pointer moved, a digit typed; the size fields
+    // show. The circle, and (feature gaps B10) the slots, the ellipse and the chamfer's distances.
     {
-        REQUIRE(w.run("sketch.tool.circle"));
         auto* sketchTool = w.singleton<ui::SketchModel>("SketchTool");
         ui::ViewportItem* view = w.host->viewport();
         const QPointF centre = view->mapToScene(sketchTool->mapToView(20, 12));
         const QPointF rim = view->mapToScene(sketchTool->mapToView(24, 12));
-        view->forceActiveFocus();
         const auto mouse = [&](QEvent::Type type, QPointF at, Qt::MouseButton button, Qt::MouseButtons buttons) {
             QMouseEvent e(type, at, w.window()->mapToGlobal(at), button, buttons, Qt::NoModifier);
             QGuiApplication::sendEvent(w.window(), &e);
             QCoreApplication::processEvents();
         };
-        mouse(QEvent::MouseMove, centre, Qt::NoButton, Qt::NoButton);
-        mouse(QEvent::MouseButtonPress, centre, Qt::LeftButton, Qt::LeftButton);
-        mouse(QEvent::MouseButtonRelease, centre, Qt::LeftButton, Qt::NoButton);
-        mouse(QEvent::MouseMove, rim, Qt::NoButton, Qt::NoButton);
-        QTest::keyClick(w.window(), '2'); // typing a size opens the field
-        QQuickItem* fields = nullptr;
-        REQUIRE(QTest::qWaitFor(
-            [&] { return (fields = w.find(QStringLiteral("sketchFields"))) && fields->isVisible(); }, 10000));
-        QTest::qWait(200);
-        // While drawing, Tab moves between the drawing's size fields and stays there (Esc leaves): a dialog's rule.
-        check(w, "sketch: drawing a circle, its size field", nullptr, false, true);
-        escape(w);
+        struct Drawing {
+            const char* command;
+            bool placesFirst;
+            const char* state;
+        };
+        const Drawing drawings[] = {
+            {"sketch.tool.circle", true, "sketch: drawing a circle, its size field"},
+            {"sketch.tool.slotCenter", true, "sketch: drawing a centre-point slot, its size fields"},
+            {"sketch.tool.slotArc", true, "sketch: drawing an arc slot, its radius field"},
+            {"sketch.tool.ellipse", true, "sketch: drawing an ellipse, its size fields"},
+            {"sketch.tool.chamfer", false, "sketch: chamfer tool, its distance fields"}};
+        for (const Drawing& d : drawings) {
+            REQUIRE(w.run(d.command));
+            view->forceActiveFocus();
+            if (d.placesFirst) {
+                mouse(QEvent::MouseMove, centre, Qt::NoButton, Qt::NoButton);
+                mouse(QEvent::MouseButtonPress, centre, Qt::LeftButton, Qt::LeftButton);
+                mouse(QEvent::MouseButtonRelease, centre, Qt::LeftButton, Qt::NoButton);
+            }
+            mouse(QEvent::MouseMove, rim, Qt::NoButton, Qt::NoButton);
+            QTest::keyClick(w.window(), '2'); // typing a size opens the field
+            QQuickItem* fields = nullptr;
+            INFO(d.command);
+            REQUIRE(QTest::qWaitFor(
+                [&] { return (fields = w.find(QStringLiteral("sketchFields"))) && fields->isVisible(); }, 10000));
+            QTest::qWait(200);
+            // While drawing, Tab moves between the drawing's size fields and stays there (Esc leaves): a dialog's
+            // rule.
+            check(w, d.state, nullptr, false, true);
+            escape(w);
+            QTest::qWait(100);
+        }
+        REQUIRE(w.run("sketch.tool.select"));
     }
     // Feature gaps A3 and A4: the options panel of the mirror, the patterns and Project, and the polygon tool's.
     const std::pair<const char*, const char*> operations[] = {
@@ -649,7 +729,8 @@ void walkFeatures(Window& w, const Check& check)
         {"sketch.tool.circularPattern", "sketch: circular pattern options"},
         {"sketch.tool.mirror", "sketch: mirror options"},
         {"sketch.tool.project", "sketch: project options"},
-        {"sketch.tool.polygon", "sketch: polygon tool options"}};
+        {"sketch.tool.polygon", "sketch: polygon tool options"},
+        {"sketch.tool.text", "sketch: text tool options"}};
     for (const auto& [command, state] : operations) {
         REQUIRE(w.run(command));
         REQUIRE(QTest::qWaitFor(
@@ -688,15 +769,73 @@ void walkFeatures(Window& w, const Check& check)
     // B10: a second document open: the tab strip under the top bar.
     {
         const std::size_t before = w.host->app()->documents().size();
+        const std::string first = w.host->app()->active()->id;
         w.host->files()->newPart();
         REQUIRE(QTest::qWaitFor([&] { return w.host->app()->documents().size() == before + 1; }, 10000));
+        const std::string copied = w.host->app()->active()->id;
         QQuickItem* tabs = nullptr;
         REQUIRE(QTest::qWaitFor(
             [&] { return (tabs = w.find(QStringLiteral("documentTabs"))) != nullptr && tabs->isVisible(); }, 5000));
         QTest::qWait(200);
         check(w, "document tabs");
-        w.host->files()->close(); // the new, empty document: nothing to ask
-        REQUIRE(QTest::qWaitFor([&] { return w.host->app()->documents().size() == before; }, 10000));
+        // A cut copied in this document (a block cut from its own body), pasted into a third document with two
+        // bodies and neither of them the cut's: the chooser of the body to cut.
+        const auto rectangle = [](double x0, double y0, double x1, double y1) {
+            std::string ids[8];
+            for (std::string& s : ids)
+                s = Uuid::generate().toString();
+            const auto point = [&](int i, double x, double y) {
+                return R"({"id":")" + ids[i] + R"(","type":"point","x":)" + std::to_string(x) + R"(,"y":)" +
+                       std::to_string(y) + "}";
+            };
+            const auto line = [&](int i, int a, int b) {
+                return R"({"id":")" + ids[i] + R"(","type":"line","a":")" + ids[a] + R"(","b":")" + ids[b] + "\"}";
+            };
+            return R"({"plane":{"principal":"xy"},"sketch":{"schema":1,"entities":[)" + point(0, x0, y0) + "," +
+                   point(1, x1, y0) + "," + point(2, x1, y1) + "," + point(3, x0, y1) + "," + line(4, 0, 1) + "," +
+                   line(5, 1, 2) + "," + line(6, 2, 3) + "," + line(7, 3, 0) + R"(],"constraints":[]}})";
+        };
+        const auto block = [&](double x0, double y0, double x1, double y1, const char* operation,
+                               const std::string& target) {
+            const std::string s = Uuid::generate().toString();
+            w.invoke("feature.sketch.add", R"({"id":")" + s + R"(","props":)" + rectangle(x0, y0, x1, y1) + "}");
+            w.invoke("feature.extrude.add", R"({"id":")" + Uuid::generate().toString() + R"(","props":{"sketch":")" +
+                                                s + R"(","distance":"5 mm","operation":")" + operation +
+                                                R"(","target":")" + target + "\"}}");
+        };
+        const std::string source = Uuid::generate().toString(), one = Uuid::generate().toString(),
+                          two = Uuid::generate().toString();
+        block(0, 0, 30, 30, "new", source);
+        block(10, 10, 20, 20, "cut", source);
+        REQUIRE(QTest::qWaitFor([&] { return w.settled() && w.host->scene()->bodyCount() == 1; }, kTimeoutMs));
+        auto* tree = w.singleton<ui::FeatureTreeModel>("FeatureTree");
+        tree->setCurrentIndex(tree->count() - 1);
+        REQUIRE(w.run("model.feature.copy"));
+        w.host->files()->newPart();
+        REQUIRE(QTest::qWaitFor([&] { return w.host->app()->documents().size() == before + 2; }, 10000));
+        const std::string pasted = w.host->app()->active()->id;
+        REQUIRE(pasted != copied);
+        block(0, 0, 30, 30, "new", one);
+        block(40, 0, 70, 30, "new", two);
+        REQUIRE(QTest::qWaitFor([&] { return w.settled() && w.host->scene()->bodyCount() == 2; }, kTimeoutMs));
+        REQUIRE(w.run("model.feature.paste"));
+        QQuickItem* chooser = nullptr;
+        REQUIRE(QTest::qWaitFor(
+            [&] { return (chooser = w.find(QStringLiteral("pasteTarget"))) != nullptr && chooser->isVisible(); },
+            5000));
+        QTest::qWait(200);
+        check(w, "pasting a cut: the body to cut");
+        QMetaObject::invokeMethod(w.find(QStringLiteral("pasteTargetCancel")), "click");
+        REQUIRE(QTest::qWaitFor([&] { return !chooser->isVisible(); }, 5000));
+        // Both changed documents closed without saving.
+        for (const std::string& id : {pasted, copied}) {
+            const std::size_t open = w.host->app()->documents().size();
+            w.host->files()->closeTab(QString::fromStdString(id));
+            w.host->files()->answerPrompt(QStringLiteral("discard"));
+            REQUIRE(QTest::qWaitFor([&] { return w.host->app()->documents().size() == open - 1; }, 10000));
+        }
+        REQUIRE(w.host->app()->documents().size() == before);
+        REQUIRE(w.host->app()->active()->id == first);
     }
 
     // 2D drawings: a drawing of the part over the view area, a view selected (its property panel shown).
@@ -751,6 +890,74 @@ void walkFeatures(Window& w, const Check& check)
         5000));
     QTest::qWait(300);
     check(w, "drawing: dimension style");
+    // Views and sheets: the sheet's settings (a second sheet's tab beside the first), the section tool's panel, a
+    // section view placed with it and selected (its panel and its cutting line's grips).
+    REQUIRE(w.run("drawings.sheet.add"));
+    // The new sheet is shown once it is in the document; then the first again.
+    REQUIRE(QTest::qWaitFor(
+        [&] { return drawings->sheetCount() == 2 && drawings->sheetIndex() == 1 && !drawings->busy(); }, kTimeoutMs));
+    drawings->setSheetIndex(0);
+    REQUIRE(QTest::qWaitFor(
+        [&] { return drawings->sheetIndex() == 0 && drawings->views().size() == 4 && !drawings->busy(); }, kTimeoutMs));
+    QMetaObject::invokeMethod(w.find(QStringLiteral("drawingSheetSettings")), "click");
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            QQuickItem* p = w.find(QStringLiteral("drawingSheetPanel"));
+            return p != nullptr && p->isVisible();
+        },
+        5000));
+    QTest::qWait(300);
+    check(w, "drawing: sheet settings and tabs");
+    // The title block panel: the template, every field, a revision row, saving the template.
+    {
+        drawing::Revision a;
+        a.rev = "A";
+        a.description = "First issue";
+        const doc::Command add = api::drawing::revisionAddCommand(
+            drawing::DrawingId{Uuid::fromString(drawings->drawingId().toStdString())}, a, "Add Revision A");
+        w.invoke(add.name, add.argsJson);
+    }
+    QMetaObject::invokeMethod(w.find(QStringLiteral("drawingTitleBlock")), "click");
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            QQuickItem* p = w.find(QStringLiteral("drawingTitlePanel"));
+            return p != nullptr && p->isVisible() &&
+                   w.find(QStringLiteral("drawingRevision.0.description")) != nullptr &&
+                   !drawings->titleTemplatesLoading() && drawings->titleTemplates().size() >= 2 && !drawings->busy();
+        },
+        kTimeoutMs));
+    QTest::qWait(300);
+    check(w, "drawing: title block");
+    QMetaObject::invokeMethod(w.find(QStringLiteral("drawingTitleClose")), "click");
+    REQUIRE(w.run("drawings.tool.section"));
+    REQUIRE(QTest::qWaitFor([&] { return drawings->tool() == QStringLiteral("section"); }, 5000));
+    {
+        REQUIRE(drawings->graphics());
+        REQUIRE_FALSE(drawings->graphics()->views.empty());
+        const drawing::PlacedView front = drawings->graphics()->views.front();
+        const auto at = [&](double fx, double fy) {
+            return QPointF(front.box.min.x + fx * (front.box.max.x - front.box.min.x),
+                           front.box.min.y + fy * (front.box.max.y - front.box.min.y));
+        };
+        const auto toolClick = [&](QPointF p) {
+            drawings->toolClick(p.x(), p.y(), 0.01);
+            REQUIRE(QTest::qWaitFor([&] { return !drawings->toolBusy(); }, kTimeoutMs));
+        };
+        toolClick(at(0.5, 0.5)); // the front view
+        toolClick(at(0.1, 0.5)); // the cutting line, level across it
+        toolClick(at(0.9, 0.5));
+        QTest::qWait(300);
+        check(w, "drawing: section tool");
+        toolClick(QPointF(at(0.5, 0.5).x(), front.box.max.y + 60)); // above it
+    }
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            return drawings->views().size() == 5 && drawings->staleCount() == 0 && !drawings->busy() &&
+                   drawings->selected().value(QStringLiteral("kind")).toString() == QStringLiteral("section");
+        },
+        kTimeoutMs));
+    QTest::qWait(300);
+    check(w, "drawing: a section view selected");
     drawings->close();
 }
 

@@ -13,7 +13,8 @@
 //            "orient"?:"front"|"back"|"top"|"bottom"|"left"|"right"|"iso"|"custom" (base),
 //            "dir"?:[x,y,z],"up"?:[x,y,z] (custom), "parent"?:"<uuid>" (all but base),
 //            "side"?:"right"|"left"|"top"|"bottom" (projected), "scale"?:[num,den],
-//            "cut"?:[[x,y],[x,y]],"flip"?:false (section), "detailCentre"?:[x,y],"detailRadius"? (detail)}
+//            "cut"?:[[x,y],[x,y]],"flip"?:false (section), "detailCentre"?:[x,y],"detailRadius"? (detail),
+//            and only when not the default: "showLabel":true|false, "caption":"<text>", "showScale":false}
 //   Drawing also "dimStyle"?: {"angleDecimals":1,"arrow":"filled"|"open"|"oblique"|"dot","arrowLength":3,
 //            "baselineSpacing":7,"decimals":2,"extensionGap":1,"extensionOvershoot":2,"placement":"above"|"inline",
 //            "standard":"iso"|"asme","textHeight":3.5,"unidirectional":false} (written only when not the default
@@ -28,6 +29,10 @@
 //            "datums":["A",...]}
 //   Ref  {"point":"edge"|"start"|"end"|"mid"|"centre","ref":TopoRef (naming.h's JSON form, an edge or a vertex)} or
 //        {"free":[x,y]} (sheet mm from the view's position; notes, surface finish, datum and feature control only)
+//   Title block (only when set): Drawing "titleBlock"?: Template (the drawing's template, a copy), Sheet
+//        "titleBlock"?: Template (a sheet's own), Drawing "revisions"?: [{"approved","date","description","rev"}...]
+//        (the revision rows, oldest first; only when there are some). Template is ray_drawing/titleblock.h's JSON form,
+//        read as strictly as a template file (an unknown key in it is an error, not kept).
 // Unknown keys of a drawing, sheet, view, annotation or dimension style are kept (their extraJson) and written back;
 // command arguments use the same form. Reading checks what makes a drawing usable: unique ids, a parent on the same
 // sheet for every view that needs one, no view its own ancestor, scales of whole numbers from 1 to 1000, finite
@@ -57,6 +62,11 @@ Result<drawing::View> readView(const json::Value&, const std::string& where, boo
 Result<drawing::Annotation> readAnnotation(const json::Value&, const std::string& where, bool args);
 // The whole drawing's consistency (ids, parents, cycles); the error names the view.
 Status checkDrawing(const drawing::Drawing&, const std::string& where, bool args);
+// A title block template (ray_drawing/titleblock.h's form; FormatTooNew for a newer one) and a revision row.
+json::Value toJson(const drawing::TitleTemplate&);
+json::Value toJson(const drawing::Revision&);
+Result<drawing::TitleTemplate> readTitleBlock(const json::Value&, const std::string& where, bool args);
+Result<drawing::Revision> readRevision(const json::Value&, const std::string& where, bool args);
 
 // The drawing objects of `set` appended to `objects` and the manifest member that lists them; nothing for none.
 std::vector<json::Member> writeDrawings(const std::shared_ptr<const drawing::DrawingSet>& set,
