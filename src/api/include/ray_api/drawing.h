@@ -44,16 +44,18 @@ struct NewDrawingOptions {
     bool iso = true; // an isometric view as well
     // Ids are made from this seed (a drawing made twice from the same seed is the same); a nil seed makes random ids.
     Uuid seed{};
-    // The title block template; nullopt: the default (ray_drawing/titleblock.h) for a metric drawing, the ANSI style
-    // one for an inch drawing. The default is not stored in the drawing (Drawing::titleBlock stays empty).
+    // The title block template; nullopt: ray_drawing/titleblock.h newDrawingTitleTemplate (the metric one with notes
+    // and zones, or the ANSI style one for an inch drawing). defaultTitleTemplate() is not stored in the drawing
+    // (Drawing::titleBlock stays empty), so a drawing given it looks as a drawing made before templates.
     std::optional<ray::drawing::TitleTemplate> titleBlock;
 };
 // A drawing of the document's part: one sheet with a front view, the views from the top and the right (projected,
 // placed by the projection angle), and an isometric view, at the largest standard scale (1:1, 1:2, 1:5, 1:10, ...,
 // or 2:1, 5:1, 10:1) whose views fit the sheet clear of the title block, its notes and a revision table in the top
 // corner. Fields: the title and part number from the first part body's name, the date and drawn-by given (the
-// material is not stored: documentFields fills it in until the drawing is given its own). InvalidArgument when the
-// build has no part body.
+// material is not stored: documentFields fills it in until the drawing is given its own). The dimension style: ASME
+// in inches (defaultDimStyle(Asme, Inch)), so its automatic notes follow ASME; ISO (the default, not stored) in
+// millimetres. InvalidArgument when the build has no part body.
 Result<Drawing> newDrawing(const doc::DocState&, const doc::BuildResult&, const NewDrawingOptions&);
 
 // The title block fields the document fills in while the drawing has none of its own (SheetState::fromDocument):
@@ -123,6 +125,11 @@ Result<SheetGraphics> makeSheet(const doc::DocState&, const doc::BuildResult&, c
 // Repaired one the user confirmed in the reference review) is used. Split, Merged, an unconfirmed Repaired and Broken
 // make the annotation Broken (drawn with "?" for its value in Pen::Broken, PlacedAnnotation::reason saying why), never
 // a value measured from another edge. Values come from the model's exact geometry projected into the view's frame.
+// In a section view (and a detail of one) the view's cut is made again for the current build (ray_drawing/views.h
+// sectionCut, shared with the view's lines): a model edge or vertex is measured as the piece the section shows (Broken
+// when the section cuts it away or into pieces); a cut element (GeomRef::section) is found again from the faces it was
+// cut from, each resolved as above (Split, Merged, unconfirmed Repaired and Broken make the annotation Broken), and the
+// plane, which must cross them as many times as when it was picked.
 //
 // The sheet's annotations resolved: for each annotation of the sheet (by id) its references in view coordinates, its
 // values, a hole callout's hole and the text as written (ray_drawing/annotations.h). Put the result in
@@ -133,7 +140,9 @@ Result<ray::drawing::ResolvedAnnotations> resolveAnnotations(const doc::DocState
                                                              const CancelToken* cancel = nullptr);
 
 // What a pick on the sheet can attach to: a vertex, an edge's midpoint, a circle's or arc's centre, or a whole edge,
-// of the projected geometry of a view (a section view's cut lines cannot be referenced: none are offered there).
+// of the projected geometry of a view. In a section view (and a detail of one) also the cut's edges and the vertices
+// at their ends (the plane's lines on the model's faces: ray_drawing/views.h CutElement), and the model's edges and
+// vertices the section shows (as the section shows them: an edge the plane trimmed is the piece left).
 struct PickCandidate {
     enum class Shape : std::uint8_t { Point, Line, Circle, Arc, Curve };
     ViewId view;
@@ -146,6 +155,11 @@ struct PickCandidate {
     Vec2 a{}, b{};              // sheet mm: a whole line's ends
     Vec2 centre{};              // sheet mm: a circle's or arc's centre
     double radius = 0;          // sheet mm: a circle's or arc's radius as seen (end on)
+    // A section's cut element: `sub` is then the edge or vertex of the view's cut body (not of the build's shape),
+    // `cutFaces` the build's faces it was cut from (sorted), `cutOrdinal` and `cutSiblings` which of the siblings those
+    // faces give it is (CutElement). Empty `cutFaces` for every other candidate.
+    std::vector<kernel::SubId> cutFaces;
+    std::uint32_t cutOrdinal = 0, cutSiblings = 1;
 };
 // The candidates within `toleranceMm` (sheet mm) of `sheetPoint`: points (vertices, midpoints, centres) first, nearest
 // first, then whole edges, nearest first. `graphics` and `state` are the sheet as drawn (composeSheet's input and
@@ -155,8 +169,10 @@ std::vector<PickCandidate> pickGeometry(const doc::DocState&, const doc::BuildRe
                                         std::size_t sheetIndex, const SheetGraphics& graphics,
                                         const ray::drawing::SheetState& state, Vec2 sheetPoint, double toleranceMm,
                                         std::optional<ViewId> view = std::nullopt);
-// The reference a candidate stands for (its persistent name made from the build's element map). NotFound when its body
-// is not built; InvalidArgument when the element has no name (it could not be found again).
+// The reference a candidate stands for (its persistent name made from the build's element map; a cut element: a
+// ray_drawing SectionRef, the references of the faces it was cut from and its name from sectionCutName). NotFound when
+// its body is not built; InvalidArgument when the element (a cut element: one of its faces) has no name (it could not
+// be found again).
 Result<ray::drawing::GeomRef> makeReference(const doc::BuildResult&, const PickCandidate&);
 // A free point (a leader's end on nothing), and an annotation's text position, from a sheet point: sheet mm from the
 // view's position (PlacedView::position). NotFound when the sheet has no such view.
@@ -173,6 +189,26 @@ struct DimensionSuggestion {
 };
 std::optional<DimensionSuggestion> suggestDimension(const std::vector<PickCandidate>& picks, Vec2 textAt);
 
+// Where the text of a new annotation goes so that it is clear of the sheet: not over a view's box, another
+// annotation's text box or the title block (its cells, notes and revision table), and on the paper. `a` is the
+// annotation as it would be added, its textPos where the user clicked: that says the side. `graphics` and `state` are
+// the sheet as drawn without it (composeSheet's output and input). Existing annotations are never moved.
+//   - a horizontal, vertical, aligned, baseline or chain dimension: its line square to its measuring direction on the
+//     side of the view's box the click is nearer (below its middle: below; left of it: left), 1.5 x
+//     DimStyle::baselineSpacing out from the box, then a baselineSpacing further each step, its text centred between
+//     its extension lines;
+//   - an ordinate set: likewise, square to the axis it measures;
+//   - the others (diameter, radius, angle, hole callout, note, finish, datum, frame): from the click outward, away
+//     from what it points at (an angle: from its lines' crossing, so it stays in the same sector), a text height a
+//     step.
+// The first clear place wins. Another view in the way ends that side (a dimension never jumps over a view); then the
+// other side is tried the same way; when nothing is clear, the place overlapping least. Returns the text position
+// (sheet mm from the view's position, as Annotation::textPos); a.textPos unchanged when the annotation does not
+// measure (nothing to place by). NotFound for a sheet or view not on `graphics`; Cancelled. Worker (it resolves `a`).
+Result<Vec2> placeText(const doc::DocState&, const doc::BuildResult&, const Drawing&, std::size_t sheetIndex,
+                       const SheetGraphics& graphics, const ray::drawing::SheetState& state,
+                       const ray::drawing::Annotation& a, const CancelToken* cancel = nullptr);
+
 // The commands that edit annotations, one undo step each (drawing_commands.cpp): add to a sheet, replace by id,
 // delete some, move one's text (Annotation::textPos).
 doc::Command annotationAddCommand(const DrawingId&, const ray::drawing::SheetId&, const ray::drawing::Annotation&,
@@ -183,5 +219,19 @@ doc::Command annotationRemoveCommand(const DrawingId&, const std::vector<ray::dr
                                      const std::string& label = "Delete Dimensions");
 doc::Command annotationMoveCommand(const DrawingId&, const ray::drawing::AnnotationId&, Vec2 textPos,
                                    const std::string& label = "Move Dimension Text");
+// The last good values kept with annotations (Annotation::lastGood: the text as written when it last measured; empty
+// clears it), several in one undo step (drawing.annotation.remember).
+//
+// Why a command: the last good value must survive save and reload, so it is part of the document (and its hash), and
+// a rebuild must never change the document by itself. So it is written by explicit steps only: the drawing view
+// (src/ui DrawingModel), when it sees an annotation that measured in its last sheet break after a new change (not an
+// undo or redo), keeps the text it showed with this command; when it sees one measure again that still keeps one, it
+// clears it the same way; a re-attach and an edit of one that measures clear it too. A break the view did not see
+// (its sheet not shown, a script) keeps no new value: the annotation shows "?" with whatever it kept before, if
+// anything. The kept text is always drawn as stale (ray_drawing/sheet.h), never as a value.
+doc::Command
+annotationRememberCommand(const DrawingId&,
+                          const std::vector<std::pair<ray::drawing::AnnotationId, std::vector<std::string>>>&,
+                          const std::string& label = "Keep Last Dimension Values");
 
 } // namespace ray::api::drawing

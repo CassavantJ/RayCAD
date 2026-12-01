@@ -1,6 +1,7 @@
 // The reference review panel (task T-083; the References singleton, model/directedit_review.h): every face, edge and point
-// that a model edit split, merged, moved or removed under a feature or a CAM operation, grouped by owner, each in shop
-// words with what it means for its owner. Click a row to see it in the view: what it points at now in the
+// that a model edit split, merged, moved or removed under a feature, a CAM operation or a drawing's dimension or
+// annotation, grouped by owner, each in shop words with what it means for its owner. Click a row to see it in the
+// view: what it points at now in the
 // selection's colour, where it was when picked dashed in amber. Confirm takes a likely match; Re-pick asks for the
 // element to use now (Use, or Enter; Esc cancels), one step to undo. When toolpaths are out of date the panel offers to
 // regenerate them all. Not modal: the view works under it. An empty list says so.
@@ -90,7 +91,7 @@ PanelBase {
                     elide: Text.ElideNone
                     secondary: true
                     text: References.busy ? qsTr("Checking the references…")
-                          : qsTr("Nothing to review: every feature and operation finds the faces, edges and points it was given.")
+                          : qsTr("Nothing to review: every feature, operation and drawing dimension finds the faces, edges and points it was given.")
                 }
 
                 Repeater {

@@ -11,6 +11,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <numbers>
@@ -77,6 +78,7 @@ public:
     void num(int code, double v) { pair(code, number(v)); }
     void integer(int code, long long v) { pair(code, std::to_string(v)); }
     std::string& text() { return text_; }
+    const std::string& text() const { return text_; }
 
 private:
     std::string text_;
@@ -112,8 +114,9 @@ struct Bounds {
     }
 };
 
-// Layer and line type handles beyond the fixed ones: layers added by addLayer, then line types added by addLineType.
-constexpr unsigned kFirstExtraLayer = 0x40, kFirstExtraLtype = 0x80;
+// Layer and line type handles beyond the fixed ones: layers added by addLayer, then line types added by addLineType,
+// then dimension styles added by addDimStyle.
+constexpr unsigned kFirstExtraLayer = 0x40, kFirstExtraLtype = 0x80, kFirstExtraDimStyle = 0xC0;
 
 } // namespace
 
@@ -121,21 +124,34 @@ struct DxfWriter::Impl {
     explicit Impl(double scale) : scale_(scale) {}
 
     double scale_;
-    Out e_;
+    Out entities_;          // the ENTITIES section's
+    Out* cur_ = &entities_; // where entities go: the ENTITIES section, or the anonymous block open
+    unsigned owner_ = h::ModelSpaceRecord;
     unsigned next_ = h::kFirstEntity;
     Bounds bounds_;
     bool construction_ = false; // an entity is on CONSTRUCTION, which was not added
     std::vector<DxfLayer> layers_;
     std::vector<DxfLineType> ltypes_;
+    std::vector<DxfDimStyle> dimStyles_;
+    // The anonymous blocks of dimensions, in order ("*D1", ...): their handles and entities.
+    struct AnonBlock {
+        std::string name;
+        unsigned record = 0, begin = 0, end = 0;
+        Out body;
+    };
+    std::deque<AnonBlock> anon_; // a deque: cur_ points into the one open
+    bool open_ = false;          // an anonymous block is open (beginDimension)
 
+    Out& e() { return *cur_; }
     Vec2 s(Vec2 p) const { return {p.x * scale_, p.y * scale_}; }
     void xy(int code, Vec2 p)
     {
-        e_.num(code, p.x);
-        e_.num(code + 10, p.y);
-        e_.num(code + 20, 0);
+        e().num(code, p.x);
+        e().num(code + 10, p.y);
+        e().num(code + 20, 0);
         bounds_.add(p);
     }
+    unsigned dimStyleHandle(std::size_t i) const { return kFirstExtraDimStyle + static_cast<unsigned>(i); }
     bool added(std::string_view layer) const
     {
         return std::any_of(layers_.begin(), layers_.end(), [&](const DxfLayer& l) { return l.name == layer; });
@@ -145,11 +161,11 @@ struct DxfWriter::Impl {
         if (layer == kDxfConstructionLayer && !added(layer)) {
             construction_ = true;
         }
-        e_.pair(0, type);
-        e_.pair(5, hex(next_++));
-        e_.pair(330, hex(h::ModelSpaceRecord));
-        e_.pair(100, "AcDbEntity");
-        e_.pair(8, layer);
+        e().pair(0, type);
+        e().pair(5, hex(next_++));
+        e().pair(330, hex(owner_));
+        e().pair(100, "AcDbEntity");
+        e().pair(8, layer);
     }
 
     static void table(Out& o, const char* name, unsigned handle, int count)
@@ -199,7 +215,49 @@ struct DxfWriter::Impl {
             o.pair(9, "$LTSCALE");
             o.num(40, 1);
         }
+        if (!dimStyles_.empty()) {
+            o.pair(9, "$DIMSTYLE");
+            o.pair(2, dimStyles_.front().name);
+        }
         o.pair(0, "ENDSEC");
+    }
+
+    // A DIMSTYLE record of an added style.
+    void dimStyle(Out& o, const DxfDimStyle& d, unsigned handle) const
+    {
+        o.pair(0, "DIMSTYLE");
+        o.pair(105, hex(handle));
+        o.pair(330, hex(h::DimstyleTable));
+        o.pair(100, "AcDbSymbolTableRecord");
+        o.pair(100, "AcDbDimStyleTableRecord");
+        o.pair(2, d.name);
+        o.integer(70, 0);
+        o.num(40, 1);                          // DIMSCALE
+        o.num(41, d.arrowSize * scale_);       // DIMASZ
+        o.num(42, d.offset * scale_);          // DIMEXO
+        o.num(43, d.baselineSpacing * scale_); // DIMDLI
+        o.num(44, d.extension * scale_);       // DIMEXE
+        o.num(140, d.textHeight * scale_);     // DIMTXT
+        o.num(142, d.tickSize * scale_);       // DIMTSZ
+        o.num(144, 1);                         // DIMLFAC
+        o.num(146, d.toleranceScale);          // DIMTFAC
+        o.num(147, d.gap * scale_);            // DIMGAP
+        o.integer(71, 0);                      // DIMTOL
+        o.integer(72, 0);                      // DIMLIM
+        o.integer(73, d.horizontalInside ? 1 : 0);
+        o.integer(74, d.horizontalOutside ? 1 : 0);
+        o.integer(77, d.textAbove);
+        o.integer(78, d.zeros);
+        o.integer(79, d.angleZeros);
+        o.integer(172, 1); // DIMTOFL: the line between the extension lines when the text is outside
+        o.integer(179, d.angleDecimals);
+        o.integer(271, d.decimals);
+        o.integer(272, d.decimals);
+        o.integer(275, 0); // DIMAUNIT: decimal degrees
+        o.integer(277, d.linearUnits);
+        o.integer(278, 46); // DIMDSEP: '.'
+        o.integer(284, d.zeros);
+        o.pair(340, hex(h::StyleStandard)); // DIMTXSTY
     }
 
     void tables(Out& o) const
@@ -325,7 +383,7 @@ struct DxfWriter::Impl {
         o.integer(70, 0);
         o.pair(0, "ENDTAB");
 
-        table(o, "DIMSTYLE", h::DimstyleTable, 1);
+        table(o, "DIMSTYLE", h::DimstyleTable, 1 + static_cast<int>(dimStyles_.size()));
         o.pair(100, "AcDbDimStyleTable");
         o.integer(71, 0);
         o.pair(0, "DIMSTYLE");
@@ -335,19 +393,26 @@ struct DxfWriter::Impl {
         o.pair(100, "AcDbDimStyleTableRecord");
         o.pair(2, "Standard");
         o.integer(70, 0);
+        for (std::size_t i = 0; i < dimStyles_.size(); ++i) {
+            dimStyle(o, dimStyles_[i], dimStyleHandle(i));
+        }
         o.pair(0, "ENDTAB");
 
-        table(o, "BLOCK_RECORD", h::BlockRecordTable, 2);
+        table(o, "BLOCK_RECORD", h::BlockRecordTable, 2 + static_cast<int>(anon_.size()));
         record(o, "BLOCK_RECORD", h::ModelSpaceRecord, h::BlockRecordTable, "AcDbBlockTableRecord");
         o.pair(2, "*Model_Space");
         record(o, "BLOCK_RECORD", h::PaperSpaceRecord, h::BlockRecordTable, "AcDbBlockTableRecord");
         o.pair(2, "*Paper_Space");
+        for (const AnonBlock& b : anon_) {
+            record(o, "BLOCK_RECORD", b.record, h::BlockRecordTable, "AcDbBlockTableRecord");
+            o.pair(2, b.name);
+        }
         o.pair(0, "ENDTAB");
 
         o.pair(0, "ENDSEC");
     }
 
-    static void blocks(Out& o)
+    void blocks(Out& o) const
     {
         o.pair(0, "SECTION");
         o.pair(2, "BLOCKS");
@@ -377,6 +442,29 @@ struct DxfWriter::Impl {
             if (paper) {
                 o.integer(67, 1);
             }
+            o.pair(8, "0");
+            o.pair(100, "AcDbBlockEnd");
+        }
+        // The dimensions' anonymous blocks (flag 1), at the origin: their entities where the sheet has them.
+        for (const AnonBlock& b : anon_) {
+            o.pair(0, "BLOCK");
+            o.pair(5, hex(b.begin));
+            o.pair(330, hex(b.record));
+            o.pair(100, "AcDbEntity");
+            o.pair(8, "0");
+            o.pair(100, "AcDbBlockBegin");
+            o.pair(2, b.name);
+            o.integer(70, 1);
+            o.num(10, 0);
+            o.num(20, 0);
+            o.num(30, 0);
+            o.pair(3, b.name);
+            o.pair(1, "");
+            o.text() += b.body.text();
+            o.pair(0, "ENDBLK");
+            o.pair(5, hex(b.end));
+            o.pair(330, hex(b.record));
+            o.pair(100, "AcDbEntity");
             o.pair(8, "0");
             o.pair(100, "AcDbBlockEnd");
         }
@@ -438,7 +526,7 @@ void DxfWriter::line(Vec2 a, Vec2 b, std::string_view layer)
     a = w.s(a);
     b = w.s(b);
     w.start("LINE", layer);
-    w.e_.pair(100, "AcDbLine");
+    w.e().pair(100, "AcDbLine");
     w.xy(10, a);
     w.xy(11, b);
 }
@@ -449,12 +537,12 @@ void DxfWriter::arc(Vec2 c, double radius, double startDeg, double endDeg, std::
     const double r = radius * w.scale_;
     c = w.s(c);
     w.start("ARC", layer);
-    w.e_.pair(100, "AcDbCircle");
+    w.e().pair(100, "AcDbCircle");
     w.xy(10, c);
-    w.e_.num(40, r);
-    w.e_.pair(100, "AcDbArc");
-    w.e_.num(50, startDeg);
-    w.e_.num(51, endDeg);
+    w.e().num(40, r);
+    w.e().pair(100, "AcDbArc");
+    w.e().num(50, startDeg);
+    w.e().num(51, endDeg);
     w.bounds_.add({c.x - r, c.y - r});
     w.bounds_.add({c.x + r, c.y + r});
 }
@@ -465,9 +553,9 @@ void DxfWriter::circle(Vec2 c, double r, std::string_view layer)
     c = w.s(c);
     r *= w.scale_;
     w.start("CIRCLE", layer);
-    w.e_.pair(100, "AcDbCircle");
+    w.e().pair(100, "AcDbCircle");
     w.xy(10, c);
-    w.e_.num(40, r);
+    w.e().num(40, r);
     w.bounds_.add({c.x - r, c.y - r});
     w.bounds_.add({c.x + r, c.y + r});
 }
@@ -480,14 +568,14 @@ void DxfWriter::ellipse(Vec2 c, Vec2 majorEnd, double minor, std::string_view la
     const Vec2 axis{ms.x - cs.x, ms.y - cs.y};
     const double a = std::sqrt(axis.x * axis.x + axis.y * axis.y);
     w.start("ELLIPSE", layer);
-    w.e_.pair(100, "AcDbEllipse");
+    w.e().pair(100, "AcDbEllipse");
     w.xy(10, cs);
-    w.e_.num(11, axis.x);
-    w.e_.num(21, axis.y);
-    w.e_.num(31, 0.0);
-    w.e_.num(40, a > 0 ? minor * w.scale_ / a : 1.0);
-    w.e_.num(41, t0);
-    w.e_.num(42, t1);
+    w.e().num(11, axis.x);
+    w.e().num(21, axis.y);
+    w.e().num(31, 0.0);
+    w.e().num(40, a > 0 ? minor * w.scale_ / a : 1.0);
+    w.e().num(41, t0);
+    w.e().num(42, t1);
     w.bounds_.add({cs.x - a, cs.y - a});
     w.bounds_.add({cs.x + a, cs.y + a});
 }
@@ -497,7 +585,7 @@ void DxfWriter::point(Vec2 p, std::string_view layer)
     Impl& w = *impl_;
     p = w.s(p);
     w.start("POINT", layer);
-    w.e_.pair(100, "AcDbPoint");
+    w.e().pair(100, "AcDbPoint");
     w.xy(10, p);
 }
 
@@ -521,19 +609,19 @@ void DxfWriter::spline(std::vector<Vec2> poles, int degree, bool closed, std::st
         knots = clampedUniformKnots(n, degree);
     }
     w.start("SPLINE", layer);
-    w.e_.pair(100, "AcDbSpline");
-    w.e_.num(210, 0);
-    w.e_.num(220, 0);
-    w.e_.num(230, 1);
-    w.e_.integer(70, closed ? 1 + 2 + 8 : 8);
-    w.e_.integer(71, degree);
-    w.e_.integer(72, static_cast<long long>(knots.size()));
-    w.e_.integer(73, static_cast<long long>(poles.size()));
-    w.e_.integer(74, 0);
-    w.e_.num(42, 1e-10);
-    w.e_.num(43, 1e-10);
+    w.e().pair(100, "AcDbSpline");
+    w.e().num(210, 0);
+    w.e().num(220, 0);
+    w.e().num(230, 1);
+    w.e().integer(70, closed ? 1 + 2 + 8 : 8);
+    w.e().integer(71, degree);
+    w.e().integer(72, static_cast<long long>(knots.size()));
+    w.e().integer(73, static_cast<long long>(poles.size()));
+    w.e().integer(74, 0);
+    w.e().num(42, 1e-10);
+    w.e().num(43, 1e-10);
     for (const double k : knots) {
-        w.e_.num(40, k);
+        w.e().num(40, k);
     }
     for (const Vec2& q : poles) {
         w.xy(10, q);
@@ -544,14 +632,14 @@ void DxfWriter::polyline(const std::vector<Vec2>& pts, bool closed, std::string_
 {
     Impl& w = *impl_;
     w.start("LWPOLYLINE", layer);
-    w.e_.pair(100, "AcDbPolyline");
-    w.e_.integer(90, static_cast<long long>(pts.size()));
-    w.e_.integer(70, closed ? 1 : 0);
-    w.e_.num(43, 0);
+    w.e().pair(100, "AcDbPolyline");
+    w.e().integer(90, static_cast<long long>(pts.size()));
+    w.e().integer(70, closed ? 1 : 0);
+    w.e().num(43, 0);
     for (Vec2 p : pts) {
         p = w.s(p);
-        w.e_.num(10, p.x);
-        w.e_.num(20, p.y);
+        w.e().num(10, p.x);
+        w.e().num(20, p.y);
         w.bounds_.add(p);
     }
 }
@@ -563,7 +651,7 @@ void DxfWriter::solid(const std::vector<Vec2>& corners, std::string_view layer)
     }
     Impl& w = *impl_;
     w.start("SOLID", layer);
-    w.e_.pair(100, "AcDbTrace");
+    w.e().pair(100, "AcDbTrace");
     // SOLID's corners go 1, 2, 4, 3 around the outline.
     const Vec2 c0 = w.s(corners[0]), c1 = w.s(corners[1]), c2 = w.s(corners[2]);
     const Vec2 c3 = corners.size() > 3 ? w.s(corners[3]) : c2;
@@ -579,23 +667,121 @@ void DxfWriter::text(Vec2 at, double height, double angleDeg, std::string_view s
     Impl& w = *impl_;
     at = w.s(at);
     w.start("TEXT", layer);
-    w.e_.pair(100, "AcDbText");
+    w.e().pair(100, "AcDbText");
     w.xy(10, at);
-    w.e_.num(40, height * w.scale_);
-    w.e_.pair(1, s);
+    w.e().num(40, height * w.scale_);
+    w.e().pair(1, s);
     if (angleDeg != 0) {
-        w.e_.num(50, angleDeg);
+        w.e().num(50, angleDeg);
     }
-    w.e_.pair(7, "Standard");
+    w.e().pair(7, "Standard");
     if (hAlign != 0) {
-        w.e_.integer(72, hAlign);
+        w.e().integer(72, hAlign);
     }
     if (hAlign != 0 || vAlign != 0) {
         w.xy(11, at);
     }
-    w.e_.pair(100, "AcDbText");
+    w.e().pair(100, "AcDbText");
     if (vAlign != 0) {
-        w.e_.integer(73, vAlign);
+        w.e().integer(73, vAlign);
+    }
+}
+
+void DxfWriter::addDimStyle(DxfDimStyle style)
+{
+    Impl& w = *impl_;
+    const bool known = std::any_of(w.dimStyles_.begin(), w.dimStyles_.end(),
+                                   [&](const DxfDimStyle& d) { return d.name == style.name; });
+    if (!known && style.name != "Standard" && w.dimStyles_.size() < 64) {
+        w.dimStyles_.push_back(std::move(style));
+    }
+}
+
+void DxfWriter::beginDimension()
+{
+    Impl& w = *impl_;
+    Impl::AnonBlock b;
+    b.name = "*D" + std::to_string(w.anon_.size() + 1);
+    b.record = w.next_++;
+    b.begin = w.next_++;
+    b.end = w.next_++;
+    w.anon_.push_back(std::move(b));
+    w.cur_ = &w.anon_.back().body;
+    w.owner_ = w.anon_.back().record;
+    w.open_ = true;
+}
+
+void DxfWriter::dimension(const DxfDimension& d, std::string_view layer)
+{
+    Impl& w = *impl_;
+    if (!w.open_) {
+        beginDimension();
+    }
+    const std::string block = w.anon_.back().name;
+    w.cur_ = &w.entities_;
+    w.owner_ = h::ModelSpaceRecord;
+    w.open_ = false;
+    using T = DxfDimension::Type;
+    int flags = static_cast<int>(d.type) | 32 | 128;
+    if (d.type == T::Ordinate && d.ordinateX) {
+        flags |= 64;
+    }
+    w.start("DIMENSION", layer);
+    w.e().pair(100, "AcDbDimension");
+    w.e().pair(2, block);
+    w.xy(10, w.s(d.p10));
+    w.xy(11, w.s(d.p11));
+    w.e().integer(70, flags);
+    w.e().integer(71, 5); // the text's attachment: its middle (11 is the text's middle)
+    w.e().num(42, d.angular ? d.measurement : d.measurement * w.scale_);
+    if (!d.text.empty()) {
+        w.e().pair(1, d.text);
+    }
+    w.e().pair(3, d.style);
+    switch (d.type) {
+    case T::Rotated:
+    case T::Aligned:
+        w.e().pair(100, "AcDbAlignedDimension");
+        w.xy(13, w.s(d.p13));
+        w.xy(14, w.s(d.p14));
+        if (d.type == T::Rotated) {
+            w.e().num(50, d.rotationDeg);
+            w.e().pair(100, "AcDbRotatedDimension");
+        }
+        break;
+    case T::Angular:
+        w.e().pair(100, "AcDb2LineAngularDimension");
+        w.xy(13, w.s(d.p13));
+        w.xy(14, w.s(d.p14));
+        w.xy(15, w.s(d.p15));
+        w.xy(16, w.s(d.p16));
+        break;
+    case T::Diameter:
+    case T::Radius:
+        w.e().pair(100, d.type == T::Diameter ? "AcDbDiametricDimension" : "AcDbRadialDimension");
+        w.xy(15, w.s(d.p15));
+        w.e().num(40, d.leader * w.scale_);
+        break;
+    case T::Ordinate:
+        w.e().pair(100, "AcDbOrdinateDimension");
+        w.xy(13, w.s(d.p13));
+        w.xy(14, w.s(d.p14));
+        break;
+    }
+    if (!d.overrides.empty()) {
+        // Its own style values (XDATA of the ACAD application: DSTYLE, then pairs of a group code and its value).
+        w.e().pair(1001, "ACAD");
+        w.e().pair(1000, "DSTYLE");
+        w.e().pair(1002, "{");
+        for (const DxfDimOverride& o : d.overrides) {
+            w.e().integer(1070, o.code);
+            if (o.kind == DxfDimOverride::Kind::Integer) {
+                w.e().integer(1070, static_cast<long long>(std::llround(o.value)));
+            } else {
+                w.e().num(1040, o.kind == DxfDimOverride::Kind::Length ? o.value * w.scale_ : o.value);
+            }
+        }
+        w.e().pair(1002, "}");
     }
 }
 
@@ -604,15 +790,21 @@ std::string DxfWriter::document(UnitSystem units, std::string_view comment)
     Impl& w = *impl_;
     Out o;
     o.pair(999, comment);
+    if (w.open_) {
+        // A block begun and never given its dimension: closed, empty of a DIMENSION.
+        w.cur_ = &w.entities_;
+        w.owner_ = h::ModelSpaceRecord;
+        w.open_ = false;
+    }
     w.header(o, units);
     o.pair(0, "SECTION");
     o.pair(2, "CLASSES");
     o.pair(0, "ENDSEC");
     w.tables(o);
-    Impl::blocks(o);
+    w.blocks(o);
     o.pair(0, "SECTION");
     o.pair(2, "ENTITIES");
-    o.text() += w.e_.text();
+    o.text() += w.entities_.text();
     o.pair(0, "ENDSEC");
     Impl::objects(o);
     o.pair(0, "EOF");

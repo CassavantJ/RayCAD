@@ -4,7 +4,9 @@
 #include "../doc/commands/cam_json.h"
 #include "json.h"
 
+#include <ray_api/drawing.h>
 #include <ray_api/feature_edit.h>
+#include <ray_drawing/model.h>
 
 #include <algorithm>
 #include <exception>
@@ -342,6 +344,115 @@ Result<doc::Command> replaceInSetup(const doc::DocState& state, const Reference&
     return c;
 }
 
+// An annotation's kind as stored ("linear", "holeCallout", ...).
+std::string annotationKey(ray::drawing::AnnotationKind k)
+{
+    using K = ray::drawing::AnnotationKind;
+    static const std::pair<K, const char*> names[] = {{K::Linear, "linear"},
+                                                      {K::Diameter, "diameter"},
+                                                      {K::Radius, "radius"},
+                                                      {K::Angular, "angular"},
+                                                      {K::Ordinate, "ordinate"},
+                                                      {K::HoleCallout, "holeCallout"},
+                                                      {K::Note, "note"},
+                                                      {K::SurfaceFinish, "surfaceFinish"},
+                                                      {K::Datum, "datum"},
+                                                      {K::FeatureControl, "featureControl"},
+                                                      {K::CentreMark, "centreMark"},
+                                                      {K::CentreLine, "centreLine"}};
+    for (const auto& [kind, name] : names) {
+        if (kind == k) {
+            return name;
+        }
+    }
+    return "annotation";
+}
+
+// An annotation's kind in words, for the review's rows.
+std::string annotationWords(ray::drawing::AnnotationKind k)
+{
+    using K = ray::drawing::AnnotationKind;
+    switch (k) {
+    case K::Linear:
+    case K::Diameter:
+    case K::Radius:
+    case K::Angular:
+        return "Dimension";
+    case K::Ordinate:
+        return "Ordinate dimensions";
+    case K::HoleCallout:
+        return "Hole callout";
+    case K::Note:
+        return "Note";
+    case K::SurfaceFinish:
+        return "Surface finish";
+    case K::Datum:
+        return "Datum";
+    case K::FeatureControl:
+        return "Feature control frame";
+    case K::CentreMark:
+        return "Centre mark";
+    case K::CentreLine:
+        return "Centre line";
+    }
+    return "Annotation";
+}
+
+Result<doc::Command> replaceInAnnotation(const doc::DocState& state, const Reference& ref, std::vector<Value> fresh)
+{
+    const ray::drawing::DrawingId drawingId{Uuid::fromString(ref.drawingId)};
+    const ray::drawing::Drawing* d = state.drawings ? state.drawings->find(drawingId) : nullptr;
+    const ray::drawing::Annotation* found = nullptr;
+    if (d != nullptr) {
+        for (const ray::drawing::Sheet& s : d->sheets) {
+            if (const ray::drawing::Annotation* a =
+                    ray::drawing::findAnnotation(s, ray::drawing::AnnotationId{Uuid::fromString(ref.ownerId)})) {
+                found = a;
+            }
+        }
+    }
+    if (found == nullptr) {
+        return fail(ErrorCode::NotFound, "The dimension is no longer on the drawing");
+    }
+    const std::vector<std::string> path = splitPath(ref.path);
+    // "refs/<i>": an edge or vertex; "refs/<i>/section/<k>": a face a section's cut element was cut from.
+    const bool face = path.size() == 4 && path[2] == "section";
+    if ((path.size() != 2 && !face) || path[0] != "refs") {
+        return fail(ErrorCode::InvalidArgument, "Not a reference of the dimension");
+    }
+    const std::size_t i = static_cast<std::size_t>(std::stoul(path[1]));
+    const std::size_t k = face ? static_cast<std::size_t>(std::stoul(path[3])) : 0;
+    const naming::TopoRef* stored = nullptr;
+    if (i < found->refs.size()) {
+        const ray::drawing::GeomRef& g = found->refs[i];
+        if (!face && g.topo) {
+            stored = &*g.topo;
+        } else if (face && g.section && k < g.section->faces.size()) {
+            stored = &g.section->faces[k];
+        }
+    }
+    if (stored == nullptr || naming::toJson(*stored) != ref.refJson) {
+        return fail(ErrorCode::NotFound, "The reference changed since it was listed; look again");
+    }
+    if (fresh.size() != 1) {
+        return fail(ErrorCode::InvalidArgument, "Pick exactly one element for this reference");
+    }
+    auto picked = naming::topoRefFromJson(json::write(fresh.front()));
+    if (!picked) {
+        return fail(ErrorCode::InvalidArgument, "The new reference could not be read");
+    }
+    ray::drawing::Annotation a = *found;
+    if (face) {
+        if (picked->kind != kernel::SubKind::Face || picked->body != stored->body) {
+            return fail(ErrorCode::InvalidArgument, "Pick a face of the same body for this reference");
+        }
+        a.refs[i].section->faces[k] = std::move(*picked);
+    } else {
+        a.refs[i].topo = std::move(*picked); // its point (edge, midpoint, centre, ...) kept
+    }
+    return api::drawing::annotationEditCommand(drawingId, a, "Edit " + ref.ownerName);
+}
+
 Result<doc::Command> replace(const doc::DocState& state, const Reference& ref, std::vector<Value> fresh)
 {
     try {
@@ -352,6 +463,8 @@ Result<doc::Command> replace(const doc::DocState& state, const Reference& ref, s
             return replaceInOperation(state, ref, std::move(fresh));
         case Owner::Setup:
             return replaceInSetup(state, ref, std::move(fresh));
+        case Owner::Annotation:
+            return replaceInAnnotation(state, ref, std::move(fresh));
         }
     } catch (const std::bad_alloc&) {
         return fail(ErrorCode::Internal, "Out of memory");
@@ -526,6 +639,71 @@ Result<Listing> list(IApp& app, const std::string& documentId, const doc::DocSta
                         evidenceOf(geometry[g], r);
                         resolveInto(*resolver, geometry[g], r);
                         keep(r);
+                    }
+                }
+            }
+        }
+        // ---- drawing annotations, in the document's build (as the drawing resolves them) ----
+        if (state->drawings && build) {
+            std::unique_ptr<naming::IResolver> resolver;
+            // After every feature, setup and operation.
+            std::size_t order =
+                state->features.size() + (state->cam ? state->cam->setups.size() + state->cam->operations.size() : 0);
+            for (const ray::drawing::Drawing& d : state->drawings->drawings) {
+                for (const ray::drawing::Sheet& s : d.sheets) {
+                    for (const ray::drawing::Annotation& a : s.annotations) {
+                        if (auto ok = ctx.cancel.check(); !ok) {
+                            return tl::unexpected(ok.error());
+                        }
+                        const std::size_t annotationOrder = order++;
+                        // Its model references: each edge or vertex ("refs/<i>"), and each face a section's cut
+                        // element was cut from ("refs/<i>/section/<k>").
+                        std::vector<std::pair<std::string, const naming::TopoRef*>> listed;
+                        for (std::size_t i = 0; i < a.refs.size(); ++i) {
+                            if (a.refs[i].topo) {
+                                listed.emplace_back("refs/" + std::to_string(i), &*a.refs[i].topo);
+                            } else if (a.refs[i].section) {
+                                const std::vector<naming::TopoRef>& faces = a.refs[i].section->faces;
+                                for (std::size_t k = 0; k < faces.size(); ++k) {
+                                    listed.emplace_back("refs/" + std::to_string(i) + "/section/" + std::to_string(k),
+                                                        &faces[k]);
+                                }
+                            }
+                        }
+                        const std::size_t n = listed.size();
+                        for (std::size_t i = 0; i < listed.size(); ++i) {
+                            if (!resolver) {
+                                resolver = naming::makeResolver(resolverBodies(*build));
+                                if (!resolver) {
+                                    return fail(ErrorCode::Internal, "Out of memory");
+                                }
+                            }
+                            const naming::TopoRef& t = *listed[i].second;
+                            Reference r;
+                            r.owner = Owner::Annotation;
+                            r.ownerId = a.id.value.toString();
+                            r.ownerName = annotationWords(a.kind);
+                            r.ownerType = annotationKey(a.kind);
+                            r.drawingId = d.id.value.toString();
+                            r.drawingName = d.name;
+                            r.sheetName = s.name;
+                            r.ownerOrder = annotationOrder;
+                            r.path = listed[i].first;
+                            r.index = i;
+                            r.of = n;
+                            r.kind = t.kind;
+                            r.body = t.body;
+                            r.refJson = naming::toJson(t);
+                            evidenceOf(t, r);
+                            if (build->bodies.count(t.body) == 0 || build->bodies.at(t.body).shape.isNull()) {
+                                r.state = naming::ResolveState::Broken;
+                                r.reason = "The body it is on is not built.";
+                                r.repairConfirmed = t.repairConfirmed;
+                            } else {
+                                resolveInto(*resolver, t, r);
+                            }
+                            keep(r);
+                        }
                     }
                 }
             }

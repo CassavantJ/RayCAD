@@ -81,10 +81,17 @@ std::string formatNumber(double value, int decimals, bool leadingZero, bool trai
 std::string formatLength(double mm, const DimStyle&, UnitSystem);
 // An angle (radians) in degrees with the style's angle decimals: "30°", "22.5°".
 std::string formatAngle(double radians, const DimStyle&);
+// The style an annotation's values are written with: the drawing's, with the annotation's own decimals
+// (Annotation::decimals) for lengths and angles when it has them; `tolerance`: for its symmetric or deviation
+// tolerance, whose own decimals (Tolerance::decimals) come first.
+DimStyle valueStyle(const Annotation&, const DimStyle&, bool tolerance = false);
 
 // A dimension's value as written: `text` is the prefix, the value (or the annotation's text, where "<>" stands for
 // the value), a symmetric tolerance ("40 ±0.1") or fit ("Ø10 H7"), and the suffix. A deviation is stacked after it
-// (`upper` over `lower`, smaller); limits replace the value by `upper` over `lower`.
+// (`upper` over `lower`, smaller); limits replace the value by `upper` over `lower`. A prefix that is a word ("2X",
+// "4x"; not a symbol such as "R", "M", "SR" or "Ø") and a suffix that starts with a letter or digit ("TYP", "REF") are
+// set apart by a space when the user typed none (never two). An ordinate's zero is written "0" in every standard and
+// unit (not ".000").
 struct ValueText {
     std::string text;
     std::string upper, lower;
@@ -93,6 +100,14 @@ struct ValueText {
 };
 // `value` mm (or radians when `angle`); nullopt: the value is not known (Broken), written "?".
 ValueText valueText(const Annotation&, std::optional<double> value, bool angle, const DimStyle&, UnitSystem);
+// A dimension's text as a DXF DIMENSION's text override (group 1), where "<>" stands for the value as a reader writes
+// it from the measurement and the style: the prefix, the value or the annotation's text, a fit class, the suffix. The
+// diameter or radius symbol is the reader's when `symbolIsAutomatic` (a diameter or radius DIMENSION), else written.
+// With `toleranceByStyle` a symmetric, deviation or limits tolerance is left to the reader (DIMTOL, DIMLIM overrides);
+// else it is written in ("10 +0.1/-0.2", limits "10.1/9.9"). An ordinate's zero is written "0" when the style would
+// write it otherwise. Empty when it is just "<>" (the reader's text as it is).
+std::string dimensionTextOverride(const Annotation&, double value, bool angle, bool symbolIsAutomatic,
+                                  bool toleranceByStyle, const DimStyle&, UnitSystem);
 // The callout's lines: "4X Ø6.6 THRU", "⌴ Ø11 ↧6.4", "M8x1.25 - 6H ↧16" then its tap drill "Ø6.8 ↧19".
 std::vector<std::string> holeCalloutLines(const HoleSpec&, const DimStyle&, UnitSystem);
 const char* gdtName(Gdt); // "position", "flatness", ...

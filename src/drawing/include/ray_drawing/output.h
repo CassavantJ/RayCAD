@@ -14,13 +14,48 @@ namespace ray::drawing {
 // PDF and DXF all use it.
 std::vector<double> dashPatternMm(Dash);
 
+// How a DXF holds the dimensions: as DIMENSION entities (the default), or exploded into the lines, arcs, SOLIDs and
+// TEXT that draw them.
+enum class DxfDimensionForm : std::uint8_t { Entities, Exploded };
+struct DxfOptions {
+    DxfDimensionForm dimensions = DxfDimensionForm::Entities;
+};
+
 // The sheet as R2000 ASCII DXF, one layer per Pen (VISIBLE, HIDDEN, CENTER, ...) with its line type and weight, text
 // as TEXT entities (Ø, ° and ± as the %%c, %%d and %%p codes, other non-ASCII characters as \U+XXXX), arrowheads as
-// SOLIDs. Dimensions are written exploded (LINE, ARC, LWPOLYLINE, SOLID and TEXT on the DIMENSION layer), not as
-// DIMENSION entities. `units` Inch writes inches (sheet mm / 25.4), Metric millimetres. Deterministic.
-std::string sheetDxf(const SheetGraphics&, UnitSystem units);
+// SOLIDs. `units` Inch writes inches (sheet mm / 25.4), Metric millimetres. Deterministic.
+//
+// Dimensions (Linear, Diameter, Radius, Angular, Ordinate that resolved: PlacedAnnotation::dimensions) are written per
+// the public DXF reference as DIMENSION entities on the DIMENSION layer, one per value, each with its anonymous block
+// "*D<n>" (a BLOCK_RECORD and a BLOCK) holding exactly the lines, arcs, SOLIDs and TEXT the sheet draws for it, so a
+// reader that shows the block shows what RayCAD draws, and one that reads the definition points gets the dimension:
+//   type (group 70, plus 32: the block is this dimension's own, and 128: the text is where it was put; 64 for an
+//   ordinate measuring x): 0 rotated (horizontal, vertical, a diameter seen edge on), 1 aligned, 2 angular (2 lines),
+//   3 diameter, 4 radius, 6 ordinate; definition points 10, 13, 14, 15, 16 as sheet.h DimEntity says; 11 the text's
+//   middle (71 = 5, middle centre); 50 a rotated one's angle; 40 a diameter's or radius's leader length; 42 the
+//   measurement (model mm in the drawing's units, radians for an angle); 1 the text override when the text is not the
+//   measured value alone (annotations.h dimensionTextOverride: "2X <> TYP", "Ø<>" for a diameter seen edge on, a fit
+//   class); 3 the style.
+//   The style is a DIMSTYLE "RAYCAD-ISO" or "RAYCAD-ASME" ($DIMSTYLE) from the drawing's DimStyle: DIMTXT the text
+//   height, DIMASZ the arrow length, DIMEXE the extension lines' overshoot, DIMEXO their gap, DIMGAP the text's gap
+//   (0.3 x the text height above the line, 1 mm in a break of it), DIMDLI the baseline spacing, DIMDEC (and DIMTDEC)
+//   the decimals, DIMADEC the angle decimals, DIMTAD 1 for text above the line (ISO) or 0 in it (ASME), DIMTIH and
+//   DIMTOH 1 for horizontal text (unidirectional), DIMLUNIT 2 (decimal), DIMZIN and DIMTZIN 8 (no trailing zeros) or 4
+//   (no leading zero: ASME inches), DIMAZIN 2, DIMTFAC 0.7, DIMTSZ half the arrow length for oblique ticks; DIMTOL and
+//   DIMLIM 0.
+//   Per dimension (XDATA "ACAD" DSTYLE overrides): DIMLFAC 1 / the view's scale when the view is not 1:1 (the
+//   definition points are on the sheet, the measurement is the model's), DIMDEC or DIMADEC its own decimals, DIMTOL 1
+//   with DIMTP and DIMTM for a symmetric or deviation tolerance, DIMLIM 1 with them for limits, DIMTDEC a tolerance's
+//   own decimals.
+// Everything else (notes, hole callouts, datums, frames, finishes, centre marks and lines, and a broken dimension, on
+// BROKEN) is written as plain entities, as is every dimension with DxfDimensionForm::Exploded.
+std::string sheetDxf(const SheetGraphics&, UnitSystem units, const DxfOptions& options = {});
 // Writes it to a file (UTF-8 path). IoError when the file cannot be written.
-Status exportSheetDxf(const std::string& utf8Path, const SheetGraphics&, UnitSystem units);
+Status exportSheetDxf(const std::string& utf8Path, const SheetGraphics&, UnitSystem units,
+                      const DxfOptions& options = {});
+
+// The DIMSTYLE name sheetDxf writes for a dimension style: "RAYCAD-ISO", "RAYCAD-ASME".
+std::string dxfDimStyleName(const DimStyle&);
 
 // DXF text for a UTF-8 string (the codes above).
 std::string dxfText(const std::string& utf8);

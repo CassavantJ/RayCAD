@@ -18,6 +18,8 @@
 //   rational spline that is not made of circular arcs, a spline given only by fit points, polyface and polygon
 //   meshes, entities in paper space, entities not parallel to the XY plane (extrusion other than +Z or -Z), external
 //   references, and every other entity type (TEXT, MTEXT, DIMENSION, HATCH, LEADER, SOLID, 3DFACE, IMAGE, ...).
+//   DIMENSION entities of the ENTITIES section are also parsed (DxfImport::found, ray_sketch/dxf_reader.h): their
+//   type, definition points, measurement, text, block and style, never turned into geometry.
 //   Z coordinates are dropped (a warning says so when any were non-zero).
 //   Units: $INSUNITS when it names a unit; otherwise $MEASUREMENT (0 inch, 1 millimetre); otherwise the caller's
 //   assumption. Everything is converted to millimetres.
@@ -36,6 +38,7 @@
 #pragma once
 
 #include <ray/sketch.h>
+#include <ray_sketch/dxf_reader.h>
 
 #include <cstddef>
 #include <string>
@@ -71,6 +74,9 @@ struct DxfImport {
     // Imported DXF entities by type (after exploding blocks), e.g. {"LINE", 12}; and those left out.
     std::vector<std::pair<std::string, std::size_t>> imported;
     std::vector<std::pair<std::string, std::size_t>> ignored;
+    // What the file holds besides geometry (ray_sketch/dxf_reader.h): its DIMENSION entities parsed (still ignored as
+    // geometry, and counted in `ignored`), its handles and owners, blocks, block records and dimension styles.
+    DxfContents found;
 };
 
 // Reads DXF text held in memory.

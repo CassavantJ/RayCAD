@@ -175,12 +175,33 @@ enum class Arrangement : std::uint8_t { Single, Baseline, Chain };
 // A vertex is always its point.
 enum class RefPoint : std::uint8_t { Edge, Start, End, Mid, Centre };
 
-// A reference: a model edge or vertex seen in the annotation's view (by persistent name), or a free point (sheet mm
-// from the view's position, like Annotation::textPos), which only leaders may use.
+// An edge or vertex a section view's cutting plane made (views.h CutElement): the model has no such element, so it is
+// referred to by the model faces it was cut from (persistent references, resolved with the same resolver as any other)
+// and which of the siblings those faces give it is. Found again in the cut of the current build (the view's plane as it
+// is then): only where every face resolves Exact (or as a repair the user confirmed) to one face, and the plane crosses
+// them as many times as when it was picked; else the annotation is Broken.
+struct SectionRef {
+    kernel::SubKind kind = kernel::SubKind::Edge;
+    std::vector<naming::TopoRef> faces; // an edge: the one face; a vertex: the faces around it (two or more)
+    std::uint32_t ordinal = 0;          // 0: alone; else which sibling, 1-based, in the view's order (CutElement)
+    std::uint32_t siblings = 1;
+    Hash256 name; // its persistent name when picked (views.h sectionCutName), what the reference review shows
+};
+
+// A reference: a model edge or vertex seen in the annotation's view (by persistent name), an edge or vertex of a
+// section's cut (`section`), or a free point (sheet mm from the view's position, like Annotation::textPos), which only
+// leaders may use. In a section view (and a detail of one) a model edge or vertex is the piece of it the section shows.
 struct GeomRef {
-    std::optional<naming::TopoRef> topo; // none: the free point
+    std::optional<naming::TopoRef> topo; // a model edge or vertex
+    std::optional<SectionRef> section;   // a cut element (topo is then none)
     RefPoint point = RefPoint::Edge;
     Vec2 free{};
+    bool isFree() const { return !topo && !section; }
+    // The kind of element referred to: Edge or Vertex; nullopt for a free point.
+    std::optional<kernel::SubKind> kind() const
+    {
+        return topo ? std::optional(topo->kind) : section ? std::optional(section->kind) : std::nullopt;
+    }
 };
 
 struct Tolerance {
@@ -193,6 +214,9 @@ struct Tolerance {
     } kind = Kind::None;
     double upper = 0, lower = 0; // mm (lengths) or radians (angles)
     std::string fit;
+    // Decimal places of a symmetric or deviation tolerance (0 to 8); nullopt: as the value's (Annotation::decimals,
+    // else the style's).
+    std::optional<int> decimals;
     auto operator<=>(const Tolerance&) const = default;
 };
 
@@ -223,8 +247,17 @@ struct Annotation {
     std::vector<GeomRef> refs;
     // Where the text is (a dimension: its dimension line passes through it), sheet mm from the view's position.
     Vec2 textPos{};
+    // Linear only: where its dimension line is, apart from its text: the line's distance in sheet mm from the first
+    // extension line's origin, square to the measuring direction (positive on the side to the left of it: above a
+    // horizontal dimension, left of a vertical one). The text then sits on that line where textPos is along it (a
+    // set: the first line; a baseline set's others follow it). nullopt: the line passes through textPos.
+    std::optional<double> lineOffset;
     std::string text;           // Note: the text; others: replaces the measured value (empty: the value)
     std::string prefix, suffix; // around the value ("2X ", " TYP")
+    // Decimal places of its values (0 to 8): lengths, or degrees of an angle; also a hole callout's sizes and a feature
+    // control frame's tolerance. nullopt: the dimension style's (DimStyle::decimals, angleDecimals). Zeros follow the
+    // style's rules as ever (ASME inches keep trailing zeros to this many places).
+    std::optional<int> decimals;
     Tolerance tolerance;
     LinearDir dir = LinearDir::Horizontal; // Linear, Ordinate
     Arrangement arrangement = Arrangement::Single;
@@ -238,6 +271,11 @@ struct Annotation {
     bool diameterZone = false;
     MaterialModifier modifier = MaterialModifier::None;
     std::vector<std::string> datums;
+    // The text as written (one string per line or value, ResolvedAnnotation::text) the last time it measured, kept for
+    // while it is Broken: drawn then as stale (in parentheses, struck through, after its "?"), never as a value. Set by
+    // drawing.annotation.remember when the drawing view sees it break, cleared when it measures again or is
+    // re-attached; empty: none kept.
+    std::vector<std::string> lastGood;
     std::string extraJson;
 };
 

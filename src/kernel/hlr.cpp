@@ -358,7 +358,10 @@ private:
         c.cls = cls;
         c.visible = visible;
         c.body = source ? source->first : body_;
-        if (cls != HlrClass::Outline && source) {
+        // A model edge keeps its identity where a face it bounds is seen edge on (OCCT's face walk then draws it as an
+        // outline of that face), so it is picked and dimensioned like any other. The silhouettes of curved faces
+        // (typ 2: no source) have none.
+        if (source) {
             c.edge = source->second;
         }
         const GeomAbs_CurveType type = ec.GetType();

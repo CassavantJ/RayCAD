@@ -22,9 +22,11 @@ RayCAD lays out one sheet:
   then written under it.
 - **Projection:** third angle (the view from the top goes above the front view, the view from the right goes to its
   right). The projection symbol in the title block says which.
-- **Title block:** RayCAD's metric template for a metric document, its inch (ANSI style) template for an inch one
-  (see "The title block" below). The part's name as the title and part number, the material set on the document,
-  today's date, the scale, "1 of 1", the sheet size and the units.
+- **Title block:** RayCAD's metric template with general notes and zones for a metric document, its inch (ANSI style)
+  template for an inch one (see "The title block" below). The part's name as the title and part number, the material
+  set on the document, today's date, the scale, "1 of 1", the sheet size and the units.
+- **Dimension style:** ISO for a metric document; ASME for an inch one (values such as `.500`, text horizontal, `2X`
+  in hole callouts), so the general notes follow ASME too. Change it in the dimension style panel.
 
 Making the drawing is one step on the Edit menu's undo list, like any other change.
 
@@ -144,6 +146,12 @@ RayCAD's templates were drawn for RayCAD; they are not copies of any other progr
   tolerances, material, part number, revision, the projection symbol, drawn by, date, scale, sheet and size. Once the
   drawing has revisions, a revision table (Rev, Description, Date, Approved) grows up from the top of the block. A
   drawing made before templates existed uses this one and looks as it did.
+- **RayCAD metric with notes and zones (ISO style)**, `raycad-metric-notes`: a 20 mm filing margin on the left and
+  10 mm elsewhere, zone markers in the margin (numbers along the top and bottom counted from the left, letters down
+  the sides), a 180 x 44 mm block (title, drawing number, company, material, revision, size, drawn, checked, approved,
+  date, units, scale, sheet and the projection symbol), the general notes in a frame above the block (GENERAL NOTES:,
+  then the same notes as the inch template, from the drawing's standard and units) and, once the drawing has
+  revisions, the revision table in the top-right corner.
 - **RayCAD inch (ANSI style)**, `raycad-ansi`: zone markers in the margin (numbers along the top and bottom counted
   from the right, letters up the sides), a 180 x 48 mm block (company, title, drawing number, material, drawn,
   checked, size, revision, date, approved, scale, sheet, units, projection), the revision table in the top-right
@@ -170,7 +178,9 @@ RayCAD's templates were drawn for RayCAD; they are not copies of any other progr
 
   These are common starting values, not your shop's: check them, and type your own where they differ.
 
-A new drawing of a metric document gets the metric template, of an inch document the inch one.
+A new drawing of a metric document gets the metric template with notes and zones, of an inch document the inch one.
+A drawing made before keeps the template it has (one without a template of its own keeps RayCAD metric), and its
+dimension style (ISO unless it was changed).
 
 ### Make your own template
 
@@ -279,27 +289,100 @@ command palette. Their keys work while a drawing is open:
 
 - **Snapping:** while a tool is active the pointer is a crosshair and snaps to the part's vertices (a square), edge
   midpoints (a triangle), circle centres (a ringed cross) and whole edges (drawn over), within a few pixels whatever
-  the zoom. Views being made again after a model change offer nothing to snap to until they are ready; section views
-  never do.
+  the zoom. Views being made again after a model change offer nothing to snap to until they are ready. In a section
+  view (and a detail of one) you can also snap to the cut: its lines (where the cut crosses the part's faces), the
+  points where they meet, and the circles a cut through a hole leaves (see "Dimensions on a section" below).
 - **Preview:** once a tool has what it needs, the dimension follows the pointer until you click where it goes.
+- **Clear placement:** click where the text goes *on the part* (inside the view) and RayCAD finds it a place clear
+  of the drawing instead: not over a view, the text of another dimension or annotation, or the title block (with
+  its notes and revision table), and on the paper. A horizontal, vertical, aligned, baseline or chain dimension goes
+  on the side of the view you clicked nearer (the lower half: below; the right half: right), its line 1.5 baseline
+  spacings (10.5 mm in the ISO style) out from the view, its text centred between the extension lines; when that is
+  taken, a baseline spacing (7 mm) further out, and so on, so several dimensions of one edge stack neatly. An
+  ordinate set does the same square to the axis it measures. A diameter, radius, angle, hole callout, datum, surface
+  finish or feature control frame moves out from what it points at through where you clicked (an angle from the
+  corner, so it keeps the angle you clicked in) until it is clear. Another view in the way ends that side (a
+  dimension never jumps over a view) and the other side is tried; if nothing is clear, the least crowded place is
+  taken. The preview shows where it will go. Existing dimensions never move. Click off the part to put the text
+  exactly where you click. Notes, centre marks and centre lines are always placed where you put them. (Scripts
+  find such a place with `ray::api::drawing::placeText` before adding.)
 - **Enter** finishes a set or a note's leaders. **Esc** drops what you have picked; press it again to put the tool
   away. Pressing the tool's key or button again also puts it away. A tool stays in use after each dimension, so you
   can place several.
 - **Select** a dimension or annotation with a click (Ctrl or Shift adds to the selection). **Drag** its text to move
   it; the arrow keys move it 1 mm (10 mm with Shift). **Delete** removes the selected ones in one step.
+- **Move a dimension's line apart from its text:** a selected horizontal, vertical, aligned, baseline or chain
+  dimension has a square grip on its dimension line, a quarter of the way in from the end away from the text. Drag
+  it to move the line nearer to or farther from the part (straight across the line only): the extension lines
+  follow, and the text rides on the line at the place along it where you put it (it stays centred if you never moved
+  it along). One undo step, "Move Line of Dimension 40". The line's distance from the part is then kept with the
+  dimension. Dragging the text afterwards slides it along the line, and across the line it takes the line with it
+  (the whole dimension moves, as before); a dimension whose line was never dragged works as it always did, its line
+  through its text.
 - **Edit** in the panel (or double-click it): the value written instead of the measured one (`<>` stands for the
   measured value inside other text), a prefix such as `2X` and a suffix such as `TYP`, the tolerance (symmetric,
-  deviation, limits or a fit class such as `H7`), a note's text, a datum's letter, a finish's roughness and process,
-  a frame's fields.
+  deviation, limits or a fit class such as `H7`: choosing Fit class starts it at `H7`, type yours over it), a note's
+  text, a datum's letter, a finish's roughness and process, a frame's fields.
+- **Decimals per dimension:** the **Decimals** list in a dimension's panel (also a hole callout's and a feature control
+  frame's) gives it its own number of decimal places, 0 to 8, instead of the style's ("Decimals as the style (2)"
+  goes back). An angle takes it in degrees. A symmetric or deviation tolerance follows the dimension's places, or
+  has its own in **Tolerance decimals** (limits are values, so they follow the dimension's). Zeros follow the
+  standard as ever: ISO and millimetres drop trailing zeros (`12.5` with 3 places), ASME in inches keeps them
+  (`.5000` with 4 places). Each change is one undo step; a dimension that never had its own keeps the style's.
 - **Dimension style:** the toolbar's style button opens the drawing's style: ISO or ASME (switching resets the style
   to that standard's defaults), decimals for lengths and angles, text height and arrow length.
-- Values are written in the drawing's units (millimetres, or inches for an inch document).
+- Values are written in the drawing's units (millimetres, or inches for an inch document). An ordinate set's origin
+  (and any point level with it) is written `0` in every style, never `.000` or `0.00`.
+- **Prefix and suffix spacing:** a prefix that is a word or a count, such as `2X`, `4x` or `TYP`, and a suffix that
+  starts with a letter or digit, such as `TYP`, `REF` or `MAX`, get a space between them and the value when you typed
+  none (`2X 40 TYP`); typing the space yourself gives the same, never two. Symbols stay against the value: `R`, `M`,
+  `SR`, `Ø` and brackets (`R5`, `SR10`, `(40)`).
 
 Dimensions are tied to the model's edges and vertices, not to the lines on the sheet: when the part changes, they
 measure the new part. If an edge they were attached to is gone (the hole was deleted, say), the dimension does not
 measure anything else: it turns red, shows `?` instead of a number, and the status line says how many dimensions need
 attention. **Show** selects the next one; its panel says why, and offers **Re-attach** (pick its references again;
 the rest of it is kept) and **Delete**. On PDF and paper a broken dimension is drawn dashed with its `?`.
+
+A dimension whose edge changed so that RayCAD found only a likely match ("Repaired, not confirmed" in its panel) is
+listed in the **reference review** (Ctrl+Shift+R, or Review References in the command palette) with the model's and
+the CAM program's references, under "Dimension on Drawing 1, Sheet 1": click the row to see the edge in the 3D view,
+**Confirm** to take the match (the dimension measures it again), or **Re-pick** to click the edge or vertex to use
+instead. Either is one undo step on the dimension ("Edit Dimension"); the rest of the dimension is kept. Edges that
+were split or merged, or are gone, are listed there too.
+
+### Dimensions on a section
+
+A section view can be dimensioned like any other view. Its cut lines (the hatched faces' outlines: where the cutting
+plane crosses the part's faces), the points where they meet and the circles of holes the cut goes across can be
+picked, and so can the edges beyond the cut that the section shows (an edge the cut shortened is measured as the piece
+you see). A cut across a hole along its axis shows the hole's two walls as lines: dimension the hole's width between
+them, or the wall's distance from the part's side.
+
+A cut line is not an edge of the model, so RayCAD remembers it by the model face it was cut from (a point: by the
+faces around it), and, where the cut crosses one face more than once (a face either side of a hole, a hole's two
+walls), by its place among those lines from left to right (then bottom to top) in the view. When the part changes,
+the cut is made again and the dimension measures the same line on the new part: a larger hole, a longer block, the
+cutting line moved. It breaks (red, `?`) rather than measure another line when the face it was cut from is gone,
+split or merged into another (the hole that made the wall was deleted), when RayCAD only found a likely match for that
+face (it is then listed in the reference review as the face, and can be confirmed or re-picked there), or when the
+cut now crosses that face a different number of times than when you picked it (then which line is which cannot be
+told).
+
+### The last value of a broken dimension
+
+When the drawing view sees a dimension break (it measured on the sheet shown, and a change you made, not an undo or
+redo, broke it), it keeps the value the dimension last showed, with the dimension in the `.raycad` file. That is one
+step on the undo list, "Keep Last Value of Broken Dimension" (or "Keep Last Values of 2 Dimensions" when several broke
+at once). The broken dimension then shows its `?` with the old value under it, in parentheses and struck through, all
+in red and dashed, for example `Ø?` over a struck `(Ø8)`. The old value is never drawn as a value: it is there to
+say what the dimension said before, not what the part measures now. Its panel says "Last measured value (out of
+date): Ø8". PDF and DXF draw it the same way (in DXF on the BROKEN layer, with the line through it).
+
+The kept value goes again when the dimension measures again (the view clears it in another "Clear Last Value" step),
+when you re-attach it, or when you edit it while it measures. A dimension that breaks while its sheet is not shown,
+or by a script, keeps no new value: it shows `?` (with an older kept value, if it had one). Undoing the keep step
+leaves the dimension broken with `?` alone; a document saved with a kept value opens with it.
 
 Every change is one undo step named after what it changed: "Add Dimension 40", "Move View Front", "Edit Note",
 "Sheet Scale 1:2", "Add View Section A-A", "Move Cutting Line A-A", "Add Sheet 2".
@@ -318,20 +401,33 @@ the model is still rebuilding.
 
 - **Export PDF:** a vector PDF, one page per sheet, the page exactly the sheet's size, black on white. Line widths
   follow ISO 128: visible edges 0.5 mm, the border 0.7 mm, everything else 0.25 mm.
-- **Export DXF:** a DXF file holds one sheet. With one sheet the **DXF** button writes it; with several it asks:
-  **The sheet shown** writes that one, **Every sheet, one file each** writes `name-Sheet1.dxf`, `name-Sheet2.dxf`,
-  ... next to the name you choose (also **File > Export All Drawing Sheets as DXF**). Each is an R2000 DXF of the
-  sheet at full size (millimetres, or inches for an inch drawing), one layer per
-  kind of line: VISIBLE, HIDDEN, TANGENT, CENTER, HATCH, CUTTING, THIN, BORDER and TEXT, with the HIDDEN and CENTER
-  line types and the line weights set per layer. Text is plain TEXT entities; a diameter sign is written as `%%c`.
-  Dimensions and annotations are on the DIMENSION layer (broken ones on BROKEN), written as plain lines, arrowheads
-  and text rather than DXF dimension entities.
+- **Export DXF:** a DXF file holds one sheet. The **DXF** button opens a short menu: **Export DXF...** (with several
+  sheets: **The sheet shown** writes that one, **Every sheet, one file each** writes `name-Sheet1.dxf`,
+  `name-Sheet2.dxf`, ... next to the name you choose; also **File > Export All Drawing Sheets as DXF**), and **Dimensions
+  as DXF dimensions**, ticked unless you untick it (it stays as you leave it until RayCAD closes). Each file is an
+  R2000 DXF of the sheet at full size (millimetres, or inches for an inch drawing), one layer per kind of line:
+  VISIBLE, HIDDEN, TANGENT, CENTER, HATCH, CUTTING, THIN, BORDER and TEXT, with the HIDDEN and CENTER line types and
+  the line weights set per layer. Text is plain TEXT entities; a diameter sign is written as `%%c`. Dimensions and
+  annotations are on the DIMENSION layer (broken ones on BROKEN).
+  - **Dimensions as DXF dimensions** (the default): each length, diameter, radius, angle and ordinate value is a DXF
+    DIMENSION entity that other CAD programs recognise as a dimension and can edit: horizontal and vertical ones (and
+    a diameter seen edge on) are rotated linear dimensions, the others aligned, diameter, radius, two-line angular and
+    ordinate dimensions; a baseline or chain set and an ordinate list give one per value. Each carries the lines,
+    arrowheads and text RayCAD draws (in its own block), so it looks the same everywhere, and its measuring points,
+    so a program that rebuilds it measures the same value. Its text follows the dimension style `RAYCAD-ISO` or
+    `RAYCAD-ASME` written into the file from the drawing's (text height, arrows, extension lines, decimals, text
+    above or in the line, horizontal text, the zero rules), with a dimension's own decimals and tolerances
+    (symmetric, deviation, limits) kept with it; a prefix, suffix, fit class or value you typed is kept as its text
+    (`2X <> TYP`, where `<>` is the measured value). A view drawn at another scale than 1:1 still gives the model's
+    size. Notes, hole callouts, datums, feature control frames, surface finish symbols, centre marks and lines, and
+    broken dimensions stay plain lines and text.
+  - Untick it for every dimension as plain lines, arrowheads (SOLIDs) and text, as RayCAD wrote them before: for a
+    program or a laser or plotter workflow that does not handle dimension entities.
 - **Print:** RayCAD writes the PDF to a temporary file and opens it in your PDF viewer; print from there.
 
 ## What is not there yet
 
-- Dimensions on section views, a decimals setting per dimension, and dragging a dimension's line apart from its
-  text.
+- A separate line grip on diameter, radius, angle and ordinate dimensions.
 - Auxiliary views (looking square onto a slanted face) and broken views (a long part with its middle left out).
 - A section or detail on another sheet than the view it was taken from.
 - An editor for title block templates in the window (edit the file; see "Make your own template"), logos and

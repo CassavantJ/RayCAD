@@ -389,8 +389,11 @@ public:
     }
 
     Result<DxfImport> run(std::string_view bytes);
+    // Also collect the file's handles, blocks and table records (DxfImport::found; readDxfContents).
+    void collect() { collect_ = true; }
 
 private:
+    bool collect_ = false;
     UnitSystem assume_;
     const DxfLimits& lim_;
     DxfImport out_;
@@ -411,6 +414,77 @@ private:
 
     void warn(const std::string& message) { ++warnings_[message]; }
     void ignore(const std::string& type) { ++ignored_[type]; }
+
+    // ---- What the file holds besides geometry (DxfImport::found) ----
+    static std::string handleOf(const Record& r)
+    {
+        return std::string(r.str(r.type == "DIMSTYLE" ? 105 : 5).value_or(""));
+    }
+    void noteHandle(const Record& r, const char* section)
+    {
+        if (!collect_) {
+            return;
+        }
+        const std::string handle = handleOf(r);
+        if (!handle.empty()) {
+            out_.found.handles.push_back({r.type, handle, std::string(r.str(330).value_or("")), section});
+        }
+    }
+    // A DIMENSION entity's definition (as written: the file's units, x and y).
+    void dimension(const Record& r)
+    {
+        DxfDimensionEntity d;
+        d.handle = handleOf(r);
+        d.owner = std::string(r.str(330).value_or(""));
+        d.layer = r.layer();
+        d.block = std::string(r.str(2).value_or(""));
+        d.style = std::string(r.str(3).value_or(""));
+        d.text = std::string(r.str(1).value_or(""));
+        d.flags = static_cast<int>(r.integer(70, 0));
+        d.measurement = r.str(42) ? toNumber(*r.str(42)) : std::nullopt;
+        d.rotationDeg = r.num(50, 0).value_or(0);
+        d.leader = r.num(40, 0).value_or(0);
+        const auto point = [&](int code) -> std::optional<Vec2> {
+            const auto x = r.str(code), y = r.str(code + 10);
+            if (!x || !y) {
+                return std::nullopt;
+            }
+            const auto px = toNumber(*x), py = toNumber(*y);
+            return px && py ? std::optional<Vec2>(Vec2{*px, *py}) : std::nullopt;
+        };
+        d.p10 = point(10);
+        d.p11 = point(11);
+        d.p12 = point(12);
+        d.p13 = point(13);
+        d.p14 = point(14);
+        d.p15 = point(15);
+        d.p16 = point(16);
+        // Its XDATA: the ACAD application's DSTYLE list { code, value, code, value, ... }.
+        std::string app;
+        bool dstyle = false, inList = false;
+        std::optional<int> code;
+        for (const Pair& p : r.codes) {
+            if (p.code == 100) {
+                d.subclasses.emplace_back(p.value);
+            } else if (p.code == 1001) {
+                app = upper(p.value);
+                dstyle = inList = false;
+            } else if (app == "ACAD" && p.code == 1000 && !inList) {
+                dstyle = upper(p.value) == "DSTYLE";
+            } else if (app == "ACAD" && dstyle && p.code == 1002) {
+                inList = p.value == "{";
+                code.reset();
+            } else if (inList && p.code >= 1000) {
+                if (!code) {
+                    code = static_cast<int>(toInteger(p.value).value_or(-1));
+                } else {
+                    d.overrides[*code] = std::string(p.value);
+                    code.reset();
+                }
+            }
+        }
+        out_.found.dimensions.push_back(std::move(d));
+    }
 
     // ----- units -----
     void fixUnits()
@@ -706,7 +780,12 @@ Status Importer::header(Tokens& t)
         }
         if (p.code == 9) {
             var = upper(p.value);
-        } else if (var == "$ACADVER" && p.code == 1) {
+            continue;
+        }
+        if (collect_ && !var.empty()) {
+            out_.found.header.emplace(var, std::string(p.value)); // its first value
+        }
+        if (var == "$ACADVER" && p.code == 1) {
             out_.version = std::string(p.value);
         } else if (var == "$INSUNITS" && p.code == 70) {
             out_.insunits = static_cast<int>(toInteger(p.value).value_or(-1));
@@ -725,6 +804,18 @@ bool Importer::tables(Tokens& t)
     SectionRecords src(t);
     Record r;
     while (src.next(r)) {
+        noteHandle(r, "TABLES");
+        if (collect_ && (r.type == "BLOCK_RECORD" || r.type == "DIMSTYLE")) {
+            DxfTableRecord tr;
+            tr.type = r.type;
+            tr.name = std::string(r.str(2).value_or(""));
+            tr.handle = handleOf(r);
+            tr.owner = std::string(r.str(330).value_or(""));
+            for (const Pair& p : r.codes) {
+                tr.values[p.code] = std::string(p.value);
+            }
+            (r.type == "BLOCK_RECORD" ? out_.found.blockRecords : out_.found.dimStyles).push_back(std::move(tr));
+        }
         if (r.type == "LAYER") {
             const std::string name = upper(r.str(2).value_or(""));
             LayerInfo info;
@@ -748,16 +839,31 @@ bool Importer::blocks(Tokens& t)
         b.base = {r.num(10, 0).value_or(0), r.num(20, 0).value_or(0)};
         b.flags = r.integer(70, 0);
         const std::string name = upper(r.str(2).value_or(r.str(3).value_or("")));
+        noteHandle(r, "BLOCKS");
+        DxfBlockContent content;
+        content.name = std::string(r.str(2).value_or(r.str(3).value_or("")));
+        content.handle = handleOf(r);
+        content.owner = std::string(r.str(330).value_or(""));
         Record e;
         while (src.next(e)) {
             if (e.type == "ENDBLK") {
+                noteHandle(e, "BLOCKS");
+                content.endHandle = handleOf(e);
+                content.endOwner = std::string(e.str(330).value_or(""));
                 break;
             }
             if (e.type == "BLOCK") {
                 src.back(); // ENDBLK missing
                 break;
             }
+            if (collect_) {
+                content.entities.push_back({e.type, handleOf(e), std::string(e.str(330).value_or("")), "BLOCKS"});
+                noteHandle(e, "BLOCKS");
+            }
             b.records.push_back(std::move(e));
+        }
+        if (collect_) {
+            out_.found.blocks.push_back(std::move(content));
         }
         if (!name.empty()) {
             blocks_[name] = std::move(b);
@@ -786,6 +892,12 @@ void Importer::entities(RecordSource& src, const Xf& xf, int depth, const std::s
 
 void Importer::entity(const Record& r, RecordSource& src, const Xf& xf, int depth, const std::string& insertLayer)
 {
+    if (depth == 0) {
+        noteHandle(r, "ENTITIES");
+        if (r.type == "DIMENSION") {
+            dimension(r);
+        }
+    }
     std::string layer = r.layer();
     if (depth > 0 && layer == "0") {
         layer = insertLayer; // entities on layer 0 in a block take the layer of the reference
@@ -1442,6 +1554,9 @@ Result<DxfImport> Importer::run(std::string_view bytes)
             SectionRecords skip(t);
             Record r;
             while (skip.next(r)) {
+                if (section == "OBJECTS") {
+                    noteHandle(r, "OBJECTS");
+                }
             }
             ended = skip.ended();
         }
@@ -1483,6 +1598,7 @@ Result<DxfImport> Importer::run(std::string_view bytes)
     }
     out_.sketch = canonicalSketch(std::move(out_.sketch));
     std::sort(out_.layers.begin(), out_.layers.end());
+    out_.found.version = out_.version;
     return std::move(out_);
 }
 
@@ -1492,6 +1608,18 @@ Result<DxfImport> readDxf(std::string_view bytes, UnitSystem assumeIfUnitless, c
 {
     Importer importer(bytes, assumeIfUnitless, limits);
     return importer.run(bytes);
+}
+
+Result<DxfContents> readDxfContents(std::string_view bytes)
+{
+    const DxfLimits limits;
+    Importer importer(bytes, UnitSystem::Metric, limits);
+    importer.collect();
+    auto read = importer.run(bytes);
+    if (!read) {
+        return tl::unexpected(read.error());
+    }
+    return std::move(read->found);
 }
 
 Result<DxfImport> importDxfFile(const std::string& utf8Path, UnitSystem assumeIfUnitless, const DxfLimits& limits)

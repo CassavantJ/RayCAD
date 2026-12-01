@@ -109,10 +109,14 @@ TEST_CASE("Title block templates round-trip through JSON; the shipped files are 
           "[drawing][titleblock]")
 {
     const auto builtins = builtinTitleTemplates();
-    REQUIRE(builtins.size() == 2);
+    REQUIRE(builtins.size() == 3);
     CHECK(builtins[0] == defaultTitleTemplate());
     CHECK(builtins[0].id == "raycad-metric");
-    CHECK(builtins[1].id == "raycad-ansi");
+    CHECK(builtins[1] == metricNotesTitleTemplate());
+    CHECK(builtins[1].id == "raycad-metric-notes");
+    CHECK(builtins[2].id == "raycad-ansi");
+    CHECK(newDrawingTitleTemplate(UnitSystem::Metric) == metricNotesTitleTemplate());
+    CHECK(newDrawingTitleTemplate(UnitSystem::Inch) == ansiTitleTemplate());
     for (const TitleTemplate& t : builtins) {
         INFO(t.id);
         auto back = titleTemplateFromJson(titleTemplateToJson(t));
@@ -245,6 +249,8 @@ TEST_CASE("Each shipped template on a sheet: fields, revisions, notes and zones;
     };
     const Case cases[] = {
         {"titleblock_metric_a3.dxf", defaultTitleTemplate(), UnitSystem::Metric, SheetSize::A3, DimStandard::Iso},
+        {"titleblock_metric_notes_a3.dxf", metricNotesTitleTemplate(), UnitSystem::Metric, SheetSize::A3,
+         DimStandard::Iso},
         {"titleblock_ansi_b.dxf", ansiTitleTemplate(), UnitSystem::Inch, SheetSize::AnsiB, DimStandard::Asme},
     };
     for (const Case& c : cases) {
@@ -327,6 +333,38 @@ TEST_CASE("Each shipped template on a sheet: fields, revisions, notes and zones;
     const SheetGraphics own = composeSheet(d, 0, SheetState{});
     CHECK_FALSE(hasText(own, "REVISIONS"));
     CHECK(hasText(own, "Part number"));
+
+    // The metric template with notes and zones: a 20 mm filing margin, zones counted from the top left, the general
+    // notes above the block from the ISO standard in millimetres, no revision table until there are revisions.
+    Drawing m = emptyDrawing(UnitSystem::Metric, SheetSize::A3);
+    m.titleBlock = metricNotesTitleTemplate();
+    const SheetGraphics mg = composeSheet(m, 0, SheetState{});
+    CHECK(hasText(mg, "GENERAL NOTES:"));
+    CHECK(hasText(mg, "DIMENSIONS IN MM"));
+    CHECK(hasText(mg, "TOLERANCES: LINEAR ±0.1, ANGULAR ±0.5°"));
+    CHECK(hasText(mg, "TOLERANCING PER ISO 8015"));
+    CHECK(hasText(mg, "Drawing number"));
+    CHECK_FALSE(hasText(mg, "Revisions"));
+    CHECK(hasText(mg, "8"));       // 390 mm between the border's sides: 8 zones of about 50
+    CHECK(hasText(mg, "F"));       // 277 mm high: 6 zones
+    CHECK_FALSE(hasText(mg, "9")); // ... and no more
+    const Prim* zoneOne = findText(mg, "1");
+    const Prim* zoneA = findText(mg, "A");
+    REQUIRE(zoneOne != nullptr);
+    REQUIRE(zoneA != nullptr);
+    CHECK(zoneOne->pts[0].x < mg.size.x / 2); // counted from the top left
+    CHECK(zoneA->pts[0].y > mg.size.y / 2);
+    CHECK(zoneA->pts[0].x == Approx(10)); // in the middle of the 20 mm margin
+    // The notes sit above the block (its top at 10 + 44), every line inside the border's width.
+    const Prim* general = findText(mg, "GENERAL NOTES:");
+    REQUIRE(general != nullptr);
+    CHECK(general->pts[0].y > 10 + 44);
+    CHECK(general->pts[0].x > 420 - 10 - 180);
+    m.revisions = {rev("A", "First issue")};
+    const SheetGraphics withRev = composeSheet(m, 0, SheetState{});
+    const Prim* revTitle = findText(withRev, "Revisions");
+    REQUIRE(revTitle != nullptr);
+    CHECK(revTitle->pts[0].y > 297 - 10 - 6); // the top-right corner
 }
 
 TEST_CASE("The revision table grows from its anchor and keeps the newest rows", "[drawing][titleblock]")
@@ -545,7 +583,8 @@ TEST_CASE("Stored form: no new keys for a drawing without them; the template, a 
     REQUIRE(read);
     CHECK(read->stateHash() == before);
 
-    // A new metric drawing stores no template; an inch one stores the ANSI style one.
+    // A new metric drawing stores the metric template with notes and zones and no dimension style (ISO, the default);
+    // an inch one the ANSI style template and the ASME style. Given RayCAD's default template, none is stored.
     {
         doc::DocState part;
         doc::Body body;
@@ -561,19 +600,40 @@ TEST_CASE("Stored form: no new keys for a drawing without them; the template, a 
         o.seed = uuid(3);
         auto metric = api::drawing::newDrawing(part, build, o);
         REQUIRE(metric);
-        CHECK_FALSE(metric->titleBlock);
+        REQUIRE(metric->titleBlock);
+        CHECK(metric->titleBlock->id == "raycad-metric-notes");
+        CHECK(metric->style == DimStyle{});
         CHECK(metric->fields.count("material") == 0); // automatic: from the document
-        CHECK(doc::drawingToJson(*metric).find("titleBlock") == std::string::npos);
+        CHECK(doc::drawingToJson(*metric).find("dimStyle") == std::string::npos);
+        // Its views clear the notes above the title block.
+        for (const View& v : metric->sheets[0].views) {
+            CHECK(v.position.y > 10 + 46 + 25);
+        }
+        api::drawing::NewDrawingOptions plainOptions = o;
+        plainOptions.titleBlock = defaultTitleTemplate();
+        auto plain = api::drawing::newDrawing(part, build, plainOptions);
+        REQUIRE(plain);
+        CHECK_FALSE(plain->titleBlock);
+        CHECK(doc::drawingToJson(*plain).find("titleBlock") == std::string::npos);
         o.units = UnitSystem::Inch;
         auto inch = api::drawing::newDrawing(part, build, o);
         REQUIRE(inch);
         REQUIRE(inch->titleBlock);
         CHECK(inch->titleBlock->id == "raycad-ansi");
+        CHECK(inch->style == defaultDimStyle(DimStandard::Asme, UnitSystem::Inch));
+        CHECK(fieldText(*inch, 0, "toleranceNote") == "TOLERANCES: .XX ±.01, .XXX ±.005, ANGULAR ±0.5°");
+        CHECK(fieldText(*inch, 0, "standardNote") == "DIMENSIONING AND TOLERANCING PER ASME Y14.5");
+        // Read back from its stored form it keeps the style; a stored drawing without one reads as ISO.
+        auto inchBack = doc::drawingFromJson(doc::drawingToJson(*inch));
+        REQUIRE(inchBack);
+        CHECK(inchBack->style == inch->style);
         // Its views clear the notes block (left of the title block) and the revision table's header.
         for (const View& v : inch->sheets[0].views) {
             CHECK(v.position.y > 10 + 48);
         }
     }
+    CHECK(d->style == DimStyle{}); // the older drawing: ISO, as it always was
+    CHECK(fieldText(*d, 0, "standardNote") == "TOLERANCING PER ISO 8015");
 
     // With a template, a sheet's own and revision rows: written, read back the same.
     Drawing with = *d;

@@ -131,12 +131,20 @@ struct TitleTemplate {
 // table that grows up from the block once the drawing has revisions. Every drawing without a template of its own uses
 // it, so an older drawing looks as it did.
 TitleTemplate defaultTitleTemplate();
+// "raycad-metric-notes": a metric drawing's with general notes and border zones (ISO style): a 20 mm filing margin on
+// the left and 10 mm elsewhere, zone markers counted from the top left, a 180 x 44 block (title, drawing number,
+// company, material, revision, size, drawn, checked, approved, date, units, scale, sheet, projection), the general
+// notes in a frame above the block and the revision table in the top-right corner once the drawing has revisions.
+TitleTemplate metricNotesTitleTemplate();
 // "raycad-ansi": an inch drawing's (ANSI style): zone markers, a 180 x 48 block (company, title, drawing number,
 // material, drawn, checked, size, revision, date, approved, scale, sheet, units, projection), the revision table in
 // the top-right corner (always shown) and the general notes left of the block.
 TitleTemplate ansiTitleTemplate();
-// Both, the default first.
+// All three: the default, the metric one with notes, the ANSI style one.
 std::vector<TitleTemplate> builtinTitleTemplates();
+// The template a new drawing is given (ray_api/drawing.h newDrawing): metricNotesTitleTemplate() in millimetres,
+// ansiTitleTemplate() in inches. A drawing made before keeps its own copy, or defaultTitleTemplate() without one.
+TitleTemplate newDrawingTitleTemplate(UnitSystem units);
 
 // The folder of a library holding templates, and a template file's ending: <library>/titleblocks/<id>.titleblock.json.
 inline constexpr std::string_view kTitleTemplateFolder = "titleblocks";

@@ -437,7 +437,16 @@ void SheetItem::updateCursor()
     else if ((drag_ == Drag::Grip && dragGrip_) || (drag_ == Drag::None && hoverGrip_)) {
         // A grip: a detail's rim resizes its circle (sideways: the grip is at its right); the others move.
         const auto kind = (drag_ == Drag::Grip ? dragGrip_ : hoverGrip_)->kind;
-        setCursor(kind == DrawingModel::Grip::Kind::DetailRim ? Qt::SizeHorCursor : Qt::SizeAllCursor);
+        // A dimension line moves square to itself.
+        const auto shape = kind == DrawingModel::Grip::Kind::DimLine && model_
+                               ? model_->gripPreview(drag_ == Drag::Grip ? *dragGrip_ : *hoverGrip_,
+                                                     (drag_ == Drag::Grip ? dragGrip_ : hoverGrip_)->at, false)
+                               : std::nullopt;
+        if (shape)
+            setCursor(std::abs(shape->b.x - shape->a.x) >= std::abs(shape->b.y - shape->a.y) ? Qt::SizeVerCursor
+                                                                                             : Qt::SizeHorCursor);
+        else
+            setCursor(kind == DrawingModel::Grip::Kind::DetailRim ? Qt::SizeHorCursor : Qt::SizeAllCursor);
     } else if (drag_ == Drag::View || drag_ == Drag::Annotation || hoverDraggable_)
         setCursor(Qt::SizeAllCursor);
     else
