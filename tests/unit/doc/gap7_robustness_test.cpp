@@ -377,3 +377,65 @@ TEST_CASE("the kernel messages the copies and the split read to tell 'changes no
     CHECK(message(kernel::BoolOp::Intersect, *box, *far).find("is empty") != std::string::npos);
     CHECK(message(kernel::BoolOp::Intersect, *box, *around).find("whole body") != std::string::npos);
 }
+
+TEST_CASE("shell, draft and split faces are followed through an upstream edit", "[doc][gap7][gap7robust]")
+{
+    Model m;
+    m.run(addFeature("sketch", 2, blockSketch()));
+    m.run(addFeature("extrude", 3, extrudeProps(2, "10", "new", 'b')));
+    const BuildResultPtr block = m.build();
+    const auto faceWhere = [](const BuildResult& b, char body,
+                              const std::function<bool(const kernel::SurfaceInfo&)>& p) {
+        const auto face = findFace(bodyOf(b, body).shape, p);
+        REQUIRE(face);
+        return *face;
+    };
+    const std::string top = refJson(refTo(*block, 'b', faceWhere(*block, 'b', [](const kernel::SurfaceInfo& s) {
+        return s.type == kernel::SurfaceType::Plane && near(s.centroid.z, 10);
+    })));
+    const std::string side = refJson(refTo(*block, 'b', faceWhere(*block, 'b', [](const kernel::SurfaceInfo& s) {
+        return s.type == kernel::SurfaceType::Plane && near(s.centroid.y, 0);
+    })));
+    m.run(addFeature("draft", 5, R"({"faces":[)" + side + R"(],"neutral":{"principal":"xy"},"angle":"2 deg"})"));
+    m.run(addFeature("shell", 6, R"({"faces":[)" + top + R"(],"thickness":1})"));
+    m.run(addFeature("datum_plane", 7, R"({"base":{"principal":"yz"},"offset":15})"));
+    m.run(addFeature("split_body", 8,
+                     R"({"body":")" + uuid('b', 1) + R"(","plane":{"datum":")" + uuid('f', 7) + R"("},"newBody":")" +
+                         uuid('a', 1) + R"("})"));
+    const BuildResultPtr base = m.build();
+    INFO(reports(*base));
+    REQUIRE(report(*base, 8).status == FeatureStatus::Ok);
+    // The shell's inner floor (z = 1) and inner far wall (x = 39), on the new body; the split face of the new body.
+    const auto floor = [](const kernel::SurfaceInfo& s) {
+        return s.type == kernel::SurfaceType::Plane && near(s.centroid.z, 1, 1e-6);
+    };
+    const auto innerWall = [](const kernel::SurfaceInfo& s) {
+        return s.type == kernel::SurfaceType::Plane && near(s.centroid.x, 39, 1e-6);
+    };
+    const auto cutFace = [](const kernel::SurfaceInfo& s) {
+        return s.type == kernel::SurfaceType::Plane && near(s.centroid.x, 15, 1e-6);
+    };
+    const naming::TopoRef floorRef = refTo(*base, 'a', faceWhere(*base, 'a', floor));
+    const naming::TopoRef wallRef = refTo(*base, 'a', faceWhere(*base, 'a', innerWall));
+    const naming::TopoRef cutRef = refTo(*base, 'a', faceWhere(*base, 'a', cutFace));
+    m.run(editFeature("extrude", 3, R"({"distance":12})"));
+    const BuildResultPtr after = m.build();
+    INFO(reports(*after));
+    REQUIRE(report(*after, 8).status == FeatureStatus::Ok);
+    for (const auto& [name, ref, pred] :
+         {std::tuple<const char*, const naming::TopoRef*, std::function<bool(const kernel::SurfaceInfo&)>>{
+              "floor", &floorRef, floor},
+          {"inner wall", &wallRef, innerWall},
+          {"split face", &cutRef, cutFace}}) {
+        INFO(name);
+        const naming::Resolved r = resolveOn(*after, 'a', *ref);
+        INFO(static_cast<int>(r.state) << " " << r.reason);
+        if (!r.usable()) {
+            continue; // honest (Broken or Repaired); never wrong is what is checked
+        }
+        REQUIRE(r.elements.size() == 1);
+        auto info = kernel::surfaceInfo(bodyOf(*after, 'a').shape, r.elements.front());
+        REQUIRE(info);
+        CHECK(pred(*info));
+    }
+}
