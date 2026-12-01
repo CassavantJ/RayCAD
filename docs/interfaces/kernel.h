@@ -41,6 +41,7 @@
 //  - OCCT internal parallelism is OFF for anything that produces geometry (determinism); meshing is the
 //    one exception above, and CI compares its hashes against a single-threaded run.
 // Amended for gap B7 (machining sketch curves): profileEdges. Additive.
+// Amended by feature gap B17 (STL import): importStl. Additive.
 #pragma once
 #include "core.h"
 
@@ -134,6 +135,13 @@ struct ImportedBody { Shape shape; std::string name; std::array<float, 4> color;
 struct ImportResult { std::vector<ImportedBody> bodies; UnitSystem sourceUnits; std::vector<std::string> warnings; };
 Result<ImportResult> importStep(const std::string& path, const ImportOptions&, JobContext&);
 Result<ImportResult> importIges(const std::string& path, const ImportOptions&, JobContext&);
+// STL (ASCII or binary; feature gap B17): ONE body, a faceted reference mesh named after the ASCII solid name or the
+// file. STL has no units: every coordinate is multiplied by scaleToMm (1 for millimetres, 25.4 for inches; sourceUnits
+// says which). Shared corners are merged; a closed, consistently oriented mesh is a solid with positive volume, an open
+// or non-manifold one stays a shell with a warning (it cannot be stock). Coplanar triangles are merged into one face
+// for meshes of up to 20,000 triangles. Warns above 100,000 triangles; refuses more than 2,000,000 (InvalidArgument).
+// Runs on a kernel thread like importStep. Errors: NotFound / IoError, FormatError, InvalidArgument, Cancelled.
+Result<ImportResult> importStl(const std::string& path, double scaleToMm, JobContext&);
 Status exportStep(const std::string& path, std::span<const Shape>, JobContext&);   // AP214
 Status exportIges(const std::string& path, std::span<const Shape>, JobContext&);
 Status exportStl (const std::string& path, std::span<const Shape>, double chordTol, JobContext&);

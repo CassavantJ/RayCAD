@@ -199,6 +199,8 @@ public:
         std::optional<kernel::Heal> heal;
         doc::Body::Role role = doc::Body::Role::Part;
         std::string name; // feature name; "" = "Import <file name>"
+        // STL only (feature gap B17): the unit of the file's numbers. nullopt: millimetres.
+        std::optional<UnitSystem> stlUnits;
     };
     Result<std::string> importWork(std::optional<std::string> documentId, const std::string& path,
                                    const ImportOptions& options, JobContext& ctx);

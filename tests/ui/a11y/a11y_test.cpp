@@ -702,8 +702,32 @@ void walkDocuments(Window& w, const Check& check)
         },
         5000));
 
-    // A part saved, then held by another session: it opens read-only, and says so.
+    // The STL units prompt (feature gap B17), then cancelled: nothing opens.
     QTemporaryDir work;
+    {
+        const QString stl = QDir(work.path()).filePath(QStringLiteral("mesh.stl"));
+        QFile f(stl);
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write("solid m\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\n"
+                "endsolid m\n");
+        f.close();
+        REQUIRE(w.host->files()->open(stl));
+        QQuickItem* units = nullptr;
+        REQUIRE(QTest::qWaitFor(
+            [&] { return (units = w.find(QStringLiteral("stlUnitsDialog"))) && units->isVisible(); }, 10000));
+        QTest::qWait(300);
+        check(w, "STL units dialog", "stlUnitsDialog");
+        QMetaObject::invokeMethod(w.find(QStringLiteral("stlUnitsCancel")), "click");
+        REQUIRE(QTest::qWaitFor(
+            [&] {
+                QQuickItem* d = w.find(QStringLiteral("stlUnitsDialog"));
+                return d == nullptr || !d->isVisible();
+            },
+            5000));
+        CHECK_FALSE(w.host->session()->hasDocument());
+    }
+
+    // A part saved, then held by another session: it opens read-only, and says so.
     const QString raycad = QDir(work.path()).filePath(QStringLiteral("held part.raycad"));
     w.open(kPlate);
     w.host->files()->saveAs(raycad);

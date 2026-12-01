@@ -6,8 +6,8 @@ namespace ray::ui {
 
 // Runs the Qt Quick application and returns the process exit code. The application session starts right after the
 // first frame (the start screen with the recent files); files given on the command line open then.
-//   <file>...           a .raycad document, or a STEP (.step, .stp, .p21) or IGES (.igs, .iges) file to open as a new
-//                       document; further STEP/IGES files are imported into it
+//   <file>...           a .raycad document, or a STEP (.step, .stp, .p21), IGES (.igs, .iges) or STL (.stl, read in
+//                       millimetres) file to open as a new document; further STEP/IGES/STL files are imported into it
 //   --select-at X,Y     with --screenshot: click-select at window point X,Y once the file is shown
 //   --theme <name>      system (default: follow the OS light/dark setting), dark, light, or a theme id
 //   --glass on|off      glass or flat panels (same layout)

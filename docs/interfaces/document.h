@@ -4,6 +4,9 @@
 // camSnapshot gives the CAM engine its view of a snapshot.
 // Amended by T-084 (replace imported geometry): an import body may name its element map ("names"), and the command
 // feature.import.replace is built in. Comments only; no declaration changed.
+// Amended by feature gap B17 (STL import): ImportFormat::Stl, ImportRequest::stlUnits, the import props "stlUnits", and
+// STL bodies marked as meshes (Body::extraJson {"mesh":true}) that feature commands other than transform_body refuse.
+// Additive.
 //
 // Model: the document is a chain of immutable snapshots (DocState). The UI thread owns the
 // "current" pointer. Commands produce a new snapshot; workers read snapshots freely without locks.
@@ -359,13 +362,14 @@ std::unique_ptr<Document> makeDocument(IUiDispatcher& dispatcher, IJobSystem& jo
 
 // ---------- The import feature (type "import", PLAN.md 3.2, 3.5) ----------
 // Props (canonical JSON; unknown keys are ignored by the rebuild):
-//   {"sourceFile": "<UTF-8 path as given>", "format": "step" | "iges", "fileHash": "<BLAKE3 of the file, 64 hex>",
+//   {"sourceFile": "<UTF-8 path as given>", "format": "step" | "iges" | "stl", "fileHash": "<BLAKE3 of the file, 64 hex>",
 //    "options": {"heal": "none" | "reader" | "full", "sew": true, "sewTolerance": 0.001},   (optional; defaults)
 //    "role": "part" | "fixture",                                                          (optional; "part")
 //    "sourceUnits": "inch" | "metric",                                                    (optional; informational)
 //    "bodies": [{"id": "<uuid>", "name": "...", "color": [r, g, b, a], "blob": "<BREP object hash>",
 //                "names": "<element map object hash>"}],                                    (optional; "names" too)
-//    "warnings": ["..."]}                                                                 (optional)
+//    "warnings": ["..."],                                                                (optional)
+//    "stlUnits": "mm" | "inch"}                                       (STL only, optional; "mm"; B17)
 // With "bodies" the stored BREP objects are the source of truth: the rebuild reads them through
 // RebuildContext::blob and never needs the file. If an object is missing, it re-imports the file (its hash must
 // equal fileHash and it must give the same number of bodies) and warns where the geometry differs from the
@@ -385,15 +389,21 @@ std::unique_ptr<Document> makeDocument(IUiDispatcher& dispatcher, IJobSystem& jo
 //   3. IDocument::execute(PreparedImport::command): a "document.import" command that adds the feature and a Body
 //      (name, colour and role from the file) for each imported body, as one undo step.
 // "document.import" args: {"id": "<feature uuid>", "name": "...", "props": {import props}, "index"?: n}.
-enum class ImportFormat { Step, Iges };
+// STL (feature gap B17): the file has no units, so the request says which (stlUnits, kept in the props); the one body is a
+// faceted reference mesh (kernel::importStl). document.import gives the bodies of an STL import Body::extraJson
+// {"mesh":true}, and the typed feature commands (feature.<type>.add / .edit) refuse a feature that would write such a
+// body ("'<body>' is an STL mesh: a reference, not editable geometry"), except transform_body. A mesh that is a closed
+// solid can be CAM stock (cam::SolidStock names its body); feature.import.replace keeps STL with STL.
+enum class ImportFormat { Step, Iges, Stl };
 struct ImportRequest {
     FeatureId feature;                    // id of the new feature, made by the caller so a replay is identical
     std::string name;                     // feature name; empty means "Import <file name>"
     std::string path;                     // UTF-8
-    std::optional<ImportFormat> format;   // nullopt: from the extension (.step .stp .p21 / .iges .igs, any case)
+    std::optional<ImportFormat> format;   // nullopt: from the extension (.step .stp .p21 / .iges .igs / .stl, any case)
     kernel::ImportOptions options;
     Body::Role role = Body::Role::Part;   // Part or Fixture
     std::optional<std::size_t> index;     // position in the feature list; nullopt appends
+    UnitSystem stlUnits = UnitSystem::Metric; // STL only (B17): Metric reads the numbers as mm, Inch as inches
 };
 struct PreparedImport {
     Command command;                                                 // "document.import"

@@ -491,6 +491,77 @@ TEST_CASE("dropping files opens them; further STEP files are imported into the f
     w.checkNoWarnings();
 }
 
+namespace {
+
+// A cube of side `s` as ASCII STL (feature gap B17), counter-clockwise triangles seen from outside.
+void writeCubeStl(const QString& path, int s)
+{
+    static const int tris[12][3][3] = {
+        {{0, 0, 0}, {0, 1, 0}, {1, 1, 0}}, {{0, 0, 0}, {1, 1, 0}, {1, 0, 0}}, {{0, 0, 1}, {1, 0, 1}, {1, 1, 1}},
+        {{0, 0, 1}, {1, 1, 1}, {0, 1, 1}}, {{0, 0, 0}, {1, 0, 0}, {1, 0, 1}}, {{0, 0, 0}, {1, 0, 1}, {0, 0, 1}},
+        {{0, 1, 0}, {0, 1, 1}, {1, 1, 1}}, {{0, 1, 0}, {1, 1, 1}, {1, 1, 0}}, {{0, 0, 0}, {0, 0, 1}, {0, 1, 1}},
+        {{0, 0, 0}, {0, 1, 1}, {0, 1, 0}}, {{1, 0, 0}, {1, 1, 0}, {1, 1, 1}}, {{1, 0, 0}, {1, 1, 1}, {1, 0, 1}},
+    };
+    QByteArray text = "solid cube\n";
+    for (const auto& t : tris) {
+        text += "facet normal 0 0 0\nouter loop\n";
+        for (const auto& v : t)
+            text += QStringLiteral("vertex %1 %2 %3\n").arg(v[0] * s).arg(v[1] * s).arg(v[2] * s).toUtf8();
+        text += "endloop\nendfacet\n";
+    }
+    text += "endsolid cube\n";
+    QFile f(path);
+    REQUIRE(f.open(QIODevice::WriteOnly));
+    f.write(text);
+}
+
+} // namespace
+
+TEST_CASE("an STL file asks for its unit, opens as a mesh body, and another is imported into it", "[stl]")
+{
+    Window w("dark");
+    QTemporaryDir dir;
+    REQUIRE(dir.isValid());
+    const QString block = QDir(dir.path()).filePath(QStringLiteral("block.stl"));
+    const QString pin = QDir(dir.path()).filePath(QStringLiteral("pin.stl"));
+    writeCubeStl(block, 10);
+    writeCubeStl(pin, 2);
+
+    // Opened: the units prompt first; inches makes an inch document with one mesh body.
+    REQUIRE(w.files()->open(block));
+    REQUIRE(QTest::qWaitFor([&] { return w.files()->stlUnitsPromptVisible() && w.shown("stlUnitsDialog"); }, 5000));
+    CHECK(w.files()->stlUnitsPromptFile() == QStringLiteral("block.stl"));
+    w.click("stlUnitsInch");
+    REQUIRE(QTest::qWaitFor([&] { return w.session()->hasDocument(); }, kOpenTimeoutMs));
+    w.waitSettled();
+    CHECK_FALSE(w.files()->stlUnitsPromptVisible());
+    CHECK(w.session()->documentTitle() == QStringLiteral("block"));
+    CHECK(w.scene()->bodyCount() == 1);
+    {
+        const doc::DocStatePtr state = w.app()->active()->document->state();
+        CHECK(state->settings.units == UnitSystem::Inch);
+        REQUIRE(state->bodies.size() == 1);
+        CHECK(state->bodies.front().extraJson == std::string(R"({"mesh":true})"));
+    }
+
+    // Imported into it, in millimetres.
+    w.files()->importFile(pin);
+    REQUIRE(QTest::qWaitFor([&] { return w.shown("stlUnitsDialog"); }, 5000));
+    CHECK(w.files()->stlUnitsPromptFile() == QStringLiteral("pin.stl"));
+    w.click("stlUnitsMm");
+    REQUIRE(QTest::qWaitFor([&] { return w.settled() && w.scene()->bodyCount() == 2; }, kOpenTimeoutMs));
+    CHECK(w.app()->active()->document->state()->bodies.size() == 2);
+
+    // Cancel imports nothing.
+    w.files()->importFile(pin);
+    REQUIRE(QTest::qWaitFor([&] { return w.shown("stlUnitsDialog"); }, 5000));
+    w.click("stlUnitsCancel");
+    REQUIRE(QTest::qWaitFor([&] { return !w.shown("stlUnitsDialog"); }, 5000));
+    w.waitSettled();
+    CHECK(w.app()->active()->document->state()->bodies.size() == 2);
+    w.checkNoWarnings();
+}
+
 TEST_CASE("STEP, Save As .raycad, close, reopen from the recent list: same bodies and state hash", "[roundtrip]")
 {
     QTemporaryDir work;
