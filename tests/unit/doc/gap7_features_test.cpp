@@ -304,3 +304,33 @@ TEST_CASE("draft tilts a side face about the neutral plane", "[doc][gap7][draft]
     // Pulled up from the bottom face's plane, the part narrows upwards: material comes off.
     CHECK(volumeOf(*b, 'b') < 40 * 20 * 10);
 }
+
+TEST_CASE("split body cuts a block in two along a datum plane", "[doc][gap7][split]")
+{
+    Model m;
+    block(m);
+    m.run(addFeature("datum_plane", 7, R"({"base":{"principal":"yz"},"offset":15})"));
+    m.run(addFeature("split_body", 8,
+                     R"({"body":")" + uuid('b', 1) + R"(","plane":{"datum":")" + uuid('f', 7) + R"("},"newBody":")" +
+                         uuid('a', 1) + R"("})"));
+    const BuildResultPtr b = m.build();
+    INFO(reports(*b));
+    REQUIRE(report(*b, 8).status == FeatureStatus::Ok);
+    CHECK(volumeOf(*b, 'b') == Catch::Approx(15 * 20 * 10).epsilon(1e-6));
+    CHECK(volumeOf(*b, 'a') == Catch::Approx(25 * 20 * 10).epsilon(1e-6));
+    CHECK(kernel::bounds(bodyOf(*b, 'a').shape).min.x == Catch::Approx(15).margin(1e-6));
+}
+
+TEST_CASE("split body by a plane that misses the body says so", "[doc][gap7][split]")
+{
+    Model m;
+    block(m);
+    m.run(addFeature("datum_plane", 7, R"({"base":{"principal":"yz"},"offset":-5})"));
+    m.run(addFeature("split_body", 8,
+                     R"({"body":")" + uuid('b', 1) + R"(","plane":{"datum":")" + uuid('f', 7) + R"("},"newBody":")" +
+                         uuid('a', 1) + R"("})"));
+    const BuildResultPtr b = m.build();
+    CHECK(report(*b, 8).status == FeatureStatus::Failed);
+    CHECK(report(*b, 8).message.find("does not cut the body") != std::string::npos);
+    CHECK(volumeOf(*b, 'b') == Catch::Approx(40 * 20 * 10).epsilon(1e-9));
+}

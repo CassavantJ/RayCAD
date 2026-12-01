@@ -70,6 +70,9 @@ constexpr UiCommand kModelCommands[] = {
     {"model.tool.draft", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Draft…"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the Draft panel: tilts the faces picked in the view by an angle about a neutral plane"), "", CommandContext::Model, "feature.draft.add"},
+    {"model.tool.splitBody", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Split Body…"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the Split Body panel: cuts a body in two along a plane"), "", CommandContext::Model, "feature.split_body.add"},
     {"model.feature.edit", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Edit Feature"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Model"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Opens the feature selected in the model tree for editing"), "", CommandContext::Global, "feature.edit"},
@@ -130,6 +133,7 @@ constexpr ToolType kTools[] = {
     {"circular_pattern", "circularPattern", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Circular Pattern")},
     {"shell", "shell", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Shell")},
     {"draft", "draft", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Draft")},
+    {"split_body", "splitBody", QT_TRANSLATE_NOOP("ray::ui::FeatureToolModel", "Split Body")},
 };
 
 const ToolType* toolOfType(const QString& type)
@@ -946,6 +950,8 @@ void FeatureToolModel::defaults()
         values_[QStringLiteral("neutral")] = QStringLiteral("xy");
         values_[QStringLiteral("angle")] = QStringLiteral("3 deg");
         values_[QStringLiteral("flip")] = false;
+    } else if (type_ == QLatin1String("split_body")) {
+        values_[QStringLiteral("plane")] = QStringLiteral("xy");
     }
     // A sweep on a sketch that lies on a face of a body joins that body by default.
     if (sweepType(type_) || type_ == QLatin1String("hole")) {
@@ -1138,6 +1144,10 @@ void FeatureToolModel::loadFeature(const doc::Feature& f)
         values_[QStringLiteral("neutral")] = planeValue(p.value(QStringLiteral("neutral")).toObject(), &unused);
         values_[QStringLiteral("angle")] = storedText(p.value(QStringLiteral("angle")), true);
         values_[QStringLiteral("flip")] = p.value(QStringLiteral("reverse")).toBool();
+    } else if (type_ == QLatin1String("split_body")) {
+        values_[QStringLiteral("target")] = p.value(QStringLiteral("body")).toString();
+        values_[QStringLiteral("plane")] = planeValue(p.value(QStringLiteral("plane")).toObject(), &faceRef_);
+        newBody_ = BodyId{Uuid::fromString(p.value(QStringLiteral("newBody")).toString().toStdString())};
     }
 }
 
@@ -1868,6 +1878,15 @@ Result<std::string> FeatureToolModel::propsJson() const
         if (!setExpr(p, "angle", QStringLiteral("angle"), true))
             return fail(trf("'angle' is empty: give an angle"));
         p.insert(QStringLiteral("reverse"), values_.value(QStringLiteral("flip")).toBool());
+    } else if (type_ == QLatin1String("split_body")) {
+        if (target.isEmpty())
+            return fail(trf("Pick the body to split"));
+        p.insert(QStringLiteral("body"), target);
+        const auto plane = planeProp(values_.value(QStringLiteral("plane")).toString(), faceRef_);
+        if (!plane)
+            return fail(trf("Select a planar face in the view"));
+        p.insert(QStringLiteral("plane"), *plane);
+        p.insert(QStringLiteral("newBody"), idText(newBody_.value));
     }
     return jsonText(p);
 }

@@ -247,6 +247,7 @@ Item {
                 }
                 ChoiceRow {
                     visible: (root.sweep && root.values["operation"] !== "new") || root.type === "hole"
+                             || root.type === "split_body"
                     key: "target"
                     label: qsTr("Body")
                     choices: FeatureTool.active ? root.bodyChoices() : []

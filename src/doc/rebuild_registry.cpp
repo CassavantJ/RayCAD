@@ -13,6 +13,7 @@
 #include "features/revolve_feature.h"
 #include "features/shell_feature.h"
 #include "features/sketch_feature.h"
+#include "features/split_body_feature.h"
 #include "features/transform_body_feature.h"
 
 #include <ray/document.h>
@@ -88,6 +89,7 @@ Status registerBuiltinFeatureTypes(FeatureRegistry& registry)
         types.push_back(features::makeCircularPatternFeatureType());
         types.push_back(features::makeShellFeatureType());
         types.push_back(features::makeDraftFeatureType());
+        types.push_back(features::makeSplitBodyFeatureType());
         for (const auto& type : types) {
             if (registry.find(type->typeName()) != nullptr) {
                 return tl::unexpected(

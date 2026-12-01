@@ -19,6 +19,7 @@
 #include "../features/shell_feature.h"
 #include "../features/sketch_commands.h"
 #include "../features/sketch_feature.h"
+#include "../features/split_body_feature.h"
 #include "../features/transform_body_feature.h"
 
 #include <string_view>
@@ -114,6 +115,7 @@ Status registerBuiltinCommands(CommandRegistry& registry)
             {features::kCircularPatternType, features::circularPatternPropsSchema()},
             {features::kShellType, features::shellPropsSchema()},
             {features::kDraftType, features::draftPropsSchema()},
+            {features::kSplitBodyType, features::splitBodyPropsSchema()},
         };
         for (const auto& [type, schema] : typed) {
             for (auto& handler : features::makeTypedFeatureCommands(type, schema)) {
