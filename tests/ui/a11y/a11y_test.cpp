@@ -928,6 +928,44 @@ void walkFeatures(Window& w, const Check& check)
         kTimeoutMs));
     QTest::qWait(300);
     check(w, "drawing: title block");
+    // The template editor over the sheet: its canvas, a cell selected (its properties, a wrapping text cell's least
+    // height among them), the block, zones, revision table and notes, saving.
+    QMetaObject::invokeMethod(w.find(QStringLiteral("drawingTitleEditTemplate")), "click");
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            QQuickItem* e = w.find(QStringLiteral("drawingTemplateEditor"));
+            return e != nullptr && e->isVisible() && w.find(QStringLiteral("drawingTemplateCanvas"))->width() > 0;
+        },
+        5000));
+    {
+        QQuickItem* editor = w.find(QStringLiteral("drawingTemplateEditor"));
+        // The first cell with a field: wrapping on, so every one of a text cell's controls shows.
+        const QVariantList cells = drawings->templateEdit().value(QStringLiteral("cells")).toList();
+        int textCell = -1;
+        for (int i = 0; i < cells.size() && textCell < 0; ++i) {
+            if (cells[i].toMap().value(QStringLiteral("content")).toString() == QStringLiteral("field"))
+                textCell = i;
+        }
+        REQUIRE(textCell >= 0);
+        REQUIRE(drawings->setTemplateCell(textCell, QStringLiteral("wrap"), true));
+        REQUIRE(QTest::qWaitFor(
+            [&] {
+                return drawings->templateEdit()
+                    .value(QStringLiteral("cells"))
+                    .toList()
+                    .value(textCell)
+                    .toMap()
+                    .value(QStringLiteral("wrap"))
+                    .toBool();
+            },
+            kTimeoutMs));
+        editor->setProperty("selected", textCell);
+    }
+    REQUIRE(QTest::qWaitFor([&] { return w.find(QStringLiteral("drawingTemplateCellMinHeight")) != nullptr; }, 5000));
+    QTest::qWait(300);
+    check(w, "drawing: title block template editor");
+    QMetaObject::invokeMethod(w.find(QStringLiteral("drawingTemplateDone")), "click");
+    REQUIRE(QTest::qWaitFor([&] { return !w.find(QStringLiteral("drawingTemplateEditor"))->isVisible(); }, 5000));
     QMetaObject::invokeMethod(w.find(QStringLiteral("drawingTitleClose")), "click");
     REQUIRE(w.run("drawings.tool.section"));
     REQUIRE(QTest::qWaitFor([&] { return drawings->tool() == QStringLiteral("section"); }, 5000));

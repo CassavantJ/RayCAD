@@ -179,7 +179,7 @@ class DrawingModel : public QObject {
     // The revision rows, oldest first: [{index, rev, description, date, approved}].
     Q_PROPERTY(QVariantList revisions READ revisions NOTIFY drawingChanged)
     // The sheet's template: {id, name, sheetOwn (the sheet has one of its own), hasRevisions (the template has a
-    // revision table)}.
+    // revision table), modified (edited: not the same as the listed template of its id)}.
     Q_PROPERTY(QVariantMap titleTemplate READ titleTemplate NOTIFY drawingChanged)
     // The templates to choose from: RayCAD's own and every library's titleblocks/*.titleblock.json (a later library
     // replaces an earlier one's of the same id): [{key, id, name, library, path, error ("" when it can be used)}].
@@ -190,6 +190,21 @@ class DrawingModel : public QObject {
     // Why the last template chosen could not be used ("" when it could).
     Q_PROPERTY(QString titleTemplateError READ titleTemplateError NOTIFY titleTemplatesChanged)
     Q_PROPERTY(bool titleTemplatesLoading READ titleTemplatesLoading NOTIFY titleTemplatesChanged)
+    // ---- the template editor (drawing_template_edit.cpp) ----
+    // The sheet's template as the editor shows it: {id, name, sheetOwn, width, height (the block, mm), origin {x, y}
+    // (the block's lower-left corner on the sheet), region {x, y, width, height} (the sheet mm the canvas shows: the
+    // block with the notes block and a revision table above it), sheetWidth, sheetHeight, margins {left, bottom,
+    // right, top}, zones {on, size, textHeight, from ("topLeft" | "bottomRight")}, revisions {on, anchor ("aboveTitle"
+    // | "topRight"), title, rowHeight, textHeight, maxRows, showEmpty}, notes {on, x, y, width, textHeight,
+    // lineSpacing, frame}, cells [{index, title (its label, field or text: how the panel names it), x, y, width,
+    // height, label, labelHeight, content ("field" | "text" | "symbol" | "image" | "none"), field, text, textHeight,
+    // align ("left" | "centre" | "right"), thick, wrap, minTextHeight (0: none), image (its size: "40 x 20 px, 2 KB",
+    // "" none)}]}; {} without a drawing.
+    Q_PROPERTY(QVariantMap templateEdit READ templateEdit NOTIFY drawingChanged)
+    // The fields a cell can show: [{key, label}] (the drawing's known fields, in the panel's order).
+    Q_PROPERTY(QVariantList templateFieldChoices READ templateFieldChoices CONSTANT)
+    // Why the last template edit was refused ("" when it was not): the strict reader's words.
+    Q_PROPERTY(QString templateError READ templateError NOTIFY templateErrorChanged)
 
 public:
     DrawingModel(AppContext* context, Session* session, QObject* parent = nullptr);
@@ -369,6 +384,43 @@ public:
     // a row of the revision table, {} for nothing.
     Q_INVOKABLE QVariantMap titleCellAt(double x, double y) const;
 
+    // ---- the template editor (drawing_template_edit.cpp) ----
+    // Each edit changes the sheet's template (its own, else the drawing's, the sheets' own kept) through
+    // drawing.titleblock.template: one undo step named after what changed ("Move Template Cell Title", "Edit Template
+    // Cell Title: Wrap", "Edit Template: Block Width"). The template is checked as strictly as a file first: a
+    // refused edit changes nothing and says why (templateError). Edits made quickly one after another each build on
+    // the one before, also while it is still on its way. Cell coordinates are mm from the block's lower-left corner.
+    // A cell added where there is room (30 x 10 mm, else at the corner); its index, -1 when it could not be.
+    Q_INVOKABLE int addTemplateCell();
+    Q_INVOKABLE bool removeTemplateCell(int index);
+    // A cell moved or resized (kept in the block, at least 2 mm and room for its label).
+    Q_INVOKABLE bool setTemplateCellRect(int index, double x, double y, double width, double height);
+    // Where a cell being dragged goes: `edges` "move" (the whole cell) or the edges being dragged ("l", "r", "b", "t",
+    // any of them: "lb", "rt", ...). Each moving edge snaps to another cell's edge or the block's within `tolerance`
+    // mm, else to the 1 mm grid; the cell stays in the block. {x, y, width, height}.
+    Q_INVOKABLE QVariantMap snapTemplateRect(int index, double x, double y, double width, double height,
+                                             const QString& edges, double tolerance) const;
+    // The cell at block point (x, y), the smallest; -1 none.
+    Q_INVOKABLE int templateCellAt(double x, double y) const;
+    // One property of a cell: label, labelHeight, content ("field" | "text" | "symbol" | "none"; a picture comes
+    // with setTemplateCellImage), field, text, textHeight, align, thick, wrap, minTextHeight, clearImage.
+    Q_INVOKABLE bool setTemplateCell(int index, const QString& key, const QVariant& value);
+    // The block and the rest: width, height, margins.left|bottom|right|top, zones.on|size|textHeight|from,
+    // revisions.on|anchor|title|rowHeight|textHeight|maxRows|showEmpty,
+    // notes.on|x|y|width|textHeight|lineSpacing|frame.
+    Q_INVOKABLE bool setTemplateValue(const QString& key, const QVariant& value);
+    // A cell's picture from a PNG or JPEG file (at most 512 KB; it must decode): the cell shows it instead of text.
+    Q_INVOKABLE bool setTemplateCellImage(int index, const QVariant& pathOrUrl);
+    // Asks the view for a picture file for the cell (templateImageRequested: the view's file dialog).
+    Q_INVOKABLE void chooseTemplateCellImage(int index);
+    Q_INVOKABLE void clearTemplateError();
+    QVariantMap templateEdit() const;
+    QVariantList templateFieldChoices() const;
+    QString templateError() const { return templateError_; }
+    // The sheet's title block alone (no views, no annotations) composed with the template as it is now: what the
+    // editor's canvas draws.
+    std::shared_ptr<const drawing::SheetGraphics> templateGraphics() const;
+
     // ---- C++ (the sheet item, tests) ----
     std::shared_ptr<const drawing::SheetGraphics> graphics() const { return graphics_; }
     const drawing::Drawing* drawing() const; // in the document's current state
@@ -441,6 +493,9 @@ signals:
     // none).
     void titleEditRequested(const QString& field, int revision);
     void titleTemplatesChanged();
+    void templateErrorChanged();
+    // chooseTemplateCellImage: the view opens a file dialog for a PNG or JPEG and gives it to setTemplateCellImage.
+    void templateImageRequested(int index, const QUrl& folder);
 
 private:
     // What a refresh made on a worker: the sheet, what it was made from (the snapshot picks and previews use), and
@@ -507,7 +562,9 @@ private:
     void refresh();
     void applyRefresh(std::shared_ptr<const Refreshed> r);
     void cancelJobs();
-    bool runEdit(const std::string& action, const std::string& argsJson, const QString& label = QString());
+    // `done`, when given, hears whether the action ran (on the UI thread).
+    bool runEdit(const std::string& action, const std::string& argsJson, const QString& label = QString(),
+                 std::function<void(bool)> done = {});
     bool setDrawing(const drawing::Drawing& d, const QString& label);
     QString viewName(const QString& id) const;
     // drawing_annotate.cpp
@@ -631,6 +688,17 @@ private:
     bool templatesLoading_ = false;
     JobHandle<std::vector<TemplateEntry>> templatesJob_;
     std::uint64_t templatesSerial_ = 0;
+
+    // The template editor (drawing_template_edit.cpp): an edit of the sheet's template (`change` returns false for
+    // no change), checked and run as one undo step named `label`. Edits on their way: the template the last one sent
+    // (the next builds on it) and how many there are.
+    bool editTemplate(const std::function<bool(drawing::TitleTemplate&)>& change, const QString& label);
+    const drawing::TitleTemplate* editedTemplate() const; // the one the next edit builds on (null: no drawing)
+    QString templateCellTitle(const drawing::TitleTemplate& t, std::size_t index) const;
+    void setTemplateError(const QString& text);
+    QString templateError_;
+    std::optional<drawing::TitleTemplate> templateSent_;
+    int templateEditsPending_ = 0;
 };
 
 } // namespace ray::ui

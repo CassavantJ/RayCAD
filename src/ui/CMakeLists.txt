@@ -170,7 +170,8 @@ set(RAY_UI_QML_FILES
     qml/drawing/DrawingView.qml # 2D drawings
     qml/drawing/AnnotationFields.qml
     qml/drawing/FcfFields.qml
-    qml/drawing/TitleBlockFields.qml)
+    qml/drawing/TitleBlockFields.qml
+    qml/drawing/TitleTemplateEditor.qml)
 qt_add_qml_module(ray_ui
     URI RayCad.Ui
     VERSION 1.0
@@ -260,6 +261,9 @@ qt_add_qml_module(ray_ui
         drawing/drawing_annotate.cpp # dimensions and annotations: the tools, selection and edits
         drawing/drawing_views.cpp # section and detail view tools, grips, view labels, sheets
         drawing/drawing_titleblock.cpp # the title block: fields, revisions, templates from the libraries
+        drawing/drawing_template_edit.cpp # the title block template editor: cells, logos, the block, one step each
+        drawing/template_canvas.h # the template editor's canvas
+        drawing/template_canvas.cpp
         drawing/sheet_item.h
         drawing/sheet_item.cpp
     QML_FILES ${RAY_UI_QML_FILES}

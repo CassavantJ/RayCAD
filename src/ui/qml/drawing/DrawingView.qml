@@ -23,6 +23,9 @@
 //             orientation, custom width and height, scale, projection, its place among the sheets, delete) or the
 //             title block (TitleBlockFields: the template, the fields, the revision rows, saving the template to a
 //             library) when their toolbar button is on. A double-click on the title block opens it at that field.
+//   Template  the title block panel's "Edit template..." opens the template editor over the sheet and the panel
+//             (TitleTemplateEditor: the cells on a canvas, their properties, the block, zones, revision table and
+//             notes; each change one undo step); Done closes it.
 // Views whose lines are being made again after a model change keep their old lines with a dashed outline, and the
 // status line says "Updating views...". Exports wait for nothing: they make any view that is out of date first.
 import QtQuick
@@ -42,6 +45,7 @@ Item {
     property bool styleOpen: false
     property bool sheetOpen: false
     property bool titleOpen: false
+    property bool templateOpen: false
     readonly property var opts: Drawings.toolOptions
     readonly property bool viewTool: Drawings.tool === "section" || Drawings.tool === "detail"
                                      || Drawings.tool === "auxiliary" || Drawings.tool === "break"
@@ -471,6 +475,7 @@ Item {
             SheetItem {
                 id: sheetItem
                 objectName: "drawingSheet"
+                visible: !root.templateOpen // the template editor covers it
                 anchors.left: parent.left
                 anchors.right: sidePanel.visible ? sidePanel.left : parent.right
                 anchors.rightMargin: sidePanel.visible ? Theme.spacingS : 0
@@ -512,6 +517,7 @@ Item {
             Row {
                 id: sheetTabs
                 objectName: "drawingSheetTabs"
+                visible: !root.templateOpen
                 anchors.left: parent.left
                 anchors.right: sheetItem.right
                 anchors.bottom: parent.bottom
@@ -570,10 +576,26 @@ Item {
                 }
             }
 
+            // ---- the template editor, over the sheet and the panel ----
+            TitleTemplateEditor {
+                id: templateEditor
+                visible: root.templateOpen && Drawings.open
+                z: 2
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: status.bottom
+                anchors.topMargin: Theme.spacingXs
+                anchors.bottom: parent.bottom
+                onCloseRequested: {
+                    root.templateOpen = false
+                    Drawings.clearTemplateError()
+                }
+            }
+
             Item {
                 id: sidePanel
                 objectName: "drawingViewPanel"
-                visible: root.panelShown
+                visible: root.panelShown && !root.templateOpen
                 anchors.right: parent.right
                 anchors.top: status.bottom
                 anchors.topMargin: Theme.spacingXs
@@ -1325,6 +1347,11 @@ Item {
                             TitleBlockFields {
                                 id: titleFields
                                 width: parent.width
+                                onEditTemplateRequested: {
+                                    Drawings.clearTemplateError()
+                                    root.templateOpen = true
+                                    Qt.callLater(() => templateEditor.focusCanvas())
+                                }
                             }
                         }
                     }

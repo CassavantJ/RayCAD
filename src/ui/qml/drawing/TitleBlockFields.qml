@@ -4,6 +4,7 @@
 //   Fields     every field the template shows: the drawing's own text, or empty to let it fill itself in (the
 //              placeholder shows the automatic text: the document's material, the scale, "1 of 2", the notes ...).
 //   Revisions  the revision table's rows: rev, date, approved and description; add and delete.
+//   Edit       "Edit template..." opens the template editor (TitleTemplateEditor.qml; editTemplateRequested).
 //   Save       the sheet's template under a name into a library folder you can write to, as a file to share or edit.
 // Each change is one undo step, made when a field is left or Enter is pressed. A double-click on the title block on
 // the sheet opens this panel at that field (focusField, focusRevision).
@@ -18,12 +19,13 @@ Column {
     readonly property var entries: Drawings.titleTemplates
     readonly property int currentEntry: {
         for (let i = 0; i < entries.length; ++i) {
-            if (entries[i].error === "" && entries[i].id === tmpl.id)
+            if (entries[i].error === "" && entries[i].id === tmpl.id && tmpl.modified !== true)
                 return i
         }
         return -1
     }
     readonly property Item firstField: fieldRepeater.count > 0 ? fieldRepeater.itemAt(0).field : templateBox
+    signal editTemplateRequested()
 
     function focusField(key) {
         for (let i = 0; i < fieldRepeater.count; ++i) {
@@ -85,6 +87,13 @@ Column {
         wrapMode: Text.Wrap
         color: Theme.error
         text: Drawings.titleTemplateError
+    }
+    Button {
+        objectName: "drawingTitleEditTemplate"
+        iconName: "template"
+        text: qsTr("Edit template…")
+        toolTipText: qsTr("Edit the sheet's template: its cells, a logo, the block, zones, revisions and notes")
+        onClicked: root.editTemplateRequested()
     }
     Button {
         objectName: "drawingTitleTemplatesReload"
