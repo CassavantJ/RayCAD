@@ -26,8 +26,9 @@
 // The title block, each a change of the drawing as it is when the command runs (so quick edits of several fields one
 // after another all land):
 //   drawing.titleblock.field     {"drawing", "key", "text"}          a field's text; "" removes it (automatic again)
-//   drawing.titleblock.template  {"drawing", "template": T|null, "sheet"?}  the drawing's template (null: the
-//                                default; the sheets' own are dropped), or with "sheet" that sheet's own (null: none)
+//   drawing.titleblock.template  {"drawing", "template": T|null, "sheet"?, "keepSheets"?}  the drawing's template
+//                                (null: the default; the sheets' own are dropped, unless "keepSheets": true, as the
+//                                template editor's edits keep them), or with "sheet" that sheet's own (null: none)
 //   drawing.revision.add         {"drawing", "revision": {"rev","description","date","approved"}}  after the last
 //   drawing.revision.edit        {"drawing", "index", "revision"}    the members of the row given ({"date": "..."}
 //                                                                    changes the date only)
@@ -511,21 +512,54 @@ Result<DocStatePtr> titleField(const DocState& before, std::string_view argsJson
     return e.finish();
 }
 
+// A template's pictures share their bytes with the same pictures of the drawing's templates before (an edit of a
+// template with a logo keeps one copy of it, not one per undo step).
+void sharePictures(TitleTemplate& t, const Drawing& before)
+{
+    std::vector<const RasterImage*> known;
+    const auto collect = [&](const std::optional<TitleTemplate>& from) {
+        if (from) {
+            for (const TitleCell& c : from->cells) {
+                if (!c.image.empty()) {
+                    known.push_back(&c.image);
+                }
+            }
+        }
+    };
+    collect(before.titleBlock);
+    for (const Sheet& s : before.sheets) {
+        collect(s.titleBlock);
+    }
+    for (TitleCell& c : t.cells) {
+        for (const RasterImage* k : known) {
+            if (!c.image.empty() && c.image == *k) {
+                c.image.bytes = k->bytes;
+                break;
+            }
+        }
+    }
+}
+
 Result<DocStatePtr> titleTemplate(const DocState& before, std::string_view argsJson)
 {
-    RAY_DRW_TRY(args, Args::parse(kTitleTemplate, argsJson, {"drawing", "sheet", "template"}));
+    RAY_DRW_TRY(args, Args::parse(kTitleTemplate, argsJson, {"drawing", "keepSheets", "sheet", "template"}));
     Edit e = edit(before);
     RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
     if (!args->has("template")) {
         return args->error("template", "is missing (a template, or null for the default)");
     }
     RAY_DRW_TRY(v, args->optValue("template"));
+    RAY_DRW_TRY(keepSheets, args->optBool("keepSheets"));
     std::optional<TitleTemplate> t;
     if (!(*v)->isNull()) {
         RAY_DRW_TRY(read, drawingjson::readTitleBlock(**v, args->command() + " template", true));
         t = std::move(*read);
+        sharePictures(*t, **d);
     }
     if (args->has("sheet")) {
+        if (keepSheets->has_value()) {
+            return args->error("keepSheets", "is for the drawing's template, not a sheet's own");
+        }
         RAY_DRW_TRY(sheetId, args->id("sheet"));
         Sheet* sheet = nullptr;
         for (Sheet& s : (*d)->sheets) {
@@ -539,10 +573,13 @@ Result<DocStatePtr> titleTemplate(const DocState& before, std::string_view argsJ
         sheet->titleBlock = std::move(t);
         return e.finish();
     }
-    // The whole drawing: the default is not stored, and no sheet keeps one of its own.
+    // The whole drawing: the default is not stored, and no sheet keeps one of its own (unless "keepSheets": an edit of
+    // the drawing's template leaves the sheets that have their own as they are).
     (*d)->titleBlock = t && *t == defaultTitleTemplate() ? std::nullopt : std::move(t);
-    for (Sheet& s : (*d)->sheets) {
-        s.titleBlock.reset();
+    if (!keepSheets->value_or(false)) {
+        for (Sheet& s : (*d)->sheets) {
+            s.titleBlock.reset();
+        }
     }
     return e.finish();
 }
@@ -685,6 +722,7 @@ std::vector<std::unique_ptr<ICommandHandler>> makeDrawingCommandHandlers()
         schema(
             R"("drawing","template")",
             R"("drawing":)" + uuid + R"(,"sheet":)" + uuid +
+                R"x(,"keepSheets":{"type":"boolean","description":"The drawing's template changed without dropping the sheets' own"})x"
                 R"x(,"template":{"type":["object","null"],"description":"A title block template (ray_drawing/titleblock.h), null for the default"})x"),
         &titleTemplate));
     out.push_back(std::make_unique<DrawingCommand>(

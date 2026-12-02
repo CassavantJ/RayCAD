@@ -2,10 +2,12 @@
 #include <ray_drawing/sheet.h>
 
 #include "annotate.h"
+#include "dimgeom.h"
 
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <numbers>
 
 namespace ray::drawing {
@@ -596,6 +598,139 @@ std::string noteText(const std::string& field, DimStandard standard, UnitSystem 
     return {};
 }
 
+namespace {
+
+// The code points of a UTF-8 string, each as its bytes.
+std::vector<std::string> codePoints(const std::string& s)
+{
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < s.size();) {
+        const std::size_t from = i;
+        dimgeom::codePoint(s, i);
+        out.push_back(s.substr(from, i - from));
+    }
+    return out;
+}
+
+// Greedy word wrap at text height h.
+std::vector<std::string> wrapWords(const std::string& text, double width, double h)
+{
+    std::vector<std::string> lines;
+    const auto fits = [&](const std::string& s) {
+        return textWidth(s, h) <= width + 1e-9;
+    };
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const std::size_t nl = std::min(text.find('\n', start), text.size());
+        const std::string para = text.substr(start, nl - start);
+        std::string line;
+        std::size_t i = 0;
+        while (i < para.size()) {
+            if (para[i] == ' ' || para[i] == '\r' || para[i] == '\t') {
+                ++i;
+                continue;
+            }
+            const std::size_t end = std::min(para.find_first_of(" \r\t", i), para.size());
+            std::string word = para.substr(i, end - i);
+            i = end;
+            if (!line.empty() && fits(line + " " + word)) {
+                line += " " + word;
+                continue;
+            }
+            if (!line.empty()) {
+                lines.push_back(std::move(line));
+                line.clear();
+            }
+            if (fits(word)) {
+                line = std::move(word);
+                continue;
+            }
+            // Too long for a line: broken between characters (at least one on each line).
+            for (const std::string& cp : codePoints(word)) {
+                if (!line.empty() && !fits(line + cp)) {
+                    lines.push_back(std::move(line));
+                    line.clear();
+                }
+                line += cp;
+            }
+        }
+        if (!line.empty()) {
+            lines.push_back(std::move(line));
+        }
+        start = nl + 1;
+    }
+    return lines;
+}
+
+} // namespace
+
+WrappedText wrapText(const std::string& text, double width, double height, double textHeight, double minTextHeight)
+{
+    WrappedText out;
+    if (text.empty() || !(textHeight > 0)) {
+        return out;
+    }
+    const double least = std::min(textHeight, minTextHeight > 0 ? minTextHeight : textHeight);
+    const double w = std::max(width, 0.0);
+    const auto blockOf = [](std::size_t n, double h) {
+        return h * (1 + kWrapPitch * static_cast<double>(n - 1));
+    };
+    // From textHeight down in 0.1 mm steps to the least (deterministic: each step computed from the start).
+    for (int k = 0;; ++k) {
+        double h = textHeight - 0.1 * k;
+        const bool last = h <= least + 1e-9;
+        if (last) {
+            h = least;
+        }
+        out.lines = wrapWords(text, w, h);
+        out.textHeight = h;
+        if (out.lines.empty() || blockOf(out.lines.size(), h) <= height + 1e-9) {
+            return out;
+        }
+        if (last) {
+            break;
+        }
+    }
+    // Still too tall: a box lower than one line takes its own height; then the lines that fit, the last ending "…".
+    if (out.textHeight > height) {
+        if (!(height > 0)) {
+            out.lines.clear();
+            out.cut = true;
+            return out;
+        }
+        out.textHeight = height;
+        out.lines = wrapWords(text, w, height);
+    }
+    const double h = out.textHeight;
+    const auto keep = static_cast<std::size_t>(std::floor((height - h) / (kWrapPitch * h) + 1e-9)) + 1;
+    if (keep < out.lines.size()) {
+        out.lines.resize(keep);
+        out.cut = true;
+        std::string& line = out.lines.back();
+        static const std::string kEllipsis = "\xE2\x80\xA6";
+        std::vector<std::string> cps = codePoints(line);
+        while (!cps.empty()) {
+            std::string s;
+            for (const std::string& cp : cps) {
+                s += cp;
+            }
+            if (textWidth(s + kEllipsis, h) <= w + 1e-9) {
+                break;
+            }
+            cps.pop_back();
+        }
+        line.clear();
+        for (const std::string& cp : cps) {
+            line += cp;
+        }
+        while (!line.empty() && line.back() == ' ') {
+            line.pop_back();
+        }
+        line += kEllipsis;
+    }
+    return out;
+}
+
 std::string fieldText(const Drawing& d, std::size_t sheetIndex, const std::string& field, const Fields& fromDocument)
 {
     if (auto it = d.fields.find(field); it != d.fields.end() && !it->second.empty()) {
@@ -941,21 +1076,36 @@ void composeNotes(const Drawing& d, std::size_t sheetIndex, const Fields& fromDo
     struct Line {
         std::string text, field;
     };
+    const double pitch = n.textHeight * n.lineSpacing, pad = n.textHeight * 0.6;
+    // Each entry's text, wrapped to the block's width (an entry too long for one line takes several).
     std::vector<Line> lines;
+    std::vector<std::size_t> rows; // how many lines each entry of `lines` takes
+    const auto add = [&](const std::string& s, const std::string& field) {
+        const WrappedText w =
+            wrapText(s, n.width - 2 * pad, std::numeric_limits<double>::infinity(), n.textHeight, n.textHeight);
+        if (w.lines.size() <= 1) {
+            lines.push_back({s, field});
+            rows.push_back(1);
+            return;
+        }
+        for (std::size_t k = 0; k < w.lines.size(); ++k) {
+            lines.push_back({w.lines[k], k == 0 ? field : std::string()});
+            rows.push_back(k == 0 ? w.lines.size() : 0);
+        }
+    };
     for (const NoteLine& l : n.lines) {
         if (l.field.empty()) {
-            lines.push_back({l.text, {}});
+            add(l.text, {});
             continue;
         }
         const std::string value = fieldText(d, sheetIndex, l.field, fromDocument);
         if (!value.empty()) {
-            lines.push_back({l.text + value, l.field});
+            add(l.text + value, l.field);
         }
     }
     if (lines.empty()) {
         return;
     }
-    const double pitch = n.textHeight * n.lineSpacing, pad = n.textHeight * 0.6;
     const double x0 = tx + n.x, y0 = ty + n.y;
     const double height = 2 * pad + n.textHeight + static_cast<double>(lines.size() - 1) * pitch;
     const double top = y0 + height;
@@ -963,8 +1113,11 @@ void composeNotes(const Drawing& d, std::size_t sheetIndex, const Fields& fromDo
         const double y = top - pad - static_cast<double>(k) * pitch;
         g.prims.push_back(text(lines[k].text, {x0 + pad, y}, n.textHeight, HAlign::Left, VAlign::Top));
         if (!lines[k].field.empty()) {
+            // The entry's box: all of its lines.
+            const double below = static_cast<double>(std::max<std::size_t>(rows[k], 1) - 1) * pitch;
             PlacedTitleCell pc;
-            pc.box = boxOf(x0, y - pitch + (pitch - n.textHeight) / 2, x0 + n.width, y + (pitch - n.textHeight) / 2);
+            pc.box =
+                boxOf(x0, y - pitch + (pitch - n.textHeight) / 2 - below, x0 + n.width, y + (pitch - n.textHeight) / 2);
             pc.field = lines[k].field;
             g.titleCells.push_back(std::move(pc));
         }
@@ -997,6 +1150,27 @@ void composeTitleBlock(const Drawing& drawing, std::size_t sheetIndex, const Fie
                              std::min(body * 0.6, c.w * 0.3), out);
             continue;
         }
+        if (!c.image.empty()) {
+            // The picture scaled to fit 1 mm inside the cell below its label, its aspect kept, aligned as the cell's
+            // text would be (and centred up and down).
+            constexpr double inset = 1;
+            const double bw = c.w - 2 * inset, bh = body - 2 * inset;
+            if (bw > 0 && bh > 0 && c.image.width > 0 && c.image.height > 0) {
+                const double k = std::min(bw / c.image.width, bh / c.image.height);
+                const double iw = c.image.width * k, ih = c.image.height * k;
+                const double x0 = c.align == TextAlign::Left     ? tx + c.x + inset
+                                  : c.align == TextAlign::Centre ? tx + c.x + (c.w - iw) / 2
+                                                                 : tx + c.x + c.w - inset - iw;
+                const double y0 = ty + c.y + inset + (bh - ih) / 2;
+                Prim p;
+                p.kind = Prim::Kind::Image;
+                p.pen = Pen::Thin;
+                p.pts = {{x0, y0}, {x0 + iw, y0 + ih}};
+                p.image = c.image;
+                out.push_back(std::move(p));
+            }
+            continue;
+        }
         const std::string s = !c.field.empty() ? fieldText(drawing, sheetIndex, c.field, fromDocument) : c.text;
         if (!s.empty()) {
             const double x = c.align == TextAlign::Left     ? tx + c.x + 2
@@ -1005,7 +1179,19 @@ void composeTitleBlock(const Drawing& drawing, std::size_t sheetIndex, const Fie
             const HAlign h = c.align == TextAlign::Left     ? HAlign::Left
                              : c.align == TextAlign::Centre ? HAlign::Centre
                                                             : HAlign::Right;
-            out.push_back(text(s, {x, ty + c.y + body / 2}, c.textHeight, h, VAlign::Middle));
+            if (c.wrap) {
+                // Its lines within the cell, 2 mm in from its sides and 0.5 mm from the top and bottom of its body,
+                // centred up and down.
+                const WrappedText w = wrapText(s, c.w - 4, body - 1, c.textHeight, c.minTextHeight);
+                const double mid = ty + c.y + body / 2;
+                const double top = mid + w.blockHeight() / 2;
+                for (std::size_t k = 0; k < w.lines.size(); ++k) {
+                    const double y = top - w.textHeight / 2 - static_cast<double>(k) * kWrapPitch * w.textHeight;
+                    out.push_back(text(w.lines[k], {x, y}, w.textHeight, h, VAlign::Middle));
+                }
+            } else {
+                out.push_back(text(s, {x, ty + c.y + body / 2}, c.textHeight, h, VAlign::Middle));
+            }
         }
         if (!c.field.empty()) {
             PlacedTitleCell pc;

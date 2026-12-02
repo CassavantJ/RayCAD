@@ -5,6 +5,7 @@
 
 #include <ray_drawing/sheet.h>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -19,7 +20,19 @@ std::vector<double> dashPatternMm(Dash);
 enum class DxfDimensionForm : std::uint8_t { Entities, Exploded };
 struct DxfOptions {
     DxfDimensionForm dimensions = DxfDimensionForm::Exploded;
+    // The start of the names of the picture files written beside the DXF (sheetDxfImages): "<imageStem>-image1.png".
+    // exportSheetDxf sets it from the DXF's file name when empty.
+    std::string imageStem;
 };
+
+// A picture of the sheet (a title block's logo) as a file of its own beside the DXF: DXF holds no pixels, its IMAGE
+// entity names a file. `name` is the file's name (no folder), `bytes` its content (the PNG or JPEG as the template
+// holds it, unchanged). One per different picture, in the order the sheet first draws them.
+struct DxfImageFile {
+    std::string name;
+    std::shared_ptr<const std::string> bytes;
+};
+std::vector<DxfImageFile> sheetDxfImages(const SheetGraphics&, const DxfOptions& options = {});
 
 // The sheet as R2000 ASCII DXF, one layer per Pen (VISIBLE, HIDDEN, CENTER, ...) with its line type and weight, text
 // as TEXT entities (Ø, ° and ± as the %%c, %%d and %%p codes, other non-ASCII characters as \U+XXXX), arrowheads as
@@ -50,10 +63,17 @@ struct DxfOptions {
 //   own decimals.
 // Everything else (notes, hole callouts, datums, frames, finishes, centre marks and lines, and a broken dimension, on
 // BROKEN) is written as plain entities, as is every dimension with DxfDimensionForm::Exploded (the default).
+//
+// A picture (Prim::Kind::Image: a title block's logo) is an IMAGE entity on the THIN layer filling its rectangle, its
+// IMAGEDEF naming the file sheetDxfImages gives it (a bare file name: a reader finds it in the DXF's folder), with the
+// objects and classes the public DXF reference asks for (sketch dxf_writer.h image). A DXF read without that file
+// shows the picture's frame or nothing, as the reader does for a missing image.
 std::string sheetDxf(const SheetGraphics&, UnitSystem units, const DxfOptions& options = {});
-// Writes it to a file (UTF-8 path). IoError when the file cannot be written.
+// Writes it to a file (UTF-8 path), and its pictures beside it (sheetDxfImages, named after the DXF's file name unless
+// options.imageStem is set: "part-Sheet1.dxf" writes "part-Sheet1-image1.png"). IoError when a file cannot be written.
+// `imagesWritten`, when given, gets the pictures' file names.
 Status exportSheetDxf(const std::string& utf8Path, const SheetGraphics&, UnitSystem units,
-                      const DxfOptions& options = {});
+                      const DxfOptions& options = {}, std::vector<std::string>* imagesWritten = nullptr);
 
 // The DIMSTYLE name sheetDxf writes for a dimension style: "RAYCAD-ISO", "RAYCAD-ASME".
 std::string dxfDimStyleName(const DimStyle&);

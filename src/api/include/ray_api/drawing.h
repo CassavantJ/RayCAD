@@ -69,11 +69,12 @@ doc::Command setCommand(const Drawing&, const std::string& label);
 // ---------- The title block ----------
 // The commands that edit it (drawing_commands.cpp), each a change applied to the drawing as it is when it runs: one
 // field's text ("" makes it automatic again), the template of the drawing (nullopt: the default; the sheets' own are
-// dropped) or of one sheet (nullopt: the drawing's), and the revision rows.
+// dropped unless `keepSheets`) or of one sheet (nullopt: the drawing's), and the revision rows.
 doc::Command titleFieldCommand(const DrawingId&, const std::string& key, const std::string& text,
                                const std::string& label);
 doc::Command titleTemplateCommand(const DrawingId&, const std::optional<ray::drawing::TitleTemplate>&,
-                                  const std::optional<ray::drawing::SheetId>& sheet, const std::string& label);
+                                  const std::optional<ray::drawing::SheetId>& sheet, const std::string& label,
+                                  bool keepSheets = false);
 doc::Command revisionAddCommand(const DrawingId&, const ray::drawing::Revision&, const std::string& label);
 doc::Command revisionEditCommand(const DrawingId&, std::size_t index, const ray::drawing::Revision&,
                                  const std::string& label);

@@ -56,9 +56,11 @@ enum class HAlign : std::uint8_t { Left, Centre, Right };
 enum class VAlign : std::uint8_t { Bottom, Middle, Top };
 
 struct Prim {
-    enum class Kind : std::uint8_t { Line, Arc, Polyline, Fill, Text } kind = Kind::Line;
+    enum class Kind : std::uint8_t { Line, Arc, Polyline, Fill, Text, Image } kind = Kind::Line;
     Pen pen = Pen::Visible;
-    std::vector<Vec2> pts; // Line {a, b}; Polyline: the points; Fill: a closed polygon; Text: {anchor}
+    // Line {a, b}; Polyline: the points; Fill: a closed polygon; Text: {anchor}; Image: {lower-left, upper-right}, the
+    // rectangle the picture fills (its aspect ratio kept by whoever made the prim).
+    std::vector<Vec2> pts;
     // Arc: a circle when sweep is 2 pi or more; angles in radians from +x, counter-clockwise positive.
     Vec2 centre{};
     double radius = 0, start = 0, sweep = 0;
@@ -70,6 +72,9 @@ struct Prim {
     std::optional<ViewId> view;             // the view it belongs to, if any
     std::optional<AnnotationId> annotation; // the annotation it draws, if any
     std::int32_t dimension = -1;            // which of its annotation's PlacedAnnotation::dimensions it draws; -1: none
+    // Image: the picture (a title block's logo; titleblock.h). The screen and PDF draw it as an image, DXF as an
+    // IMAGE entity referring to a file written beside the DXF (output.h).
+    RasterImage image;
 };
 
 // A dimension as a DXF DIMENSION entity (output.h), one per value: a baseline or chain set and an ordinate list give
@@ -231,6 +236,22 @@ std::string fieldText(const Drawing&, std::size_t sheetIndex, const std::string&
 //   finishNote     "SURFACE FINISH Ra 3.2" (ASME inches: "SURFACE FINISH Ra 125 µin")
 //   standardNote   ISO: "TOLERANCING PER ISO 8015"; ASME: "DIMENSIONING AND TOLERANCING PER ASME Y14.5"
 std::string noteText(const std::string& field, DimStandard, UnitSystem);
+
+// Text wrapped to a width (title block cells with TitleCell::wrap, and the notes block's lines), measured with the
+// sans-serif widths every output uses (annotations.h textWidth). Lines break between words (spaces; a line break in
+// the text starts a new line); a word longer than a line breaks between characters. In a box `height` mm tall, the
+// text shrinks from `textHeight` in steps of 0.1 mm down to `minTextHeight` until its lines fit (line pitch
+// kWrapPitch x the text height); if they still do not, the lines that do are kept and the last one ends in "…", and a
+// box lower than one line at minTextHeight takes its own height as the text height: the text never leaves the box.
+// An infinite `height` only wraps (the notes block, which grows).
+inline constexpr double kWrapPitch = 1.4;
+struct WrappedText {
+    std::vector<std::string> lines;
+    double textHeight = 0; // the height used
+    bool cut = false;      // lines were left out
+    double blockHeight() const { return lines.empty() ? 0 : textHeight * (1 + kWrapPitch * double(lines.size() - 1)); }
+};
+WrappedText wrapText(const std::string& utf8, double width, double height, double textHeight, double minTextHeight);
 
 // ---------- Composition ----------
 struct SheetState {

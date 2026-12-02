@@ -420,6 +420,19 @@ private:
     {
         return std::string(r.str(r.type == "DIMSTYLE" ? 105 : 5).value_or(""));
     }
+    // The owner: the first 330 outside a 102 group ({ACAD_REACTORS ... }, {ACAD_XDICTIONARY ... }).
+    static std::string ownerOf(const Record& r)
+    {
+        bool inGroup = false;
+        for (const Pair& p : r.codes) {
+            if (p.code == 102) {
+                inGroup = !p.value.empty() && p.value.front() == '{';
+            } else if (p.code == 330 && !inGroup) {
+                return std::string(p.value);
+            }
+        }
+        return {};
+    }
     void noteHandle(const Record& r, const char* section)
     {
         if (!collect_) {
@@ -427,8 +440,96 @@ private:
         }
         const std::string handle = handleOf(r);
         if (!handle.empty()) {
-            out_.found.handles.push_back({r.type, handle, std::string(r.str(330).value_or("")), section});
+            out_.found.handles.push_back({r.type, handle, ownerOf(r), section});
         }
+    }
+    static std::optional<Vec2> pointOf(const Record& r, int code)
+    {
+        const auto x = r.str(code), y = r.str(code + 10);
+        if (!x || !y) {
+            return std::nullopt;
+        }
+        const auto px = toNumber(*x), py = toNumber(*y);
+        if (!px || !py) {
+            return std::nullopt;
+        }
+        return Vec2{*px, *py};
+    }
+    // An IMAGE entity of the ENTITIES section.
+    void image(const Record& r)
+    {
+        DxfImageEntity im;
+        im.handle = handleOf(r);
+        im.owner = ownerOf(r);
+        im.layer = r.layer();
+        im.insert = pointOf(r, 10);
+        im.u = pointOf(r, 11);
+        im.v = pointOf(r, 12);
+        im.pixels = pointOf(r, 13);
+        im.imageDef = std::string(r.str(340).value_or(""));
+        im.reactor = std::string(r.str(360).value_or(""));
+        im.flags = static_cast<int>(r.integer(70, 0));
+        im.clipType = static_cast<int>(r.integer(71, 0));
+        for (std::size_t i = 0; i + 1 < r.codes.size(); ++i) {
+            if (r.codes[i].code == 14 && r.codes[i + 1].code == 24) {
+                const auto x = toNumber(r.codes[i].value), y = toNumber(r.codes[i + 1].value);
+                if (x && y) {
+                    im.clip.push_back({*x, *y});
+                }
+            }
+        }
+        out_.found.images.push_back(std::move(im));
+    }
+    // A record of the OBJECTS section (and an IMAGEDEF's file and reactors).
+    void object(const Record& r)
+    {
+        DxfObject o;
+        o.type = r.type;
+        o.handle = handleOf(r);
+        o.owner = ownerOf(r);
+        bool inGroup = false, ownerSeen = false;
+        std::vector<std::string> reactors;
+        for (const Pair& p : r.codes) {
+            if (p.code == 102) {
+                inGroup = !p.value.empty() && p.value.front() == '{';
+                continue;
+            }
+            if (inGroup) {
+                if (p.code == 330) {
+                    reactors.emplace_back(p.value);
+                }
+                continue;
+            }
+            if (p.code == 5 || (p.code == 330 && !ownerSeen)) {
+                ownerSeen = ownerSeen || p.code == 330;
+                continue;
+            }
+            o.values.emplace_back(p.code, std::string(p.value));
+        }
+        if (r.type == "IMAGEDEF") {
+            DxfImageDef d;
+            d.handle = o.handle;
+            d.owner = o.owner;
+            d.file = std::string(r.str(1).value_or(""));
+            d.pixels = pointOf(r, 10);
+            d.reactors = std::move(reactors);
+            out_.found.imageDefs.push_back(std::move(d));
+        }
+        out_.found.objects.push_back(std::move(o));
+    }
+    void dxfClass(const Record& r)
+    {
+        if (r.type != "CLASS") {
+            return;
+        }
+        DxfClass c;
+        c.record = std::string(r.str(1).value_or(""));
+        c.cppClass = std::string(r.str(2).value_or(""));
+        c.application = std::string(r.str(3).value_or(""));
+        c.flags = static_cast<int>(r.integer(90, 0));
+        c.wasProxy = r.integer(280, 0) != 0;
+        c.isEntity = r.integer(281, 0) != 0;
+        out_.found.classes.push_back(std::move(c));
     }
     // A DIMENSION entity's definition (as written: the file's units, x and y).
     void dimension(const Record& r)
@@ -896,6 +997,8 @@ void Importer::entity(const Record& r, RecordSource& src, const Xf& xf, int dept
         noteHandle(r, "ENTITIES");
         if (r.type == "DIMENSION") {
             dimension(r);
+        } else if (r.type == "IMAGE" && collect_) {
+            image(r);
         }
     }
     std::string layer = r.layer();
@@ -1556,6 +1659,11 @@ Result<DxfImport> Importer::run(std::string_view bytes)
             while (skip.next(r)) {
                 if (section == "OBJECTS") {
                     noteHandle(r, "OBJECTS");
+                    if (collect_) {
+                        object(r);
+                    }
+                } else if (section == "CLASSES" && collect_) {
+                    dxfClass(r);
                 }
             }
             ended = skip.ended();

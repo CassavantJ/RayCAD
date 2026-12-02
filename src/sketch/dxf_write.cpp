@@ -141,6 +141,20 @@ struct DxfWriter::Impl {
     };
     std::deque<AnonBlock> anon_; // a deque: cur_ points into the one open
     bool open_ = false;          // an anonymous block is open (beginDimension)
+    // Raster images: one IMAGEDEF per file (its handle, name, pixels), one reactor per IMAGE (its handle and the
+    // image's), and the image dictionary's and raster variables' handles (0 until the first image).
+    struct ImageDef {
+        std::string file, name;
+        int px = 0, py = 0;
+        unsigned handle = 0;
+        std::vector<unsigned> reactors;
+    };
+    std::vector<ImageDef> imageDefs_;
+    struct Reactor {
+        unsigned handle = 0, image = 0;
+    };
+    std::vector<Reactor> reactors_;
+    unsigned imageDict_ = 0, rasterVars_ = 0;
 
     Out& e() { return *cur_; }
     Vec2 s(Vec2 p) const { return {p.x * scale_, p.y * scale_}; }
@@ -471,8 +485,33 @@ struct DxfWriter::Impl {
         o.pair(0, "ENDSEC");
     }
 
-    static void objects(Out& o)
+    // The CLASSES section: the classes the raster image records need (none without images).
+    void classes(Out& o) const
     {
+        o.pair(0, "SECTION");
+        o.pair(2, "CLASSES");
+        if (!imageDefs_.empty()) {
+            // Record name, C++ class, application, proxy flags (127: every edit allowed on a proxy), was a proxy,
+            // is an entity.
+            for (const auto& [record, cls, flags, entity] :
+                 {std::tuple{"IMAGE", "AcDbRasterImage", 127, 1}, std::tuple{"IMAGEDEF", "AcDbRasterImageDef", 0, 0},
+                  std::tuple{"IMAGEDEF_REACTOR", "AcDbRasterImageDefReactor", 1, 0},
+                  std::tuple{"RASTERVARIABLES", "AcDbRasterVariables", 0, 0}}) {
+                o.pair(0, "CLASS");
+                o.pair(1, record);
+                o.pair(2, cls);
+                o.pair(3, "ISM");
+                o.integer(90, flags);
+                o.integer(280, 0);
+                o.integer(281, entity);
+            }
+        }
+        o.pair(0, "ENDSEC");
+    }
+
+    void objects(Out& o) const
+    {
+        const bool images = !imageDefs_.empty();
         o.pair(0, "SECTION");
         o.pair(2, "OBJECTS");
         o.pair(0, "DICTIONARY");
@@ -482,6 +521,12 @@ struct DxfWriter::Impl {
         o.integer(281, 1);
         o.pair(3, "ACAD_GROUP");
         o.pair(350, hex(h::GroupDict));
+        if (images) {
+            o.pair(3, "ACAD_IMAGE_DICT");
+            o.pair(350, hex(imageDict_));
+            o.pair(3, "ACAD_IMAGE_VARS");
+            o.pair(350, hex(rasterVars_));
+        }
         o.pair(3, "ACAD_PLOTSTYLENAME");
         o.pair(350, hex(h::PlotStyleDict));
         o.pair(0, "DICTIONARY");
@@ -501,6 +546,54 @@ struct DxfWriter::Impl {
         o.pair(0, "ACDBPLACEHOLDER");
         o.pair(5, hex(h::PlotStyleNormal));
         o.pair(330, hex(h::PlotStyleDict));
+        if (images) {
+            // The image dictionary: each file's IMAGEDEF by name.
+            o.pair(0, "DICTIONARY");
+            o.pair(5, hex(imageDict_));
+            o.pair(330, hex(h::RootDict));
+            o.pair(100, "AcDbDictionary");
+            o.integer(281, 1);
+            for (const ImageDef& d : imageDefs_) {
+                o.pair(3, d.name);
+                o.pair(350, hex(d.handle));
+            }
+            for (const ImageDef& d : imageDefs_) {
+                o.pair(0, "IMAGEDEF");
+                o.pair(5, hex(d.handle));
+                o.pair(102, "{ACAD_REACTORS");
+                o.pair(330, hex(imageDict_));
+                for (const unsigned r : d.reactors) {
+                    o.pair(330, hex(r));
+                }
+                o.pair(102, "}");
+                o.pair(330, hex(imageDict_));
+                o.pair(100, "AcDbRasterImageDef");
+                o.integer(90, 0);
+                o.pair(1, d.file);
+                o.num(10, d.px);
+                o.num(20, d.py);
+                o.num(11, 1); // the size of a pixel in drawing units: none given (1)
+                o.num(21, 1);
+                o.integer(280, 1); // loaded
+                o.integer(281, 0); // no resolution units
+            }
+            for (const Reactor& r : reactors_) {
+                o.pair(0, "IMAGEDEF_REACTOR");
+                o.pair(5, hex(r.handle));
+                o.pair(330, hex(r.image));
+                o.pair(100, "AcDbRasterImageDefReactor");
+                o.integer(90, 2);
+                o.pair(330, hex(r.image));
+            }
+            o.pair(0, "RASTERVARIABLES");
+            o.pair(5, hex(rasterVars_));
+            o.pair(330, hex(h::RootDict));
+            o.pair(100, "AcDbRasterVariables");
+            o.integer(90, 0);
+            o.integer(70, 0); // no frame around images
+            o.integer(71, 1); // high quality
+            o.integer(72, 0); // no units
+        }
         o.pair(0, "ENDSEC");
     }
 };
@@ -687,6 +780,68 @@ void DxfWriter::text(Vec2 at, double height, double angleDeg, std::string_view s
     }
 }
 
+void DxfWriter::image(Vec2 lowerLeft, Vec2 upperRight, int pixelsX, int pixelsY, std::string_view file,
+                      std::string_view name, std::string_view layer)
+{
+    Impl& w = *impl_;
+    if (pixelsX <= 0 || pixelsY <= 0 || file.empty()) {
+        return;
+    }
+    const Vec2 a = w.s(lowerLeft), b = w.s(upperRight);
+    if (w.imageDict_ == 0) {
+        w.imageDict_ = w.next_++;
+        w.rasterVars_ = w.next_++;
+    }
+    auto def =
+        std::find_if(w.imageDefs_.begin(), w.imageDefs_.end(), [&](const Impl::ImageDef& d) { return d.file == file; });
+    if (def == w.imageDefs_.end()) {
+        Impl::ImageDef d;
+        d.file = std::string(file);
+        d.name = std::string(name.empty() ? file : name);
+        d.px = pixelsX;
+        d.py = pixelsY;
+        d.handle = w.next_++;
+        w.imageDefs_.push_back(std::move(d));
+        def = w.imageDefs_.end() - 1;
+    }
+    const unsigned entity = w.next_++;
+    const unsigned reactor = w.next_++;
+    def->reactors.push_back(reactor);
+    w.reactors_.push_back({reactor, entity});
+    // The entity (start() would take the next handle: written here with the one taken above).
+    w.e().pair(0, "IMAGE");
+    w.e().pair(5, hex(entity));
+    w.e().pair(330, hex(w.owner_));
+    w.e().pair(100, "AcDbEntity");
+    w.e().pair(8, layer);
+    w.e().pair(100, "AcDbRasterImage");
+    w.e().integer(90, 0);
+    w.xy(10, a); // the lower-left corner of the picture
+    // One pixel along its width (U) and its height (V), in drawing units.
+    w.e().num(11, (b.x - a.x) / def->px);
+    w.e().num(21, 0);
+    w.e().num(31, 0);
+    w.e().num(12, 0);
+    w.e().num(22, (b.y - a.y) / def->py);
+    w.e().num(32, 0);
+    w.e().num(13, def->px);
+    w.e().num(23, def->py);
+    w.e().pair(340, hex(def->handle));
+    w.e().integer(70, 7); // shown, also when not aligned with the screen, inside its clipping boundary
+    w.e().integer(280, 0);
+    w.e().integer(281, 50); // brightness, contrast, fade: as they are
+    w.e().integer(282, 50);
+    w.e().integer(283, 0);
+    w.e().pair(360, hex(reactor));
+    w.e().integer(71, 1); // a rectangular boundary: the whole picture (pixel corners)
+    w.e().integer(91, 2);
+    w.e().num(14, -0.5);
+    w.e().num(24, -0.5);
+    w.e().num(14, def->px - 0.5);
+    w.e().num(24, def->py - 0.5);
+    w.bounds_.add(b);
+}
+
 void DxfWriter::addDimStyle(DxfDimStyle style)
 {
     Impl& w = *impl_;
@@ -797,16 +952,14 @@ std::string DxfWriter::document(UnitSystem units, std::string_view comment)
         w.open_ = false;
     }
     w.header(o, units);
-    o.pair(0, "SECTION");
-    o.pair(2, "CLASSES");
-    o.pair(0, "ENDSEC");
+    w.classes(o);
     w.tables(o);
     w.blocks(o);
     o.pair(0, "SECTION");
     o.pair(2, "ENTITIES");
     o.text() += w.entities_.text();
     o.pair(0, "ENDSEC");
-    Impl::objects(o);
+    w.objects(o);
     o.pair(0, "EOF");
     return std::move(o.text());
 }

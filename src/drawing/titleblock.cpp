@@ -14,7 +14,135 @@ namespace {
 
 using tjson::Value;
 
-constexpr int kSchema = 1;
+constexpr int kSchema = 2;      // the newest this version reads
+constexpr int kSchemaPlain = 1; // a template without pictures or wrapping cells is written as schema 1
+
+// ---------- Base64 (RFC 4648, with padding) ----------
+constexpr char kBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+std::string base64Encode(std::string_view in)
+{
+    std::string out;
+    out.reserve((in.size() + 2) / 3 * 4);
+    std::size_t i = 0;
+    for (; i + 2 < in.size(); i += 3) {
+        const auto n = (static_cast<std::uint32_t>(static_cast<unsigned char>(in[i])) << 16) |
+                       (static_cast<std::uint32_t>(static_cast<unsigned char>(in[i + 1])) << 8) |
+                       static_cast<unsigned char>(in[i + 2]);
+        out += kBase64[(n >> 18) & 63];
+        out += kBase64[(n >> 12) & 63];
+        out += kBase64[(n >> 6) & 63];
+        out += kBase64[n & 63];
+    }
+    if (i < in.size()) {
+        auto n = static_cast<std::uint32_t>(static_cast<unsigned char>(in[i])) << 16;
+        if (i + 1 < in.size()) {
+            n |= static_cast<std::uint32_t>(static_cast<unsigned char>(in[i + 1])) << 8;
+        }
+        out += kBase64[(n >> 18) & 63];
+        out += kBase64[(n >> 12) & 63];
+        out += i + 1 < in.size() ? kBase64[(n >> 6) & 63] : '=';
+        out += '=';
+    }
+    return out;
+}
+
+// nullopt when it is not base64 (whitespace is not allowed; the padding must be right).
+std::optional<std::string> base64Decode(std::string_view in)
+{
+    if (in.size() % 4 != 0) {
+        return std::nullopt;
+    }
+    const auto value = [](char c) -> int {
+        if (c >= 'A' && c <= 'Z') {
+            return c - 'A';
+        }
+        if (c >= 'a' && c <= 'z') {
+            return c - 'a' + 26;
+        }
+        if (c >= '0' && c <= '9') {
+            return c - '0' + 52;
+        }
+        return c == '+' ? 62 : c == '/' ? 63 : -1;
+    };
+    std::string out;
+    out.reserve(in.size() / 4 * 3);
+    for (std::size_t i = 0; i < in.size(); i += 4) {
+        const bool last = i + 4 == in.size();
+        const int pad = last ? (in[i + 3] == '=' ? (in[i + 2] == '=' ? 2 : 1) : 0) : 0;
+        std::uint32_t n = 0;
+        for (int k = 0; k < 4; ++k) {
+            const char c = in[i + static_cast<std::size_t>(k)];
+            int v = 0;
+            if (k >= 4 - pad) {
+                if (c != '=') {
+                    return std::nullopt;
+                }
+            } else if ((v = value(c)) < 0) {
+                return std::nullopt;
+            }
+            n = (n << 6) | static_cast<std::uint32_t>(v);
+        }
+        out += static_cast<char>((n >> 16) & 0xFF);
+        if (pad < 2) {
+            out += static_cast<char>((n >> 8) & 0xFF);
+        }
+        if (pad < 1) {
+            out += static_cast<char>(n & 0xFF);
+        }
+    }
+    return out;
+}
+
+std::uint32_t bigEndian(std::string_view s, std::size_t at, int bytes)
+{
+    std::uint32_t v = 0;
+    for (int k = 0; k < bytes; ++k) {
+        v = (v << 8) | static_cast<unsigned char>(s[at + static_cast<std::size_t>(k)]);
+    }
+    return v;
+}
+
+// A JPEG's size: the first start-of-frame marker's (SOF0 to SOF15 but DHT, JPG and DAC).
+std::optional<std::pair<int, int>> jpegSize(std::string_view s)
+{
+    std::size_t i = 2;
+    while (i + 4 <= s.size()) {
+        if (static_cast<unsigned char>(s[i]) != 0xFF) {
+            return std::nullopt;
+        }
+        const auto marker = static_cast<unsigned char>(s[i + 1]);
+        if (marker == 0xFF) {
+            ++i; // fill byte
+            continue;
+        }
+        if (marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01) {
+            i += 2; // no length
+            continue;
+        }
+        if (marker == 0xD9 || marker == 0xDA) {
+            return std::nullopt; // the image data before any frame header
+        }
+        const std::uint32_t length = bigEndian(s, i + 2, 2);
+        if (length < 2) {
+            return std::nullopt;
+        }
+        if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
+            if (i + 9 > s.size()) {
+                return std::nullopt;
+            }
+            return std::pair<int, int>{static_cast<int>(bigEndian(s, i + 7, 2)),
+                                       static_cast<int>(bigEndian(s, i + 5, 2))};
+        }
+        i += 2 + length;
+    }
+    return std::nullopt;
+}
+
+Error imageError(const std::string& what)
+{
+    return Error{ErrorCode::FormatError, what, {}};
+}
 
 TitleCell cell(double x, double y, double w, double h, std::string label, std::string field, double textHeight,
                TextAlign align = TextAlign::Left)
@@ -220,8 +348,8 @@ Result<std::string> fieldOf(const Reader& r)
 Result<TitleCell> readCell(const Value& v, const std::string& where, double blockW, double blockH)
 {
     Reader r(v, where);
-    if (auto ok = r.object({"align", "comment", "field", "height", "label", "labelHeight", "lineWeight",
-                            "projectionSymbol", "text", "textHeight", "width", "x", "y"});
+    if (auto ok = r.object({"align", "comment", "field", "height", "image", "label", "labelHeight", "lineWeight",
+                            "minTextHeight", "projectionSymbol", "text", "textHeight", "width", "wrap", "x", "y"});
         !ok) {
         return tl::unexpected(ok.error());
     }
@@ -238,7 +366,22 @@ Result<TitleCell> readCell(const Value& v, const std::string& where, double bloc
     RAY_TB_TRY(align, r.choice("align", kAligns, TextAlign::Left));
     RAY_TB_TRY(weight, r.choice("lineWeight", kWeights, LineWeight::Thin));
     RAY_TB_TRY(symbol, r.flag("projectionSymbol", false));
+    RAY_TB_TRY(wrap, r.flag("wrap", false));
+    RAY_TB_TRY(minTextHeight, r.number("minTextHeight", 0.0, kMinText, kMaxText));
     RAY_TB_TRY(comment, r.text("comment", std::string(), 2000));
+    // The picture: base64 of at most kMaxRasterImageBytes (4 characters per 3 bytes).
+    RAY_TB_TRY(image, r.text("image", std::string(), (kMaxRasterImageBytes + 2) / 3 * 4));
+    if (r.find("image") != nullptr) {
+        const auto bytes = base64Decode(*image);
+        if (!bytes) {
+            return r.error("image", "must be a PNG or JPEG file in base64 (letters, digits, '+', '/', '=' padding)");
+        }
+        auto picture = rasterImageFromBytes(std::move(*bytes));
+        if (!picture) {
+            return r.error("image", "cannot be used: " + picture.error().message);
+        }
+        c.image = std::move(*picture);
+    }
     c.x = *x;
     c.y = *y;
     c.w = *w;
@@ -251,12 +394,29 @@ Result<TitleCell> readCell(const Value& v, const std::string& where, double bloc
     c.align = *align;
     c.lineWeight = *weight;
     c.projectionSymbol = *symbol;
+    c.wrap = *wrap;
+    c.minTextHeight = r.find("minTextHeight") != nullptr ? *minTextHeight : 0.0;
     c.comment = std::move(*comment);
     if (!c.field.empty() && !c.text.empty()) {
         return r.error("text", "and 'field' cannot both be given (a cell shows a field or fixed text)");
     }
     if (c.projectionSymbol && (!c.field.empty() || !c.text.empty())) {
         return r.error("projectionSymbol", "is true, so the cell cannot also have a 'field' or 'text'");
+    }
+    if (!c.image.empty() && (c.projectionSymbol || !c.field.empty() || !c.text.empty())) {
+        return r.error("image", "is given, so the cell cannot also have a 'field', 'text' or the projection symbol");
+    }
+    if (c.wrap && (c.projectionSymbol || !c.image.empty())) {
+        return r.error("wrap", "is only for a cell with text (this one has a picture or the projection symbol)");
+    }
+    if (r.find("minTextHeight") != nullptr) {
+        if (!c.wrap) {
+            return r.error("minTextHeight", "is only for a cell whose text wraps (\"wrap\": true)");
+        }
+        if (c.minTextHeight > c.textHeight) {
+            return r.error("minTextHeight",
+                           "must not be above 'textHeight' (" + tjson::writeCompact(Value::number(c.textHeight)) + ")");
+        }
     }
     constexpr double eps = 1e-6;
     if (c.x + c.w > blockW + eps || c.y + c.h > blockH + eps) {
@@ -402,12 +562,23 @@ Value toValue(const TitleTemplate& t)
         if (c.projectionSymbol) {
             m.emplace_back("projectionSymbol", Value::boolean(true));
         }
+        if (c.wrap) {
+            m.emplace_back("wrap", Value::boolean(true));
+            if (c.minTextHeight > 0) {
+                m.emplace_back("minTextHeight", num(c.minTextHeight));
+            }
+        }
+        if (!c.image.empty()) {
+            m.emplace_back("image", str(base64Encode(*c.image.bytes)));
+        }
         if (!c.comment.empty()) {
             m.emplace_back("comment", str(c.comment));
         }
         cells.push_back(Value::object(std::move(m)));
     }
-    Value::Object out{{"schema", num(kSchema)},
+    const bool newer =
+        std::any_of(t.cells.begin(), t.cells.end(), [](const TitleCell& c) { return c.wrap || !c.image.empty(); });
+    Value::Object out{{"schema", num(newer ? kSchema : kSchemaPlain)},
                       {"id", str(t.id)},
                       {"name", str(t.name)},
                       {"block", Value::object({{"width", num(t.width)},
@@ -491,6 +662,56 @@ Value toValue(const TitleTemplate& t)
 }
 
 } // namespace
+
+bool RasterImage::operator==(const RasterImage& o) const
+{
+    if (empty() || o.empty()) {
+        return empty() == o.empty();
+    }
+    return format == o.format && width == o.width && height == o.height && (bytes == o.bytes || *bytes == *o.bytes);
+}
+
+Result<RasterImage> rasterImageFromBytes(std::string bytes)
+{
+    if (bytes.size() > kMaxRasterImageBytes) {
+        return tl::unexpected(imageError("the picture is " + std::to_string((bytes.size() + 1023) / 1024) +
+                                         " KB; a title block picture may be at most " +
+                                         std::to_string(kMaxRasterImageBytes / 1024) + " KB"));
+    }
+    RasterImage out;
+    static constexpr std::string_view kPng("\x89PNG\r\n\x1A\n", 8);
+    const std::string_view s(bytes);
+    if (s.substr(0, 8) == kPng) {
+        // The IHDR chunk comes first: length, "IHDR", width, height (big-endian).
+        if (s.size() < 24 || s.substr(12, 4) != "IHDR") {
+            return tl::unexpected(imageError("the PNG file is damaged: it has no image header"));
+        }
+        out.format = RasterImage::Format::Png;
+        out.width = static_cast<int>(std::min<std::uint32_t>(bigEndian(s, 16, 4), 1u << 30));
+        out.height = static_cast<int>(std::min<std::uint32_t>(bigEndian(s, 20, 4), 1u << 30));
+    } else if (s.size() >= 3 && static_cast<unsigned char>(s[0]) == 0xFF && static_cast<unsigned char>(s[1]) == 0xD8 &&
+               static_cast<unsigned char>(s[2]) == 0xFF) {
+        const auto size = jpegSize(s);
+        if (!size) {
+            return tl::unexpected(imageError("the JPEG file is damaged: its size cannot be read"));
+        }
+        out.format = RasterImage::Format::Jpeg;
+        out.width = size->first;
+        out.height = size->second;
+    } else {
+        return tl::unexpected(imageError("the picture must be a PNG or JPEG file"));
+    }
+    if (out.width <= 0 || out.height <= 0) {
+        return tl::unexpected(imageError("the picture has no pixels"));
+    }
+    out.bytes = std::make_shared<const std::string>(std::move(bytes));
+    return out;
+}
+
+const char* rasterImageExtension(RasterImage::Format f)
+{
+    return f == RasterImage::Format::Jpeg ? "jpg" : "png";
+}
 
 double RevisionTable::width() const
 {
@@ -684,10 +905,10 @@ Result<TitleTemplate> titleTemplateFromJson(std::string_view json)
     }
     const Value* schema = r.find("schema");
     if (schema == nullptr) {
-        return r.error("schema", "is missing (it is 1)");
+        return r.error("schema", "is missing (it is 1, or 2 with pictures or wrapping cells)");
     }
     if (!schema->isNumber() || schema->asNumber() != std::floor(schema->asNumber())) {
-        return r.error("schema", "must be a whole number (1)");
+        return r.error("schema", "must be a whole number (1 or 2)");
     }
     if (schema->asNumber() > kSchema) {
         return tl::unexpected(
@@ -695,8 +916,8 @@ Result<TitleTemplate> titleTemplateFromJson(std::string_view json)
                   "the template needs a newer RayCAD (its format is " + tjson::writeCompact(*schema) + ")",
                   {}});
     }
-    if (schema->asNumber() < kSchema) {
-        return r.error("schema", "must be 1");
+    if (schema->asNumber() < kSchemaPlain) {
+        return r.error("schema", "must be 1 or 2");
     }
     TitleTemplate t;
     RAY_TB_TRY(id, r.text("id", std::nullopt, 64));

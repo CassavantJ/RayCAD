@@ -15,17 +15,26 @@
 //    "notes"?: {"x": 0, "y": 45, "width": 100, "textHeight"?: 2.5, "lineSpacing"?: 1.6, "frame"?: true,
 //               "lines": [Line...]}}
 //   Cell   {"x", "y", "width", "height" (mm from the block's lower-left corner), "label"?, "labelHeight"?: 1.8,
-//           "field"? | "text"?, "textHeight"?: 3.5, "align"?: "left" | "centre" | "right",
-//           "lineWeight"?: "thin" | "thick", "projectionSymbol"?: true, "comment"?}
+//           "field"? | "text"? | "image"? | "projectionSymbol"?: true, "textHeight"?: 3.5,
+//           "align"?: "left" | "centre" | "right", "lineWeight"?: "thin" | "thick", "wrap"?: true,
+//           "minTextHeight"?: <0.5 to textHeight>, "comment"?}
+//          "image" is a picture (a logo): a PNG or JPEG file of at most 512 KB, base64 encoded, so a drawing's copy of
+//          the template carries it. "wrap" breaks the text over lines within the cell, shrinking it down to
+//          "minTextHeight" when it would not fit at "textHeight" (sheet.h wrapText).
 //   Column {"key": "rev" | "description" | "date" | "approved", "title", "width"}
 //   Line   {"text"} fixed text, or {"field", "text"?} the field's text after `text` (left out when the field is empty)
 // Lengths are millimetres. The reader is strict: an unknown key, a value of the wrong kind or out of range, a cell
 // outside the block or a field name with spaces is an error naming where it is ("cell 3: 'width' must be ...").
+// "schema" is 1, or 2 when a cell has an image or wraps (what RayCAD before those reads refuses as too new, instead of
+// dropping them); the writer writes the lowest that holds the template, so a template without them is written as
+// before.
 #pragma once
 
 #include <ray/core.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -37,8 +46,26 @@ enum class TextAlign : std::uint8_t { Left, Centre, Right };
 // A cell's outline: thin (0.25 mm, the THIN layer) or thick (0.7 mm, the BORDER layer).
 enum class LineWeight : std::uint8_t { Thin, Thick };
 
+// A raster picture (a title block's logo): the bytes of a PNG or JPEG file, kept as they are (src/drawing decodes no
+// image: the screen and PDF decode it in src/ui; DXF refers to it as a file written beside the DXF, output.h). Its
+// size in pixels is read from the file's header. Copies share the bytes; == compares them.
+struct RasterImage {
+    enum class Format : std::uint8_t { Png, Jpeg };
+    Format format = Format::Png;
+    std::shared_ptr<const std::string> bytes; // null or empty: no picture
+    int width = 0, height = 0;                // pixels
+    bool empty() const { return !bytes || bytes->empty(); }
+    bool operator==(const RasterImage& o) const;
+};
+inline constexpr std::size_t kMaxRasterImageBytes = 512 * 1024;
+// The picture in a file's bytes. FormatError when they are not a PNG or JPEG file, are larger than
+// kMaxRasterImageBytes, or its size in pixels cannot be read (the message says which, in words for the user).
+Result<RasterImage> rasterImageFromBytes(std::string bytes);
+// "png" | "jpg": the extension of a file holding it.
+const char* rasterImageExtension(RasterImage::Format);
+
 // A cell of the title block: a rectangle (mm from the block's lower-left corner) with a small label at its top left
-// and one field's text (or fixed text), or the projection symbol.
+// and one field's text (or fixed text), the projection symbol, or a picture.
 struct TitleCell {
     double x = 0, y = 0, w = 0, h = 0;
     std::string label;        // "" none
@@ -49,6 +76,12 @@ struct TitleCell {
     TextAlign align = TextAlign::Left;
     LineWeight lineWeight = LineWeight::Thin;
     bool projectionSymbol = false; // the cell holds the projection symbol instead of text
+    // The text breaks over lines within the cell's width (words, then a word too long for a line), shrinking down to
+    // minTextHeight (0: textHeight, no shrinking) when the lines would not fit its height; it never goes outside the
+    // cell (sheet.h wrapText).
+    bool wrap = false;
+    double minTextHeight = 0;
+    RasterImage image; // a picture (a logo) instead of text: scaled to fit below the label, aligned as `align` says
     std::string comment;
     bool operator==(const TitleCell&) const = default;
 };
