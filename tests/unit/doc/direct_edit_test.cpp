@@ -1187,11 +1187,23 @@ TEST_CASE("A cancel that lands while a rebuild resolves its references releases 
 
     // 3. The caches resolvers of one shape share (src/naming territory.h sharedTerritories): a new resolver of the
     // shape (a rebuild's, as an edit after the part is dragged) finds what an earlier one made, its faces' surfaces and
-    // boxes.
+    // boxes. Each shared resolve is timed against a resolve on caches of its own made just before it, on the same
+    // thread at the same point of the test: not against `fullMs` from the start. On a CPU with performance and
+    // efficiency cores Windows moved this thread to an efficiency core after the waits of parts 1 and 2 (an i9-13900K:
+    // the same resolve took 175 ms on CPU 8 before part 1 and 312 ms on CPUs 18 to 29 after it), so a comparison with
+    // the start measured the core, not the cache.
     own.reset();
     resolverOf()->resolve(refs.front());
-    double sharedMs = 1e300;
+    double sharedMs = 1e300, ownMs = 1e300;
     for (int i = 0; i < 3; ++i) {
+        own.emplace();
+        {
+            const auto resolver = resolverOf();
+            const Clock::time_point t0 = Clock::now();
+            resolver->resolve(refs.front());
+            ownMs = std::min(ownMs, ms(Clock::now() - t0));
+        }
+        own.reset();
         const auto resolver = resolverOf();
         const Clock::time_point t0 = Clock::now();
         const naming::Resolved r = resolver->resolve(refs.front());
@@ -1200,9 +1212,9 @@ TEST_CASE("A cancel that lands while a rebuild resolves its references releases 
         CHECK(r.elements == expected.front().elements);
     }
     std::printf("one face reference resolved in %.1f ms by a new resolver after another of the shape (the best of 3), "
-                "%.1f ms on caches of its own\n",
-                sharedMs, fullMs);
+                "%.1f ms on caches of its own at the same point (%.1f ms at the start)\n",
+                sharedMs, ownMs, fullMs);
 #if defined(NDEBUG)
-    CHECK(sharedMs < fullMs);
+    CHECK(sharedMs < ownMs);
 #endif
 }
