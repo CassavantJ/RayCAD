@@ -56,6 +56,9 @@ constexpr UiCommand kDrawingCommands[] = {
     {"drawings.tool.detail", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing Detail View"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shows a circle of a view enlarged: pick the view, the circle's centre and radius, then where it goes"), "E", CommandContext::Drawing, ""},
+    {"drawings.tool.auxiliary", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing Auxiliary View"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shows an inclined face at its true size: pick the view, the edge the face is seen on, then where the view goes along its normal"), "U", CommandContext::Drawing, ""},
     {"drawings.sheet.add", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Add Drawing Sheet"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Adds a sheet to the drawing, the size, scale and projection of the one shown"), "", CommandContext::Drawing, ""},
@@ -172,6 +175,8 @@ const char* kindName(ViewKind k)
         return "section";
     case ViewKind::Detail:
         return "detail";
+    case ViewKind::Auxiliary:
+        return "auxiliary";
     }
     return "base";
 }
@@ -510,6 +515,7 @@ QVariantMap DrawingModel::viewEntry(const PlacedView& placed) const
     m[QStringLiteral("stale")] = placed.stale;
     m[QStringLiteral("missing")] = placed.missing;
     m[QStringLiteral("error")] = qs(placed.error);
+    m[QStringLiteral("brokenRef")] = qs(placed.brokenRef);
     QString axis = QStringLiteral("free");
     if (v != nullptr) {
         m[QStringLiteral("kind")] = QString::fromLatin1(kindName(v->kind));
@@ -521,7 +527,9 @@ QVariantMap DrawingModel::viewEntry(const PlacedView& placed) const
         m[QStringLiteral("parent")] = v->parent ? qs(v->parent->value.toString()) : QString();
         const AlignAxis align = alignment(*s, *v);
         if (align != AlignAxis::Free)
-            axis = align == AlignAxis::X ? QStringLiteral("x") : QStringLiteral("y");
+            axis = align == AlignAxis::X   ? QStringLiteral("x")
+                   : align == AlignAxis::Y ? QStringLiteral("y")
+                                           : QStringLiteral("along");
         View own = *v;
         own.scale.reset();
         m[QStringLiteral("defaultScale")] = qs(scaleText(viewScale(*s, own)));
@@ -888,6 +896,8 @@ void DrawingModel::refresh()
             if (resolved)
                 look.state.annotations = std::move(*resolved);
             look.state.fromDocument = api::drawing::documentFields(*state);
+            // Auxiliary views whose edge cannot be found in the model (they keep the direction they had).
+            look.state.brokenRefs = api::drawing::brokenViewReferences(*build, *dr, sheetIndex);
             out->graphics = composeSheet(*dr, sheetIndex, look.state);
             out->sheetState = std::move(look.state);
             return std::shared_ptr<const Refreshed>(out);
@@ -1059,7 +1069,7 @@ bool DrawingModel::setViewOption(const QString& id, const QString& option, bool 
         if (labelShown(*v) == on)
             return true;
         // The default again when it matches it (a section's and a detail's are on, others' off): nothing stored.
-        const bool byDefault = v->kind == ViewKind::Section || v->kind == ViewKind::Detail;
+        const bool byDefault = hasLetter(v->kind);
         v->showLabel = on == byDefault ? std::nullopt : std::optional<bool>(on);
         label = on ? tr("Show Label of %1") : tr("Hide Label of %1");
     } else if (option == QLatin1String("scaleNote")) {
@@ -1147,16 +1157,21 @@ bool DrawingModel::setProjection(const QString& angle)
     Sheet& s = d.sheets[sheet_];
     if (s.projection == want)
         return true;
-    // Each projected view goes to the other side of its parent (mirrored about the parent's anchor).
+    // Each projected view goes to the other side of its parent (mirrored about the parent's anchor); an auxiliary
+    // view likewise, along its edge's normal.
     const Sheet before = s;
     for (View& v : s.views) {
-        if (v.kind != ViewKind::Projected || !v.parent)
+        if ((v.kind != ViewKind::Projected && v.kind != ViewKind::Auxiliary) || !v.parent)
             continue;
         const View* parent = findView(before, *v.parent);
         if (parent == nullptr)
             continue;
         const Vec2 p = alignedPosition(before, *parent);
-        if (v.side == Side::Left || v.side == Side::Right)
+        if (v.kind == ViewKind::Auxiliary) {
+            const Vec2 n = auxiliaryLook(v.edgeA, v.edgeB, v.flip);
+            const double k = 2 * ((v.position.x - p.x) * n.x + (v.position.y - p.y) * n.y);
+            v.position = {v.position.x - k * n.x, v.position.y - k * n.y};
+        } else if (v.side == Side::Left || v.side == Side::Right)
             v.position.x = 2 * p.x - v.position.x;
         else
             v.position.y = 2 * p.y - v.position.y;

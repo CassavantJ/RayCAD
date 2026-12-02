@@ -208,6 +208,9 @@ var paths = {
     "view-section": { d: "M 3 3 H 13 V 13 H 3 Z M 0.75 7.5 H 15.25 M 3 11 L 6.5 7.5 M 6 13 L 11.5 7.5 M 10.5 13 L 13 10.5" },
     "view-detail": { d: "M 6 5.5 A 3 3 0 1 1 0 5.5 A 3 3 0 1 1 6 5.5 Z M 15.25 10.25 A 4.25 4.25 0 1 1 6.75 10.25 "
                         + "A 4.25 4.25 0 1 1 15.25 10.25 Z M 5.3 7.4 L 7.6 8.4" },
+    // An auxiliary view: a block with an inclined face, and the arrow looking square to it.
+    "view-auxiliary": { d: "M 6 14.25 V 8 L 10 4 H 14.25 V 14.25 Z M 1.75 1.75 L 6.25 6.25 M 6.25 6.25 H 3.5 "
+                           + "M 6.25 6.25 V 3.5" },
     "flip": { d: "M 2.5 5.5 H 13 M 10.5 3 L 13 5.5 L 10.5 8 M 13.5 10.5 H 3 M 5.5 8 L 3 10.5 L 5.5 13" },
     "sheet-size": { d: "M 1.75 3.5 H 14.25 V 12.5 H 1.75 Z M 4 5.75 L 7 8 M 4 5.75 H 6 M 4 5.75 V 7.25 M 12 10.25 L 9 8 "
                        + "M 12 10.25 H 10 M 12 10.25 V 8.75" },

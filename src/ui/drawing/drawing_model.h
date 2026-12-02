@@ -28,10 +28,11 @@
 //              Selected annotations are edited (editAnnotation), moved (moveAnnotation), re-attached (reattach: their
 //              references picked again) and deleted, one undo step each, named "Add Dimension 40", "Edit Note", ...
 //              The drawing's dimension style (dimStyle) is edited through drawing.set.
-//   Views      (drawing_views.cpp) the section and detail view tools (startTool "section", "detail"; drawings.tool.*):
-//              the view to work on, a section's cutting line (snapped, horizontal or vertical unless freed) or a
-//              detail's circle, then where it goes; grips on the parent edit them; the views' names, letters, labels
-//              and scale notes. Sheets: tabs, added, renamed, deleted, reordered, sized (standard or custom, landscape
+//   Views      (drawing_views.cpp) the section, detail and auxiliary view tools (startTool "section", "detail",
+//              "auxiliary"; drawings.tool.*): the view to work on, a section's cutting line (snapped, horizontal or
+//              vertical unless freed), a detail's circle or an auxiliary view's edge (a straight edge of the part, or
+//              two points), then where it goes; grips on the parent edit them; the views' names, letters, labels and
+//              scale notes. Sheets: tabs, added, renamed, deleted, reordered, sized (standard or custom, landscape
 //              or portrait); the sheet shown follows its id through undo and redo.
 //   Title      (drawing_titleblock.cpp) the title block's fields (titleFields: the template's, each with its own text
 //   or
@@ -105,13 +106,14 @@ class DrawingModel : public QObject {
     Q_PROPERTY(QString sheetScale READ sheetScale NOTIFY drawingChanged) // "1:2"
     Q_PROPERTY(QStringList scaleChoices READ scaleChoices CONSTANT)
     Q_PROPERTY(QString projection READ projection NOTIFY drawingChanged) // "third" | "first"
-    // [{id, name, kind ("base", "projected", "section", "detail"), scale ("1:2"), ownScale, defaultScale (the scale
-    // it takes without its own: the sheet's, its parent's, or twice its parent's for a detail), x, y, width, height
-    // (the box in sheet mm, width 0 before it has lines), posX, posY, stale, missing, error, showHidden, showTangent,
-    // showCentreLines, parent ("" none), axis ("free", "x": moves along x only, "y": along y only), letter (a section's
-    // or detail's), showLabel, caption (its own text, "" the default), defaultCaption, showScale, scaleDiffers, flip
-    // (a section), radius (a detail's circle, drawing units), canMove (a base view: it can go to another sheet with
-    // the views made from it)}]
+    // [{id, name, kind ("base", "projected", "section", "detail", "auxiliary"), scale ("1:2"), ownScale, defaultScale
+    // (the scale it takes without its own: the sheet's, its parent's, or twice its parent's for a detail), x, y,
+    // width, height (the box in sheet mm, width 0 before it has lines), posX, posY, stale, missing, error, brokenRef
+    // (an auxiliary view whose edge cannot be found in the model: why; "" none), showHidden, showTangent,
+    // showCentreLines, parent ("" none), axis ("free", "x": moves along x only, "y": along y only, "along": along its
+    // edge's normal), letter (a section's, detail's or auxiliary view's), showLabel, caption (its own text, "" the
+    // default), defaultCaption, showScale, scaleDiffers, flip (a section, an auxiliary view), radius (a detail's
+    // circle, drawing units), canMove (a base view: it can go to another sheet with the views made from it)}]
     Q_PROPERTY(QVariantList views READ views NOTIFY sheetChanged)
     Q_PROPERTY(QString selectedView READ selectedView WRITE setSelectedView NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectionChanged) // the selected view's entry of `views`, {}
@@ -153,8 +155,9 @@ class DrawingModel : public QObject {
     Q_PROPERTY(QString toolPrompt READ toolPrompt NOTIFY toolChanged)
     Q_PROPERTY(bool toolCanFinish READ toolCanFinish NOTIFY toolChanged)
     Q_PROPERTY(bool toolTyping READ toolTyping NOTIFY toolChanged)
-    // The section and detail view tools: 0 picking the view, 1 the first point, 2 the second (the radius), 3 where
-    // the view goes; canFlip: Shift+F (flip()) turns the section being placed, or the selected one, round.
+    // The section, detail and auxiliary view tools: 0 picking the view, 1 the first point (an auxiliary view: its edge,
+    // or the first of two points), 2 the second (the radius), 3 where the view goes; canFlip: Shift+F (flip()) turns
+    // the section or auxiliary view being placed, or the selected one, round.
     Q_PROPERTY(int toolStage READ toolStage NOTIFY toolChanged)
     Q_PROPERTY(bool canFlip READ canFlip NOTIFY toolChanged)
     Q_PROPERTY(QVariantMap toolOptions READ toolOptions NOTIFY toolOptionsChanged)
@@ -463,6 +466,7 @@ private:
         Vec2 a{}, b{};
         double radius = 0;
         bool flipped = false;
+        std::optional<naming::TopoRef> edgeRef; // an auxiliary view: the model edge picked (a and b its ends)
     };
     struct PendingClick {
         Vec2 at{};

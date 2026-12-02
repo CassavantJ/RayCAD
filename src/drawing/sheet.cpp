@@ -358,10 +358,42 @@ AlignAxis alignment(const Sheet& sheet, const View& view)
             return AlignAxis::X;
         }
     }
+    if (view.kind == ViewKind::Auxiliary) {
+        const Vec2 look = auxiliaryLook(view.edgeA, view.edgeB, view.flip);
+        if (look.x != 0 || look.y != 0) {
+            return AlignAxis::Along;
+        }
+    }
     return AlignAxis::Free;
 }
 
-Vec2 alignedPosition(const Sheet& sheet, const View& view)
+std::optional<Vec2> alignDirection(const Sheet& sheet, const View& view)
+{
+    switch (alignment(sheet, view)) {
+    case AlignAxis::X:
+        return Vec2{1, 0};
+    case AlignAxis::Y:
+        return Vec2{0, 1};
+    case AlignAxis::Along:
+        return auxiliaryLook(view.edgeA, view.edgeB, view.flip);
+    case AlignAxis::Free:
+        break;
+    }
+    return std::nullopt;
+}
+
+std::map<ViewId, Vec2> viewAnchors(const SheetState& state)
+{
+    std::map<ViewId, Vec2> out;
+    for (const auto& [id, g] : state.geometry) {
+        if (g) {
+            out[id] = g->anchor;
+        }
+    }
+    return out;
+}
+
+Vec2 alignedPosition(const Sheet& sheet, const View& view, const std::map<ViewId, Vec2>* anchors)
 {
     Vec2 p = view.position;
     const AlignAxis axis = alignment(sheet, view);
@@ -374,12 +406,36 @@ Vec2 alignedPosition(const Sheet& sheet, const View& view)
         return p;
     }
     ++depth;
-    const Vec2 pp = alignedPosition(sheet, *findView(sheet, *view.parent));
+    const View& parent = *findView(sheet, *view.parent);
+    const Vec2 pp = alignedPosition(sheet, parent, anchors);
     --depth;
     if (axis == AlignAxis::X) {
         p.y = pp.y;
-    } else {
+    } else if (axis == AlignAxis::Y) {
         p.x = pp.x;
+    } else {
+        // Along an auxiliary view's normal n, through the parent's sheet point of its anchor's sight line (sheet.h):
+        // the component along the edge t fixed, the one along n kept.
+        const auto anchorOf = [&](const ViewId& id) -> std::optional<Vec2> {
+            if (anchors != nullptr) {
+                if (auto it = anchors->find(id); it != anchors->end()) {
+                    return it->second;
+                }
+            }
+            return std::nullopt;
+        };
+        const Vec2 n = auxiliaryLook(view.edgeA, view.edgeB, view.flip);
+        const Vec2 t{-n.y, n.x}; // along the edge, one way or the other
+        // Whether the auxiliary view's x runs along t or against it (auxiliaryFrame reads the edge left to right).
+        const double sigma = t.x < -1e-12 || (std::abs(t.x) <= 1e-12 && t.y > 0) ? -1.0 : 1.0;
+        // Both anchors are the middle of the model's extent along t, near enough, so before either is known the line
+        // goes through the parent's position (the view moves by the small difference once both have lines).
+        const std::optional<Vec2> aa = anchorOf(view.id), ap = anchorOf(parent.id);
+        const double sp = viewScale(sheet, parent).value();
+        const double offset = aa && ap ? sp * (sigma * aa->x - (ap->x * t.x + ap->y * t.y)) : 0.0;
+        const double k = pp.x * t.x + pp.y * t.y + offset;
+        const double along = k - (p.x * t.x + p.y * t.y);
+        p = {p.x + along * t.x, p.y + along * t.y};
     }
     return p;
 }
@@ -689,12 +745,13 @@ SheetGraphics composeSheet(const Drawing& drawing, std::size_t sheetIndex, const
     composeTitleBlock(drawing, sheetIndex, state.fromDocument, title, g);
 
     auto frames = viewFrames(sheet);
-    // The placement of each view that has geometry.
+    // The placement of each view (an aligned view's position from its own and its parent's anchors).
+    const std::map<ViewId, Vec2> anchors = viewAnchors(state);
     std::map<ViewId, Placement> placed;
     for (const View& v : sheet.views) {
         const auto it = state.geometry.find(v.id);
         Placement at;
-        at.position = alignedPosition(sheet, v);
+        at.position = alignedPosition(sheet, v, &anchors);
         at.scale = viewScale(sheet, v).value();
         if (it != state.geometry.end() && it->second) {
             at.anchor = it->second->anchor;
@@ -714,6 +771,9 @@ SheetGraphics composeSheet(const Drawing& drawing, std::size_t sheetIndex, const
         pv.stale = state.stale.count(v.id) != 0;
         if (auto e = state.errors.find(v.id); e != state.errors.end()) {
             pv.error = e->second;
+        }
+        if (auto e = state.brokenRefs.find(v.id); e != state.brokenRefs.end()) {
+            pv.brokenRef = e->second;
         }
         const auto it = state.geometry.find(v.id);
         const ViewGeometry* geo = it != state.geometry.end() ? it->second.get() : nullptr;
@@ -790,9 +850,10 @@ SheetGraphics composeSheet(const Drawing& drawing, std::size_t sheetIndex, const
         g.views.push_back(std::move(pv));
     }
 
-    // What a section or detail view marks on its parent: the cutting line with arrows and letters, the detail circle.
+    // What a section, detail or auxiliary view marks on its parent: the cutting line with arrows and letters, the
+    // detail circle, the arrow looking square to the auxiliary view's edge and its letter.
     for (const View& v : sheet.views) {
-        if ((v.kind != ViewKind::Section && v.kind != ViewKind::Detail) || !v.parent) {
+        if (!hasLetter(v.kind) || !v.parent) {
             continue;
         }
         const View* parent = findView(sheet, *v.parent);
@@ -800,6 +861,21 @@ SheetGraphics composeSheet(const Drawing& drawing, std::size_t sheetIndex, const
             continue;
         }
         const Placement& pa = placed[parent->id];
+        if (v.kind == ViewKind::Auxiliary) {
+            // Beside the middle of the edge, on the side the view looks from, pointing the way it looks.
+            const Vec2 n = auxiliaryLook(v.edgeA, v.edgeB, v.flip);
+            if (n.x == 0 && n.y == 0) {
+                continue;
+            }
+            const Vec2 mid = pa.map({(v.edgeA.x + v.edgeB.x) / 2, (v.edgeA.y + v.edgeB.y) / 2});
+            const Vec2 tip{mid.x + n.x * 4, mid.y + n.y * 4};
+            const Vec2 tail{mid.x + n.x * 14, mid.y + n.y * 14};
+            out.push_back(line(Pen::Thin, tail, tip, parent->id));
+            arrow(out, tip, {-n.x, -n.y}, parent->id);
+            out.push_back(text(v.label, {tail.x + n.x * 3, tail.y + n.y * 3}, kLabelHeight, HAlign::Centre,
+                               VAlign::Middle, parent->id));
+            continue;
+        }
         if (v.kind == ViewKind::Detail) {
             Prim c;
             c.kind = Prim::Kind::Arc;

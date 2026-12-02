@@ -958,6 +958,37 @@ void walkFeatures(Window& w, const Check& check)
         kTimeoutMs));
     QTest::qWait(300);
     check(w, "drawing: a section view selected");
+    // An auxiliary view of the front view, square to a slanted line through two points of it.
+    REQUIRE(w.run("drawings.tool.auxiliary"));
+    REQUIRE(QTest::qWaitFor([&] { return drawings->tool() == QStringLiteral("auxiliary"); }, 5000));
+    {
+        const drawing::PlacedView front = drawings->graphics()->views.front();
+        const auto at = [&](double fx, double fy) {
+            return QPointF(front.box.min.x + fx * (front.box.max.x - front.box.min.x),
+                           front.box.min.y + fy * (front.box.max.y - front.box.min.y));
+        };
+        const auto toolClick = [&](QPointF p) {
+            drawings->toolClick(p.x(), p.y(), 0.01);
+            REQUIRE(QTest::qWaitFor([&] { return !drawings->toolBusy(); }, kTimeoutMs));
+        };
+        const QPointF a = at(0.2, 0.3), b = at(0.8, 0.7);
+        toolClick(at(0.5, 0.5)); // the front view
+        toolClick(a);            // two points along the edge
+        toolClick(b);
+        QTest::qWait(300);
+        check(w, "drawing: auxiliary view tool");
+        const double l = std::hypot(b.x() - a.x(), b.y() - a.y());
+        const QPointF normal(-(b.y() - a.y()) / l, (b.x() - a.x()) / l);
+        toolClick(at(0.5, 0.5) + normal * 50); // beside it, square to the line
+    }
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            return drawings->views().size() == 6 && drawings->staleCount() == 0 && !drawings->busy() &&
+                   drawings->selected().value(QStringLiteral("kind")).toString() == QStringLiteral("auxiliary");
+        },
+        kTimeoutMs));
+    QTest::qWait(300);
+    check(w, "drawing: an auxiliary view selected");
     drawings->close();
 }
 

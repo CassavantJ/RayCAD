@@ -100,7 +100,8 @@ constexpr std::pair<const char*, ProjectionAngle> kAngles[] = {{"third", Project
 constexpr std::pair<const char*, ViewKind> kKinds[] = {{"base", ViewKind::Base},
                                                        {"projected", ViewKind::Projected},
                                                        {"section", ViewKind::Section},
-                                                       {"detail", ViewKind::Detail}};
+                                                       {"detail", ViewKind::Detail},
+                                                       {"auxiliary", ViewKind::Auxiliary}};
 constexpr std::pair<const char*, Orient> kOrients[] = {
     {"front", Orient::Front}, {"back", Orient::Back},   {"top", Orient::Top}, {"bottom", Orient::Bottom},
     {"left", Orient::Left},   {"right", Orient::Right}, {"iso", Orient::Iso}, {"custom", Orient::Custom}};
@@ -785,6 +786,33 @@ Result<View> readView(const Value& v, const std::string& where, bool args)
         out.detailCentre = {(*centre)[0], (*centre)[1]};
         out.detailRadius = *radius;
     }
+    if (out.kind == ViewKind::Auxiliary) {
+        const Value* edge = r.find("edge");
+        if (edge == nullptr || !edge->isArray() || edge->asArray().size() != 2) {
+            return r.error("edge", "must be two points [[x, y], [x, y]]");
+        }
+        RAY_DJ_TRY(a, r.numbersOf(edge->asArray()[0], "edge", 2));
+        RAY_DJ_TRY(b, r.numbersOf(edge->asArray()[1], "edge", 2));
+        out.edgeA = {(*a)[0], (*a)[1]};
+        out.edgeB = {(*b)[0], (*b)[1]};
+        if (std::hypot(out.edgeB.x - out.edgeA.x, out.edgeB.y - out.edgeA.y) < 1e-6) {
+            return r.error("edge", "must be two different points");
+        }
+        if (const Value* t = r.find("edgeRef")) {
+            auto topo = naming::topoRefFromJson(json::write(*t));
+            if (!topo) {
+                const std::string at =
+                    topo.error().context.empty() ? std::string() : " (" + topo.error().context[0] + ")";
+                return r.error("edgeRef", "is not a valid reference: " + topo.error().message + at);
+            }
+            if (topo->kind != kernel::SubKind::Edge) {
+                return r.error("edgeRef", "must name an edge");
+            }
+            out.edgeRef = std::move(*topo);
+        }
+        RAY_DJ_TRY(flip, r.flag("flip", false));
+        out.flip = *flip;
+    }
     if (r.find("showLabel") != nullptr) {
         RAY_DJ_TRY(showLabel, r.flag("showLabel", false));
         out.showLabel = *showLabel;
@@ -793,10 +821,10 @@ Result<View> readView(const Value& v, const std::string& where, bool args)
     RAY_DJ_TRY(showScale, r.flag("showScale", true));
     out.caption = std::move(*caption);
     out.showScale = *showScale;
-    out.extraJson = extras(v, {"bodies",    "caption", "centreLines", "cut",      "detailCentre", "detailRadius",
-                               "dir",       "flip",    "hidden",      "id",       "kind",         "label",
-                               "name",      "orient",  "parent",      "position", "scale",        "showLabel",
-                               "showScale", "side",    "tangent",     "up"});
+    out.extraJson = extras(v, {"bodies", "caption",   "centreLines", "cut",    "detailCentre", "detailRadius",
+                               "dir",    "edge",      "edgeRef",     "flip",   "hidden",       "id",
+                               "kind",   "label",     "name",        "orient", "parent",       "position",
+                               "scale",  "showLabel", "showScale",   "side",   "tangent",      "up"});
     return out;
 }
 
@@ -837,6 +865,14 @@ Value toJson(const View& v)
     if (v.kind == ViewKind::Detail) {
         m.push_back({"detailCentre", vec2(v.detailCentre)});
         m.push_back({"detailRadius", num(v.detailRadius)});
+    }
+    if (v.kind == ViewKind::Auxiliary) {
+        m.push_back({"edge", Value::array({vec2(v.edgeA), vec2(v.edgeB)})});
+        if (v.edgeRef) {
+            auto t = json::parse(naming::toJson(*v.edgeRef));
+            m.push_back({"edgeRef", t ? *t : Value::object({})});
+        }
+        m.push_back({"flip", Value::boolean(v.flip)});
     }
     // The label's settings only when they are not the defaults (a document that never set them keeps its bytes).
     if (v.showLabel) {

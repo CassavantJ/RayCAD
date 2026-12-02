@@ -4,7 +4,7 @@ A drawing is a shop print of your part: views on a sheet with a border and a tit
 It lives inside the `.raycad` file, next to the model and the CAM program, and it follows the model: change the part
 and the views are made again.
 
-It has views (base, projected, section and detail views), one or more sheets, the title block (with a revision table
+It has views (base, projected, section, detail and auxiliary views), one or more sheets, the title block (with a revision table
 and general notes), dimensions and annotations (notes, hole callouts, tolerances, surface finish, datums and feature
 control frames), and output.
 
@@ -35,7 +35,7 @@ Making the drawing is one step on the Edit menu's undo list, like any other chan
 - **Pan:** drag with the middle or right mouse button, or hold Space and drag. **Zoom:** the mouse wheel, or + and -.
   **F** fits the sheet in the window.
 - **Move a view:** drag it. A projected view stays lined up with the view it was projected from: the side views move
-  only left and right, the top and bottom views only up and down. The arrow keys move the selected view 1 mm (10 mm
+  only left and right, the top and bottom views only up and down. An auxiliary view moves only square to its edge. The arrow keys move the selected view 1 mm (10 mm
   with Shift). Delete removes it, with every view projected from it.
 - **The toolbar** changes the sheet size (A4 to A0, ANSI A to E, or Custom), the sheet scale and the projection angle
   (first angle moves the projected views to the other side), opens the sheet's settings, adds a projected view of the
@@ -83,14 +83,40 @@ of a section shows the cut and its hatching. The circle is drawn on its view wit
 detail is labelled `DETAIL B` with `SCALE 2:1` (or whatever its scale is) under it. Select the detail to move its
 circle by the grip at its centre, or resize it by the grip on its rim; the panel also takes the radius as a number.
 
+## Auxiliary views
+
+An auxiliary view shows a slanted face at its true size: it looks square onto a face that another view sees edge on, as
+a line. Choose **Auxiliary View** (U):
+
+1. Click the view the slanted face is seen edge on in (a base, projected or auxiliary view).
+2. Click the straight edge the face is seen on. RayCAD keeps a reference to that edge of the part, so the view follows
+   it when the model changes. Or click two points along the line (they snap like a cutting line's ends): the view then
+   keeps that direction whatever the model does.
+3. Click where the view goes, on the side of the edge you want it.
+
+The view looks square to the edge, from the side the projection angle puts it on (third angle: the side it is placed
+on; first angle: the other side); **Shift+F** (or **Look the other way** in the panel) turns it to look from the other
+side. The edge runs across the view from left to right, so the slanted face shows at its true length and width. It is
+drawn at its view's scale.
+
+It stays lined up with its view the way an unfolded drawing does: it moves only along the line through its view square
+to the edge, so a feature on the face sits on a straight line square to the edge from where it shows on the edge.
+Drag it to slide it along that line; move its view and it goes with it. On its view, an arrow beside the edge points
+the way the auxiliary view looks, with its letter; under it is its label, `VIEW A`.
+
+When the model changes, the view follows its edge: if the edge turns, the view turns with it (this goes in the same
+undo step as the change). If the edge is gone, or is no longer straight, the view keeps the direction it had, is
+outlined in the error colour and its panel says why; pick a new edge with the tool to replace it.
+
 ## Labels and scale notes
 
-Every view can have a label under it: sections and details have one by default (`SECTION A-A`, `DETAIL B`), other
-views do not (switched on, it is the view's name in capitals). In the view's panel:
+Every view can have a label under it: sections, details and auxiliary views have one by default (`SECTION A-A`,
+`DETAIL B`, `VIEW C`), other views do not (switched on, it is the view's name in capitals). In the view's panel:
 
 - **Label under the view** switches it on or off, and the text field under it replaces its words (empty: the
   default).
-- **Letter** changes a section's or detail's letter; a name that was the default for the old letter follows.
+- **Letter** changes a section's, detail's or auxiliary view's letter; a name that was the default for the old letter
+  follows.
 - **Scale under it when not the sheet's** writes `SCALE 2:1` under any view whose scale is not the sheet's (on by
   default).
 
@@ -389,7 +415,7 @@ document changes nothing: a document saved with a kept value opens with it, and 
 comes back with the same kept values. Documents without drawings are not affected.
 
 Every change is one undo step named after what it changed: "Add Dimension 40", "Move View Front", "Edit Note",
-"Sheet Scale 1:2", "Add View Section A-A", "Move Cutting Line A-A", "Add Sheet 2".
+"Sheet Scale 1:2", "Add View Section A-A", "Move Cutting Line A-A", "Add View Auxiliary View C", "Add Sheet 2".
 
 ## When the model changes
 
@@ -435,7 +461,7 @@ the model is still rebuilding.
 ## What is not there yet
 
 - A separate line grip on diameter, radius, angle and ordinate dimensions.
-- Auxiliary views (looking square onto a slanted face) and broken views (a long part with its middle left out).
+- Broken views (a long part with its middle left out).
 - A section or detail on another sheet than the view it was taken from.
 - An editor for title block templates in the window (edit the file; see "Make your own template"), logos and
   pictures in the title block, and text that wraps inside a cell.

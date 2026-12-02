@@ -8,11 +8,14 @@
 # from its text, text placed clear of the views and other dimensions, and how values are written.
 # section_dims_test.cpp: dimensions on a section view's cut lines and vertices, following the model, Broken when the
 # face a line was cut from is gone.
+# auxiliary_test.cpp: auxiliary views: the frame (true length of an inclined face), the alignment along the edge's
+# normal under a drag and a parent's move, the arrow and label, the edge following the model and kept when it breaks.
 # dxf_dimension_check.h: a sheet's DXF with DIMENSION entities read back with RayCAD's own DXF reader
 # (ray_sketch/dxf_reader.h) and checked (annotation_test.cpp, asme_drawing_test.cpp), with their goldens
 # block_dims_a3_dimension.dxf and asme_inch_ansi_b_dimension.dxf.
 add_executable(ray_drawing_tests drawing_test.cpp annotation_test.cpp titleblock_test.cpp annotation_refs_test.cpp
-                                 asme_drawing_test.cpp dimension_test.cpp section_dims_test.cpp dxf_dimension_check.h)
+                                 asme_drawing_test.cpp dimension_test.cpp section_dims_test.cpp auxiliary_test.cpp
+                                 dxf_dimension_check.h)
 target_link_libraries(ray_drawing_tests PRIVATE ray_api ray_doc ray_drawing ray_sketch ray_kernel ray_naming ray_core
     Catch2::Catch2WithMain)
 target_include_directories(ray_drawing_tests PRIVATE "${CMAKE_SOURCE_DIR}/tests/unit/core_jobs")

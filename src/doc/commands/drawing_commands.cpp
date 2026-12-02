@@ -16,10 +16,13 @@
 //   drawing.annotation.remove  {"drawing", "ids": ["<annotation>"...]}  one or more, from any sheet
 //   drawing.annotation.move    {"drawing", "id", "position": [x, y]}  its text position, sheet mm from its view's
 //                                                                     position
-//   drawing.annotation.remember {"drawings": [{"drawing", "values": [{"id", "text": ["..."]}...]}...]}  the last good
-//                                values kept with annotations of one or more drawings (Annotation::lastGood; []
-//                                clears). The app folds it into the step that broke them (Document::amendTop), so it is
-//                                not an action of its own (ray_api/drawing.h lastGoodAmendment).
+//   drawing.annotation.remember {"drawings": [{"drawing", "values"?: [{"id", "text": ["..."]}...],
+//                                "views"?: [{"id", "edge": [[x, y], [x, y]]}...]}...]}  the last good values kept with
+//                                annotations of one or more drawings (Annotation::lastGood; [] clears), and the edges
+//                                of auxiliary views as they now are on their parents (View::edgeA, edgeB: they follow
+//                                the model edge they were picked from). The app folds it into the step that changed
+//                                them (Document::amendTop), so it is not an action of its own (ray_api/drawing.h
+//                                lastGoodAmendment).
 // The title block, each a change of the drawing as it is when the command runs (so quick edits of several fields one
 // after another all land):
 //   drawing.titleblock.field     {"drawing", "key", "text"}          a field's text; "" removes it (automatic again)
@@ -410,11 +413,15 @@ Result<DocStatePtr> annotationRemember(const DocState& before, std::string_view 
     for (const Value& group : groups->asArray()) {
         const Value* drawingId = group.isObject() ? group.find("drawing") : nullptr;
         const Value* values = group.isObject() ? group.find("values") : nullptr;
+        const Value* views = group.isObject() ? group.find("views") : nullptr;
         const Uuid du = uuidValue(drawingId);
-        if (du == Uuid{} || values == nullptr || group.asObject().size() != 2 || !values->isArray() ||
-            values->asArray().empty()) {
+        const std::size_t members = 1 + (values != nullptr ? 1 : 0) + (views != nullptr ? 1 : 0);
+        if (du == Uuid{} || group.asObject().size() != members || (values == nullptr && views == nullptr) ||
+            (values != nullptr && (!values->isArray() || values->asArray().empty())) ||
+            (views != nullptr && (!views->isArray() || views->asArray().empty()))) {
             return args->error("drawings", "must be an array of {\"drawing\": \"<drawing>\", \"values\": [{\"id\", "
-                                           "\"text\"}...]}, at least one value each");
+                                           "\"text\"}...], \"views\": [{\"id\", \"edge\"}...]}, at least one value "
+                                           "or view each");
         }
         if (!drawings.insert(du).second) {
             return args->error("drawings", "names the drawing " + du.toString() + " twice");
@@ -423,7 +430,35 @@ Result<DocStatePtr> annotationRemember(const DocState& before, std::string_view 
         if (d == nullptr) {
             return args->error("drawings", "names no drawing of this document (" + du.toString() + ")");
         }
-        for (const Value& x : values->asArray()) {
+        // An auxiliary view's edge as it now is on its parent (it follows the model edge it was picked from).
+        for (const Value& x : views != nullptr ? views->asArray() : Value::Array{}) {
+            const Value* id = x.isObject() ? x.find("id") : nullptr;
+            const Value* edge = x.isObject() ? x.find("edge") : nullptr;
+            const Uuid u = uuidValue(id);
+            const auto point = [](const Value& p) {
+                return p.isArray() && p.asArray().size() == 2 && p.asArray()[0].isNumber() &&
+                       p.asArray()[1].isNumber() && std::isfinite(p.asArray()[0].asNumber()) &&
+                       std::isfinite(p.asArray()[1].asNumber());
+            };
+            if (u == Uuid{} || edge == nullptr || x.asObject().size() != 2 || !edge->isArray() ||
+                edge->asArray().size() != 2 || !point(edge->asArray()[0]) || !point(edge->asArray()[1])) {
+                return args->error("drawings",
+                                   "views must be an array of {\"id\": \"<view>\", \"edge\": [[x, y], [x, y]]}");
+            }
+            std::size_t index = 0;
+            Sheet* sheet = sheetOf(*d, ViewId{u}, &index);
+            if (sheet == nullptr || sheet->views[index].kind != ViewKind::Auxiliary) {
+                return args->error("drawings", "names no auxiliary view of the drawing (" + u.toString() + ")");
+            }
+            const Vec2 a{edge->asArray()[0].asArray()[0].asNumber(), edge->asArray()[0].asArray()[1].asNumber()};
+            const Vec2 b{edge->asArray()[1].asArray()[0].asNumber(), edge->asArray()[1].asArray()[1].asNumber()};
+            if (std::hypot(b.x - a.x, b.y - a.y) < 1e-6) {
+                return args->error("drawings", "an auxiliary view's edge must have two different ends");
+            }
+            sheet->views[index].edgeA = a;
+            sheet->views[index].edgeB = b;
+        }
+        for (const Value& x : values != nullptr ? values->asArray() : Value::Array{}) {
             const Value* id = x.isObject() ? x.find("id") : nullptr;
             const Value* text = x.isObject() ? x.find("text") : nullptr;
             const Uuid u = uuidValue(id);
@@ -629,11 +664,15 @@ std::vector<std::unique_ptr<ICommandHandler>> makeDrawingCommandHandlers()
         kAnnRemember,
         schema(R"("drawings")",
                R"("drawings":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,)"
-               R"("required":["drawing","values"],"properties":{"drawing":)" +
+               R"("required":["drawing"],"properties":{"drawing":)" +
                    uuid +
                    R"(,"values":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,)"
                    R"("required":["id","text"],"properties":{"id":)" +
-                   uuid + R"(,"text":{"type":"array","maxItems":64,"items":{"type":"string"}}}}}}}})"),
+                   uuid +
+                   R"(,"text":{"type":"array","maxItems":64,"items":{"type":"string"}}}}})"
+                   R"(,"views":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,)"
+                   R"("required":["id","edge"],"properties":{"id":)" +
+                   uuid + R"(,"edge":{"type":"array","minItems":2,"maxItems":2,"items":)" + point + "}}}}}}}"),
         &annotationRemember));
     const std::string text = R"({"type":"string"})";
     const std::string index = R"({"type":"integer","minimum":0})";

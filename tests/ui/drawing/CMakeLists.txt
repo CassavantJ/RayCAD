@@ -31,6 +31,9 @@ ray_test_runtime_path(ray_ui_drawing_pdf_tests QT)
 #                                grip, a view with its sections and details moved to another sheet, the sheet panel's
 #                                controls (a custom sheet turned), the DXF export menu, the title block's template list
 #                                and its "this sheet only" switch, and print (the PDF it would open, no viewer opened)
+#   ray_ui_drawing_views_tests   drawing_views_test.cpp: an auxiliary view placed with the mouse on an inclined edge
+#                                (true size, aligned square to the edge), slid along its normal, following its parent
+#                                and the model
 function(ray_drawing_window_test name source)
     add_executable(${name} ${source} drawing_window.h)
     target_link_libraries(${name} PRIVATE ray_ui ray_render ray_api Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
@@ -51,3 +54,4 @@ endfunction()
 ray_drawing_window_test(ray_ui_drawing_tests drawing_view_test.cpp)
 ray_drawing_window_test(ray_ui_drawing_tools_tests drawing_tools_test.cpp)
 ray_drawing_window_test(ray_ui_drawing_sheets_tests drawing_sheets_test.cpp)
+ray_drawing_window_test(ray_ui_drawing_views_tests drawing_views_test.cpp)

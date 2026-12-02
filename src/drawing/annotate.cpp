@@ -973,7 +973,9 @@ void composeAnnotations(const Drawing& drawing, const Sheet& sheet, const std::m
         const auto at = placed.find(a.view);
         const auto res = state.annotations.find(a.id);
         const bool hasGeometry = state.geometry.count(a.view) != 0 && state.geometry.at(a.view) != nullptr;
-        if (view != nullptr) {
+        if (view != nullptr && at != placed.end()) {
+            pa.textAt = add(at->second.position, a.textPos);
+        } else if (view != nullptr) {
             pa.textAt = add(alignedPosition(sheet, *view), a.textPos);
         }
         if (view == nullptr || at == placed.end() || res == state.annotations.end() || !hasGeometry ||

@@ -106,6 +106,9 @@ struct PlacedView {
     bool stale = false;   // shown from older geometry (the model changed; new lines are being made)
     bool missing = false; // no geometry yet
     std::string error;    // why it could not be made, empty if it could
+    // An auxiliary view whose reference edge cannot be found in the model (SheetState::brokenRefs): why. The view
+    // keeps the edge it last had; empty when its edge is found (or it has none to find).
+    std::string brokenRef;
 };
 
 // A placed annotation, for picking and dragging: where its text is and the points it is attached to, in sheet mm.
@@ -174,6 +177,8 @@ struct SheetState {
     ResolvedAnnotations annotations;            // the sheet's annotations resolved (api resolveAnnotations); one
                                                 // absent is Pending and not drawn
     Fields fromDocument; // title block fields the document fills in (api drawing.h documentFields: "material")
+    // Auxiliary views whose reference edge cannot be found in the model, and why (api drawing.h viewReferences).
+    std::map<ViewId, std::string> brokenRefs;
 };
 // The sheet `sheetIndex` of `drawing` (an index out of range gives an empty sheet), with its title block template
 // (titleTemplateOf) unless `title` is given. Deterministic. Drawn in this order: the border, the zone markers, the
@@ -184,11 +189,28 @@ SheetGraphics composeSheet(const Drawing&, std::size_t sheetIndex, const SheetSt
 // How a view lines up with its parent. X: it moves along x only, keeping its parent's y (a view from the left or
 // the right; a section whose cut is vertical on its parent: the section looks sideways and shows the parent's
 // heights). Y: along y only, keeping its parent's x (a view from the top or bottom; a section through a horizontal
-// cut). Free: anywhere (base and detail views, a section through a slanted cut).
-enum class AlignAxis : std::uint8_t { Free, X, Y };
+// cut). Along: along the slanted direction alignDirection gives (an auxiliary view: square to its edge on the
+// parent). Free: anywhere (base and detail views, a section through a slanted cut).
+//
+// The rule, for every aligned view: it stays on the line along its direction through the sheet point where its parent
+// shows the model points the view's anchor (ViewGeometry::anchor) shows, its sight line through the anchor. For X and
+// Y that line passes the parent's position (both anchors are the middle of the same model extent along the axis they
+// share), so the view keeps the parent's y or x. For an auxiliary view the sight line runs square to the edge in the
+// parent's plane, so on the parent it is a line square to the edge, crossing the edge's direction t where the model's
+// coordinate along t is the auxiliary view's anchor x (its x runs along the edge): the view stays on that line, at
+// parentPosition + parentScale * (anchor.x (signed as its x runs) - parentAnchor . t) along t, wherever it is along
+// the normal. So it depends on both views' anchors: `anchors` gives them by view id (absent: the origin, which keeps
+// the rule working before a view has lines). Dragging slides it along the line; moving its parent moves it with the
+// parent across the line.
+enum class AlignAxis : std::uint8_t { Free, X, Y, Along };
 AlignAxis alignment(const Sheet&, const View&);
+// The unit sheet direction an aligned view moves along: X {1, 0}, Y {0, 1}, Along its own (an auxiliary view: its
+// edge's normal on the parent, towards the side it looks from); nullopt for a free view.
+std::optional<Vec2> alignDirection(const Sheet&, const View&);
 // Where a view's anchor goes once alignment is applied (above). `position` for a free view.
-Vec2 alignedPosition(const Sheet&, const View&);
+Vec2 alignedPosition(const Sheet&, const View&, const std::map<ViewId, Vec2>* anchors = nullptr);
+// The anchors of the views that have geometry in `state` (ViewGeometry::anchor), for alignedPosition.
+std::map<ViewId, Vec2> viewAnchors(const SheetState&);
 
 // The symbol of the sheet's projection angle (ISO 5456-2: a truncated cone and its end view), `size` mm tall,
 // centred at `at`.

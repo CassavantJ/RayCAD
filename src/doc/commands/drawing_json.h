@@ -8,12 +8,14 @@
 //   Sheet   {"id","name","orientation":"landscape"|"portrait","projection":"third"|"first","scale":[num,den],
 //            "size":"A4"|"A3"|"A2"|"A1"|"A0"|"ANSI A"|...|"ANSI E"|"custom","views":[View...],
 //            "width"?,"height"? (custom only, mm)}
-//   View {"bodies":["<uuid>"...],"centreLines":true,"hidden":false,"id","kind":"base"|"projected"|"section"|"detail",
-//            "label":"","name","position":[x,y],"tangent":true,
+//   View {"bodies":["<uuid>"...],"centreLines":true,"hidden":false,"id","kind":"base"|"projected"|"section"|"detail"|
+//            "auxiliary","label":"","name","position":[x,y],"tangent":true,
 //            "orient"?:"front"|"back"|"top"|"bottom"|"left"|"right"|"iso"|"custom" (base),
 //            "dir"?:[x,y,z],"up"?:[x,y,z] (custom), "parent"?:"<uuid>" (all but base),
 //            "side"?:"right"|"left"|"top"|"bottom" (projected), "scale"?:[num,den],
 //            "cut"?:[[x,y],[x,y]],"flip"?:false (section), "detailCentre"?:[x,y],"detailRadius"? (detail),
+//            "edge"?:[[x,y],[x,y]],"edgeRef"?:TopoRef (an edge),"flip"?:false (auxiliary: its edge on the parent as
+//            last seen, the model edge it follows when it was picked from one),
 //            and only when not the default: "showLabel":true|false, "caption":"<text>", "showScale":false}
 //   Drawing also "dimStyle"?: {"angleDecimals":1,"arrow":"filled"|"open"|"oblique"|"dot","arrowLength":3,
 //            "baselineSpacing":7,"decimals":2,"extensionGap":1,"extensionOvershoot":2,"placement":"above"|"inline",

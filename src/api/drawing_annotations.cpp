@@ -397,7 +397,162 @@ std::string quoted(const Uuid& u)
     return "\"" + u.toString() + "\"";
 }
 
+// A resolver over every built body of the build.
+std::unique_ptr<naming::IResolver> buildResolver(const doc::BuildResult& build)
+{
+    std::vector<naming::ResolverBody> bodies;
+    for (const auto& [id, built] : build.bodies) {
+        if (!built.shape.isNull()) {
+            bodies.push_back(naming::ResolverBody{id, built.map, built.shape});
+        }
+    }
+    return naming::makeResolver(std::move(bodies));
+}
+
+// An auxiliary view's reference edge found in the build and seen in its parent's frame `pf`: its ends, in the order
+// that keeps the direction it had (`was`: the stored ends), so the view keeps looking from the same side; else why
+// it cannot be found (the words after "Its edge").
+struct EdgeSeen {
+    std::optional<std::pair<Vec2, Vec2>> ends;
+    std::string why;
+};
+Result<EdgeSeen> seeEdge(naming::IResolver& resolver, const doc::BuildResult& build, const naming::TopoRef& ref,
+                         const ViewFrame& pf, Vec2 wasA, Vec2 wasB, const CancelToken* cancel)
+{
+    EdgeSeen out;
+    naming::Resolved res;
+    if (cancel != nullptr) {
+        auto rr = resolver.resolve(ref, *cancel);
+        if (!rr) {
+            return tl::unexpected(rr.error());
+        }
+        res = std::move(*rr);
+    } else {
+        res = resolver.resolve(ref);
+    }
+    if (!res.postableWithoutReview() || res.elements.size() != 1) {
+        out.why = std::string("resolves ") + stateName(res.state);
+        if (res.state == naming::ResolveState::Exact) {
+            out.why += " to " + std::to_string(res.elements.size()) + " elements";
+        }
+        if (!res.reason.empty()) {
+            out.why += ": " + res.reason;
+        }
+        return out;
+    }
+    const auto body = build.bodies.find(ref.body);
+    if (body == build.bodies.end() || body->second.shape.isNull()) {
+        out.why = "is on a body that is not built";
+        return out;
+    }
+    auto c = kernel::curveInfo(body->second.shape, res.elements[0]);
+    if (!c) {
+        out.why = "cannot be read: " + c.error().message;
+        return out;
+    }
+    if (c->type != kernel::CurveType::Line) {
+        out.why = "is no longer straight";
+        return out;
+    }
+    const Projector P(pf);
+    Vec2 a = P(c->start), b = P(c->end);
+    if (len2({b.x - a.x, b.y - a.y}) < 1e-6) {
+        out.why = "is seen end on in the parent view";
+        return out;
+    }
+    if ((b.x - a.x) * (wasB.x - wasA.x) + (b.y - a.y) * (wasB.y - wasA.y) < 0) {
+        std::swap(a, b);
+    }
+    out.ends = std::pair{a, b};
+    return out;
+}
+
+// The auxiliary views of `sheet` with a reference edge, parents before children (an auxiliary view of an auxiliary
+// view is seen in its parent's new frame).
+std::vector<std::size_t> auxiliaryOrder(const Sheet& sheet)
+{
+    std::vector<std::size_t> out;
+    std::set<ViewId> done;
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (std::size_t i = 0; i < sheet.views.size(); ++i) {
+            const View& v = sheet.views[i];
+            if (v.kind != ViewKind::Auxiliary || !v.edgeRef || done.count(v.id) != 0) {
+                continue;
+            }
+            // Waits while an auxiliary ancestor with an edge to follow is still to do.
+            bool ready = true;
+            for (const View* p = v.parent ? findView(sheet, *v.parent) : nullptr; p != nullptr && ready;
+                 p = p->parent ? findView(sheet, *p->parent) : nullptr) {
+                ready = !(p->kind == ViewKind::Auxiliary && p->edgeRef && done.count(p->id) == 0);
+                if (p->id == v.id) {
+                    break; // a cycle (viewFrames refuses it)
+                }
+            }
+            if (ready) {
+                done.insert(v.id);
+                out.push_back(i);
+                grew = true;
+            }
+        }
+    }
+    return out;
+}
+
+// The auxiliary views of a sheet whose edges moved with the model: their new ends (the sheet is updated with them),
+// and the views whose edge cannot be found, with why.
+struct FollowedEdges {
+    std::vector<std::pair<ViewId, std::pair<Vec2, Vec2>>> moved;
+    std::map<ViewId, std::string> broken;
+};
+Result<FollowedEdges> followEdges(Sheet& sheet, const doc::BuildResult& build, naming::IResolver& resolver,
+                                  const CancelToken* cancel)
+{
+    FollowedEdges out;
+    for (const std::size_t i : auxiliaryOrder(sheet)) {
+        View& v = sheet.views[i];
+        auto frames = viewFrames(sheet);
+        if (!frames || !v.parent || frames->count(*v.parent) == 0) {
+            out.broken[v.id] = frames ? "Its parent view has no direction" : frames.error().message;
+            continue;
+        }
+        auto seen = seeEdge(resolver, build, *v.edgeRef, frames->at(*v.parent), v.edgeA, v.edgeB, cancel);
+        if (!seen) {
+            return tl::unexpected(seen.error());
+        }
+        if (!seen->ends) {
+            out.broken[v.id] = "Its edge " + seen->why + "; the view keeps the direction it had";
+            continue;
+        }
+        const auto [a, b] = *seen->ends;
+        if (len2({a.x - v.edgeA.x, a.y - v.edgeA.y}) > 1e-9 || len2({b.x - v.edgeB.x, b.y - v.edgeB.y}) > 1e-9) {
+            v.edgeA = a;
+            v.edgeB = b;
+            out.moved.emplace_back(v.id, std::pair{a, b});
+        }
+    }
+    return out;
+}
+
 } // namespace
+
+std::map<ViewId, std::string> brokenViewReferences(const doc::BuildResult& build, const Drawing& d,
+                                                   std::size_t sheetIndex)
+{
+    if (sheetIndex >= d.sheets.size()) {
+        return {};
+    }
+    Sheet sheet = d.sheets[sheetIndex];
+    if (auxiliaryOrder(sheet).empty()) {
+        return {};
+    }
+    const std::unique_ptr<naming::IResolver> resolver = buildResolver(build);
+    if (!resolver) {
+        return {};
+    }
+    auto followed = followEdges(sheet, build, *resolver, nullptr);
+    return followed ? followed->broken : std::map<ViewId, std::string>{};
+}
 
 Result<ResolvedAnnotations> resolveAnnotations(const doc::DocState& state, const doc::BuildResult& build,
                                                const Drawing& d, std::size_t sheetIndex, const CancelToken* cancel)
@@ -1306,10 +1461,31 @@ Result<std::optional<doc::Command>> lastGoodAmendment(const doc::DocState& befor
                                                       const CancelToken* cancel)
 {
     std::vector<std::pair<DrawingId, RememberedValues>> changes;
+    std::map<DrawingId, std::vector<std::pair<ViewId, std::pair<Vec2, Vec2>>>> edges;
     if (!after.drawings) {
         return std::optional<doc::Command>();
     }
-    for (const Drawing& d : after.drawings->drawings) {
+    std::unique_ptr<naming::IResolver> resolver;
+    for (const Drawing& stored : after.drawings->drawings) {
+        // Auxiliary views' edges follow the model first, so the annotations on them are measured in their new frames.
+        Drawing d = stored;
+        for (Sheet& sheet : d.sheets) {
+            if (auxiliaryOrder(sheet).empty()) {
+                continue;
+            }
+            if (!resolver) {
+                resolver = buildResolver(afterBuild);
+                if (!resolver) {
+                    return tl::unexpected(Error{ErrorCode::Internal, "Out of memory", {}});
+                }
+            }
+            auto followed = followEdges(sheet, afterBuild, *resolver, cancel);
+            if (!followed) {
+                return tl::unexpected(followed.error());
+            }
+            auto& list = edges[d.id];
+            list.insert(list.end(), followed->moved.begin(), followed->moved.end());
+        }
         RememberedValues values;
         const Drawing* was = before.drawings ? before.drawings->find(d.id) : nullptr;
         // The sheets of the drawing as it was, resolved on the old build when first needed (by index).
@@ -1365,25 +1541,58 @@ Result<std::optional<doc::Command>> lastGoodAmendment(const doc::DocState& befor
                 }
             }
         }
-        if (!values.empty()) {
+        if (!values.empty() || !edges[d.id].empty()) {
             changes.emplace_back(d.id, std::move(values));
         }
     }
     if (changes.empty()) {
         return std::optional<doc::Command>();
     }
-    std::size_t kept = 0, n = 0;
+    std::size_t kept = 0, n = 0, moved = 0;
     for (const auto& [id, values] : changes) {
         for (const auto& [annotation, text] : values) {
             ++n;
             kept += text.empty() ? 0 : 1;
         }
+        moved += edges[id].size();
     }
-    const std::string label = kept > 0 ? (n == 1 ? "Keep Last Value of Broken Dimension"
-                                                 : "Keep Last Values of " + std::to_string(n) + " Dimensions")
-                                       : (n == 1 ? "Clear Last Value of Dimension"
-                                                 : "Clear Last Values of " + std::to_string(n) + " Dimensions");
-    return std::optional<doc::Command>(annotationRememberCommand(changes, label));
+    const std::string label = n == 0     ? (moved == 1 ? "Follow Auxiliary View Edge" : "Follow Auxiliary View Edges")
+                              : kept > 0 ? (n == 1 ? "Keep Last Value of Broken Dimension"
+                                                   : "Keep Last Values of " + std::to_string(n) + " Dimensions")
+                                         : (n == 1 ? "Clear Last Value of Dimension"
+                                                   : "Clear Last Values of " + std::to_string(n) + " Dimensions");
+    doc::Command c = annotationRememberCommand(changes, label);
+    if (moved == 0) {
+        return std::optional<doc::Command>(std::move(c));
+    }
+    // The edges moved, in each drawing's group ({"views": [{"id", "edge": [[x, y], [x, y]]}...]}); a group with no
+    // values left has none.
+    auto args = json::parse(c.argsJson);
+    if (!args || !args->isObject()) {
+        return tl::unexpected(Error{ErrorCode::Internal, "The amendment's arguments could not be made", {}});
+    }
+    json::Value groups = json::Value::array();
+    for (const json::Value& g : args->find("drawings")->asArray()) {
+        json::Value group = json::Value::object({{"drawing", *g.find("drawing")}});
+        if (!g.find("values")->asArray().empty()) {
+            group.set("values", *g.find("values"));
+        }
+        const auto& list = edges[DrawingId{Uuid::fromString(g.find("drawing")->asString())}];
+        if (!list.empty()) {
+            json::Value views = json::Value::array();
+            const auto point = [](Vec2 p) {
+                return json::Value::array({json::Value::number(p.x), json::Value::number(p.y)});
+            };
+            for (const auto& [view, ends] : list) {
+                views.push(json::Value::object({{"edge", json::Value::array({point(ends.first), point(ends.second)})},
+                                                {"id", json::Value::string(view.value.toString())}}));
+            }
+            group.set("views", std::move(views));
+        }
+        groups.push(std::move(group));
+    }
+    c.argsJson = json::canonical(json::Value::object({{"drawings", std::move(groups)}}));
+    return std::optional<doc::Command>(std::move(c));
 }
 
 } // namespace ray::api::drawing

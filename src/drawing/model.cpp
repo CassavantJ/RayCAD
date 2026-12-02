@@ -181,6 +181,40 @@ ViewFrame projectedFrame(const ViewFrame& p, Side side)
     return p;
 }
 
+Vec2 auxiliaryLook(Vec2 a, Vec2 b, bool flip)
+{
+    const double dx = b.x - a.x, dy = b.y - a.y;
+    const double n = std::hypot(dx, dy);
+    if (!(n > 1e-12) || !std::isfinite(n)) {
+        return {0, 0};
+    }
+    const Vec2 t{dx / n, dy / n};
+    return flip ? Vec2{t.y, -t.x} : Vec2{-t.y, t.x};
+}
+
+Result<ViewFrame> auxiliaryFrame(const ViewFrame& p, Vec2 a, Vec2 b, bool flip)
+{
+    const Vec2 look = auxiliaryLook(a, b, flip);
+    if (look.x == 0 && look.y == 0) {
+        return tl::unexpected(
+            Error{ErrorCode::InvalidArgument, "An auxiliary view's edge must have two different ends", {}});
+    }
+    // The edge as it reads left to right (straight up and down: downwards, an arbitrary but fixed choice), and the
+    // side it is seen from: up is the parent's view direction when that side is a quarter turn counter-clockwise from
+    // the edge so read (the view then unfolds from its parent as a projected view does, turned the least to read
+    // level), else its opposite. Then right = dir x up runs along the edge.
+    const double n = std::hypot(b.x - a.x, b.y - a.y);
+    Vec2 t{(b.x - a.x) / n, (b.y - a.y) / n};
+    if (t.x < -1e-12 || (std::abs(t.x) <= 1e-12 && t.y > 0)) {
+        t = {-t.x, -t.y};
+    }
+    const Vec2 ccw{-t.y, t.x};
+    const double sign = look.x * ccw.x + look.y * ccw.y > 0 ? 1.0 : -1.0;
+    const Vec3 r = p.right();
+    const Vec3 look3 = add(mul(look.x, r), mul(look.y, p.up));
+    return orthonormal(neg(look3), mul(sign, p.dir));
+}
+
 Side placementSide(Side side, ProjectionAngle angle)
 {
     if (angle == ProjectionAngle::Third) {
@@ -277,6 +311,13 @@ Result<ViewFrame> frameOf(const Sheet& sheet, const View& view, std::map<ViewId,
             }
         }
         f = ViewFrame{w, best};
+    } else if (view.kind == ViewKind::Auxiliary) {
+        auto af = auxiliaryFrame(*pf, view.edgeA, view.edgeB, view.flip);
+        if (!af) {
+            return tl::unexpected(
+                Error{ErrorCode::InvalidArgument, "The reference edge of '" + view.name + "' has no length", {}});
+        }
+        f = *af;
     }
     busy.erase(view.id);
     done[view.id] = f;
@@ -351,9 +392,14 @@ std::string scaleText(Scale s)
     return std::to_string(s.num) + ":" + std::to_string(s.den);
 }
 
+bool hasLetter(ViewKind k)
+{
+    return k == ViewKind::Section || k == ViewKind::Detail || k == ViewKind::Auxiliary;
+}
+
 bool labelShown(const View& v)
 {
-    return v.showLabel.value_or(v.kind == ViewKind::Section || v.kind == ViewKind::Detail);
+    return v.showLabel.value_or(hasLetter(v.kind));
 }
 
 std::string viewCaption(const View& v)
@@ -366,6 +412,9 @@ std::string viewCaption(const View& v)
     }
     if (v.kind == ViewKind::Detail) {
         return "DETAIL " + v.label;
+    }
+    if (v.kind == ViewKind::Auxiliary) {
+        return "VIEW " + v.label;
     }
     std::string s = v.name;
     for (char& ch : s) {
@@ -381,7 +430,7 @@ std::string nextViewLetter(const Drawing& d)
     std::set<std::string> used;
     for (const Sheet& s : d.sheets) {
         for (const View& v : s.views) {
-            if (v.kind == ViewKind::Section || v.kind == ViewKind::Detail) {
+            if (hasLetter(v.kind)) {
                 used.insert(v.label);
             }
         }

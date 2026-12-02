@@ -12,6 +12,11 @@
 //            of its parent; Shift+F (or the panel's button) looks the other way.
 //   Detail   click the view, click the circle's centre (snapped), click or drag out its radius, click where the
 //            detail goes. Its scale is twice its parent's until set.
+//   Auxiliary click the view (base, projected or auxiliary), click the straight edge an inclined face is seen on (its
+//            persistent reference is kept, so the view follows the model; or click two points along it, which it
+//            keeps as they are), then click where the view goes: it looks square to the edge from the side the
+//            projection angle puts it on (Shift+F: the other side), stays on the line through its parent square to the
+//            edge (sheet.h alignment), and its parent shows an arrow and its letter ("VIEW A" under it).
 //   The next free letter (A, B, ...; not I, O or Q) names them. Esc steps back to picking the view, then ends.
 #include "drawing_model.h"
 
@@ -86,13 +91,27 @@ Vec2 locked(Vec2 from, Vec2 to)
     return std::abs(to.x - from.x) >= std::abs(to.y - from.y) ? Vec2{to.x, from.y} : Vec2{from.x, to.y};
 }
 
-// Whether the tool may take `v` as its parent: a section cuts a base or projected view; a detail enlarges those or a
-// section.
+std::string auxiliaryName(const std::string& letter)
+{
+    return "Auxiliary View " + letter;
+}
+
+// The name a view of its kind takes by default for a letter.
+std::string letterName(ViewKind kind, const std::string& letter)
+{
+    return kind == ViewKind::Section  ? sectionName(letter)
+           : kind == ViewKind::Detail ? detailName(letter)
+                                      : auxiliaryName(letter);
+}
+
+// Whether the tool may take `v` as its parent: a section cuts a base, projected or auxiliary view; an auxiliary view
+// looks at one of those; a detail enlarges those or a section.
 bool canBeParent(const QString& tool, const View& v)
 {
-    if (tool == QLatin1String("section"))
-        return v.kind == ViewKind::Base || v.kind == ViewKind::Projected;
-    return v.kind == ViewKind::Base || v.kind == ViewKind::Projected || v.kind == ViewKind::Section;
+    const bool plain = v.kind == ViewKind::Base || v.kind == ViewKind::Projected || v.kind == ViewKind::Auxiliary;
+    if (tool == QLatin1String("section") || tool == QLatin1String("auxiliary"))
+        return plain;
+    return plain || v.kind == ViewKind::Section;
 }
 
 Prim linePrim(Pen pen, Vec2 a, Vec2 b)
@@ -412,13 +431,13 @@ bool DrawingModel::setViewLetter(const QString& id, const QString& letter)
     const Sheet* s = sheet();
     const QString l = letter.trimmed().toUpper().left(3);
     const View* v = s != nullptr ? findView(*s, ViewId{Uuid::fromString(id.toStdString())}) : nullptr;
-    if (d == nullptr || v == nullptr || l.isEmpty() || (v->kind != ViewKind::Section && v->kind != ViewKind::Detail))
+    if (d == nullptr || v == nullptr || l.isEmpty() || !hasLetter(v->kind))
         return false;
     if (qs(v->label) == l)
         return true;
     for (const Sheet& other : d->sheets) {
         for (const View& x : other.views) {
-            if (x.id != v->id && (x.kind == ViewKind::Section || x.kind == ViewKind::Detail) && qs(x.label) == l) {
+            if (x.id != v->id && hasLetter(x.kind) && qs(x.label) == l) {
                 showMessage(tr("%1 already uses the letter %2").arg(qs(x.name), l), true);
                 return false;
             }
@@ -429,9 +448,8 @@ bool DrawingModel::setViewLetter(const QString& id, const QString& letter)
         id,
         [&](View& x) {
             // A name that was the default for its letter follows the letter.
-            const bool section = x.kind == ViewKind::Section;
-            if (x.name == (section ? sectionName(x.label) : detailName(x.label)))
-                x.name = section ? sectionName(l.toStdString()) : detailName(l.toStdString());
+            if (x.name == letterName(x.kind, x.label))
+                x.name = letterName(x.kind, l.toStdString());
             x.label = l.toStdString();
             return true;
         },
@@ -461,7 +479,7 @@ bool DrawingModel::flipSection(const QString& id)
     return editView(
         id,
         [](View& v) {
-            if (v.kind != ViewKind::Section)
+            if (v.kind != ViewKind::Section && v.kind != ViewKind::Auxiliary)
                 return false;
             v.flip = !v.flip;
             return true;
@@ -672,7 +690,8 @@ bool DrawingModel::resizeDetailCircle(const QString& id, double x, double y)
 // ---------- the view tools ----------
 bool DrawingModel::isViewTool() const
 {
-    return tool_.name == QLatin1String("section") || tool_.name == QLatin1String("detail");
+    return tool_.name == QLatin1String("section") || tool_.name == QLatin1String("detail") ||
+           tool_.name == QLatin1String("auxiliary");
 }
 
 int DrawingModel::toolStage() const
@@ -714,6 +733,18 @@ bool DrawingModel::startViewTool(const QString& name)
 QString DrawingModel::viewToolPrompt() const
 {
     const bool section = tool_.name == QLatin1String("section");
+    if (tool_.name == QLatin1String("auxiliary")) {
+        switch (tool_.stage) {
+        case 0:
+            return tr("Click the view the inclined face is seen edge on in");
+        case 1:
+            return tr("Click the straight edge the inclined face is seen on (or the first of two points along it)");
+        case 2:
+            return tr("Click a second point along the edge");
+        default:
+            return tr("Click where the view goes: it lines up square to the edge; Shift+F looks from the other side");
+        }
+    }
     switch (tool_.stage) {
     case 0:
         return section ? tr("Click the view to cut") : tr("Click the view to show a detail of");
@@ -746,20 +777,20 @@ bool DrawingModel::toolTakesDrag() const
 
 bool DrawingModel::canFlip() const
 {
-    if (tool_.name == QLatin1String("section"))
+    if (tool_.name == QLatin1String("section") || tool_.name == QLatin1String("auxiliary"))
         return tool_.stage == 3;
     if (!tool_.name.isEmpty() || selected_.isEmpty())
         return false;
     const Sheet* s = sheet();
     const View* v = s != nullptr ? findView(*s, ViewId{Uuid::fromString(selected_.toStdString())}) : nullptr;
-    return v != nullptr && v->kind == ViewKind::Section;
+    return v != nullptr && (v->kind == ViewKind::Section || v->kind == ViewKind::Auxiliary);
 }
 
 void DrawingModel::flip()
 {
     if (!canFlip())
         return;
-    if (tool_.name == QLatin1String("section")) {
+    if (tool_.name == QLatin1String("section") || tool_.name == QLatin1String("auxiliary")) {
         tool_.flipped = !tool_.flipped;
         emit toolChanged();
         viewToolPreview();
@@ -795,6 +826,23 @@ std::optional<View> DrawingModel::buildToolView(Vec2 at) const
         const bool towards = s->projection == ProjectionAngle::Third;
         v.flip = (towards ? side > 0 : side < 0) != tool_.flipped;
         v.showHidden = false;
+    } else if (tool_.name == QLatin1String("auxiliary")) {
+        v.kind = ViewKind::Auxiliary;
+        v.name = uniqueName(*s, auxiliaryName(v.label));
+        v.edgeA = tool_.a;
+        v.edgeB = tool_.b;
+        v.edgeRef = tool_.edgeRef;
+        // It looks from the side the projection angle puts it on (third angle: the side it is placed on; first
+        // angle: the other), unless turned round.
+        const Vec2 look = auxiliaryLook(tool_.a, tool_.b, false);
+        const Vec2 away{at.x - placed->position.x, at.y - placed->position.y};
+        const double side = look.x * away.x + look.y * away.y;
+        const bool towards = s->projection == ProjectionAngle::Third;
+        v.flip = (towards ? side < 0 : side > 0) != tool_.flipped;
+        v.bodies = parent->bodies;
+        v.showHidden = false;
+        v.showTangent = parent->showTangent;
+        v.showCentreLines = parent->showCentreLines;
     } else {
         v.kind = ViewKind::Detail;
         v.name = uniqueName(*s, detailName(v.label));
@@ -841,6 +889,10 @@ void DrawingModel::viewToolPreview()
                 const auto a = toSheet(*tool_.parent, tool_.a), b = toSheet(*tool_.parent, end);
                 if (a && b)
                     g->prims.push_back(linePrim(Pen::Cutting, *a, *b));
+            } else if (tool_.name == QLatin1String("auxiliary")) {
+                const auto a = toSheet(*tool_.parent, tool_.a);
+                if (a)
+                    g->prims.push_back(linePrim(Pen::Thin, *a, *cursor));
             } else {
                 const auto c = toSheet(*tool_.parent, tool_.a);
                 if (c)
@@ -871,7 +923,8 @@ void DrawingModel::viewToolPreview()
                 g->prims.push_back(circlePrim(Pen::Thin, *cursor, v->detailRadius * k));
             } else if (alignment(d.sheets[sheet_], d.sheets[sheet_].views.back()) != AlignAxis::Free) {
                 // Lined up with its parent: a thin line from the parent to where it goes.
-                const Vec2 to = alignedPosition(d.sheets[sheet_], d.sheets[sheet_].views.back());
+                const std::map<ViewId, Vec2> anchors{{*tool_.parent, parent->anchor}};
+                const Vec2 to = alignedPosition(d.sheets[sheet_], d.sheets[sheet_].views.back(), &anchors);
                 g->prims.push_back(linePrim(Pen::Thin, parent->position, to));
             }
         }
@@ -901,8 +954,10 @@ void DrawingModel::applyViewClick(const PendingClick& click)
             return;
         }
         if (!canBeParent(tool_.name, *v)) {
-            showMessage(section ? tr("A section is cut from a base or projected view")
-                                : tr("A detail is taken from a base, projected or section view"),
+            showMessage(section ? tr("A section is cut from a base, projected or auxiliary view")
+                        : tool_.name == QLatin1String("detail")
+                            ? tr("A detail is taken from a base, projected, section or auxiliary view")
+                            : tr("An auxiliary view looks at a base, projected or auxiliary view"),
                         true);
             return;
         }
@@ -915,6 +970,27 @@ void DrawingModel::applyViewClick(const PendingClick& click)
         break;
     }
     case 1: {
+        if (tool_.name == QLatin1String("auxiliary") && click.picked && click.picked->chosen && tool_.parent &&
+            click.picked->chosen->view == *tool_.parent && click.picked->chosen->shape == PickCandidate::Shape::Line) {
+            // A straight edge: its ends, and its reference so the view follows it.
+            const auto a = toParent(*tool_.parent, click.picked->chosen->a);
+            const auto b = toParent(*tool_.parent, click.picked->chosen->b);
+            if (!a || !b)
+                return;
+            if (length({b->x - a->x, b->y - a->y}) < 1e-6) {
+                showMessage(tr("That edge is seen end on: pick one seen along its length"), false);
+                return;
+            }
+            tool_.a = *a;
+            tool_.b = *b;
+            tool_.edgeRef.reset();
+            if (click.picked->ref && click.picked->ref->topo)
+                tool_.edgeRef = click.picked->ref->topo;
+            else if (!click.picked->error.empty())
+                showMessage(tr("The view will not follow that edge: %1").arg(qs(click.picked->error)), false);
+            tool_.stage = 3;
+            break;
+        }
         const auto p = tool_.parent ? toParent(*tool_.parent, at) : std::nullopt;
         if (!p)
             return;
@@ -926,7 +1002,14 @@ void DrawingModel::applyViewClick(const PendingClick& click)
         const auto p = tool_.parent ? toParent(*tool_.parent, at) : std::nullopt;
         if (!p)
             return;
-        if (section) {
+        if (tool_.name == QLatin1String("auxiliary")) {
+            if (length({p->x - tool_.a.x, p->y - tool_.a.y}) < 1e-3) {
+                showMessage(tr("Click the second point away from the first"), false);
+                return;
+            }
+            tool_.b = *p;
+            tool_.edgeRef.reset();
+        } else if (section) {
             // Ctrl as it was at the click: the pick comes back later, when the key may be up already.
             const Vec2 end = click.free ? *p : locked(tool_.a, *p);
             if (length({end.x - tool_.a.x, end.y - tool_.a.y}) < 1e-3) {

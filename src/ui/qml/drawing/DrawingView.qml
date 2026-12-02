@@ -3,7 +3,7 @@
 //   Toolbar   sheet size, sheet scale, projection angle, the sheet's settings, add a projected view of the selected
 //             view (choose the side), add an isometric view, delete the selected view, fit, export PDF, export DXF
 //             (a menu: the sheet shown, or every sheet to its own file; dimensions exploded, or as DIMENSION entities),
-//             print, close; then the section and detail view
+//             print, close; then the section, detail and auxiliary view
 //             tools, the dimension and annotation tools (Drawings.tools, drawings.tool.*: their keys work while the
 //             drawing is open) and the dimension style.
 //   Sheets    a tab per sheet under the sheet (a click shows it, a double-click opens its settings to rename it) and a
@@ -16,7 +16,8 @@
 //   Panel     the tool's options (the note's text, the finish, the datum letter, the feature control frame; a section:
 //             look the other way), else the selected annotation's fields (value, prefix, suffix, tolerance, the
 //             note's text, the frame, the datum, the finish; a broken one: why, Re-attach and Delete), else the
-//             selected view (its name, letter, label, scale and switches; a section's direction, a detail's radius,
+//             selected view (its name, letter, label, scale and switches; a section's or auxiliary view's direction,
+//             a detail's radius, an auxiliary view whose edge cannot be found in the model,
 //             the sheet a base view is on), else the dimension style or the sheet's settings (name, size,
 //             orientation, custom width and height, scale, projection, its place among the sheets, delete) or the
 //             title block (TitleBlockFields: the template, the fields, the revision rows, saving the template to a
@@ -42,6 +43,11 @@ Item {
     property bool titleOpen: false
     readonly property var opts: Drawings.toolOptions
     readonly property bool viewTool: Drawings.tool === "section" || Drawings.tool === "detail"
+                                     || Drawings.tool === "auxiliary"
+    // The kinds of view that carry a letter (and a label under them by default).
+    function lettered(kind) {
+        return kind === "section" || kind === "detail" || kind === "auxiliary"
+    }
     readonly property bool panelShown: toolOn || hasAnnotation || Drawings.selectedAnnotations.length > 1
                                        || hasSelection || styleOpen || sheetOpen || titleOpen
     // The title block panel shows when nothing else asks for the panel.
@@ -611,13 +617,16 @@ Item {
                                 wrapMode: Text.Wrap
                                 text: Drawings.toolPrompt
                             }
-                            // A section being placed: which way it looks.
+                            // A section or auxiliary view being placed: which way it looks.
                             Button {
                                 objectName: "drawingToolFlip"
-                                visible: Drawings.tool === "section" && Drawings.toolStage === 3
+                                visible: (Drawings.tool === "section" || Drawings.tool === "auxiliary")
+                                         && Drawings.toolStage === 3
                                 iconName: "flip"
                                 text: qsTr("Look the other way")
-                                toolTipText: qsTr("The section looks the other way (Shift+F)")
+                                toolTipText: Drawings.tool === "auxiliary"
+                                             ? qsTr("The view looks at the edge from its other side (Shift+F)")
+                                             : qsTr("The section looks the other way (Shift+F)")
                                 onClicked: Drawings.flip()
                             }
                             // A note: its text (Enter adds it, Shift+Enter starts a new line).
@@ -798,12 +807,15 @@ Item {
                                 visible: text !== ""
                                 text: !root.hasSelection ? ""
                                       : root.sel.error !== "" ? qsTr("Could not be made: %1").arg(root.sel.error)
+                                      : root.sel.brokenRef !== undefined && root.sel.brokenRef !== ""
+                                            ? qsTr("Its edge cannot be found in the model: %1").arg(root.sel.brokenRef)
                                       : root.sel.stale || root.sel.missing ? qsTr("Updating from the model…")
                                       : root.sel.kind === "projected" ? qsTr("Projected view, aligned with its parent")
                                       : root.sel.kind === "section" ? (root.sel.axis !== "free"
                                             ? qsTr("Section view, aligned with its parent: drag the cutting line's ends on the parent")
                                             : qsTr("Section view: drag the cutting line's ends on the parent"))
                                       : root.sel.kind === "detail" ? qsTr("Detail view: drag its circle on the parent, or its rim to resize it")
+                                      : root.sel.kind === "auxiliary" ? qsTr("Auxiliary view: it looks square to an edge of its parent and slides along the edge's normal")
                                       : root.sel.kind === "base" ? qsTr("Base view") : ""
                             }
                             // Its name, and a section's or detail's letter.
@@ -822,7 +834,7 @@ Item {
                                                        Drawings.setViewName(root.sel.id, text)
                             }
                             Label {
-                                visible: root.hasSelection && (root.sel.kind === "section" || root.sel.kind === "detail")
+                                visible: root.hasSelection && root.lettered(root.sel.kind)
                                 width: parent.width
                                 secondary: true
                                 text: qsTr("Letter")
@@ -830,7 +842,7 @@ Item {
                             TextField {
                                 id: viewLetterField
                                 objectName: "drawingViewLetter"
-                                visible: root.hasSelection && (root.sel.kind === "section" || root.sel.kind === "detail")
+                                visible: root.hasSelection && root.lettered(root.sel.kind)
                                 width: parent.width
                                 text: root.hasSelection && root.sel.letter !== undefined ? root.sel.letter : ""
                                 maximumLength: 3
@@ -854,10 +866,12 @@ Item {
                             }
                             Button {
                                 objectName: "drawingViewFlip"
-                                visible: root.hasSelection && root.sel.kind === "section"
+                                visible: root.hasSelection && (root.sel.kind === "section" || root.sel.kind === "auxiliary")
                                 iconName: "flip"
                                 text: qsTr("Look the other way")
-                                toolTipText: qsTr("The section looks the other way (Shift+F)")
+                                toolTipText: root.hasSelection && root.sel.kind === "auxiliary"
+                                             ? qsTr("The view looks at the edge from its other side (Shift+F)")
+                                             : qsTr("The section looks the other way (Shift+F)")
                                 onClicked: Drawings.flipSection(root.sel.id)
                             }
                             Label {

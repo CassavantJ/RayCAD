@@ -47,8 +47,10 @@ struct Scale {
 
 // ---------- Views ----------
 // Base: a model view in a named or given orientation. Projected: an orthographic view of a parent from one side,
-// aligned with it. Section and Detail: made from a parent (section line / circle on the parent).
-enum class ViewKind { Base, Projected, Section, Detail };
+// aligned with it. Section and Detail: made from a parent (section line / circle on the parent). Auxiliary: an
+// orthographic view of a parent looking square to an edge of it (an inclined face seen edge on there), so that the
+// face shows at its true size; it lines up with its parent along the edge's normal.
+enum class ViewKind { Base, Projected, Section, Detail, Auxiliary };
 // The orientation of a base view; Custom takes ViewFrame from View::dir/up (e.g. the 3D view's camera).
 enum class Orient { Front, Back, Top, Bottom, Left, Right, Iso, Custom };
 // The side of the parent a projected view looks from.
@@ -74,8 +76,8 @@ struct View {
     Side side = Side::Right; // Projected: which side of the parent it shows
     // Where the view is: the sheet point the view's anchor lands on (the projection of the centre of the bodies'
     // box). A projected view keeps the parent's y (Left, Right) or x (Top, Bottom) whatever is stored; so does a
-    // section view whose cut is vertical (its parent's y) or horizontal (its parent's x) on the parent (sheet.h
-    // alignment).
+    // section view whose cut is vertical (its parent's y) or horizontal (its parent's x) on the parent; an auxiliary
+    // view stays on the line through its parent square to its edge (sheet.h alignment).
     Vec2 position{};
     // The view's own scale; nullopt: the sheet's (a projected or section view: its parent's).
     std::optional<Scale> scale;
@@ -91,8 +93,18 @@ struct View {
     // Detail: the circle on the parent view (parent view coordinates, model mm).
     Vec2 detailCentre{};
     double detailRadius = 10;
-    // The label under the view (viewCaption): shown or not (nullopt: a section's and a detail's are, other views'
-    // are not), its text (empty: "SECTION A-A", "DETAIL B" or the view's name in capitals), and the scale note under
+    // Auxiliary: the reference edge as last seen on the parent (parent view coordinates, model mm), from edgeA to
+    // edgeB; the frame is made from it (model.cpp auxiliaryFrame). It looks from the side of the edge a quarter turn
+    // counter-clockwise from edgeA->edgeB on the parent (`flip`: the other side), along the edge's normal there; its
+    // up is the parent's view direction or its opposite, so the edge reads left to right. `edgeRef` names the model
+    // edge (a straight one) it was picked from: after a model change the edge is found again and edgeA, edgeB follow
+    // it (ray_api/drawing.h lastGoodAmendment); when it cannot be found the view keeps its last edge (and says so).
+    // nullopt: two points picked on the parent, nothing to follow.
+    Vec2 edgeA{}, edgeB{};
+    std::optional<naming::TopoRef> edgeRef;
+    // The label under the view (viewCaption): shown or not (nullopt: a section's, a detail's and an auxiliary view's
+    // are, other views' are not), its text (empty: "SECTION A-A", "DETAIL B", "VIEW C" or the view's name in
+    // capitals), and the scale note under
     // it when the view's scale is not the sheet's ("SCALE 2:1"; showScale false leaves it out).
     std::optional<bool> showLabel;
     std::string caption;
@@ -326,6 +338,14 @@ Result<ViewFrame> baseFrame(const View&);
 // The frame of a view looking at a parent from `side` (third and first angle look the same; only where they go
 // differs).
 ViewFrame projectedFrame(const ViewFrame& parent, Side side);
+// The frame of an auxiliary view of a parent: looking square to the edge a->b of the parent (parent view coordinates)
+// from the side a quarter turn counter-clockwise from a->b (`flip`: the other side), within the parent's plane; up
+// the parent's view direction or its opposite, whichever makes the edge read left to right (its right then runs along
+// the edge, at its true length). InvalidArgument when a and b are the same point.
+Result<ViewFrame> auxiliaryFrame(const ViewFrame& parent, Vec2 a, Vec2 b, bool flip);
+// The unit direction on the parent (parent view coordinates) an auxiliary view with edge a->b looks from (the side it
+// sees, square to the edge); {0, 0} when a and b are the same point.
+Vec2 auxiliaryLook(Vec2 a, Vec2 b, bool flip);
 // The side of the parent a projected view looking from `side` is placed on.
 Side placementSide(Side side, ProjectionAngle);
 // The frame of every view of the sheet (a section view: looking along its cut's normal), or the error of the first
@@ -340,12 +360,14 @@ const TitleTemplate& titleTemplateOf(const Drawing&, std::size_t sheetIndex);
 const Annotation* findAnnotation(const Sheet&, const AnnotationId&);
 // "1:2", "2:1", "1:1".
 std::string scaleText(Scale);
-// Whether the view's label is drawn (View::showLabel, else on for section and detail views), and its text
-// (View::caption, else "SECTION A-A", "DETAIL B", or the view's name in capitals).
+// Whether the view's label is drawn (View::showLabel, else on for section, detail and auxiliary views), and its text
+// (View::caption, else "SECTION A-A", "DETAIL B", "VIEW C", or the view's name in capitals).
 bool labelShown(const View&);
 std::string viewCaption(const View&);
-// The first letter no section or detail view of the drawing uses (any sheet), from A to Z without I, O and Q (they
-// read as numbers); then AA, AB, ...
+// Whether a view of this kind carries a letter (View::label): sections, details and auxiliary views.
+bool hasLetter(ViewKind);
+// The first letter no section, detail or auxiliary view of the drawing uses (any sheet), from A to Z without I, O and
+// Q (they read as numbers); then AA, AB, ...
 std::string nextViewLetter(const Drawing&);
 
 } // namespace ray::drawing

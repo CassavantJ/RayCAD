@@ -445,6 +445,7 @@ Result<SheetGraphics> makeSheet(const doc::DocState& state, const doc::BuildResu
     }
     look.state.annotations = std::move(*resolved);
     look.state.fromDocument = documentFields(state);
+    look.state.brokenRefs = brokenViewReferences(build, *d, sheetIndex);
     return composeSheet(*d, sheetIndex, look.state);
 }
 

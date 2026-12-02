@@ -136,6 +136,7 @@ struct ViewToolSpec {
 constexpr ViewToolSpec kViewTools[] = {
     {"section", QT_TRANSLATE_NOOP("ray::ui::Drawings", "Section View"), "view-section"},
     {"detail", QT_TRANSLATE_NOOP("ray::ui::Drawings", "Detail View"), "view-detail"},
+    {"auxiliary", QT_TRANSLATE_NOOP("ray::ui::Drawings", "Auxiliary View"), "view-auxiliary"},
 };
 
 const ToolSpec* findTool(const QString& name)
@@ -925,7 +926,7 @@ bool DrawingModel::toolBusy() const
 
 bool DrawingModel::startTool(const QString& name)
 {
-    if (name == QLatin1String("section") || name == QLatin1String("detail"))
+    if (name == QLatin1String("section") || name == QLatin1String("detail") || name == QLatin1String("auxiliary"))
         return startViewTool(name);
     const ToolSpec* t = findTool(name);
     if (t == nullptr || !isOpen())
@@ -1327,10 +1328,12 @@ void DrawingModel::startPick(PendingClick* click, Vec2 at, double tol)
     else if (!tool_.picks.empty())
         only = tool_.picks.front().view;
     const std::uint64_t serial = toolSerial_;
-    const bool makeRefs = !viewPoint; // a view tool takes the point, not a reference
+    // An auxiliary view's first pick: a straight edge first (it is referenced, so the view follows it), else a point.
+    const bool auxEdge = tool_.name == QLatin1String("auxiliary") && tool_.stage == 1;
+    const bool makeRefs = !viewPoint || auxEdge; // a view tool takes the point, not a reference
     JobHandle<std::shared_ptr<const Picked>> job = a->jobs().submit<std::shared_ptr<const Picked>>(
         JobInfo{"Picking on the drawing", JobPriority::Interactive, false},
-        [snapshot, at, tol, accept, only, makeRefs](JobContext&) -> Result<std::shared_ptr<const Picked>> {
+        [snapshot, at, tol, accept, only, makeRefs, auxEdge](JobContext&) -> Result<std::shared_ptr<const Picked>> {
             auto out = std::make_shared<Picked>();
             const Drawing* d =
                 snapshot->state->drawings ? snapshot->state->drawings->find(snapshot->drawingId) : nullptr;
@@ -1339,11 +1342,19 @@ void DrawingModel::startPick(PendingClick* click, Vec2 at, double tol)
             out->candidates = api::drawing::pickGeometry(*snapshot->state, *snapshot->build, *d, snapshot->sheetIndex,
                                                          snapshot->graphics, snapshot->sheetState, at, tol, only);
             for (const PickCandidate& c : out->candidates) {
-                if (accepts(accept, c)) {
+                if (auxEdge && c.shape == PickCandidate::Shape::Line) {
                     out->chosen = c;
                     break;
                 }
             }
+            for (const PickCandidate& c : out->candidates) {
+                if (!out->chosen && accepts(accept, c)) {
+                    out->chosen = c;
+                    break;
+                }
+            }
+            if (auxEdge && out->chosen && out->chosen->shape != PickCandidate::Shape::Line)
+                return std::shared_ptr<const Picked>(out); // a point: no reference
             if (out->chosen && makeRefs) {
                 auto ref = api::drawing::makeReference(*snapshot->build, *out->chosen);
                 if (!ref) {
@@ -1589,7 +1600,8 @@ void DrawingModel::toolHover(double x, double y, double tol)
     // A view tool snaps its cut line's ends and its circle's centre (not a radius: that is where the pointer is).
     const bool viewTool = isViewTool();
     if (viewTool)
-        canPick = tool_.parent && (tool_.stage == 1 || (tool_.stage == 2 && tool_.name == QLatin1String("section")));
+        canPick = tool_.parent && (tool_.stage == 1 || (tool_.stage == 2 && tool_.name != QLatin1String("detail")));
+    const bool auxEdge = tool_.name == QLatin1String("auxiliary") && tool_.stage == 1;
     api::IApp* a = app();
     const std::shared_ptr<const Refreshed> snapshot = shown_;
     if (!canPick || a == nullptr || !snapshot || !snapshot->build) {
@@ -1609,7 +1621,7 @@ void DrawingModel::toolHover(double x, double y, double tol)
         const Vec2 at{x, y};
         hoverJob_ = a->jobs().submit<std::shared_ptr<const Picked>>(
             JobInfo{"Snapping on the drawing", JobPriority::Interactive, false},
-            [snapshot, at, tol, accept, only](JobContext&) -> Result<std::shared_ptr<const Picked>> {
+            [snapshot, at, tol, accept, only, auxEdge](JobContext&) -> Result<std::shared_ptr<const Picked>> {
                 auto out = std::make_shared<Picked>();
                 const Drawing* d =
                     snapshot->state->drawings ? snapshot->state->drawings->find(snapshot->drawingId) : nullptr;
@@ -1618,6 +1630,12 @@ void DrawingModel::toolHover(double x, double y, double tol)
                 const auto all =
                     api::drawing::pickGeometry(*snapshot->state, *snapshot->build, *d, snapshot->sheetIndex,
                                                snapshot->graphics, snapshot->sheetState, at, tol, only);
+                for (const PickCandidate& c : all) {
+                    if (auxEdge && c.shape == PickCandidate::Shape::Line) {
+                        out->chosen = c;
+                        return std::shared_ptr<const Picked>(out);
+                    }
+                }
                 for (const PickCandidate& c : all) {
                     if (accepts(accept, c)) {
                         out->chosen = c;

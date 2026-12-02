@@ -119,6 +119,12 @@ ray::drawing::SheetInputs sheetInputs(const doc::DocState&, const doc::BuildResu
 Result<SheetGraphics> makeSheet(const doc::DocState&, const doc::BuildResult&, const DrawingId&, std::size_t sheetIndex,
                                 JobContext&, ViewCache* cache = nullptr);
 
+// ---------- Auxiliary views ----------
+// The auxiliary views of the sheet whose reference edge (View::edgeRef) cannot be found in the build, and why ("Its
+// edge resolves Broken: ...; the view keeps the direction it had"); put in SheetState::brokenRefs. The views keep
+// their last edge (and frame). Worker (it resolves references).
+std::map<ViewId, std::string> brokenViewReferences(const doc::BuildResult&, const Drawing&, std::size_t sheetIndex);
+
 // ---------- Dimensions and annotations ----------
 // Associativity: an annotation's references are persistent names (naming::TopoRef) of model edges and vertices. Each
 // is resolved against the current build with the same resolver features and CAM use; only an Exact answer (or a
@@ -238,9 +244,12 @@ doc::Command annotationRememberCommand(const DrawingId&, const RememberedValues&
 // What a step from `before` (built as `beforeBuild`) to `after` (built as `afterBuild`) does to the last good values,
 // over every sheet of every drawing of `after`: an annotation that resolves Ok in `after` and keeps a value has it
 // cleared; one that is Broken in `after` but resolved Ok in `before` (the same id, in the drawing of the same id) keeps
-// the text it had there, unless it keeps that already. Pending ones are left alone. nullopt when nothing changes (no
-// drawings, or every value as it should be). Worker (it resolves the annotations: about a millisecond per reference);
-// Cancelled when `cancel` is.
+// the text it had there, unless it keeps that already. Pending ones are left alone. The same amendment moves the edges
+// of auxiliary views (View::edgeA, edgeB) to where their model edge (View::edgeRef) now is on their parents, found
+// as an annotation's reference is (Exact, or a confirmed repair; it must still be straight); first, so annotations on
+// those views are measured in their new frames. An edge that cannot be found stays as it was (brokenViewReferences
+// says why). nullopt when nothing changes (no drawings, or every value and edge as it should be). Worker (it resolves
+// the annotations: about a millisecond per reference); Cancelled when `cancel` is.
 Result<std::optional<doc::Command>> lastGoodAmendment(const doc::DocState& before, const doc::BuildResult& beforeBuild,
                                                       const doc::DocState& after, const doc::BuildResult& afterBuild,
                                                       const CancelToken* cancel = nullptr);

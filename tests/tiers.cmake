@@ -378,6 +378,7 @@ set(RAY_TEST_LOCKS
     desktop=ray_ui_drawing_tests # 2D drawings
     desktop=ray_ui_drawing_tools_tests
     desktop=ray_ui_drawing_sheets_tests
+    desktop=ray_ui_drawing_views_tests
     clipboard=ray_ui_measure_tests  # copies a value and the whole result, then reads the clipboard back
     clipboard=ray_ui_cam_post_tests) # copies G-code lines and the whole program, then reads the clipboard back
 
