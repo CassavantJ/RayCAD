@@ -20,9 +20,13 @@ set_property(TARGET ray_bench_parts PROPERTY FOLDER "tests")
 # The stored documents against the builders (no generation), and per part the generation, setup sheets, six posts and
 # the round trip: 2 to 4 s each in Release on the development machine, so all in the quick tier (tests/tiers.cmake).
 add_test(NAME ray_bench_parts_documents COMMAND ray_bench_parts "[documents]")
-# Feature B14: every posted program read back by src/gcode, compared with its toolpaths and simulated.
+# Feature B14: every posted program read back by src/gcode, compared with its toolpaths and simulated: one post per part
+# in the quick tier, every shipped post on every part in the slow tier (tests/tiers.cmake).
 add_test(NAME ray_bench_parts_verifypost COMMAND ray_bench_parts "[verifypost]")
 ray_test_runtime_path(ray_bench_parts_verifypost)
+add_test(NAME ray_bench_parts_verifypostall COMMAND ray_bench_parts "[verifypostall]")
+set_tests_properties(ray_bench_parts_verifypostall PROPERTIES TIMEOUT 1800)
+ray_test_runtime_path(ray_bench_parts_verifypostall)
 ray_test_runtime_path(ray_bench_parts_documents)
 # The control's cutter compensation in the simulation (BP3's G41 profile), and the combinations of features
 # (combos_test.cpp), each in a process of its own.
