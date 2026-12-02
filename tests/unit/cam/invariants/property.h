@@ -124,6 +124,10 @@ struct PropertyPlugin {
     // A type that is not registered (the test suite's own reference types).
     std::function<std::unique_ptr<IOperationType>()> make;
     double minGenerated = 0.5; // at least this fraction of the cases must produce a toolpath
+    // The quick tier's seeds: the first quickCases of the type's seeds (0: kQuickCases). A type whose quick seeds take
+    // too long for the quick tier runs fewer there; the slow tier's kSlowCases are a superset, so they still cover the
+    // rest.
+    int quickCases = 0;
     CheckOptions options;
 };
 
@@ -141,6 +145,10 @@ PropertyOutcome runProperty(const PropertyPlugin& plugin, const std::vector<std:
 // minutes in an MSVC Debug build).
 inline constexpr int kQuickCases = 8;
 inline constexpr int kSlowCases = 200;
+inline int quickCasesOf(const PropertyPlugin& p)
+{
+    return p.quickCases > 0 ? p.quickCases : kQuickCases;
+}
 std::vector<std::uint64_t> seedsFor(const std::string& type, int count);
 
 // Runs the plug-in on the seeds and fails the current test case on any failure, with the seed and the case.
@@ -169,7 +177,8 @@ inline void requireProperty(const PropertyPlugin& plugin, int count)
 #define RAY_INVARIANT_PROPERTY_TESTS(TYPE, TAG, PLUGIN)                                                                \
     TEST_CASE("invariant property: " TYPE ", quick seeds", "[cam][invariants][property]" TAG)                          \
     {                                                                                                                  \
-        ::ray::cam::invariants::requireProperty(PLUGIN, ::ray::cam::invariants::kQuickCases);                          \
+        const ::ray::cam::invariants::PropertyPlugin quickPlugin = PLUGIN;                                             \
+        ::ray::cam::invariants::requireProperty(quickPlugin, ::ray::cam::invariants::quickCasesOf(quickPlugin));       \
     }                                                                                                                  \
     TEST_CASE("invariant property: " TYPE ", slow seeds", "[cam][invariants][property][.slow]" TAG)                    \
     {                                                                                                                  \

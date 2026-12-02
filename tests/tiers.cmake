@@ -72,6 +72,11 @@ set(RAY_SLOW_TESTS
     # The 3D operations in combination through the engine (finishing types with leads, rest, a fixture and toolpath
     # edits through the checker; adaptive3d, waterline3d and pencil3d simulated and measured against the design).
     ray_cam_combo3d_slow
+    # adaptive2d's heavier cases (S5 acceptance, entry order, early checks, steps, arcs, links, stock slices, rest after
+    # a larger tool, concurrent generations): about 95 s of the suite's 150 s alone in Release, which timed out at 300 s
+    # in the parallel quick tier. ray_cam_adaptive2d_tests keeps the rest. (The property tests of slot and adaptive2d
+    # run 4 and 3 of their 8 quick seeds there instead, property.h quickCases; the slow tier's 200 cover all of them.)
+    ray_cam_adaptive2d_slow
     # Feature B14: every operation type through every shipped post, read back, compared and simulated (the nearest
     # thing to machine proving; minutes).
     ray_bench_parts_verifysweep)

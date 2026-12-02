@@ -138,6 +138,9 @@ PropertyPlugin adaptivePlugin()
         return k;
     };
     p.minGenerated = 0.5;
+    // Quick tier: 3 of the 8 seeds (about 10 s each in Release: its engine runs at every depth); the slow tier's
+    // 200 include all 8.
+    p.quickCases = 3;
     p.options.stockCell = 0.2; // as pocket2d: thousands of moves (property_pocket2d_test.cpp)
     return p;
 }
@@ -188,6 +191,7 @@ PropertyPlugin adaptiveEdgesPlugin()
         k.clears = {edge_area::coverage(c, 0.01 + corner)};
         return k;
     };
+    p.quickCases = 4; // quick tier: 4 of the 8 seeds; the slow tier's 200 include all 8
     return p;
 }
 

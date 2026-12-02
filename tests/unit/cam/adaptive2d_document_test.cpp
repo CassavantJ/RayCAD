@@ -157,7 +157,7 @@ TEST_CASE("adaptive roughing end to end: an extruded pocket, commands, the engin
 }
 
 TEST_CASE("adaptive operations generated at once with others give the bytes each gives alone",
-          "[cam][adaptive2d][document][concurrency]")
+          "[cam][adaptive2d][document][concurrency][slow]")
 {
     // Four adaptive operations (other loads, depths and entries) and two pocket2d operations on the same floor.
     const std::vector<std::pair<std::string, std::string>> ops = {

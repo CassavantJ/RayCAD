@@ -143,6 +143,8 @@ PropertyPlugin slotPlugin()
         return k;
     };
     p.minGenerated = 0.5;
+    // Quick tier: 4 of the 8 seeds (about 4.5 s each in Release); the slow tier's 200 include all 8.
+    p.quickCases = 4;
     return p;
 }
 
@@ -197,6 +199,8 @@ PropertyPlugin slotEdgesPlugin()
         }
     };
     p.minGenerated = 0.25; // slots that run out of the part are refused
+    // Quick tier: 4 of the 8 seeds (about 4.5 s each in Release); the slow tier's 200 include all 8.
+    p.quickCases = 4;
     return p;
 }
 
@@ -206,7 +210,8 @@ PropertyPlugin slotEdgesPlugin()
 // tag [property_slot] as a test of their own (ray_cam_invariants_slot, CMakeLists.txt).
 TEST_CASE("invariant property: slot, quick seeds", "[cam][invariants][property][property_slot]")
 {
-    requireProperty(slotPlugin(), kQuickCases);
+    const PropertyPlugin p = slotPlugin();
+    requireProperty(p, quickCasesOf(p));
 }
 TEST_CASE("invariant property: slot, slow seeds", "[cam][invariants][property][property_slot][.slow]")
 {
@@ -215,7 +220,8 @@ TEST_CASE("invariant property: slot, slow seeds", "[cam][invariants][property][p
 
 TEST_CASE("invariant property: slot from its outline, quick seeds", "[cam][invariants][property][property_slot]")
 {
-    requireProperty(slotEdgesPlugin(), kQuickCases);
+    const PropertyPlugin p = slotEdgesPlugin();
+    requireProperty(p, quickCasesOf(p));
 }
 TEST_CASE("invariant property: slot from its outline, slow seeds", "[cam][invariants][property][property_slot][.slow]")
 {

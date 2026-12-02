@@ -191,7 +191,8 @@ TEST_CASE("adaptive2d refuses what it cannot rough, naming the cause", "[cam][ad
     }
 }
 
-TEST_CASE("adaptive2d's check runs the checks and gives the early warnings without the engine", "[cam][adaptive2d]")
+TEST_CASE("adaptive2d's check runs the checks and gives the early warnings without the engine",
+          "[cam][adaptive2d][slow]")
 {
     const AdaptiveCase c = withParams(islandsGoldenCase(), R"({"preDrillPoints":"20 15; 55 5","preDrillDiameter":9})");
     auto w = c.check();
@@ -207,7 +208,8 @@ TEST_CASE("adaptive2d's check runs the checks and gives the early warnings witho
 
 // ---------- Depths, entries, stock to leave ----------
 
-TEST_CASE("adaptive2d: equal steps no deeper than the stepdown, one engine run for straight walls", "[cam][adaptive2d]")
+TEST_CASE("adaptive2d: equal steps no deeper than the stepdown, one engine run for straight walls",
+          "[cam][adaptive2d][slow]")
 {
     const AdaptiveCase c = withParams(islandsGoldenCase(), R"({"stepdown":2,"stepover":30})");
     auto plan = c.plan();
@@ -280,7 +282,7 @@ TEST_CASE("adaptive2d: a flat face adds a depth only where the area reaches it a
     CHECK(pa->hash() == pb->hash());
 }
 
-TEST_CASE("adaptive2d: the entry order of the setting, and the fall-back to a smaller helix", "[cam][adaptive2d]")
+TEST_CASE("adaptive2d: the entry order of the setting, and the fall-back to a smaller helix", "[cam][adaptive2d][slow]")
 {
     SECTION("ramp first in a pocket where a helix would fit: a ramp, and no fall-back warning")
     {
@@ -445,7 +447,7 @@ TEST_CASE("adaptive2d leaves the stock asked for on the walls and the floor", "[
 // ---------- Links and feeds ----------
 
 TEST_CASE("adaptive2d links: lifted tool-down links, retracts through linking, no rapid low over the stock",
-          "[cam][adaptive2d]")
+          "[cam][adaptive2d][slow]")
 {
     const AdaptiveCase c = islandsGoldenCase();
     const Toolpath p = c.path(); // the checker: no rapid below the stock top over the stock (rapidLow, rapidStock)
@@ -501,7 +503,7 @@ TEST_CASE("adaptive2d cuts the flagged stretches at the reduced feed", "[cam][ad
 // ---------- Arc fitting ----------
 
 TEST_CASE("adaptive2d's fitted arcs stay within the fit tolerance of the engine's points and inside the area",
-          "[cam][adaptive2d]")
+          "[cam][adaptive2d][slow]")
 {
     AdaptiveCase c = islandsGoldenCase();
     auto plan = c.plan();
@@ -584,7 +586,7 @@ TEST_CASE("adaptive2d's fitted arcs stay within the fit tolerance of the engine'
 }
 
 TEST_CASE("adaptive2d on S5's pockets: at most one move per millimetre, p99 engagement and air cutting",
-          "[cam][adaptive2d]")
+          "[cam][adaptive2d][slow]")
 {
     for (const char* id : {"p2", "p3"}) {
         for (const double load : {10.0, 20.0}) {
@@ -615,7 +617,7 @@ TEST_CASE("adaptive2d on S5's pockets: at most one move per millimetre, p99 enga
 
 // ---------- Stock slices ----------
 
-TEST_CASE("adaptive2d with stock slices clears only what is left", "[cam][adaptive2d]")
+TEST_CASE("adaptive2d with stock slices clears only what is left", "[cam][adaptive2d][slow]")
 {
     const AdaptiveCase base = islandsGoldenCase();
     const auto boxLoop = [](double x0, double y0, double x1, double y1) {

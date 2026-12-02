@@ -143,7 +143,7 @@ TEST_CASE("pocket2d rest after a larger tool cuts the corners only, and gouges n
     }
 }
 
-TEST_CASE("adaptive2d rest after a larger tool cuts the corners only, and gouges nothing", "[cam][rest]")
+TEST_CASE("adaptive2d rest after a larger tool cuts the corners only, and gouges nothing", "[cam][rest][slow]")
 {
     AdaptiveCase c;
     c.tool = endMill(3);
@@ -174,7 +174,7 @@ TEST_CASE("adaptive2d rest after a larger tool cuts the corners only, and gouges
 }
 
 TEST_CASE("rest after a larger tool that did not go to the floor: nothing rapids or plunges into what it left",
-          "[cam][rest]")
+          "[cam][rest][slow]")
 {
     // The operation says a 12 mm tool roughed the pocket; the truth: it went only down to Z 12.5 (not the floor at Z
     // 10) and left 0.5 mm on the walls. The checker starts its in-process stock from that true material (the pocket

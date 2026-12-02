@@ -298,8 +298,14 @@ target_compile_definitions(ray_cam_adaptive2d_tests PRIVATE RAY_CORPUS_DIR="${CM
     RAY_POST_TEST_DIR="${CMAKE_SOURCE_DIR}/tests/unit/post" RAY_SCHEMA_DIR="${CMAKE_SOURCE_DIR}/schemas"
     RAY_DOC_KERNEL_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/unit/kernel/data")
 set_property(TARGET ray_cam_adaptive2d_tests PROPERTY FOLDER "tests")
-add_test(NAME ray_cam_adaptive2d_tests COMMAND ray_cam_adaptive2d_tests "~[wallclock]")
+# The quick test leaves out the [slow] cases (about 95 s of its 150 s in Release, alone: the S5 acceptance, the entry
+# order, the early checks, equal steps, fitted arcs, links, stock slices, the two rest-after-a-larger-tool cases and
+# the concurrent generations); ray_cam_adaptive2d_slow runs them (the slow tier, tests/tiers.cmake).
+add_test(NAME ray_cam_adaptive2d_tests COMMAND ray_cam_adaptive2d_tests "~[wallclock]~[slow]")
 ray_test_runtime_path(ray_cam_adaptive2d_tests)
+add_test(NAME ray_cam_adaptive2d_slow COMMAND ray_cam_adaptive2d_tests "[slow]~[wallclock]")
+ray_test_runtime_path(ray_cam_adaptive2d_slow)
+set_tests_properties(ray_cam_adaptive2d_slow PROPERTIES TIMEOUT 1800)
 # Gap B3: 3D adaptive roughing (src/cam/ops/adaptive3d) and its 3D base (src/cam/ops/surface3d): the shadow's
 # exactness, the BVH, registration and refusals, and the gouge test (a sphere cap that overhangs, a drafted boss and a
 # pocket with flat, ball and bull nose end mills) through the independent invariant checker. "[.measure]": a 100 mm part's
