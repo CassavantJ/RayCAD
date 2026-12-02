@@ -26,7 +26,9 @@
 // existing file (MoveFileEx REPLACE_EXISTING | WRITE_THROUGH, rename(2)), else without replacing anything (MoveFileEx
 // without REPLACE_EXISTING, link(2)). So the final name holds the whole old program or the whole new one, never a
 // part: a crash, a kill, a cancel, a full disk or a share that goes away leaves at most the temporary file, whose
-// ".tmp" name no control loads as a program; every failure the writer sees removes it. The rename is the commit: the
+// ".tmp" name no control loads as a program; every failure the writer sees removes it, in a few tries with short
+// waits (on a share a sharing violation or a pending delete passes in a moment), and when it still cannot, the error
+// names the temporary file and its folder so the user can delete it. The rename is the commit: the
 // cancel token is closed just before it (core.h), so a cancel either wins (nothing written) or comes too late.
 // Overwrite rules: Refuse (an existing file is an error, ErrorCode::Locked, OutputProblem::Exists), Replace, NewName
 // (the first free "<stem>_2", "<stem>_3", ... up to _9999, within the stem limit). "Ask" is the caller's: check with

@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
+#include <string>
+#include <thread>
 
 namespace ray::post {
 
@@ -13,6 +16,12 @@ namespace {
 constexpr std::size_t kChunkBytes = std::size_t(256) << 10;
 constexpr int kMaxNewNameNumber = 9999;
 constexpr int kMaxTempAttempts = 64;
+// A failed write's temporary file: removed in up to kRemoveTries tries, the waits between them doubling from
+// kRemoveFirstWaitMs to at most kRemoveMaxWaitMs (about 1.6 s in all), for a share's sharing violation or pending
+// delete to pass.
+constexpr int kRemoveTries = 8;
+constexpr int kRemoveFirstWaitMs = 25;
+constexpr int kRemoveMaxWaitMs = 400;
 
 bool asciiAlnum(char c)
 {
@@ -411,6 +420,35 @@ Result<bool> targetExists(const OutputTarget& target, IOutputFs& fs)
     return fs.exists(joinPath(target.directory, target.fileName));
 }
 
+namespace {
+
+// A failed write's temporary file removed (writeProgramFile). On a network share the first try can fail or leave the
+// delete pending for a moment (a sharing violation while the server still holds the closed file, an oplock break): a
+// few more tries with short waits, the file checked gone after each. If it is still there, `e` says so with the file's
+// name, so the user can delete it: a shop's program folder must not be left with our files.
+Error removeTemporary(IOutputFs& fs, const std::string& temp, Error e)
+{
+    std::chrono::milliseconds wait(kRemoveFirstWaitMs);
+    for (int attempt = 0; attempt < kRemoveTries; ++attempt) {
+        (void)fs.remove(temp);
+        const auto there = fs.exists(temp);
+        if (there && !*there)
+            return e;
+        if (attempt + 1 < kRemoveTries) {
+            std::this_thread::sleep_for(wait);
+            wait = std::min(wait * 2, std::chrono::milliseconds(kRemoveMaxWaitMs));
+        }
+    }
+    const std::size_t slash = temp.find_last_of("/\\");
+    const std::string name = slash == std::string::npos ? temp : temp.substr(slash + 1);
+    const std::string folder = slash == std::string::npos ? std::string() : temp.substr(0, slash);
+    e.message += ". The temporary file " + name + " could not be removed from " + folder +
+                 ": delete it there (no control loads a .tmp file as a program, but it should not stay in the folder)";
+    return e;
+}
+
+} // namespace
+
 Result<Written> writeProgramFile(std::string_view bytes, const OutputTarget& target, IOutputFs& fs, CancelToken* cancel)
 {
     const auto isCancelled = [&] {
@@ -484,11 +522,11 @@ Result<Written> writeProgramFile(std::string_view bytes, const OutputTarget& tar
         return tl::unexpected(outputError(ErrorCode::IoError, OutputProblem::Other,
                                           "Could not make a temporary file in " + target.directory));
     }
-    // From here every failure removes the temporary file (best effort: a share that went away keeps it).
+    // From here every failure removes the temporary file (removeTemporary: retried; a share that went away keeps it,
+    // and the error names it).
     const auto abandon = [&](Error e) -> Result<Written> {
         (void)file->close();
-        (void)fs.remove(temp);
-        return tl::unexpected(std::move(e));
+        return tl::unexpected(removeTemporary(fs, temp, std::move(e)));
     };
     for (std::size_t at = 0; at < bytes.size(); at += kChunkBytes) {
         if (isCancelled()) {
@@ -502,21 +540,18 @@ Result<Written> writeProgramFile(std::string_view bytes, const OutputTarget& tar
         return abandon(ok.error());
     }
     if (auto ok = file->close(); !ok) {
-        (void)fs.remove(temp);
-        return tl::unexpected(ok.error());
+        return tl::unexpected(removeTemporary(fs, temp, ok.error()));
     }
     // The point of no return.
     if (cancel != nullptr && !cancel->close()) {
-        (void)fs.remove(temp);
-        return tl::unexpected(cancelledStatus().error());
+        return tl::unexpected(removeTemporary(fs, temp, cancelledStatus().error()));
     }
     const std::string finalPath = joinPath(target.directory, name);
     if (target.mode == OverwriteMode::Replace) {
         auto there = fs.exists(finalPath);
         replaced = there && *there;
         if (auto ok = fs.replace(temp, finalPath); !ok) {
-            (void)fs.remove(temp);
-            return tl::unexpected(ok.error());
+            return tl::unexpected(removeTemporary(fs, temp, ok.error()));
         }
     } else {
         Status moved = fs.moveNoReplace(temp, finalPath);
@@ -528,13 +563,14 @@ Result<Written> writeProgramFile(std::string_view bytes, const OutputTarget& tar
             moved = fs.moveNoReplace(temp, joinPath(target.directory, name));
         }
         if (!moved) {
-            (void)fs.remove(temp);
             if (problemOf(moved.error()) == OutputProblem::Exists) {
-                return tl::unexpected(outputError(ErrorCode::Locked, OutputProblem::Exists,
-                                                  name + " appeared in " + target.directory +
-                                                      " while the program was written; it was not replaced"));
+                return tl::unexpected(
+                    removeTemporary(fs, temp,
+                                    outputError(ErrorCode::Locked, OutputProblem::Exists,
+                                                name + " appeared in " + target.directory +
+                                                    " while the program was written; it was not replaced")));
             }
-            return tl::unexpected(moved.error());
+            return tl::unexpected(removeTemporary(fs, temp, moved.error()));
         }
     }
     return Written{joinPath(target.directory, name), name, replaced};

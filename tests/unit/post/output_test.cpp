@@ -148,6 +148,7 @@ struct FakeFs final : public IOutputFs {
     bool vanishOnWrite = false;    // the share goes away during the write: nothing works after that
     std::string appearOnRename;    // a file another program creates just before the rename
     int tempCollisions = 0;        // the first temp names are taken
+    int removeFailures = 0;        // the next removes fail (a share's sharing violation), the file stays
     std::function<void()> onWrite; // called before each write
     bool gone = false;
     int creates = 0, removes = 0, renames = 0;
@@ -252,6 +253,10 @@ struct FakeFs final : public IOutputFs {
         if (gone)
             return tl::unexpected(outputError(ErrorCode::IoError, OutputProblem::Unreachable, "gone"));
         ++removes;
+        if (removeFailures > 0) {
+            --removeFailures;
+            return tl::unexpected(outputError(ErrorCode::Locked, OutputProblem::Locked, path + " is in use"));
+        }
         files.erase(path);
         return std::monostate{};
     }
@@ -731,6 +736,135 @@ TEST_CASE("output: a failed flush and a locked destination leave the old program
     CHECK(f.temporaries() == 0);
 }
 
+TEST_CASE("output: a temporary file that cannot be removed at once is removed on a later try, or named in the error",
+          "[post][output][fake]")
+{
+    FakeFs f;
+    f.folders.insert(kShare);
+    const std::string path = shareFile("O1001.nc");
+    f.files[path] = "old";
+    f.locked.insert(path);
+    // The first three removes fail (a share still holding the closed file): a later try removes it.
+    f.removeFailures = 3;
+    auto w = writeProgramFile("new", target(OverwriteMode::Replace), f);
+    REQUIRE_FALSE(w);
+    CHECK(problemOf(w.error()) == OutputProblem::Locked);
+    CHECK(f.temporaries() == 0);
+    CHECK(f.removes == 4);
+    CHECK_THAT(w.error().message, !ContainsSubstring("could not be removed"));
+    // Every remove fails: the file stays, and the error says which and where, keeping what went wrong first.
+    f.removes = 0;
+    f.removeFailures = 1000;
+    auto stuck = writeProgramFile("new", target(OverwriteMode::Replace), f);
+    REQUIRE_FALSE(stuck);
+    CHECK(problemOf(stuck.error()) == OutputProblem::Locked);
+    REQUIRE(f.temporaries() == 1);
+    std::string temp;
+    for (const auto& [p, data] : f.files) {
+        const std::string name = p.substr(p.find_last_of("/\\") + 1);
+        if (isTemporaryOutputName(name))
+            temp = name;
+    }
+    CHECK_THAT(stuck.error().message, ContainsSubstring("open in another program"));
+    CHECK_THAT(stuck.error().message, ContainsSubstring("The temporary file " + temp + " could not be removed from "));
+    CHECK_THAT(stuck.error().message, ContainsSubstring(kShare));
+    CHECK(f.removes == 8);
+}
+
+#ifdef _WIN32
+// The real file system: a writer whose rename fails while another program holds the temporary file open without delete
+// sharing (as an SMB server can for a moment after the close). Held briefly, a later try removes it; held throughout,
+// the error names it. A seam over the local file system that opens the temporary file at the failing rename.
+namespace {
+class HoldingFs final : public IOutputFs {
+public:
+    explicit HoldingFs(int holdMs) : holdMs_(holdMs) {}
+    ~HoldingFs() override
+    {
+        if (releaser_.joinable())
+            releaser_.join();
+        if (held_ != INVALID_HANDLE_VALUE)
+            CloseHandle(held_);
+    }
+    Status checkFolder(const std::string& dir) override { return localOutputFs().checkFolder(dir); }
+    Result<bool> exists(const std::string& path) override { return localOutputFs().exists(path); }
+    Result<std::unique_ptr<IOutputFile>> createNew(const std::string& path) override
+    {
+        return localOutputFs().createNew(path);
+    }
+    Status replace(const std::string& from, const std::string&) override
+    {
+        held_ = CreateFileW(native(from).wstring().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0,
+                            nullptr);
+        if (held_ != INVALID_HANDLE_VALUE && holdMs_ > 0) {
+            HANDLE h = held_;
+            held_ = INVALID_HANDLE_VALUE;
+            releaser_ = std::thread([h, ms = holdMs_] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+                CloseHandle(h);
+            });
+        }
+        return tl::unexpected(outputError(ErrorCode::Locked, OutputProblem::Locked,
+                                          "The destination is open in another program; the old file is unchanged"));
+    }
+    Status moveNoReplace(const std::string& from, const std::string& to) override
+    {
+        return localOutputFs().moveNoReplace(from, to);
+    }
+    Status remove(const std::string& path) override
+    {
+        ++removes;
+        return localOutputFs().remove(path);
+    }
+    void release()
+    {
+        if (held_ != INVALID_HANDLE_VALUE)
+            CloseHandle(held_);
+        held_ = INVALID_HANDLE_VALUE;
+    }
+    int removes = 0;
+
+private:
+    int holdMs_;
+    HANDLE held_ = INVALID_HANDLE_VALUE;
+    std::thread releaser_;
+};
+} // namespace
+
+TEST_CASE("output: a temporary file held open for a moment is removed on a later try; held on, it is named",
+          "[post][output]")
+{
+    TempDir dir;
+    writeAll(dir.file("O1001.nc"), "old");
+    {
+        // Held for 200 ms: the first removes fail with a sharing violation, a later one succeeds.
+        HoldingFs fs(200);
+        auto w = writeProgramFile("new", target(OverwriteMode::Replace, "O1001.nc", dir.dir()), fs);
+        REQUIRE_FALSE(w);
+        CHECK(problemOf(w.error()) == OutputProblem::Locked);
+        CHECK(fs.removes > 1);
+        CHECK_THAT(w.error().message, !ContainsSubstring("could not be removed"));
+        CHECK(listDir(dir.dir()) == std::vector<std::string>{"O1001.nc"});
+    }
+    {
+        // Held through every try: the file stays and the error names it.
+        HoldingFs fs(0);
+        auto w = writeProgramFile("new", target(OverwriteMode::Replace, "O1001.nc", dir.dir()), fs);
+        REQUIRE_FALSE(w);
+        std::vector<std::string> left;
+        for (const std::string& f : listDir(dir.dir()))
+            if (isTemporaryOutputName(f))
+                left.push_back(f);
+        REQUIRE(left.size() == 1);
+        CHECK_THAT(w.error().message,
+                   ContainsSubstring("The temporary file " + left.front() + " could not be removed"));
+        CHECK_THAT(w.error().message, ContainsSubstring(dir.dir()));
+        fs.release();
+        REQUIRE(localOutputFs().remove(joinPath(dir.dir(), left.front())));
+    }
+    CHECK(readAll(dir.file("O1001.nc")) == "old");
+}
+#endif
 TEST_CASE("output: a file that appears while writing is never replaced unless the rule says so", "[post][output][fake]")
 {
     const std::string path = shareFile("O1001.nc");
