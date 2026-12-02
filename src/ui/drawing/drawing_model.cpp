@@ -59,6 +59,9 @@ constexpr UiCommand kDrawingCommands[] = {
     {"drawings.tool.auxiliary", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing Auxiliary View"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shows an inclined face at its true size: pick the view, the edge the face is seen on, then where the view goes along its normal"), "U", CommandContext::Drawing, ""},
+    {"drawings.tool.break", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing Broken View"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shortens a long view: pick the view, then the two lines between which its middle is left out"), "K", CommandContext::Drawing, ""},
     {"drawings.sheet.add", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Add Drawing Sheet"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Adds a sheet to the drawing, the size, scale and projection of the one shown"), "", CommandContext::Drawing, ""},
@@ -546,6 +549,17 @@ QVariantMap DrawingModel::viewEntry(const PlacedView& placed) const
         const double perMm = d != nullptr && d->units == UnitSystem::Inch ? 1.0 / 25.4 : 1.0;
         m[QStringLiteral("radius")] = v->detailRadius * perMm;
         m[QStringLiteral("canMove")] = v->kind == ViewKind::Base;
+        m[QStringLiteral("canBreak")] = canBreak(v->kind);
+        QVariantList breaks;
+        for (const ViewBreak& b : v->breaks)
+            breaks << QVariantMap{
+                {QStringLiteral("axis"), b.axis == BreakAxis::X ? QStringLiteral("x") : QStringLiteral("y")},
+                {QStringLiteral("from"), b.from * perMm},
+                {QStringLiteral("to"), b.to * perMm}};
+        m[QStringLiteral("breaks")] = breaks;
+        m[QStringLiteral("breakStyle")] =
+            v->breakStyle == BreakStyle::Straight ? QStringLiteral("straight") : QStringLiteral("zigzag");
+        m[QStringLiteral("breakGap")] = v->breakGap;
     }
     m[QStringLiteral("axis")] = axis;
     return m;

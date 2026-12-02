@@ -95,6 +95,68 @@ struct DimEntity {
     Tolerance tolerance;         // Symmetric, Deviation and Limits are given to readers as style overrides
 };
 
+// ---------- How a view lands on the sheet ----------
+// The one mapping from a view's coordinates (model mm in its frame) to the sheet, used by everything that places
+// something of a view: its lines, centre lines and hatching, the marks it gets from its sections and details, picking
+// and snapping on it, its annotations' geometry, text positions and grips, and its box.
+//
+// Unbroken, a point p lands at position + scale * (p - anchor). With breaks (View::breaks), along each axis the view
+// coordinate first goes through a piecewise linear squeeze: the stretch between a break's lines shrinks to the gap
+// (View::breakGap sheet mm, or the break's own width if that is less), everything beyond moves along with it, and the
+// anchor's piece stays where it is. The squeeze is continuous and increasing, so every sheet point maps back to one
+// view point (unmap): a pick in the gap is a point of the stretch taken out. What lies strictly between a break's
+// lines is not drawn (removed, clip).
+//
+// Text positions and free points (Annotation::textPos, GeomRef::free) are sheet mm from the view's position as if it
+// had no breaks: the view point anchor + offset / scale, which lands where that point does (offsetToSheet); without
+// breaks exactly position + offset.
+class ViewMap {
+public:
+    ViewMap() = default;
+    ViewMap(Vec2 position, Vec2 anchor, double scale) : position(position), anchor(anchor), scale(scale) {}
+    // With a view's breaks (those that do not make sense, from >= to or not finite, are left out; ones that overlap
+    // along an axis act as one) and the gap (sheet mm).
+    ViewMap(Vec2 position, Vec2 anchor, double scale, const std::vector<ViewBreak>& breaks, double gap);
+
+    Vec2 position{};  // the sheet point the anchor lands on
+    Vec2 anchor{};    // view coordinates
+    double scale = 1; // sheet mm per model mm
+
+    bool broken() const { return !xs_.empty() || !ys_.empty(); }
+    Vec2 map(Vec2 view) const;
+    Vec2 unmap(Vec2 sheet) const;
+    Vec2 offsetToSheet(Vec2 offset) const;
+    Vec2 sheetToOffset(Vec2 sheet) const;
+    // Strictly between a break's lines: not drawn.
+    bool removed(Vec2 view) const;
+    // How far the piece holding `view` moved on the sheet (zero without breaks; meaningful for points not removed):
+    // map(p) = position + scale * (p - anchor) + shift(p) for every p of that piece.
+    Vec2 shift(Vec2 view) const;
+    // The pieces of the segment a-b (view coordinates) that are drawn, in order from a.
+    std::vector<std::pair<Vec2, Vec2>> clip(Vec2 a, Vec2 b) const;
+    // The pieces of the arc of circle (centre, radius) from angle `start` counter-clockwise through `sweep` (radians,
+    // view coordinates) that are drawn: {start, sweep} each, in order.
+    std::vector<std::pair<double, double>> clipArc(Vec2 centre, double radius, double start, double sweep) const;
+    // Where each break's gap is on the sheet: X, the sheet x of its two lines (from < to); Y, their sheet y.
+    struct Gap {
+        BreakAxis axis = BreakAxis::X;
+        double from = 0, to = 0;
+    };
+    std::vector<Gap> gaps() const;
+
+private:
+    struct Band {
+        double a = 0, b = 0, g = 0; // view coordinates of the lines; the gap in view units
+    };
+    static double squeeze(const std::vector<Band>& bands, double v);
+    static double unsqueeze(const std::vector<Band>& bands, double u);
+    std::vector<Band> xs_, ys_;
+};
+
+// The mapping a view of `sheet` is drawn with: its aligned position (alignedPosition with `anchors`), its scale, its
+// anchor and its breaks.
+ViewMap viewMap(const Sheet&, const View&, Vec2 anchor, const std::map<ViewId, Vec2>* anchors = nullptr);
+
 // A placed view: where it is on the sheet, for picking, dragging and the out-of-date mark.
 struct PlacedView {
     ViewId id;
@@ -103,6 +165,7 @@ struct PlacedView {
     double scale = 1;     // sheet mm per model mm
     Vec2 position{};      // the sheet point the anchor lands on
     Vec2 anchor{};        // view coordinates
+    ViewMap map;          // view coordinates -> sheet, its breaks taken out (the same position, anchor and scale)
     bool stale = false;   // shown from older geometry (the model changed; new lines are being made)
     bool missing = false; // no geometry yet
     std::string error;    // why it could not be made, empty if it could

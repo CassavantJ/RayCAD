@@ -32,7 +32,9 @@
 //              "auxiliary"; drawings.tool.*): the view to work on, a section's cutting line (snapped, horizontal or
 //              vertical unless freed), a detail's circle or an auxiliary view's edge (a straight edge of the part, or
 //              two points), then where it goes; grips on the parent edit them; the views' names, letters, labels and
-//              scale notes. Sheets: tabs, added, renamed, deleted, reordered, sized (standard or custom, landscape
+//              scale notes. Broken views: the break tool (startTool "break": the view, then its two break lines,
+//              upright or level as toolOptions' breakAxis says), the break lines' grips, the panel's breaks, their
+//              style and gap. Sheets: tabs, added, renamed, deleted, reordered, sized (standard or custom, landscape
 //              or portrait); the sheet shown follows its id through undo and redo.
 //   Title      (drawing_titleblock.cpp) the title block's fields (titleFields: the template's, each with its own text
 //   or
@@ -113,7 +115,9 @@ class DrawingModel : public QObject {
     // showCentreLines, parent ("" none), axis ("free", "x": moves along x only, "y": along y only, "along": along its
     // edge's normal), letter (a section's, detail's or auxiliary view's), showLabel, caption (its own text, "" the
     // default), defaultCaption, showScale, scaleDiffers, flip (a section, an auxiliary view), radius (a detail's
-    // circle, drawing units), canMove (a base view: it can go to another sheet with the views made from it)}]
+    // circle, drawing units), canMove (a base view: it can go to another sheet with the views made from it), canBreak
+    // (it can be broken), breaks ([{axis ("x" | "y"), from, to}], view coordinates in drawing units), breakStyle
+    // ("zigzag" | "straight"), breakGap (sheet mm)}]
     Q_PROPERTY(QVariantList views READ views NOTIFY sheetChanged)
     Q_PROPERTY(QString selectedView READ selectedView WRITE setSelectedView NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectionChanged) // the selected view's entry of `views`, {}
@@ -155,9 +159,10 @@ class DrawingModel : public QObject {
     Q_PROPERTY(QString toolPrompt READ toolPrompt NOTIFY toolChanged)
     Q_PROPERTY(bool toolCanFinish READ toolCanFinish NOTIFY toolChanged)
     Q_PROPERTY(bool toolTyping READ toolTyping NOTIFY toolChanged)
-    // The section, detail and auxiliary view tools: 0 picking the view, 1 the first point (an auxiliary view: its edge,
-    // or the first of two points), 2 the second (the radius), 3 where the view goes; canFlip: Shift+F (flip()) turns
-    // the section or auxiliary view being placed, or the selected one, round.
+    // The section, detail, auxiliary view and break tools: 0 picking the view, 1 the first point (an auxiliary view:
+    // its edge, or the first of two points; a break: its first line), 2 the second (the radius; a break's second line),
+    // 3 where the view goes; canFlip: Shift+F (flip()) turns the section or auxiliary view being placed, or the
+    // selected one, round.
     Q_PROPERTY(int toolStage READ toolStage NOTIFY toolChanged)
     Q_PROPERTY(bool canFlip READ canFlip NOTIFY toolChanged)
     Q_PROPERTY(QVariantMap toolOptions READ toolOptions NOTIFY toolOptionsChanged)
@@ -253,6 +258,15 @@ public:
     // sheet point (kept horizontal or vertical unless `free`), a detail circle's centre to one, its radius through
     // one.
     Q_INVOKABLE bool moveCutEnd(const QString& id, int end, double x, double y, bool free);
+    // A broken view's breaks (drawing_views.cpp): one added ("x": the view shortened along x, between upright lines;
+    // "y": along y) from `from` to `to` (view coordinates in the drawing's units), one changed, one deleted; the break
+    // lines' style ("zigzag" | "straight") and the gap between them (sheet mm). One undo step each, named after the
+    // view ("Add Break to Front").
+    Q_INVOKABLE bool addBreak(const QString& id, const QString& axis, double from, double to);
+    Q_INVOKABLE bool setBreak(const QString& id, int index, double from, double to);
+    Q_INVOKABLE bool removeBreak(const QString& id, int index);
+    Q_INVOKABLE bool setBreakStyle(const QString& id, const QString& style);
+    Q_INVOKABLE bool setBreakGap(const QString& id, double mm);
     Q_INVOKABLE bool moveDetailCircle(const QString& id, double x, double y);
     Q_INVOKABLE bool resizeDetailCircle(const QString& id, double x, double y);
     // Sheets: added after the last (the current sheet's size, scale and projection) and shown; renamed; deleted with
@@ -380,10 +394,19 @@ public:
     // what dragging one to a sheet point makes (the sheet item draws it while dragging), and the edit on release (one
     // undo step: a dimension line's new Annotation::lineOffset, its text riding on it).
     struct Grip {
-        enum class Kind : std::uint8_t { CutA, CutB, DetailCentre, DetailRim, DimLine } kind = Kind::CutA;
+        enum class Kind : std::uint8_t {
+            CutA,
+            CutB,
+            DetailCentre,
+            DetailRim,
+            DimLine,
+            BreakFrom, // a broken view's break line (View::breaks[index].from or .to)
+            BreakTo
+        } kind = Kind::CutA;
         drawing::ViewId view;
         Vec2 at{};
         std::optional<drawing::AnnotationId> annotation; // DimLine
+        int index = -1;                                  // BreakFrom, BreakTo: which break
     };
     struct GripShape {
         bool circle = false;
@@ -518,6 +541,8 @@ private:
     // drawing_views.cpp
     bool isViewTool() const;
     bool startViewTool(const QString& name);
+    void defaultBreakAxis();                  // the break tool's axis: across the view's longer side
+    drawing::BreakAxis toolBreakAxis() const; // toolOptions' "breakAxis"
     QString viewToolPrompt() const;
     void viewToolHover(Vec2 at, double toleranceMm);
     void applyViewClick(const PendingClick& click);

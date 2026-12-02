@@ -847,8 +847,10 @@ std::vector<PickCandidate> pickGeometry(const doc::DocState& state, const doc::B
             continue;
         }
         const Projector P(in->second.frame);
+        // Through the view's mapping (a broken view's breaks taken out); what a break took out offers nothing.
+        const ViewMap& map = pv.map;
         auto toSheet = [&](Vec2 v) {
-            return Vec2{pv.position.x + pv.scale * (v.x - pv.anchor.x), pv.position.y + pv.scale * (v.y - pv.anchor.y)};
+            return map.map(v);
         };
         auto dist = [&](Vec2 p) {
             return len2({p.x - at.x, p.y - at.y});
@@ -908,8 +910,8 @@ std::vector<PickCandidate> pickGeometry(const doc::DocState& state, const doc::B
             if (!referable(*c.edge, base)) {
                 continue;
             }
-            // The edge as drawn (a detail view's piece), nearest point.
-            std::vector<Vec2> drawn;
+            // The edge as drawn (a detail view's piece, a broken view's pieces), nearest point.
+            std::vector<Vec2> along; // view coordinates
             if (c.kind == kernel::HlrCurve::Kind::Arc) {
                 const double a0 = std::atan2(c.pts[0].y - c.centre.y, c.pts[0].x - c.centre.x);
                 const double a1 = std::atan2(c.pts[1].y - c.centre.y, c.pts[1].x - c.centre.x);
@@ -919,17 +921,22 @@ std::vector<PickCandidate> pickGeometry(const doc::DocState& state, const doc::B
                 }
                 for (int i = 0; i <= 64; ++i) {
                     const double t = a0 + (c.ccw ? 1 : -1) * sweep * i / 64;
-                    drawn.push_back(
-                        toSheet({c.centre.x + c.radius * std::cos(t), c.centre.y + c.radius * std::sin(t)}));
+                    along.push_back({c.centre.x + c.radius * std::cos(t), c.centre.y + c.radius * std::sin(t)});
                 }
             } else {
-                for (const Vec2& q : c.pts) {
-                    drawn.push_back(toSheet(q));
+                along = c.pts;
+            }
+            std::vector<std::pair<Vec2, Vec2>> drawn; // sheet
+            for (std::size_t i = 0; i + 1 < along.size(); ++i) {
+                for (const auto& [p, q] : map.clip(along[i], along[i + 1])) {
+                    drawn.emplace_back(toSheet(p), toSheet(q));
                 }
             }
-            Vec2 nearest = drawn.empty() ? at : drawn[0];
-            for (std::size_t i = 0; i + 1 < drawn.size(); ++i) {
-                const Vec2 a = drawn[i], b = drawn[i + 1];
+            if (drawn.empty()) {
+                continue; // wholly inside a break
+            }
+            Vec2 nearest = drawn[0].first;
+            for (const auto& [a, b] : drawn) {
                 const Vec2 ab{b.x - a.x, b.y - a.y};
                 const double l2 = ab.x * ab.x + ab.y * ab.y;
                 const double t = l2 > 0 ? std::clamp(((at.x - a.x) * ab.x + (at.y - a.y) * ab.y) / l2, 0.0, 1.0) : 0;
@@ -968,6 +975,9 @@ std::vector<PickCandidate> pickGeometry(const doc::DocState& state, const doc::B
                 if (!referable(v, x)) {
                     continue;
                 }
+                if (map.removed(P(*p))) {
+                    continue;
+                }
                 x.point = RefPoint::Edge;
                 x.shape = PickCandidate::Shape::Point;
                 x.at = toSheet(P(*p));
@@ -976,7 +986,7 @@ std::vector<PickCandidate> pickGeometry(const doc::DocState& state, const doc::B
             }
             // Its midpoint (a line or an arc) and centre (a circle or an arc).
             if (whole->kind == RefGeom::Kind::Line || (whole->kind == RefGeom::Kind::Circle && !whole->whole)) {
-                if (auto m = refGeom(shape, *c.edge, RefPoint::Mid, P)) {
+                if (auto m = refGeom(shape, *c.edge, RefPoint::Mid, P); m && !map.removed(m->p)) {
                     PickCandidate x = base;
                     x.point = RefPoint::Mid;
                     x.shape = PickCandidate::Shape::Point;
@@ -985,7 +995,7 @@ std::vector<PickCandidate> pickGeometry(const doc::DocState& state, const doc::B
                     offer(x);
                 }
             }
-            if (whole->kind == RefGeom::Kind::Circle) {
+            if (whole->kind == RefGeom::Kind::Circle && !map.removed(whole->centre)) {
                 PickCandidate x = base;
                 x.point = RefPoint::Centre;
                 x.shape = PickCandidate::Shape::Point;
@@ -1061,7 +1071,7 @@ Result<Vec2> textPosition(const SheetGraphics& graphics, const ViewId& view, Vec
 {
     for (const PlacedView& pv : graphics.views) {
         if (pv.id == view) {
-            return Vec2{sheetPoint.x - pv.position.x, sheetPoint.y - pv.position.y};
+            return pv.map.sheetToOffset(sheetPoint);
         }
     }
     return tl::unexpected(Error{ErrorCode::NotFound, "The sheet has no such view", {}});
@@ -1205,8 +1215,7 @@ Result<Vec2> placeText(const doc::DocState& state, const doc::BuildResult& build
     }
     const ResolvedAnnotation base = found->second;
     const auto toSheet = [&](Vec2 v) {
-        return Vec2{pv->position.x + pv->scale * (v.x - pv->anchor.x),
-                    pv->position.y + pv->scale * (v.y - pv->anchor.y)};
+        return pv->map.map(v);
     };
     // The annotation alone, its text at sheet point T: measured there (an angle's sector, a line's nearer end) and
     // drawn on its view.
@@ -1217,7 +1226,7 @@ Result<Vec2> placeText(const doc::DocState& state, const doc::BuildResult& build
     only.stale = sheetState.stale;
     const auto compose = [&](Vec2 T) -> std::optional<PlacedAnnotation> {
         Annotation x = a;
-        x.textPos = {T.x - pv->position.x, T.y - pv->position.y};
+        x.textPos = pv->map.sheetToOffset(T);
         ResolvedAnnotation r = base;
         const Vec2 viewAt{pv->anchor.x + x.textPos.x / pv->scale, pv->anchor.y + x.textPos.y / pv->scale};
         auto values = measureAnnotation(x, r.refs, viewAt);
@@ -1236,7 +1245,7 @@ Result<Vec2> placeText(const doc::DocState& state, const doc::BuildResult& build
         }
         return std::nullopt;
     };
-    const Vec2 click{pv->position.x + a.textPos.x, pv->position.y + a.textPos.y};
+    const Vec2 click = pv->map.offsetToSheet(a.textPos);
     const std::optional<PlacedAnnotation> atClick = compose(click);
     if (!atClick) {
         return a.textPos;
@@ -1271,7 +1280,7 @@ Result<Vec2> placeText(const doc::DocState& state, const doc::BuildResult& build
             targets.push_back(toSheet(g.p));
             break;
         case RefGeom::Kind::Free:
-            targets.push_back({pv->position.x + g.p.x, pv->position.y + g.p.y});
+            targets.push_back(pv->map.offsetToSheet(g.p));
             break;
         case RefGeom::Kind::Circle:
             targets.push_back(toSheet(g.centre));
@@ -1375,7 +1384,7 @@ Result<Vec2> placeText(const doc::DocState& state, const doc::BuildResult& build
             }
             const double o = overlap(p->box, gap, obstacles, paper);
             if (o <= 0) {
-                return Vec2{T.x - pv->position.x, T.y - pv->position.y};
+                return pv->map.sheetToOffset(T);
             }
             if (!best || o < bestOverlap) {
                 best = T;
@@ -1389,7 +1398,7 @@ Result<Vec2> placeText(const doc::DocState& state, const doc::BuildResult& build
     if (!best) {
         return a.textPos;
     }
-    return Vec2{best->x - pv->position.x, best->y - pv->position.y};
+    return pv->map.sheetToOffset(*best);
 }
 
 doc::Command annotationAddCommand(const DrawingId& drawing, const SheetId& sheet, const Annotation& a,

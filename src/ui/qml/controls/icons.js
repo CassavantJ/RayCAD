@@ -211,6 +211,10 @@ var paths = {
     // An auxiliary view: a block with an inclined face, and the arrow looking square to it.
     "view-auxiliary": { d: "M 6 14.25 V 8 L 10 4 H 14.25 V 14.25 Z M 1.75 1.75 L 6.25 6.25 M 6.25 6.25 H 3.5 "
                            + "M 6.25 6.25 V 3.5" },
+    // A broken view: a long bar with two zigzag break lines across its middle.
+    "view-break": { d: "M 1.5 5 H 5.75 M 1.5 11 H 5.75 M 10.25 5 H 14.5 M 10.25 11 H 14.5 M 1.5 5 V 11 M 14.5 5 V 11 "
+                       + "M 5.75 3 V 6.75 L 6.75 7.75 L 4.75 8.75 L 5.75 9.75 V 13 "
+                       + "M 10.25 3 V 6.75 L 11.25 7.75 L 9.25 8.75 L 10.25 9.75 V 13" },
     "flip": { d: "M 2.5 5.5 H 13 M 10.5 3 L 13 5.5 L 10.5 8 M 13.5 10.5 H 3 M 5.5 8 L 3 10.5 L 5.5 13" },
     "sheet-size": { d: "M 1.75 3.5 H 14.25 V 12.5 H 1.75 Z M 4 5.75 L 7 8 M 4 5.75 H 6 M 4 5.75 V 7.25 M 12 10.25 L 9 8 "
                        + "M 12 10.25 H 10 M 12 10.25 V 8.75" },

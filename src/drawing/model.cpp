@@ -397,6 +397,11 @@ bool hasLetter(ViewKind k)
     return k == ViewKind::Section || k == ViewKind::Detail || k == ViewKind::Auxiliary;
 }
 
+bool canBreak(ViewKind k)
+{
+    return k != ViewKind::Detail;
+}
+
 bool labelShown(const View& v)
 {
     return v.showLabel.value_or(hasLetter(v.kind));

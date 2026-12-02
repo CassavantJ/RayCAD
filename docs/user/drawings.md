@@ -4,7 +4,8 @@ A drawing is a shop print of your part: views on a sheet with a border and a tit
 It lives inside the `.raycad` file, next to the model and the CAM program, and it follows the model: change the part
 and the views are made again.
 
-It has views (base, projected, section, detail and auxiliary views), one or more sheets, the title block (with a revision table
+It has views (base, projected, section, detail and auxiliary views, any of them but a detail broken to shorten
+it), one or more sheets, the title block (with a revision table
 and general notes), dimensions and annotations (notes, hole callouts, tolerances, surface finish, datums and feature
 control frames), and output.
 
@@ -107,6 +108,31 @@ the way the auxiliary view looks, with its letter; under it is its label, `VIEW 
 When the model changes, the view follows its edge: if the edge turns, the view turns with it (this goes in the same
 undo step as the change). If the edge is gone, or is no longer straight, the view keeps the direction it had, is
 outlined in the error colour and its panel says why; pick a new edge with the tool to replace it.
+
+## Broken views
+
+A long part fits a sheet at a readable scale when its middle is left out. Choose **Broken View** (K), or **Add a
+break** in the selected view's panel:
+
+1. Click the view to break (a base, projected, section or auxiliary view; not a detail).
+2. Click where the first break line goes, then the second. Everything between them is left out, and the part beyond
+   moves up to 5 mm from the rest. The lines are upright (the view gets shorter across) or level (shorter up and down):
+   the tool starts with the view's longer side, and the choice in its panel changes it.
+
+The break lines are thin lines with a zigzag in the middle, a little longer than the view; the panel makes them straight
+lines instead, and sets the gap between them. A view can have several breaks, upright and level; ones that overlap act
+as one. The part that holds the middle of the view's box stays where it is.
+
+Everything on the view follows the break: its lines, hidden lines, hatching and centre lines (a hole the break leaves
+out loses its centre mark), the points you snap to (nothing is offered in the gap; a point past the break is the
+model's point there), the marks its sections and details put on it, and its dimensions and annotations. A dimension
+across a break measures the model, not the sheet: the bar above, 200 mm long and broken, is still dimensioned `200`,
+its dimension line runs across the gap with a small zigzag where it crosses the break, and a DXF DIMENSION entity
+carries the factor (DIMLFAC) that gives 200 from its points.
+
+To change a break, select the view: each break line has a square grip in the middle of the view; drag one to move that
+line. The panel lists the breaks with their lines' positions (in the view's own coordinates, the model's size) to type,
+and a button that deletes each.
 
 ## Labels and scale notes
 
@@ -415,7 +441,8 @@ document changes nothing: a document saved with a kept value opens with it, and 
 comes back with the same kept values. Documents without drawings are not affected.
 
 Every change is one undo step named after what it changed: "Add Dimension 40", "Move View Front", "Edit Note",
-"Sheet Scale 1:2", "Add View Section A-A", "Move Cutting Line A-A", "Add View Auxiliary View C", "Add Sheet 2".
+"Sheet Scale 1:2", "Add View Section A-A", "Move Cutting Line A-A", "Add View Auxiliary View C", "Add Break to
+Front", "Move Break in Front", "Add Sheet 2".
 
 ## When the model changes
 
@@ -461,7 +488,8 @@ the model is still rebuilding.
 ## What is not there yet
 
 - A separate line grip on diameter, radius, angle and ordinate dimensions.
-- Broken views (a long part with its middle left out).
+- A break that steps (a break along a line that is not square to the view), and breaks shown on the views lined up
+  with a broken one (break each view on its own).
 - A section or detail on another sheet than the view it was taken from.
 - An editor for title block templates in the window (edit the file; see "Make your own template"), logos and
   pictures in the title block, and text that wraps inside a cell.

@@ -173,10 +173,10 @@ inline void addHole(const Window& w)
     REQUIRE(QTest::qWaitFor([&] { return w.settled(); }, kTimeoutMs));
 }
 
-// A point of a view (view coordinates, model mm in its frame) on the sheet.
+// A point of a view (view coordinates, model mm in its frame) on the sheet (through its breaks, if it has any).
 inline Vec2 onSheet(const drawing::PlacedView& v, Vec2 p)
 {
-    return {v.position.x + v.scale * (p.x - v.anchor.x), v.position.y + v.scale * (p.y - v.anchor.y)};
+    return v.map.map(p);
 }
 
 inline QPoint screen(ui::SheetItem* sheet, Vec2 s)

@@ -16,6 +16,8 @@
 //            "cut"?:[[x,y],[x,y]],"flip"?:false (section), "detailCentre"?:[x,y],"detailRadius"? (detail),
 //            "edge"?:[[x,y],[x,y]],"edgeRef"?:TopoRef (an edge),"flip"?:false (auxiliary: its edge on the parent as
 //            last seen, the model edge it follows when it was picked from one),
+//            "breaks"?:[{"axis":"x"|"y","from","to"}...] (a broken view, all but a detail; only when it has some),
+//            "breakStyle"?:"straight" (when not "zigzag"), "breakGap"? (sheet mm, when not 5),
 //            and only when not the default: "showLabel":true|false, "caption":"<text>", "showScale":false}
 //   Drawing also "dimStyle"?: {"angleDecimals":1,"arrow":"filled"|"open"|"oblique"|"dot","arrowLength":3,
 //            "baselineSpacing":7,"decimals":2,"extensionGap":1,"extensionOvershoot":2,"placement":"above"|"inline",

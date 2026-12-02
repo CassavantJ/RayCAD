@@ -102,6 +102,9 @@ constexpr std::pair<const char*, ViewKind> kKinds[] = {{"base", ViewKind::Base},
                                                        {"section", ViewKind::Section},
                                                        {"detail", ViewKind::Detail},
                                                        {"auxiliary", ViewKind::Auxiliary}};
+constexpr std::pair<const char*, BreakAxis> kBreakAxes[] = {{"x", BreakAxis::X}, {"y", BreakAxis::Y}};
+constexpr std::pair<const char*, BreakStyle> kBreakStyles[] = {{"zigzag", BreakStyle::Zigzag},
+                                                               {"straight", BreakStyle::Straight}};
 constexpr std::pair<const char*, Orient> kOrients[] = {
     {"front", Orient::Front}, {"back", Orient::Back},   {"top", Orient::Top}, {"bottom", Orient::Bottom},
     {"left", Orient::Left},   {"right", Orient::Right}, {"iso", Orient::Iso}, {"custom", Orient::Custom}};
@@ -813,6 +816,38 @@ Result<View> readView(const Value& v, const std::string& where, bool args)
         RAY_DJ_TRY(flip, r.flag("flip", false));
         out.flip = *flip;
     }
+    if (const Value* breaks = r.find("breaks")) {
+        if (!canBreak(out.kind)) {
+            return r.error("breaks", "are for base, projected, section and auxiliary views");
+        }
+        if (!breaks->isArray() || breaks->asArray().size() > 64) {
+            return r.error("breaks", "must be an array of at most 64 breaks");
+        }
+        for (std::size_t i = 0; i < breaks->asArray().size(); ++i) {
+            Reader b(breaks->asArray()[i], where + " break " + std::to_string(i + 1), args);
+            if (auto ok = b.object(); !ok) {
+                return tl::unexpected(ok.error());
+            }
+            ViewBreak vb;
+            RAY_DJ_TRY(axis, b.choice("axis", kBreakAxes));
+            RAY_DJ_TRY(from, b.number("from"));
+            RAY_DJ_TRY(to, b.number("to"));
+            if (!(*to - *from > 1e-6) || std::abs(*from) > 1e9 || std::abs(*to) > 1e9) {
+                return b.error("to", "must be more than 'from'");
+            }
+            if (breaks->asArray()[i].asObject().size() != 3) {
+                return b.error("axis", "'from' and 'to' are all a break has");
+            }
+            vb.axis = *axis;
+            vb.from = *from;
+            vb.to = *to;
+            out.breaks.push_back(vb);
+        }
+    }
+    RAY_DJ_TRY(breakStyle, r.choice("breakStyle", kBreakStyles, BreakStyle::Zigzag));
+    RAY_DJ_TRY(breakGap, ranged(r, "breakGap", 5, 0, 100));
+    out.breakStyle = *breakStyle;
+    out.breakGap = *breakGap;
     if (r.find("showLabel") != nullptr) {
         RAY_DJ_TRY(showLabel, r.flag("showLabel", false));
         out.showLabel = *showLabel;
@@ -821,10 +856,11 @@ Result<View> readView(const Value& v, const std::string& where, bool args)
     RAY_DJ_TRY(showScale, r.flag("showScale", true));
     out.caption = std::move(*caption);
     out.showScale = *showScale;
-    out.extraJson = extras(v, {"bodies", "caption",   "centreLines", "cut",    "detailCentre", "detailRadius",
-                               "dir",    "edge",      "edgeRef",     "flip",   "hidden",       "id",
-                               "kind",   "label",     "name",        "orient", "parent",       "position",
-                               "scale",  "showLabel", "showScale",   "side",   "tangent",      "up"});
+    out.extraJson =
+        extras(v, {"breakGap",     "breakStyle",   "breaks",    "bodies", "caption", "centreLines", "cut",
+                   "detailCentre", "detailRadius", "dir",       "edge",   "edgeRef", "flip",        "hidden",
+                   "id",           "kind",         "label",     "name",   "orient",  "parent",      "position",
+                   "scale",        "showLabel",    "showScale", "side",   "tangent", "up"});
     return out;
 }
 
@@ -873,6 +909,21 @@ Value toJson(const View& v)
             m.push_back({"edgeRef", t ? *t : Value::object({})});
         }
         m.push_back({"flip", Value::boolean(v.flip)});
+    }
+    // A broken view's breaks, its style and gap only when they are not the defaults.
+    if (!v.breaks.empty()) {
+        Value::Array breaks;
+        for (const ViewBreak& b : v.breaks) {
+            breaks.push_back(
+                Value::object({{"axis", str(nameOf(b.axis, kBreakAxes))}, {"from", num(b.from)}, {"to", num(b.to)}}));
+        }
+        m.push_back({"breaks", Value::array(std::move(breaks))});
+    }
+    if (v.breakStyle != BreakStyle::Zigzag) {
+        m.push_back({"breakStyle", str(nameOf(v.breakStyle, kBreakStyles))});
+    }
+    if (v.breakGap != 5) {
+        m.push_back({"breakGap", num(v.breakGap)});
     }
     // The label's settings only when they are not the defaults (a document that never set them keeps its bytes).
     if (v.showLabel) {

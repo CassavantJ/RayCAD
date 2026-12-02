@@ -284,6 +284,7 @@ constexpr MenuBarEntry kMenuBar[] = {
     {"edit", "drawings.tool.section", 5, kDrawingViews},
     {"edit", "drawings.tool.detail", 5, kDrawingViews},
     {"edit", "drawings.tool.auxiliary", 5, kDrawingViews},
+    {"edit", "drawings.tool.break", 5, kDrawingViews},
     {"edit", "drawings.sheet.add", 5, kDrawingViews},
     {"edit", "drawings.tool.smart", 5, kAnnotate},
     {"edit", "drawings.tool.horizontal", 5, kAnnotate},

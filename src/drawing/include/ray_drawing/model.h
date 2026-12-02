@@ -62,6 +62,20 @@ struct ViewFrame {
     Vec3 right() const; // dir x up
 };
 
+// A break of a view (a broken view): the view's geometry between two lines square to one of its axes is taken out
+// and the part beyond moved up to View::breakGap sheet mm from the rest. X: the lines are at x = from and x = to
+// (upright on the sheet), the view shortened along x; Y: at y = from and y = to. View coordinates (model mm in the
+// view's frame), from < to.
+enum class BreakAxis : std::uint8_t { X, Y };
+struct ViewBreak {
+    BreakAxis axis = BreakAxis::X;
+    double from = 0, to = 0;
+    bool operator==(const ViewBreak&) const = default;
+};
+// How the break lines are drawn: thin lines with a zigzag in the middle (the long-break line of ISO 128 and ASME
+// Y14.2), or plain thin lines.
+enum class BreakStyle : std::uint8_t { Zigzag, Straight };
+
 struct View {
     ViewId id;
     std::string name;  // "Front", "Section A-A"
@@ -102,6 +116,13 @@ struct View {
     // nullopt: two points picked on the parent, nothing to follow.
     Vec2 edgeA{}, edgeB{};
     std::optional<naming::TopoRef> edgeRef;
+    // Breaks (a broken view; base, projected, section and auxiliary views, canBreak): along x or y, in any order (ones
+    // that overlap act as one). The geometry between a break's lines is taken out and the part beyond moved up to
+    // `breakGap` sheet mm from the rest, the part holding the view's anchor staying where it is. Every line, pick,
+    // dimension, text position and grip of the view goes through the same mapping (sheet.h ViewMap).
+    std::vector<ViewBreak> breaks;
+    BreakStyle breakStyle = BreakStyle::Zigzag;
+    double breakGap = 5; // sheet mm between a break's two lines
     // The label under the view (viewCaption): shown or not (nullopt: a section's, a detail's and an auxiliary view's
     // are, other views' are not), its text (empty: "SECTION A-A", "DETAIL B", "VIEW C" or the view's name in
     // capitals), and the scale note under
@@ -366,6 +387,9 @@ bool labelShown(const View&);
 std::string viewCaption(const View&);
 // Whether a view of this kind carries a letter (View::label): sections, details and auxiliary views.
 bool hasLetter(ViewKind);
+// Whether a view of this kind can be broken (View::breaks): base, projected, section and auxiliary views (not a detail:
+// it is already a piece of its parent).
+bool canBreak(ViewKind);
 // The first letter no section, detail or auxiliary view of the drawing uses (any sheet), from A to Z without I, O and
 // Q (they read as numbers); then AA, AB, ...
 std::string nextViewLetter(const Drawing&);

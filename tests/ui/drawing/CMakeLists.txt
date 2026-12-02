@@ -33,7 +33,8 @@ ray_test_runtime_path(ray_ui_drawing_pdf_tests QT)
 #                                and its "this sheet only" switch, and print (the PDF it would open, no viewer opened)
 #   ray_ui_drawing_views_tests   drawing_views_test.cpp: an auxiliary view placed with the mouse on an inclined edge
 #                                (true size, aligned square to the edge), slid along its normal, following its parent
-#                                and the model
+#                                and the model; a long bar's front view broken with the break tool, a dimension across
+#                                the break (the model's length), its break line's grip, PDF and DXF exports
 function(ray_drawing_window_test name source)
     add_executable(${name} ${source} drawing_window.h)
     target_link_libraries(${name} PRIVATE ray_ui ray_render ray_api Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test

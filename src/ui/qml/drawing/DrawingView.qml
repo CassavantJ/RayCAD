@@ -3,7 +3,7 @@
 //   Toolbar   sheet size, sheet scale, projection angle, the sheet's settings, add a projected view of the selected
 //             view (choose the side), add an isometric view, delete the selected view, fit, export PDF, export DXF
 //             (a menu: the sheet shown, or every sheet to its own file; dimensions exploded, or as DIMENSION entities),
-//             print, close; then the section, detail and auxiliary view
+//             print, close; then the section, detail, auxiliary and broken view
 //             tools, the dimension and annotation tools (Drawings.tools, drawings.tool.*: their keys work while the
 //             drawing is open) and the dimension style.
 //   Sheets    a tab per sheet under the sheet (a click shows it, a double-click opens its settings to rename it) and a
@@ -17,7 +17,8 @@
 //             look the other way), else the selected annotation's fields (value, prefix, suffix, tolerance, the
 //             note's text, the frame, the datum, the finish; a broken one: why, Re-attach and Delete), else the
 //             selected view (its name, letter, label, scale and switches; a section's or auxiliary view's direction,
-//             a detail's radius, an auxiliary view whose edge cannot be found in the model,
+//             a detail's radius, an auxiliary view whose edge cannot be found in the model, a view's breaks (each
+//             one's lines, deleted with its button; add one with the break tool; their style and gap),
 //             the sheet a base view is on), else the dimension style or the sheet's settings (name, size,
 //             orientation, custom width and height, scale, projection, its place among the sheets, delete) or the
 //             title block (TitleBlockFields: the template, the fields, the revision rows, saving the template to a
@@ -43,7 +44,7 @@ Item {
     property bool titleOpen: false
     readonly property var opts: Drawings.toolOptions
     readonly property bool viewTool: Drawings.tool === "section" || Drawings.tool === "detail"
-                                     || Drawings.tool === "auxiliary"
+                                     || Drawings.tool === "auxiliary" || Drawings.tool === "break"
     // The kinds of view that carry a letter (and a label under them by default).
     function lettered(kind) {
         return kind === "section" || kind === "detail" || kind === "auxiliary"
@@ -629,6 +630,18 @@ Item {
                                              : qsTr("The section looks the other way (Shift+F)")
                                 onClicked: Drawings.flip()
                             }
+                            // The break tool: upright or level break lines.
+                            ComboBox {
+                                objectName: "drawingToolBreakAxis"
+                                visible: Drawings.tool === "break"
+                                width: parent.width
+                                readonly property var keys: ["x", "y"]
+                                model: [qsTr("Upright break lines (shortened across)"),
+                                    qsTr("Level break lines (shortened up and down)")]
+                                currentIndex: Math.max(0, keys.indexOf(root.opts.breakAxis))
+                                accessibleLabel: qsTr("Break lines")
+                                onActivated: index => Drawings.setToolOption("breakAxis", keys[index])
+                            }
                             // A note: its text (Enter adds it, Shift+Enter starts a new line).
                             Label {
                                 visible: Drawings.tool === "note"
@@ -959,6 +972,115 @@ Item {
                                 text: qsTr("Scale under it when not the sheet's")
                                 checked: root.hasSelection && root.sel.showScale === true
                                 onToggled: Drawings.setViewOption(root.sel.id, "scaleNote", checked)
+                            }
+                            // A broken view's breaks: each one's lines (view coordinates), deleted with its button;
+                            // another added with the break tool; the lines' style and the gap between them.
+                            Label {
+                                visible: root.hasSelection && root.sel.canBreak === true
+                                width: parent.width
+                                secondary: true
+                                text: root.hasSelection && root.sel.breaks !== undefined && root.sel.breaks.length > 0
+                                      ? qsTr("Breaks") : qsTr("Breaks: none")
+                            }
+                            Repeater {
+                                // A count, not the list: the rows stay (with what is being typed, and the focus)
+                                // when the view changes.
+                                model: root.hasSelection && root.sel.breaks !== undefined ? root.sel.breaks.length : 0
+                                delegate: Column {
+                                    id: breakRow
+                                    required property int index
+                                    readonly property var modelData: root.hasSelection && root.sel.breaks !== undefined
+                                                                     && root.sel.breaks[index] !== undefined
+                                                                     ? root.sel.breaks[index]
+                                                                     : ({ axis: "x", from: 0, to: 0 })
+                                    width: sideColumn.width
+                                    spacing: Theme.spacingXs
+                                    readonly property bool upright: modelData.axis === "x"
+                                    Row {
+                                        width: parent.width
+                                        spacing: Theme.spacingXs
+                                        Label {
+                                            width: parent.width - breakRemove.width - parent.spacing
+                                            height: breakRemove.height
+                                            verticalAlignment: Text.AlignVCenter
+                                            elide: Text.ElideRight
+                                            text: breakRow.upright ? qsTr("Break %1, upright lines").arg(breakRow.index + 1)
+                                                                   : qsTr("Break %1, level lines").arg(breakRow.index + 1)
+                                        }
+                                        ToolButton {
+                                            id: breakRemove
+                                            objectName: "drawingViewBreakRemove." + breakRow.index
+                                            iconName: "trash"
+                                            toolTipText: qsTr("Delete break %1").arg(breakRow.index + 1)
+                                            onClicked: Drawings.removeBreak(root.sel.id, breakRow.index)
+                                        }
+                                    }
+                                    NumberField {
+                                        objectName: "drawingViewBreakFrom." + breakRow.index
+                                        width: parent.width
+                                        label: breakRow.upright ? qsTr("First line at x") : qsTr("First line at y")
+                                        unit: Drawings.unit
+                                        decimals: Drawings.unit === "in" ? 3 : 2
+                                        from: -1e6
+                                        to: 1e6
+                                        value: breakRow.modelData.from
+                                        // Leaving the field rewrites its text at its decimals: only a real change.
+                                        onValueModified: v => {
+                                            if (Math.abs(v - breakRow.modelData.from) >= Math.pow(10, -decimals) / 2)
+                                                Drawings.setBreak(root.sel.id, breakRow.index, v, breakRow.modelData.to)
+                                        }
+                                    }
+                                    NumberField {
+                                        objectName: "drawingViewBreakTo." + breakRow.index
+                                        width: parent.width
+                                        label: breakRow.upright ? qsTr("Second line at x") : qsTr("Second line at y")
+                                        unit: Drawings.unit
+                                        decimals: Drawings.unit === "in" ? 3 : 2
+                                        from: -1e6
+                                        to: 1e6
+                                        value: breakRow.modelData.to
+                                        onValueModified: v => {
+                                            if (Math.abs(v - breakRow.modelData.to) >= Math.pow(10, -decimals) / 2)
+                                                Drawings.setBreak(root.sel.id, breakRow.index, breakRow.modelData.from, v)
+                                        }
+                                    }
+                                }
+                            }
+                            Button {
+                                objectName: "drawingViewAddBreak"
+                                visible: root.hasSelection && root.sel.canBreak === true
+                                iconName: "view-break"
+                                text: qsTr("Add a break")
+                                toolTipText: qsTr("Click the break's two lines on the view") + root.shortcut("drawings.tool.break", hovered)
+                                onClicked: {
+                                    Commands.trigger("drawings.tool.break")
+                                    sheetItem.forceActiveFocus()
+                                }
+                            }
+                            ComboBox {
+                                objectName: "drawingViewBreakStyle"
+                                visible: root.hasSelection && root.sel.breaks !== undefined && root.sel.breaks.length > 0
+                                width: parent.width
+                                model: [qsTr("Zigzag break lines"), qsTr("Straight break lines")]
+                                currentIndex: root.hasSelection && root.sel.breakStyle === "straight" ? 1 : 0
+                                accessibleLabel: qsTr("Break line style")
+                                onActivated: index => Drawings.setBreakStyle(root.sel.id, index === 1 ? "straight" : "zigzag")
+                            }
+                            NumberField {
+                                objectName: "drawingViewBreakGap"
+                                visible: root.hasSelection && root.sel.breaks !== undefined && root.sel.breaks.length > 0
+                                width: parent.width
+                                label: qsTr("Gap between break lines")
+                                unit: "mm"
+                                decimals: 1
+                                from: 0
+                                to: 100
+                                stepSize: 1
+                                value: root.hasSelection && root.sel.breakGap !== undefined ? root.sel.breakGap : 5
+                                onValueModified: v => {
+                                    if (Math.abs(v - root.sel.breakGap) >= Math.pow(10, -decimals) / 2)
+                                        Drawings.setBreakGap(root.sel.id, v)
+                                }
                             }
                             // A base view (and the views made from it) can go to another sheet.
                             ComboBox {

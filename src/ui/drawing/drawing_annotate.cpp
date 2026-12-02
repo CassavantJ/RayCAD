@@ -137,6 +137,7 @@ constexpr ViewToolSpec kViewTools[] = {
     {"section", QT_TRANSLATE_NOOP("ray::ui::Drawings", "Section View"), "view-section"},
     {"detail", QT_TRANSLATE_NOOP("ray::ui::Drawings", "Detail View"), "view-detail"},
     {"auxiliary", QT_TRANSLATE_NOOP("ray::ui::Drawings", "Auxiliary View"), "view-auxiliary"},
+    {"break", QT_TRANSLATE_NOOP("ray::ui::Drawings", "Broken View"), "view-break"},
 };
 
 const ToolSpec* findTool(const QString& name)
@@ -926,7 +927,8 @@ bool DrawingModel::toolBusy() const
 
 bool DrawingModel::startTool(const QString& name)
 {
-    if (name == QLatin1String("section") || name == QLatin1String("detail") || name == QLatin1String("auxiliary"))
+    if (name == QLatin1String("section") || name == QLatin1String("detail") || name == QLatin1String("auxiliary") ||
+        name == QLatin1String("break"))
         return startViewTool(name);
     const ToolSpec* t = findTool(name);
     if (t == nullptr || !isOpen())

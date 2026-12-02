@@ -989,6 +989,38 @@ void walkFeatures(Window& w, const Check& check)
         kTimeoutMs));
     QTest::qWait(300);
     check(w, "drawing: an auxiliary view selected");
+    // A break of the front view: the tool (nothing selected, so its first click picks the view), then the view
+    // selected with its break's fields.
+    drawings->clearSelection();
+    REQUIRE(w.run("drawings.tool.break"));
+    REQUIRE(QTest::qWaitFor([&] { return drawings->tool() == QStringLiteral("break"); }, 5000));
+    const QString frontId = drawings->views().front().toMap().value(QStringLiteral("id")).toString();
+    {
+        const drawing::PlacedView front = drawings->graphics()->views.front();
+        const auto at = [&](double fx, double fy) {
+            return QPointF(front.box.min.x + fx * (front.box.max.x - front.box.min.x),
+                           front.box.min.y + fy * (front.box.max.y - front.box.min.y));
+        };
+        const auto toolClick = [&](QPointF p) {
+            drawings->toolClick(p.x(), p.y(), 0.01);
+            REQUIRE(QTest::qWaitFor([&] { return !drawings->toolBusy(); }, kTimeoutMs));
+        };
+        toolClick(at(0.5, 0.5)); // the front view
+        toolClick(at(0.3, 0.5)); // the first break line
+        QTest::qWait(300);
+        check(w, "drawing: break tool");
+        toolClick(at(0.7, 0.5)); // the second
+    }
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            drawings->setSelectedView(frontId);
+            return drawings->tool().isEmpty() && drawings->staleCount() == 0 && !drawings->busy() &&
+                   drawings->selected().value(QStringLiteral("breaks")).toList().size() == 1 &&
+                   w.find(QStringLiteral("drawingViewBreakFrom.0")) != nullptr;
+        },
+        kTimeoutMs));
+    QTest::qWait(300);
+    check(w, "drawing: a broken view selected");
     drawings->close();
 }
 
