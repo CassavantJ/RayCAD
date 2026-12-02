@@ -56,6 +56,12 @@ constexpr UiCommand kDrawingCommands[] = {
     {"drawings.tool.detail", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing Detail View"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shows a circle of a view enlarged: pick the view, the circle's centre and radius, then where it goes"), "E", CommandContext::Drawing, ""},
+    {"drawings.tool.auxiliary", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing Auxiliary View"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shows an inclined face at its true size: pick the view, the edge the face is seen on, then where the view goes along its normal"), "U", CommandContext::Drawing, ""},
+    {"drawings.tool.break", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing Broken View"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
+     QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Shortens a long view: pick the view, then the two lines between which its middle is left out"), "K", CommandContext::Drawing, ""},
     {"drawings.sheet.add", QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Add Drawing Sheet"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Drawing"),
      QT_TRANSLATE_NOOP("ray::ui::CommandCatalog", "Adds a sheet to the drawing, the size, scale and projection of the one shown"), "", CommandContext::Drawing, ""},
@@ -172,6 +178,8 @@ const char* kindName(ViewKind k)
         return "section";
     case ViewKind::Detail:
         return "detail";
+    case ViewKind::Auxiliary:
+        return "auxiliary";
     }
     return "base";
 }
@@ -367,8 +375,6 @@ void DrawingModel::detach()
     docId_.clear();
     ++docGeneration_;
     failed_.clear();
-    lastOk_.clear();
-    keptFor_.reset();
     if (cache_)
         cache_->clear();
 }
@@ -512,6 +518,7 @@ QVariantMap DrawingModel::viewEntry(const PlacedView& placed) const
     m[QStringLiteral("stale")] = placed.stale;
     m[QStringLiteral("missing")] = placed.missing;
     m[QStringLiteral("error")] = qs(placed.error);
+    m[QStringLiteral("brokenRef")] = qs(placed.brokenRef);
     QString axis = QStringLiteral("free");
     if (v != nullptr) {
         m[QStringLiteral("kind")] = QString::fromLatin1(kindName(v->kind));
@@ -523,7 +530,9 @@ QVariantMap DrawingModel::viewEntry(const PlacedView& placed) const
         m[QStringLiteral("parent")] = v->parent ? qs(v->parent->value.toString()) : QString();
         const AlignAxis align = alignment(*s, *v);
         if (align != AlignAxis::Free)
-            axis = align == AlignAxis::X ? QStringLiteral("x") : QStringLiteral("y");
+            axis = align == AlignAxis::X   ? QStringLiteral("x")
+                   : align == AlignAxis::Y ? QStringLiteral("y")
+                                           : QStringLiteral("along");
         View own = *v;
         own.scale.reset();
         m[QStringLiteral("defaultScale")] = qs(scaleText(viewScale(*s, own)));
@@ -540,6 +549,17 @@ QVariantMap DrawingModel::viewEntry(const PlacedView& placed) const
         const double perMm = d != nullptr && d->units == UnitSystem::Inch ? 1.0 / 25.4 : 1.0;
         m[QStringLiteral("radius")] = v->detailRadius * perMm;
         m[QStringLiteral("canMove")] = v->kind == ViewKind::Base;
+        m[QStringLiteral("canBreak")] = canBreak(v->kind);
+        QVariantList breaks;
+        for (const ViewBreak& b : v->breaks)
+            breaks << QVariantMap{
+                {QStringLiteral("axis"), b.axis == BreakAxis::X ? QStringLiteral("x") : QStringLiteral("y")},
+                {QStringLiteral("from"), b.from * perMm},
+                {QStringLiteral("to"), b.to * perMm}};
+        m[QStringLiteral("breaks")] = breaks;
+        m[QStringLiteral("breakStyle")] =
+            v->breakStyle == BreakStyle::Straight ? QStringLiteral("straight") : QStringLiteral("zigzag");
+        m[QStringLiteral("breakGap")] = v->breakGap;
     }
     m[QStringLiteral("axis")] = axis;
     return m;
@@ -890,6 +910,8 @@ void DrawingModel::refresh()
             if (resolved)
                 look.state.annotations = std::move(*resolved);
             look.state.fromDocument = api::drawing::documentFields(*state);
+            // Auxiliary views whose edge cannot be found in the model (they keep the direction they had).
+            look.state.brokenRefs = api::drawing::brokenViewReferences(*build, *dr, sheetIndex);
             out->graphics = composeSheet(*dr, sheetIndex, look.state);
             out->sheetState = std::move(look.state);
             return std::shared_ptr<const Refreshed>(out);
@@ -974,7 +996,6 @@ void DrawingModel::applyRefresh(std::shared_ptr<const Refreshed> r)
     if (!selectedThere)
         selected_.clear();
     updateAnnotationState();
-    keepLastValues(*r);
     ++revision_;
     emit sheetChanged();
     emit selectionChanged();
@@ -982,7 +1003,8 @@ void DrawingModel::applyRefresh(std::shared_ptr<const Refreshed> r)
 }
 
 // ---------- edits ----------
-bool DrawingModel::runEdit(const std::string& action, const std::string& argsJson, const QString& label)
+bool DrawingModel::runEdit(const std::string& action, const std::string& argsJson, const QString& label,
+                           std::function<void(bool)> done)
 {
     api::IApp* a = app();
     if (a == nullptr || liveDoc() == nullptr || !isOpen())
@@ -995,9 +1017,11 @@ bool DrawingModel::runEdit(const std::string& action, const std::string& argsJso
     JobHandle<api::ActionResult> job =
         a->actions().invoke(action, withLabel(withDocument(argsJson, docId_), label), api::Caller::User);
     QPointer<DrawingModel> self(this);
-    job.then([self](Result<api::ActionResult> r) {
+    job.then([self, done = std::move(done)](Result<api::ActionResult> r) {
         if (self && !r)
             self->showMessage(tr("Could not change the drawing: %1").arg(qs(r.error().message)), true);
+        if (self && done)
+            done(r.has_value());
     });
     return true;
 }
@@ -1062,7 +1086,7 @@ bool DrawingModel::setViewOption(const QString& id, const QString& option, bool 
         if (labelShown(*v) == on)
             return true;
         // The default again when it matches it (a section's and a detail's are on, others' off): nothing stored.
-        const bool byDefault = v->kind == ViewKind::Section || v->kind == ViewKind::Detail;
+        const bool byDefault = hasLetter(v->kind);
         v->showLabel = on == byDefault ? std::nullopt : std::optional<bool>(on);
         label = on ? tr("Show Label of %1") : tr("Hide Label of %1");
     } else if (option == QLatin1String("scaleNote")) {
@@ -1150,16 +1174,21 @@ bool DrawingModel::setProjection(const QString& angle)
     Sheet& s = d.sheets[sheet_];
     if (s.projection == want)
         return true;
-    // Each projected view goes to the other side of its parent (mirrored about the parent's anchor).
+    // Each projected view goes to the other side of its parent (mirrored about the parent's anchor); an auxiliary
+    // view likewise, along its edge's normal.
     const Sheet before = s;
     for (View& v : s.views) {
-        if (v.kind != ViewKind::Projected || !v.parent)
+        if ((v.kind != ViewKind::Projected && v.kind != ViewKind::Auxiliary) || !v.parent)
             continue;
         const View* parent = findView(before, *v.parent);
         if (parent == nullptr)
             continue;
         const Vec2 p = alignedPosition(before, *parent);
-        if (v.side == Side::Left || v.side == Side::Right)
+        if (v.kind == ViewKind::Auxiliary) {
+            const Vec2 n = auxiliaryLook(v.edgeA, v.edgeB, v.flip);
+            const double k = 2 * ((v.position.x - p.x) * n.x + (v.position.y - p.y) * n.y);
+            v.position = {v.position.x - k * n.x, v.position.y - k * n.y};
+        } else if (v.side == Side::Left || v.side == Side::Right)
             v.position.x = 2 * p.x - v.position.x;
         else
             v.position.y = 2 * p.y - v.position.y;
@@ -1385,18 +1414,24 @@ bool DrawingModel::startExport(const QString& kind, const QString& path, bool op
                     failedViews += v.error.empty() ? 0 : 1;
                 sheets.push_back(std::move(*s));
             }
+            // The pictures a DXF refers to, written beside it (a title block's logo).
+            QStringList pictures;
             if (dxf) {
                 for (std::size_t i = 0; i < sheets.size() && i < static_cast<std::size_t>(dxfPaths.size()); ++i) {
                     const QString file = dxfPaths[static_cast<qsizetype>(i)];
-                    if (Status st = exportSheetDxf(file.toUtf8().toStdString(), sheets[i], units, dxfOptions); !st)
+                    std::vector<std::string> written;
+                    if (Status st = exportSheetDxf(file.toUtf8().toStdString(), sheets[i], units, dxfOptions, &written);
+                        !st)
                         return tl::unexpected(st.error());
+                    for (const std::string& w : written)
+                        pictures << QString::fromStdString(w);
                 }
             } else {
                 QString error;
                 if (!writePdf(sheets, path, title, &error))
                     return tl::unexpected(Error{ErrorCode::IoError, error.toStdString(), {}});
             }
-            return QString::number(failedViews);
+            return QString::number(failedViews) + QLatin1Char('\n') + pictures.join(QStringLiteral(", "));
         });
     exporting_ = true;
     emit exportingChanged();
@@ -1422,9 +1457,12 @@ bool DrawingModel::startExport(const QString& kind, const QString& path, bool op
             emit self->exportFinished(false, path, msg);
             return;
         }
-        const int failed = r->toInt();
+        const int failed = r->section(QLatin1Char('\n'), 0, 0).toInt();
+        const QString pictures = r->section(QLatin1Char('\n'), 1);
         QString msg = openAfter ? tr("The drawing is open in the system's PDF viewer: print it from there")
                                 : tr("Exported the drawing to %1").arg(written);
+        if (!pictures.isEmpty())
+            msg += tr(" with its logo beside it (%1: keep it with the DXF)").arg(pictures);
         if (failed > 0)
             msg += failed == 1 ? tr(" (1 view could not be made and shows its error)")
                                : tr(" (%1 views could not be made and show their errors)").arg(failed);

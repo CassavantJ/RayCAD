@@ -51,6 +51,16 @@ struct DocEntry {
     bool journalOff = false;                       // a journal write failed: no journal until a save-as
     std::unique_ptr<store::IDocumentFile> backing; // never-saved document: the file its journal belongs to
     std::string backingPath;
+    // The last good values of broken dimensions (last_good.cpp; UI thread only): the latest step, waiting for the
+    // rebuild of its state, then for the worker working out what to fold into it. Empty `after`: nothing waits.
+    struct LastGoodWait {
+        doc::DocStatePtr before;         // the state the step started from
+        doc::BuildResultPtr beforeBuild; // its build, when it had one (else the worker rebuilds it)
+        doc::DocStatePtr after;          // state() after the step
+        std::uint64_t serial = 0;        // which wait a finished job belongs to
+        bool running = false;            // its job was started
+        JobHandle<std::optional<doc::Command>> job;
+    } lastGood;
 };
 
 // How an action is ordered against the actions invoked before it (registry.cpp). The document commands run their
@@ -236,6 +246,19 @@ public:
         return it == orders_.end() ? ActionOrder::Free : it->second;
     }
     Status undo(DocEntry& entry, bool redo);
+
+    // ---- The last good values of broken dimensions (last_good.cpp; UI thread) ----
+    // After a step made state() what it is (execute, commit, undo or redo; `fresh` for all but undo): cancels the wait
+    // of the step before, and, for a fresh step that is the top of the undo stack with nothing to redo in a document
+    // with drawings, waits for the rebuild of the new state (`before` and its build, if it had one: the state the step
+    // started from).
+    void lastGoodStep(DocEntry& entry, doc::DocStatePtr before, doc::BuildResultPtr beforeBuild, bool fresh);
+    // The document published a build (its listener): starts the waiting step's job once state() is built.
+    void lastGoodBuilt(DocEntry& entry);
+    // The job ended: folds its command into the top undo step (Document::amendTop, journalled as an Amend record) if
+    // the document is still at that step with nothing to redo.
+    void lastGoodDone(const std::string& documentId, std::uint64_t serial,
+                      Result<std::optional<doc::Command>> amendment);
     // UI thread: close (the busy check is the caller's). `keepJournal`: leave the journal (and backing file) for
     // recovery at the next start instead of deleting it.
     void closeEntry(DocEntry* entry, bool keepJournal = false);
@@ -360,6 +383,8 @@ private:
     std::mutex listenersMutex_;
     std::map<int, AppListener> listeners_;
     int nextListener_ = 1;
+
+    std::uint64_t lastGoodSerial_ = 0; // LastGoodWait::serial (UI thread)
 };
 
 template <class T>

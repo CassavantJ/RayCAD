@@ -69,11 +69,12 @@ doc::Command setCommand(const Drawing&, const std::string& label);
 // ---------- The title block ----------
 // The commands that edit it (drawing_commands.cpp), each a change applied to the drawing as it is when it runs: one
 // field's text ("" makes it automatic again), the template of the drawing (nullopt: the default; the sheets' own are
-// dropped) or of one sheet (nullopt: the drawing's), and the revision rows.
+// dropped unless `keepSheets`) or of one sheet (nullopt: the drawing's), and the revision rows.
 doc::Command titleFieldCommand(const DrawingId&, const std::string& key, const std::string& text,
                                const std::string& label);
 doc::Command titleTemplateCommand(const DrawingId&, const std::optional<ray::drawing::TitleTemplate>&,
-                                  const std::optional<ray::drawing::SheetId>& sheet, const std::string& label);
+                                  const std::optional<ray::drawing::SheetId>& sheet, const std::string& label,
+                                  bool keepSheets = false);
 doc::Command revisionAddCommand(const DrawingId&, const ray::drawing::Revision&, const std::string& label);
 doc::Command revisionEditCommand(const DrawingId&, std::size_t index, const ray::drawing::Revision&,
                                  const std::string& label);
@@ -118,6 +119,12 @@ ray::drawing::SheetInputs sheetInputs(const doc::DocState&, const doc::BuildResu
 // the sheet; the call fails only on Cancelled or when the drawing or sheet does not exist (NotFound).
 Result<SheetGraphics> makeSheet(const doc::DocState&, const doc::BuildResult&, const DrawingId&, std::size_t sheetIndex,
                                 JobContext&, ViewCache* cache = nullptr);
+
+// ---------- Auxiliary views ----------
+// The auxiliary views of the sheet whose reference edge (View::edgeRef) cannot be found in the build, and why ("Its
+// edge resolves Broken: ...; the view keeps the direction it had"); put in SheetState::brokenRefs. The views keep
+// their last edge (and frame). Worker (it resolves references).
+std::map<ViewId, std::string> brokenViewReferences(const doc::BuildResult&, const Drawing&, std::size_t sheetIndex);
 
 // ---------- Dimensions and annotations ----------
 // Associativity: an annotation's references are persistent names (naming::TopoRef) of model edges and vertices. Each
@@ -219,19 +226,33 @@ doc::Command annotationRemoveCommand(const DrawingId&, const std::vector<ray::dr
                                      const std::string& label = "Delete Dimensions");
 doc::Command annotationMoveCommand(const DrawingId&, const ray::drawing::AnnotationId&, Vec2 textPos,
                                    const std::string& label = "Move Dimension Text");
-// The last good values kept with annotations (Annotation::lastGood: the text as written when it last measured; empty
-// clears it), several in one undo step (drawing.annotation.remember).
+// ---------- The last good value of a broken dimension ----------
+// Annotation::lastGood: the text as written when an annotation last measured, kept with it while it is Broken (drawn
+// as stale, ray_drawing/sheet.h, never as a value). It must survive save and reload, so it is part of the document
+// (and its hash), and it must take no undo step of its own. So the app (src/api app.cpp, after every executed or
+// committed command and every redo of the latest step) waits for the rebuild of the new state to finish, works out
+// lastGoodAmendment on a worker, and folds the result into that same undo step (doc::Document::amendTop, journalled as
+// an Amend record): one undo goes back to the state before the change, with its own last values. A newer change, an
+// undo or a close cancels the work; opening a document adds nothing.
 //
-// Why a command: the last good value must survive save and reload, so it is part of the document (and its hash), and
-// a rebuild must never change the document by itself. So it is written by explicit steps only: the drawing view
-// (src/ui DrawingModel), when it sees an annotation that measured in its last sheet break after a new change (not an
-// undo or redo), keeps the text it showed with this command; when it sees one measure again that still keeps one, it
-// clears it the same way; a re-attach and an edit of one that measures clear it too. A break the view did not see
-// (its sheet not shown, a script) keeps no new value: the annotation shows "?" with whatever it kept before, if
-// anything. The kept text is always drawn as stale (ray_drawing/sheet.h), never as a value.
-doc::Command
-annotationRememberCommand(const DrawingId&,
-                          const std::vector<std::pair<ray::drawing::AnnotationId, std::vector<std::string>>>&,
-                          const std::string& label = "Keep Last Dimension Values");
+// The command that sets them (drawing.annotation.remember; an empty text clears one), for one or more drawings. Not an
+// action of the app: only the amendment above runs it.
+using RememberedValues = std::vector<std::pair<ray::drawing::AnnotationId, std::vector<std::string>>>;
+doc::Command annotationRememberCommand(const std::vector<std::pair<DrawingId, RememberedValues>>&,
+                                       const std::string& label = "Keep Last Dimension Values");
+doc::Command annotationRememberCommand(const DrawingId&, const RememberedValues&,
+                                       const std::string& label = "Keep Last Dimension Values");
+// What a step from `before` (built as `beforeBuild`) to `after` (built as `afterBuild`) does to the last good values,
+// over every sheet of every drawing of `after`: an annotation that resolves Ok in `after` and keeps a value has it
+// cleared; one that is Broken in `after` but resolved Ok in `before` (the same id, in the drawing of the same id) keeps
+// the text it had there, unless it keeps that already. Pending ones are left alone. The same amendment moves the edges
+// of auxiliary views (View::edgeA, edgeB) to where their model edge (View::edgeRef) now is on their parents, found
+// as an annotation's reference is (Exact, or a confirmed repair; it must still be straight); first, so annotations on
+// those views are measured in their new frames. An edge that cannot be found stays as it was (brokenViewReferences
+// says why). nullopt when nothing changes (no drawings, or every value and edge as it should be). Worker (it resolves
+// the annotations: about a millisecond per reference); Cancelled when `cancel` is.
+Result<std::optional<doc::Command>> lastGoodAmendment(const doc::DocState& before, const doc::BuildResult& beforeBuild,
+                                                      const doc::DocState& after, const doc::BuildResult& afterBuild,
+                                                      const CancelToken* cancel = nullptr);
 
 } // namespace ray::api::drawing

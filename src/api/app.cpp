@@ -368,6 +368,10 @@ Result<DocEntry*> AppImpl::addEntry(NewEntry e)
         documents_.push_back(std::move(entry));
         active_ = raw;
     }
+    // The last good values of broken dimensions wait for builds (last_good.cpp). The document goes before its entry,
+    // and a notification after that does nothing.
+    raw->od.document->subscribe(
+        [this, raw](const doc::DocStatePtr&, const doc::BuildResultPtr&) { lastGoodBuilt(*raw); });
     emit(AppEvent::Kind::DocumentOpened, raw->od.id);
     emit(AppEvent::Kind::ActiveDocumentChanged, raw->od.id);
     if (e.journal.error) {
@@ -427,6 +431,7 @@ void AppImpl::closeEntry(DocEntry* entry, bool keepJournal)
         }
     }
     const std::string id = owned->od.id;
+    owned->lastGood.job.cancel();
     if (owned->od.document) {
         cancelGenerations(owned->od.document->state()); // its toolpaths are of no use any more
     }
@@ -491,15 +496,26 @@ ConfirmHook AppImpl::confirmHook() const
 }
 
 // ---------- Commands ----------
+namespace {
+// The build of `state` when it is the document's latest build, else null.
+doc::BuildResultPtr builtOf(const doc::Document& d, const doc::DocStatePtr& state)
+{
+    return state && d.builtState() == state ? d.build() : nullptr;
+}
+} // namespace
+
 Result<doc::DocStatePtr> AppImpl::execute(DocEntry& entry, const doc::Command& command)
 {
     // A never-saved document starts its journal at its first change, from the state before it.
     if (auto error = ensureJournal(entry)) {
         journalFailed(entry, *error);
     }
+    const doc::DocStatePtr before = entry.od.document->state();
+    const doc::BuildResultPtr beforeBuild = builtOf(*entry.od.document, before);
     auto result = entry.od.document->execute(command);
     if (result) {
         journalExecuted(entry, command, *result);
+        lastGoodStep(entry, before, beforeBuild, true);
     }
     return result;
 }
@@ -510,9 +526,12 @@ Result<doc::DocStatePtr> AppImpl::commit(DocEntry& entry, doc::PreparedCommand p
         journalFailed(entry, *error);
     }
     const doc::Command command = prepared.command;
+    const doc::DocStatePtr before = prepared.before;
+    const doc::BuildResultPtr beforeBuild = builtOf(*entry.od.document, before);
     auto result = entry.od.document->commit(std::move(prepared));
     if (result) {
         journalExecuted(entry, command, *result);
+        lastGoodStep(entry, before, beforeBuild, true);
     }
     return result;
 }
@@ -535,16 +554,21 @@ Status AppImpl::undo(DocEntry& entry, bool redo)
     if (redo ? !d.canRedo() : !d.canUndo()) {
         return fail(ErrorCode::InvalidArgument, redo ? "There is nothing to redo" : "There is nothing to undo");
     }
+    const doc::DocStatePtr before = d.state();
+    const doc::BuildResultPtr beforeBuild = builtOf(d, before);
     Status done = redo ? d.redo() : d.undo();
     if (done) {
-        std::lock_guard<std::mutex> lock(entry.journalMutex);
-        if (entry.od.journal && !entry.journalOff) {
-            const doc::DocStatePtr after = d.state();
-            auto st = redo ? entry.od.journal->appendRedo(after) : entry.od.journal->appendUndo(after);
-            if (!st) {
-                journalFailedLocked(entry, st.error());
+        {
+            std::lock_guard<std::mutex> lock(entry.journalMutex);
+            if (entry.od.journal && !entry.journalOff) {
+                const doc::DocStatePtr after = d.state();
+                auto st = redo ? entry.od.journal->appendRedo(after) : entry.od.journal->appendUndo(after);
+                if (!st) {
+                    journalFailedLocked(entry, st.error());
+                }
             }
         }
+        lastGoodStep(entry, before, beforeBuild, redo);
     }
     return done;
 }

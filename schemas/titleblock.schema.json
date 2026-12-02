@@ -7,7 +7,7 @@
   "required": ["schema", "id", "name", "block"],
   "additionalProperties": false,
   "properties": {
-    "schema": { "const": 1, "description": "Version of this file's format. A larger value means a newer RayCAD wrote it." },
+    "schema": { "enum": [1, 2], "description": "Version of this file's format: 1, or 2 when a cell has an image or wraps (RayCAD writes the lowest that holds the template). A larger value means a newer RayCAD wrote it." },
     "id": { "type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$", "description": "The file's name without .titleblock.json." },
     "name": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Shown in the drawing window's list of templates." },
     "comment": { "type": "string", "maxLength": 2000 },
@@ -115,7 +115,7 @@
       "type": "object",
       "required": ["x", "y", "width", "height"],
       "additionalProperties": false,
-      "description": "A rectangle of the title block (inside it) with a small label at its top left and a field's text, fixed text or the projection symbol.",
+      "description": "A rectangle of the title block (inside it) with a small label at its top left and a field's text, fixed text, the projection symbol or a picture.",
       "properties": {
         "x": { "type": "number", "minimum": 0, "maximum": 2000 },
         "y": { "type": "number", "minimum": 0, "maximum": 2000 },
@@ -129,6 +129,9 @@
         "align": { "enum": ["left", "centre", "right"], "default": "left" },
         "lineWeight": { "enum": ["thin", "thick"], "default": "thin", "description": "thin: 0.25 mm on the THIN layer; thick: 0.7 mm on the BORDER layer." },
         "projectionSymbol": { "type": "boolean", "default": false },
+        "image": { "type": "string", "maxLength": 699052, "contentEncoding": "base64", "pattern": "^[A-Za-z0-9+/]*={0,2}$", "description": "A picture (a logo) instead of text: a PNG or JPEG file of at most 512 KB, base64 encoded (not with field, text or projectionSymbol). Scaled to fit the cell below its label, its aspect kept, aligned as align says." },
+        "wrap": { "type": "boolean", "default": false, "description": "The text breaks over lines within the cell's width, shrinking down to minTextHeight when it would not fit; never outside the cell (not with image or projectionSymbol)." },
+        "minTextHeight": { "type": "number", "minimum": 0.5, "maximum": 50, "description": "With wrap: the least text height (at most textHeight); without it the text does not shrink." },
         "comment": { "type": "string", "maxLength": 2000 }
       }
     }

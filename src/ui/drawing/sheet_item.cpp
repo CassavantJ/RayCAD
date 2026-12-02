@@ -164,12 +164,19 @@ QPointF SheetItem::constrained(const QString& id, QPointF delta) const
     const View* v = s != nullptr ? findView(*s, ViewId{Uuid::fromString(id.toStdString())}) : nullptr;
     if (v == nullptr)
         return delta;
-    // A projected view (and a section through a level cut) keeps its parent's y (moves along x) or x (along y).
+    // A projected view (and a section through a level cut) keeps its parent's y (moves along x) or x (along y); an
+    // auxiliary view slides along its edge's normal.
     switch (alignment(*s, *v)) {
     case AlignAxis::X:
         return QPointF(delta.x(), 0);
     case AlignAxis::Y:
         return QPointF(0, delta.y());
+    case AlignAxis::Along:
+        if (const auto dir = alignDirection(*s, *v)) {
+            const double k = delta.x() * dir->x + delta.y() * dir->y;
+            return QPointF(k * dir->x, k * dir->y);
+        }
+        break;
     case AlignAxis::Free:
         break;
     }
@@ -184,8 +191,8 @@ std::map<ViewId, QPointF> SheetItem::dragOffsets(QPointF delta) const
         return out;
     const ViewId moved{Uuid::fromString(dragView_.toStdString())};
     out[moved] = delta;
-    // The views lined up with a moved view (projected from it, sections through a level cut of it) follow it along
-    // their alignment, and theirs from them.
+    // The views lined up with a moved view (projected from it, sections through a level cut of it, auxiliary views of
+    // it) follow it across their alignment, and theirs from them.
     for (bool changed = true; changed;) {
         changed = false;
         for (const View& v : s->views) {
@@ -195,8 +202,17 @@ std::map<ViewId, QPointF> SheetItem::dragOffsets(QPointF delta) const
             auto parent = out.find(*v.parent);
             if (parent == out.end())
                 continue;
-            const QPointF follow =
-                axis == AlignAxis::X ? QPointF(0, parent->second.y()) : QPointF(parent->second.x(), 0);
+            QPointF follow;
+            if (axis == AlignAxis::X) {
+                follow = QPointF(0, parent->second.y());
+            } else if (axis == AlignAxis::Y) {
+                follow = QPointF(parent->second.x(), 0);
+            } else if (const auto dir = alignDirection(*s, v)) {
+                // Its parent's move less the part along its own direction.
+                const QPointF p = parent->second;
+                const double k = p.x() * dir->x + p.y() * dir->y;
+                follow = QPointF(p.x() - k * dir->x, p.y() - k * dir->y);
+            }
             out[v.id] = follow;
             changed = true;
         }
@@ -265,8 +281,8 @@ void SheetItem::paint(QPainter* p)
                                  v.box.max.y - v.box.min.y))
                     .adjusted(-6, -6, 6, 6);
         }
-        if (!v.error.empty() || v.stale || v.missing) {
-            QPen pen(v.error.empty() ? stale_ : error_, 1.5);
+        if (!v.error.empty() || !v.brokenRef.empty() || v.stale || v.missing) {
+            QPen pen(v.error.empty() && v.brokenRef.empty() ? stale_ : error_, 1.5);
             pen.setStyle(Qt::DashLine);
             p->setPen(pen);
             p->drawRect(r);

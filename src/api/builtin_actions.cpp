@@ -270,10 +270,6 @@ constexpr CommandText kCommandTexts[] = {
      "Drawing"},
     {"drawing.annotation.remove", "Delete Dimensions", "Deletes dimensions and annotations from a drawing", "Drawing"},
     {"drawing.annotation.move", "Move Dimension Text", "Moves the text of a dimension or annotation", "Drawing"},
-    {"drawing.annotation.remember", "Keep Last Dimension Values",
-     "Keeps the value a dimension last measured with it, shown struck through while it is broken; an empty text "
-     "clears it",
-     "Drawing"},
     {"drawing.titleblock.field", "Edit Title Block Field",
      "Sets the text of one title block field of a drawing, or makes it automatic again", "Drawing"},
     {"drawing.titleblock.template", "Set Drawing Title Block Template",
@@ -612,8 +608,8 @@ Status addCommandActions(AppImpl& app)
     const doc::CommandRegistry& commands = app.commandTypes();
     for (const std::string& name : commands.names()) {
         const doc::ICommandHandler* handler = commands.find(name);
-        if (handler == nullptr) {
-            continue;
+        if (handler == nullptr || name == "drawing.annotation.remember") {
+            continue; // the last good values are folded into the step that broke them (last_good.cpp), never a step
         }
         ActionInfo info;
         info.id = name;

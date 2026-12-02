@@ -47,8 +47,10 @@ struct Scale {
 
 // ---------- Views ----------
 // Base: a model view in a named or given orientation. Projected: an orthographic view of a parent from one side,
-// aligned with it. Section and Detail: made from a parent (section line / circle on the parent).
-enum class ViewKind { Base, Projected, Section, Detail };
+// aligned with it. Section and Detail: made from a parent (section line / circle on the parent). Auxiliary: an
+// orthographic view of a parent looking square to an edge of it (an inclined face seen edge on there), so that the
+// face shows at its true size; it lines up with its parent along the edge's normal.
+enum class ViewKind { Base, Projected, Section, Detail, Auxiliary };
 // The orientation of a base view; Custom takes ViewFrame from View::dir/up (e.g. the 3D view's camera).
 enum class Orient { Front, Back, Top, Bottom, Left, Right, Iso, Custom };
 // The side of the parent a projected view looks from.
@@ -59,6 +61,20 @@ struct ViewFrame {
     Vec3 up{0, 0, 1};
     Vec3 right() const; // dir x up
 };
+
+// A break of a view (a broken view): the view's geometry between two lines square to one of its axes is taken out
+// and the part beyond moved up to View::breakGap sheet mm from the rest. X: the lines are at x = from and x = to
+// (upright on the sheet), the view shortened along x; Y: at y = from and y = to. View coordinates (model mm in the
+// view's frame), from < to.
+enum class BreakAxis : std::uint8_t { X, Y };
+struct ViewBreak {
+    BreakAxis axis = BreakAxis::X;
+    double from = 0, to = 0;
+    bool operator==(const ViewBreak&) const = default;
+};
+// How the break lines are drawn: thin lines with a zigzag in the middle (the long-break line of ISO 128 and ASME
+// Y14.2), or plain thin lines.
+enum class BreakStyle : std::uint8_t { Zigzag, Straight };
 
 struct View {
     ViewId id;
@@ -74,8 +90,8 @@ struct View {
     Side side = Side::Right; // Projected: which side of the parent it shows
     // Where the view is: the sheet point the view's anchor lands on (the projection of the centre of the bodies'
     // box). A projected view keeps the parent's y (Left, Right) or x (Top, Bottom) whatever is stored; so does a
-    // section view whose cut is vertical (its parent's y) or horizontal (its parent's x) on the parent (sheet.h
-    // alignment).
+    // section view whose cut is vertical (its parent's y) or horizontal (its parent's x) on the parent; an auxiliary
+    // view stays on the line through its parent square to its edge (sheet.h alignment).
     Vec2 position{};
     // The view's own scale; nullopt: the sheet's (a projected or section view: its parent's).
     std::optional<Scale> scale;
@@ -91,8 +107,25 @@ struct View {
     // Detail: the circle on the parent view (parent view coordinates, model mm).
     Vec2 detailCentre{};
     double detailRadius = 10;
-    // The label under the view (viewCaption): shown or not (nullopt: a section's and a detail's are, other views'
-    // are not), its text (empty: "SECTION A-A", "DETAIL B" or the view's name in capitals), and the scale note under
+    // Auxiliary: the reference edge as last seen on the parent (parent view coordinates, model mm), from edgeA to
+    // edgeB; the frame is made from it (model.cpp auxiliaryFrame). It looks from the side of the edge a quarter turn
+    // counter-clockwise from edgeA->edgeB on the parent (`flip`: the other side), along the edge's normal there; its
+    // up is the parent's view direction or its opposite, so the edge reads left to right. `edgeRef` names the model
+    // edge (a straight one) it was picked from: after a model change the edge is found again and edgeA, edgeB follow
+    // it (ray_api/drawing.h lastGoodAmendment); when it cannot be found the view keeps its last edge (and says so).
+    // nullopt: two points picked on the parent, nothing to follow.
+    Vec2 edgeA{}, edgeB{};
+    std::optional<naming::TopoRef> edgeRef;
+    // Breaks (a broken view; base, projected, section and auxiliary views, canBreak): along x or y, in any order (ones
+    // that overlap act as one). The geometry between a break's lines is taken out and the part beyond moved up to
+    // `breakGap` sheet mm from the rest, the part holding the view's anchor staying where it is. Every line, pick,
+    // dimension, text position and grip of the view goes through the same mapping (sheet.h ViewMap).
+    std::vector<ViewBreak> breaks;
+    BreakStyle breakStyle = BreakStyle::Zigzag;
+    double breakGap = 5; // sheet mm between a break's two lines
+    // The label under the view (viewCaption): shown or not (nullopt: a section's, a detail's and an auxiliary view's
+    // are, other views' are not), its text (empty: "SECTION A-A", "DETAIL B", "VIEW C" or the view's name in
+    // capitals), and the scale note under
     // it when the view's scale is not the sheet's ("SCALE 2:1"; showScale false leaves it out).
     std::optional<bool> showLabel;
     std::string caption;
@@ -272,9 +305,10 @@ struct Annotation {
     MaterialModifier modifier = MaterialModifier::None;
     std::vector<std::string> datums;
     // The text as written (one string per line or value, ResolvedAnnotation::text) the last time it measured, kept for
-    // while it is Broken: drawn then as stale (in parentheses, struck through, after its "?"), never as a value. Set by
-    // drawing.annotation.remember when the drawing view sees it break, cleared when it measures again or is
-    // re-attached; empty: none kept.
+    // while it is Broken: drawn then as stale (in parentheses, struck through, after its "?"), never as a value. Set
+    // (by drawing.annotation.remember, folded into the change that broke it: ray_api/drawing.h lastGoodAmendment) once
+    // the rebuild after a change shows it broke, cleared the same way when it measures again, and by a re-attach;
+    // empty: none kept.
     std::vector<std::string> lastGood;
     std::string extraJson;
 };
@@ -325,6 +359,14 @@ Result<ViewFrame> baseFrame(const View&);
 // The frame of a view looking at a parent from `side` (third and first angle look the same; only where they go
 // differs).
 ViewFrame projectedFrame(const ViewFrame& parent, Side side);
+// The frame of an auxiliary view of a parent: looking square to the edge a->b of the parent (parent view coordinates)
+// from the side a quarter turn counter-clockwise from a->b (`flip`: the other side), within the parent's plane; up
+// the parent's view direction or its opposite, whichever makes the edge read left to right (its right then runs along
+// the edge, at its true length). InvalidArgument when a and b are the same point.
+Result<ViewFrame> auxiliaryFrame(const ViewFrame& parent, Vec2 a, Vec2 b, bool flip);
+// The unit direction on the parent (parent view coordinates) an auxiliary view with edge a->b looks from (the side it
+// sees, square to the edge); {0, 0} when a and b are the same point.
+Vec2 auxiliaryLook(Vec2 a, Vec2 b, bool flip);
 // The side of the parent a projected view looking from `side` is placed on.
 Side placementSide(Side side, ProjectionAngle);
 // The frame of every view of the sheet (a section view: looking along its cut's normal), or the error of the first
@@ -339,12 +381,17 @@ const TitleTemplate& titleTemplateOf(const Drawing&, std::size_t sheetIndex);
 const Annotation* findAnnotation(const Sheet&, const AnnotationId&);
 // "1:2", "2:1", "1:1".
 std::string scaleText(Scale);
-// Whether the view's label is drawn (View::showLabel, else on for section and detail views), and its text
-// (View::caption, else "SECTION A-A", "DETAIL B", or the view's name in capitals).
+// Whether the view's label is drawn (View::showLabel, else on for section, detail and auxiliary views), and its text
+// (View::caption, else "SECTION A-A", "DETAIL B", "VIEW C", or the view's name in capitals).
 bool labelShown(const View&);
 std::string viewCaption(const View&);
-// The first letter no section or detail view of the drawing uses (any sheet), from A to Z without I, O and Q (they
-// read as numbers); then AA, AB, ...
+// Whether a view of this kind carries a letter (View::label): sections, details and auxiliary views.
+bool hasLetter(ViewKind);
+// Whether a view of this kind can be broken (View::breaks): base, projected, section and auxiliary views (not a detail:
+// it is already a piece of its parent).
+bool canBreak(ViewKind);
+// The first letter no section, detail or auxiliary view of the drawing uses (any sheet), from A to Z without I, O and
+// Q (they read as numbers); then AA, AB, ...
 std::string nextViewLetter(const Drawing&);
 
 } // namespace ray::drawing

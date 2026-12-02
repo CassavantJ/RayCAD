@@ -288,7 +288,8 @@ doc::Command titleFieldCommand(const DrawingId& id, const std::string& key, cons
 }
 
 doc::Command titleTemplateCommand(const DrawingId& id, const std::optional<ray::drawing::TitleTemplate>& t,
-                                  const std::optional<ray::drawing::SheetId>& sheet, const std::string& label)
+                                  const std::optional<ray::drawing::SheetId>& sheet, const std::string& label,
+                                  bool keepSheets)
 {
     json::Value args = json::Value::object({{"drawing", drawingIdValue(id)}});
     if (t) {
@@ -299,6 +300,8 @@ doc::Command titleTemplateCommand(const DrawingId& id, const std::optional<ray::
     }
     if (sheet) {
         args.set("sheet", json::Value::string(sheet->value.toString()));
+    } else if (keepSheets) {
+        args.set("keepSheets", json::Value::boolean(true));
     }
     return doc::Command{"drawing.titleblock.template", json::write(args), label};
 }
@@ -445,6 +448,7 @@ Result<SheetGraphics> makeSheet(const doc::DocState& state, const doc::BuildResu
     }
     look.state.annotations = std::move(*resolved);
     look.state.fromDocument = documentFields(state);
+    look.state.brokenRefs = brokenViewReferences(build, *d, sheetIndex);
     return composeSheet(*d, sheetIndex, look.state);
 }
 

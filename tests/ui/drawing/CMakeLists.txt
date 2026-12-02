@@ -31,6 +31,16 @@ ray_test_runtime_path(ray_ui_drawing_pdf_tests QT)
 #                                grip, a view with its sections and details moved to another sheet, the sheet panel's
 #                                controls (a custom sheet turned), the DXF export menu, the title block's template list
 #                                and its "this sheet only" switch, and print (the PDF it would open, no viewer opened)
+#   ray_ui_drawing_views_tests   drawing_views_test.cpp: an auxiliary view placed with the mouse on an inclined edge
+#                                (true size, aligned square to the edge), slid along its normal, following its parent
+#                                and the model; a long bar's front view broken with the break tool, a dimension across
+#                                the break (the model's length), its break line's grip, PDF and DXF exports
+#   ray_ui_drawing_template_tests drawing_template_test.cpp: the title block template editor (cells added, moved and
+#                                resized by mouse, a wrapping field, a logo, undo, saved to a library and used in
+#                                another drawing; the PDF's image object and the DXF's IMAGE), and a metric document
+#                                end to end (its template, ISO style, dimensions in mm, exports)
+#   ray_ui_drawing_review_tests  drawing_review_test.cpp: a drawing dimension's repaired reference confirmed in the
+#                                reference review panel by mouse, then re-picked
 function(ray_drawing_window_test name source)
     add_executable(${name} ${source} drawing_window.h)
     target_link_libraries(${name} PRIVATE ray_ui ray_render ray_api Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
@@ -51,3 +61,8 @@ endfunction()
 ray_drawing_window_test(ray_ui_drawing_tests drawing_view_test.cpp)
 ray_drawing_window_test(ray_ui_drawing_tools_tests drawing_tools_test.cpp)
 ray_drawing_window_test(ray_ui_drawing_sheets_tests drawing_sheets_test.cpp)
+ray_drawing_window_test(ray_ui_drawing_views_tests drawing_views_test.cpp)
+ray_drawing_window_test(ray_ui_drawing_template_tests drawing_template_test.cpp)
+target_link_libraries(ray_ui_drawing_template_tests PRIVATE ray_sketch) # the DXF read back (ray_sketch/dxf_reader.h)
+ray_drawing_window_test(ray_ui_drawing_review_tests drawing_review_test.cpp)
+target_link_libraries(ray_ui_drawing_review_tests PRIVATE ray_kernel ray_naming) # the edge picked, found in the model

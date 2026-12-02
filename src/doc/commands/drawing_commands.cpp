@@ -16,13 +16,19 @@
 //   drawing.annotation.remove  {"drawing", "ids": ["<annotation>"...]}  one or more, from any sheet
 //   drawing.annotation.move    {"drawing", "id", "position": [x, y]}  its text position, sheet mm from its view's
 //                                                                     position
-//   drawing.annotation.remember {"drawing", "values": [{"id", "text": ["..."]}...]}  the last good values kept with
-//                                                                     annotations (Annotation::lastGood; [] clears)
+//   drawing.annotation.remember {"drawings": [{"drawing", "values"?: [{"id", "text": ["..."]}...],
+//                                "views"?: [{"id", "edge": [[x, y], [x, y]]}...]}...]}  the last good values kept with
+//                                annotations of one or more drawings (Annotation::lastGood; [] clears), and the edges
+//                                of auxiliary views as they now are on their parents (View::edgeA, edgeB: they follow
+//                                the model edge they were picked from). The app folds it into the step that changed
+//                                them (Document::amendTop), so it is not an action of its own (ray_api/drawing.h
+//                                lastGoodAmendment).
 // The title block, each a change of the drawing as it is when the command runs (so quick edits of several fields one
 // after another all land):
 //   drawing.titleblock.field     {"drawing", "key", "text"}          a field's text; "" removes it (automatic again)
-//   drawing.titleblock.template  {"drawing", "template": T|null, "sheet"?}  the drawing's template (null: the
-//                                default; the sheets' own are dropped), or with "sheet" that sheet's own (null: none)
+//   drawing.titleblock.template  {"drawing", "template": T|null, "sheet"?, "keepSheets"?}  the drawing's template
+//                                (null: the default; the sheets' own are dropped, unless "keepSheets": true, as the
+//                                template editor's edits keep them), or with "sheet" that sheet's own (null: none)
 //   drawing.revision.add         {"drawing", "revision": {"rev","description","date","approved"}}  after the last
 //   drawing.revision.edit        {"drawing", "index", "revision"}    the members of the row given ({"date": "..."}
 //                                                                    changes the date only)
@@ -388,31 +394,87 @@ Result<DocStatePtr> annotationMove(const DocState& before, std::string_view args
     return e.finish();
 }
 
+// A lower-case UUID other than the nil one, else the nil one.
+Uuid uuidValue(const Value* v)
+{
+    const Uuid u = v != nullptr && v->isString() ? Uuid::fromString(v->asString()) : Uuid{};
+    return u != Uuid{} && u.toString() == v->asString() ? u : Uuid{};
+}
+
 Result<DocStatePtr> annotationRemember(const DocState& before, std::string_view argsJson)
 {
-    RAY_DRW_TRY(args, Args::parse(kAnnRemember, argsJson, {"drawing", "values"}));
+    RAY_DRW_TRY(args, Args::parse(kAnnRemember, argsJson, {"drawings"}));
     Edit e = edit(before);
-    RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
-    RAY_DRW_TRY(v, args->optValue("values"));
-    const Value* values = *v;
-    if (values == nullptr || !values->isArray() || values->asArray().empty()) {
-        return args->error("values", "must be an array of at least one {\"id\", \"text\"}");
+    RAY_DRW_TRY(g, args->optValue("drawings"));
+    const Value* groups = *g;
+    if (groups == nullptr || !groups->isArray() || groups->asArray().empty()) {
+        return args->error("drawings", "must be an array of at least one {\"drawing\", \"values\"}");
     }
-    for (const Value& x : values->asArray()) {
-        const Value* id = x.isObject() ? x.find("id") : nullptr;
-        const Value* text = x.isObject() ? x.find("text") : nullptr;
-        const Uuid u = id != nullptr && id->isString() ? Uuid::fromString(id->asString()) : Uuid{};
-        if (id == nullptr || text == nullptr || !id->isString() || u.toString() != id->asString() || u == Uuid{} ||
-            x.asObject().size() != 2) {
-            return args->error("values", "must be an array of {\"id\": \"<annotation>\", \"text\": [\"...\"]}");
+    std::set<Uuid> drawings;
+    for (const Value& group : groups->asArray()) {
+        const Value* drawingId = group.isObject() ? group.find("drawing") : nullptr;
+        const Value* values = group.isObject() ? group.find("values") : nullptr;
+        const Value* views = group.isObject() ? group.find("views") : nullptr;
+        const Uuid du = uuidValue(drawingId);
+        const std::size_t members = 1 + (values != nullptr ? 1 : 0) + (views != nullptr ? 1 : 0);
+        if (du == Uuid{} || group.asObject().size() != members || (values == nullptr && views == nullptr) ||
+            (values != nullptr && (!values->isArray() || values->asArray().empty())) ||
+            (views != nullptr && (!views->isArray() || views->asArray().empty()))) {
+            return args->error("drawings", "must be an array of {\"drawing\": \"<drawing>\", \"values\": [{\"id\", "
+                                           "\"text\"}...], \"views\": [{\"id\", \"edge\"}...]}, at least one value "
+                                           "or view each");
         }
-        std::size_t index = 0;
-        Sheet* sheet = sheetOfAnnotation(**d, AnnotationId{u}, &index);
-        if (sheet == nullptr) {
-            return args->error("values", "names no annotation of the drawing (" + u.toString() + ")");
+        if (!drawings.insert(du).second) {
+            return args->error("drawings", "names the drawing " + du.toString() + " twice");
         }
-        RAY_DRW_TRY(lines, drawingjson::readLastGood(*text, args->command() + " text", true));
-        sheet->annotations[index].lastGood = std::move(*lines);
+        Drawing* d = findDrawing(*e.set, DrawingId{du});
+        if (d == nullptr) {
+            return args->error("drawings", "names no drawing of this document (" + du.toString() + ")");
+        }
+        // An auxiliary view's edge as it now is on its parent (it follows the model edge it was picked from).
+        for (const Value& x : views != nullptr ? views->asArray() : Value::Array{}) {
+            const Value* id = x.isObject() ? x.find("id") : nullptr;
+            const Value* edge = x.isObject() ? x.find("edge") : nullptr;
+            const Uuid u = uuidValue(id);
+            const auto point = [](const Value& p) {
+                return p.isArray() && p.asArray().size() == 2 && p.asArray()[0].isNumber() &&
+                       p.asArray()[1].isNumber() && std::isfinite(p.asArray()[0].asNumber()) &&
+                       std::isfinite(p.asArray()[1].asNumber());
+            };
+            if (u == Uuid{} || edge == nullptr || x.asObject().size() != 2 || !edge->isArray() ||
+                edge->asArray().size() != 2 || !point(edge->asArray()[0]) || !point(edge->asArray()[1])) {
+                return args->error("drawings",
+                                   "views must be an array of {\"id\": \"<view>\", \"edge\": [[x, y], [x, y]]}");
+            }
+            std::size_t index = 0;
+            Sheet* sheet = sheetOf(*d, ViewId{u}, &index);
+            if (sheet == nullptr || sheet->views[index].kind != ViewKind::Auxiliary) {
+                return args->error("drawings", "names no auxiliary view of the drawing (" + u.toString() + ")");
+            }
+            const Vec2 a{edge->asArray()[0].asArray()[0].asNumber(), edge->asArray()[0].asArray()[1].asNumber()};
+            const Vec2 b{edge->asArray()[1].asArray()[0].asNumber(), edge->asArray()[1].asArray()[1].asNumber()};
+            if (std::hypot(b.x - a.x, b.y - a.y) < 1e-6) {
+                return args->error("drawings", "an auxiliary view's edge must have two different ends");
+            }
+            sheet->views[index].edgeA = a;
+            sheet->views[index].edgeB = b;
+        }
+        for (const Value& x : values != nullptr ? values->asArray() : Value::Array{}) {
+            const Value* id = x.isObject() ? x.find("id") : nullptr;
+            const Value* text = x.isObject() ? x.find("text") : nullptr;
+            const Uuid u = uuidValue(id);
+            if (u == Uuid{} || text == nullptr || x.asObject().size() != 2) {
+                return args->error("drawings",
+                                   "values must be an array of {\"id\": \"<annotation>\", \"text\": [\"...\"]}");
+            }
+            std::size_t index = 0;
+            Sheet* sheet = sheetOfAnnotation(*d, AnnotationId{u}, &index);
+            if (sheet == nullptr) {
+                return args->error("drawings", "names no annotation of the drawing (" + u.toString() + ")");
+            }
+            RAY_DRW_TRY(lines, drawingjson::readLastGood(*text, args->command() + " text", true));
+            sheet->annotations[index].lastGood = std::move(*lines);
+        }
     }
     return e.finish();
 }
@@ -450,21 +512,54 @@ Result<DocStatePtr> titleField(const DocState& before, std::string_view argsJson
     return e.finish();
 }
 
+// A template's pictures share their bytes with the same pictures of the drawing's templates before (an edit of a
+// template with a logo keeps one copy of it, not one per undo step).
+void sharePictures(TitleTemplate& t, const Drawing& before)
+{
+    std::vector<const RasterImage*> known;
+    const auto collect = [&](const std::optional<TitleTemplate>& from) {
+        if (from) {
+            for (const TitleCell& c : from->cells) {
+                if (!c.image.empty()) {
+                    known.push_back(&c.image);
+                }
+            }
+        }
+    };
+    collect(before.titleBlock);
+    for (const Sheet& s : before.sheets) {
+        collect(s.titleBlock);
+    }
+    for (TitleCell& c : t.cells) {
+        for (const RasterImage* k : known) {
+            if (!c.image.empty() && c.image == *k) {
+                c.image.bytes = k->bytes;
+                break;
+            }
+        }
+    }
+}
+
 Result<DocStatePtr> titleTemplate(const DocState& before, std::string_view argsJson)
 {
-    RAY_DRW_TRY(args, Args::parse(kTitleTemplate, argsJson, {"drawing", "sheet", "template"}));
+    RAY_DRW_TRY(args, Args::parse(kTitleTemplate, argsJson, {"drawing", "keepSheets", "sheet", "template"}));
     Edit e = edit(before);
     RAY_DRW_TRY(d, existing(*args, *e.set, "drawing"));
     if (!args->has("template")) {
         return args->error("template", "is missing (a template, or null for the default)");
     }
     RAY_DRW_TRY(v, args->optValue("template"));
+    RAY_DRW_TRY(keepSheets, args->optBool("keepSheets"));
     std::optional<TitleTemplate> t;
     if (!(*v)->isNull()) {
         RAY_DRW_TRY(read, drawingjson::readTitleBlock(**v, args->command() + " template", true));
         t = std::move(*read);
+        sharePictures(*t, **d);
     }
     if (args->has("sheet")) {
+        if (keepSheets->has_value()) {
+            return args->error("keepSheets", "is for the drawing's template, not a sheet's own");
+        }
         RAY_DRW_TRY(sheetId, args->id("sheet"));
         Sheet* sheet = nullptr;
         for (Sheet& s : (*d)->sheets) {
@@ -478,10 +573,13 @@ Result<DocStatePtr> titleTemplate(const DocState& before, std::string_view argsJ
         sheet->titleBlock = std::move(t);
         return e.finish();
     }
-    // The whole drawing: the default is not stored, and no sheet keeps one of its own.
+    // The whole drawing: the default is not stored, and no sheet keeps one of its own (unless "keepSheets": an edit of
+    // the drawing's template leaves the sheets that have their own as they are).
     (*d)->titleBlock = t && *t == defaultTitleTemplate() ? std::nullopt : std::move(t);
-    for (Sheet& s : (*d)->sheets) {
-        s.titleBlock.reset();
+    if (!keepSheets->value_or(false)) {
+        for (Sheet& s : (*d)->sheets) {
+            s.titleBlock.reset();
+        }
     }
     return e.finish();
 }
@@ -601,11 +699,17 @@ std::vector<std::unique_ptr<ICommandHandler>> makeDrawingCommandHandlers()
         &annotationMove));
     out.push_back(std::make_unique<DrawingCommand>(
         kAnnRemember,
-        schema(R"("drawing","values")",
-               R"("drawing":)" + uuid +
+        schema(R"("drawings")",
+               R"("drawings":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,)"
+               R"("required":["drawing"],"properties":{"drawing":)" +
+                   uuid +
                    R"(,"values":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,)"
                    R"("required":["id","text"],"properties":{"id":)" +
-                   uuid + R"(,"text":{"type":"array","maxItems":64,"items":{"type":"string"}}}}})"),
+                   uuid +
+                   R"(,"text":{"type":"array","maxItems":64,"items":{"type":"string"}}}}})"
+                   R"(,"views":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,)"
+                   R"("required":["id","edge"],"properties":{"id":)" +
+                   uuid + R"(,"edge":{"type":"array","minItems":2,"maxItems":2,"items":)" + point + "}}}}}}}"),
         &annotationRemember));
     const std::string text = R"({"type":"string"})";
     const std::string index = R"({"type":"integer","minimum":0})";
@@ -618,6 +722,7 @@ std::vector<std::unique_ptr<ICommandHandler>> makeDrawingCommandHandlers()
         schema(
             R"("drawing","template")",
             R"("drawing":)" + uuid + R"(,"sheet":)" + uuid +
+                R"x(,"keepSheets":{"type":"boolean","description":"The drawing's template changed without dropping the sheets' own"})x"
                 R"x(,"template":{"type":["object","null"],"description":"A title block template (ray_drawing/titleblock.h), null for the default"})x"),
         &titleTemplate));
     out.push_back(std::make_unique<DrawingCommand>(

@@ -928,6 +928,44 @@ void walkFeatures(Window& w, const Check& check)
         kTimeoutMs));
     QTest::qWait(300);
     check(w, "drawing: title block");
+    // The template editor over the sheet: its canvas, a cell selected (its properties, a wrapping text cell's least
+    // height among them), the block, zones, revision table and notes, saving.
+    QMetaObject::invokeMethod(w.find(QStringLiteral("drawingTitleEditTemplate")), "click");
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            QQuickItem* e = w.find(QStringLiteral("drawingTemplateEditor"));
+            return e != nullptr && e->isVisible() && w.find(QStringLiteral("drawingTemplateCanvas"))->width() > 0;
+        },
+        5000));
+    {
+        QQuickItem* editor = w.find(QStringLiteral("drawingTemplateEditor"));
+        // The first cell with a field: wrapping on, so every one of a text cell's controls shows.
+        const QVariantList cells = drawings->templateEdit().value(QStringLiteral("cells")).toList();
+        int textCell = -1;
+        for (int i = 0; i < cells.size() && textCell < 0; ++i) {
+            if (cells[i].toMap().value(QStringLiteral("content")).toString() == QStringLiteral("field"))
+                textCell = i;
+        }
+        REQUIRE(textCell >= 0);
+        REQUIRE(drawings->setTemplateCell(textCell, QStringLiteral("wrap"), true));
+        REQUIRE(QTest::qWaitFor(
+            [&] {
+                return drawings->templateEdit()
+                    .value(QStringLiteral("cells"))
+                    .toList()
+                    .value(textCell)
+                    .toMap()
+                    .value(QStringLiteral("wrap"))
+                    .toBool();
+            },
+            kTimeoutMs));
+        editor->setProperty("selected", textCell);
+    }
+    REQUIRE(QTest::qWaitFor([&] { return w.find(QStringLiteral("drawingTemplateCellMinHeight")) != nullptr; }, 5000));
+    QTest::qWait(300);
+    check(w, "drawing: title block template editor");
+    QMetaObject::invokeMethod(w.find(QStringLiteral("drawingTemplateDone")), "click");
+    REQUIRE(QTest::qWaitFor([&] { return !w.find(QStringLiteral("drawingTemplateEditor"))->isVisible(); }, 5000));
     QMetaObject::invokeMethod(w.find(QStringLiteral("drawingTitleClose")), "click");
     REQUIRE(w.run("drawings.tool.section"));
     REQUIRE(QTest::qWaitFor([&] { return drawings->tool() == QStringLiteral("section"); }, 5000));
@@ -958,6 +996,69 @@ void walkFeatures(Window& w, const Check& check)
         kTimeoutMs));
     QTest::qWait(300);
     check(w, "drawing: a section view selected");
+    // An auxiliary view of the front view, square to a slanted line through two points of it.
+    REQUIRE(w.run("drawings.tool.auxiliary"));
+    REQUIRE(QTest::qWaitFor([&] { return drawings->tool() == QStringLiteral("auxiliary"); }, 5000));
+    {
+        const drawing::PlacedView front = drawings->graphics()->views.front();
+        const auto at = [&](double fx, double fy) {
+            return QPointF(front.box.min.x + fx * (front.box.max.x - front.box.min.x),
+                           front.box.min.y + fy * (front.box.max.y - front.box.min.y));
+        };
+        const auto toolClick = [&](QPointF p) {
+            drawings->toolClick(p.x(), p.y(), 0.01);
+            REQUIRE(QTest::qWaitFor([&] { return !drawings->toolBusy(); }, kTimeoutMs));
+        };
+        const QPointF a = at(0.2, 0.3), b = at(0.8, 0.7);
+        toolClick(at(0.5, 0.5)); // the front view
+        toolClick(a);            // two points along the edge
+        toolClick(b);
+        QTest::qWait(300);
+        check(w, "drawing: auxiliary view tool");
+        const double l = std::hypot(b.x() - a.x(), b.y() - a.y());
+        const QPointF normal(-(b.y() - a.y()) / l, (b.x() - a.x()) / l);
+        toolClick(at(0.5, 0.5) + normal * 50); // beside it, square to the line
+    }
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            return drawings->views().size() == 6 && drawings->staleCount() == 0 && !drawings->busy() &&
+                   drawings->selected().value(QStringLiteral("kind")).toString() == QStringLiteral("auxiliary");
+        },
+        kTimeoutMs));
+    QTest::qWait(300);
+    check(w, "drawing: an auxiliary view selected");
+    // A break of the front view: the tool (nothing selected, so its first click picks the view), then the view
+    // selected with its break's fields.
+    drawings->clearSelection();
+    REQUIRE(w.run("drawings.tool.break"));
+    REQUIRE(QTest::qWaitFor([&] { return drawings->tool() == QStringLiteral("break"); }, 5000));
+    const QString frontId = drawings->views().front().toMap().value(QStringLiteral("id")).toString();
+    {
+        const drawing::PlacedView front = drawings->graphics()->views.front();
+        const auto at = [&](double fx, double fy) {
+            return QPointF(front.box.min.x + fx * (front.box.max.x - front.box.min.x),
+                           front.box.min.y + fy * (front.box.max.y - front.box.min.y));
+        };
+        const auto toolClick = [&](QPointF p) {
+            drawings->toolClick(p.x(), p.y(), 0.01);
+            REQUIRE(QTest::qWaitFor([&] { return !drawings->toolBusy(); }, kTimeoutMs));
+        };
+        toolClick(at(0.5, 0.5)); // the front view
+        toolClick(at(0.3, 0.5)); // the first break line
+        QTest::qWait(300);
+        check(w, "drawing: break tool");
+        toolClick(at(0.7, 0.5)); // the second
+    }
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            drawings->setSelectedView(frontId);
+            return drawings->tool().isEmpty() && drawings->staleCount() == 0 && !drawings->busy() &&
+                   drawings->selected().value(QStringLiteral("breaks")).toList().size() == 1 &&
+                   w.find(QStringLiteral("drawingViewBreakFrom.0")) != nullptr;
+        },
+        kTimeoutMs));
+    QTest::qWait(300);
+    check(w, "drawing: a broken view selected");
     drawings->close();
 }
 

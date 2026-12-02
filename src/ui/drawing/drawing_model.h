@@ -28,10 +28,13 @@
 //              Selected annotations are edited (editAnnotation), moved (moveAnnotation), re-attached (reattach: their
 //              references picked again) and deleted, one undo step each, named "Add Dimension 40", "Edit Note", ...
 //              The drawing's dimension style (dimStyle) is edited through drawing.set.
-//   Views      (drawing_views.cpp) the section and detail view tools (startTool "section", "detail"; drawings.tool.*):
-//              the view to work on, a section's cutting line (snapped, horizontal or vertical unless freed) or a
-//              detail's circle, then where it goes; grips on the parent edit them; the views' names, letters, labels
-//              and scale notes. Sheets: tabs, added, renamed, deleted, reordered, sized (standard or custom, landscape
+//   Views      (drawing_views.cpp) the section, detail and auxiliary view tools (startTool "section", "detail",
+//              "auxiliary"; drawings.tool.*): the view to work on, a section's cutting line (snapped, horizontal or
+//              vertical unless freed), a detail's circle or an auxiliary view's edge (a straight edge of the part, or
+//              two points), then where it goes; grips on the parent edit them; the views' names, letters, labels and
+//              scale notes. Broken views: the break tool (startTool "break": the view, then its two break lines,
+//              upright or level as toolOptions' breakAxis says), the break lines' grips, the panel's breaks, their
+//              style and gap. Sheets: tabs, added, renamed, deleted, reordered, sized (standard or custom, landscape
 //              or portrait); the sheet shown follows its id through undo and redo.
 //   Title      (drawing_titleblock.cpp) the title block's fields (titleFields: the template's, each with its own text
 //   or
@@ -42,7 +45,7 @@
 //   Close      the view closes with the drawing (an undo of its creation, a deleted drawing) and with the document.
 //   Exports    PDF (every sheet, one page each, sheet_painter.h) and DXF (the sheet shown, or every sheet to its own
 //              file "<name>-Sheet1.dxf", ..., drawing::exportSheetDxf, in the drawing's units, its dimensions as
-//              DIMENSION entities or exploded: dxfDimensionEntities), written on a worker by
+//              exploded (the default) or DIMENSION entities: dxfDimensionEntities), written on a worker by
 //              api::drawing::makeSheet, which makes any view that is out
 //              of date first: an export never holds older lines than the model. While the model is still rebuilding
 //              an export is refused and says so. The result shows in the shell's message banner.
@@ -105,13 +108,16 @@ class DrawingModel : public QObject {
     Q_PROPERTY(QString sheetScale READ sheetScale NOTIFY drawingChanged) // "1:2"
     Q_PROPERTY(QStringList scaleChoices READ scaleChoices CONSTANT)
     Q_PROPERTY(QString projection READ projection NOTIFY drawingChanged) // "third" | "first"
-    // [{id, name, kind ("base", "projected", "section", "detail"), scale ("1:2"), ownScale, defaultScale (the scale
-    // it takes without its own: the sheet's, its parent's, or twice its parent's for a detail), x, y, width, height
-    // (the box in sheet mm, width 0 before it has lines), posX, posY, stale, missing, error, showHidden, showTangent,
-    // showCentreLines, parent ("" none), axis ("free", "x": moves along x only, "y": along y only), letter (a section's
-    // or detail's), showLabel, caption (its own text, "" the default), defaultCaption, showScale, scaleDiffers, flip
-    // (a section), radius (a detail's circle, drawing units), canMove (a base view: it can go to another sheet with
-    // the views made from it)}]
+    // [{id, name, kind ("base", "projected", "section", "detail", "auxiliary"), scale ("1:2"), ownScale, defaultScale
+    // (the scale it takes without its own: the sheet's, its parent's, or twice its parent's for a detail), x, y,
+    // width, height (the box in sheet mm, width 0 before it has lines), posX, posY, stale, missing, error, brokenRef
+    // (an auxiliary view whose edge cannot be found in the model: why; "" none), showHidden, showTangent,
+    // showCentreLines, parent ("" none), axis ("free", "x": moves along x only, "y": along y only, "along": along its
+    // edge's normal), letter (a section's, detail's or auxiliary view's), showLabel, caption (its own text, "" the
+    // default), defaultCaption, showScale, scaleDiffers, flip (a section, an auxiliary view), radius (a detail's
+    // circle, drawing units), canMove (a base view: it can go to another sheet with the views made from it), canBreak
+    // (it can be broken), breaks ([{axis ("x" | "y"), from, to}], view coordinates in drawing units), breakStyle
+    // ("zigzag" | "straight"), breakGap (sheet mm)}]
     Q_PROPERTY(QVariantList views READ views NOTIFY sheetChanged)
     Q_PROPERTY(QString selectedView READ selectedView WRITE setSelectedView NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectionChanged) // the selected view's entry of `views`, {}
@@ -119,8 +125,9 @@ class DrawingModel : public QObject {
     Q_PROPERTY(int staleCount READ staleCount NOTIFY progressChanged) // views shown from older lines or none yet
     Q_PROPERTY(QString statusText READ statusText NOTIFY progressChanged)
     Q_PROPERTY(bool exporting READ exporting NOTIFY exportingChanged)
-    // DXF exports write dimensions as DXF DIMENSION entities (true, the default) or exploded into lines, arrowheads and
-    // text (false): drawing::DxfOptions. Kept for the session; the DXF button's menu sets it.
+    // DXF exports write dimensions exploded into lines, arrowheads and text (false, the default: what a shop sends out)
+    // or as DXF DIMENSION entities (true; not yet checked in other CAD programs): drawing::DxfOptions. Kept for the
+    // session; the DXF button's menu sets it.
     Q_PROPERTY(
         bool dxfDimensionEntities READ dxfDimensionEntities WRITE setDxfDimensionEntities NOTIFY dxfOptionsChanged)
     // The view lists the drawings to open (drawings.open with more than one); cancelChoose() or openDrawing() ends it.
@@ -152,8 +159,10 @@ class DrawingModel : public QObject {
     Q_PROPERTY(QString toolPrompt READ toolPrompt NOTIFY toolChanged)
     Q_PROPERTY(bool toolCanFinish READ toolCanFinish NOTIFY toolChanged)
     Q_PROPERTY(bool toolTyping READ toolTyping NOTIFY toolChanged)
-    // The section and detail view tools: 0 picking the view, 1 the first point, 2 the second (the radius), 3 where
-    // the view goes; canFlip: Shift+F (flip()) turns the section being placed, or the selected one, round.
+    // The section, detail, auxiliary view and break tools: 0 picking the view, 1 the first point (an auxiliary view:
+    // its edge, or the first of two points; a break: its first line), 2 the second (the radius; a break's second line),
+    // 3 where the view goes; canFlip: Shift+F (flip()) turns the section or auxiliary view being placed, or the
+    // selected one, round.
     Q_PROPERTY(int toolStage READ toolStage NOTIFY toolChanged)
     Q_PROPERTY(bool canFlip READ canFlip NOTIFY toolChanged)
     Q_PROPERTY(QVariantMap toolOptions READ toolOptions NOTIFY toolOptionsChanged)
@@ -170,7 +179,7 @@ class DrawingModel : public QObject {
     // The revision rows, oldest first: [{index, rev, description, date, approved}].
     Q_PROPERTY(QVariantList revisions READ revisions NOTIFY drawingChanged)
     // The sheet's template: {id, name, sheetOwn (the sheet has one of its own), hasRevisions (the template has a
-    // revision table)}.
+    // revision table), modified (edited: not the same as the listed template of its id)}.
     Q_PROPERTY(QVariantMap titleTemplate READ titleTemplate NOTIFY drawingChanged)
     // The templates to choose from: RayCAD's own and every library's titleblocks/*.titleblock.json (a later library
     // replaces an earlier one's of the same id): [{key, id, name, library, path, error ("" when it can be used)}].
@@ -181,6 +190,21 @@ class DrawingModel : public QObject {
     // Why the last template chosen could not be used ("" when it could).
     Q_PROPERTY(QString titleTemplateError READ titleTemplateError NOTIFY titleTemplatesChanged)
     Q_PROPERTY(bool titleTemplatesLoading READ titleTemplatesLoading NOTIFY titleTemplatesChanged)
+    // ---- the template editor (drawing_template_edit.cpp) ----
+    // The sheet's template as the editor shows it: {id, name, sheetOwn, width, height (the block, mm), origin {x, y}
+    // (the block's lower-left corner on the sheet), region {x, y, width, height} (the sheet mm the canvas shows: the
+    // block with the notes block and a revision table above it), sheetWidth, sheetHeight, margins {left, bottom,
+    // right, top}, zones {on, size, textHeight, from ("topLeft" | "bottomRight")}, revisions {on, anchor ("aboveTitle"
+    // | "topRight"), title, rowHeight, textHeight, maxRows, showEmpty}, notes {on, x, y, width, textHeight,
+    // lineSpacing, frame}, cells [{index, title (its label, field or text: how the panel names it), x, y, width,
+    // height, label, labelHeight, content ("field" | "text" | "symbol" | "image" | "none"), field, text, textHeight,
+    // align ("left" | "centre" | "right"), thick, wrap, minTextHeight (0: none), image (its size: "40 x 20 px, 2 KB",
+    // "" none)}]}; {} without a drawing.
+    Q_PROPERTY(QVariantMap templateEdit READ templateEdit NOTIFY drawingChanged)
+    // The fields a cell can show: [{key, label}] (the drawing's known fields, in the panel's order).
+    Q_PROPERTY(QVariantList templateFieldChoices READ templateFieldChoices CONSTANT)
+    // Why the last template edit was refused ("" when it was not): the strict reader's words.
+    Q_PROPERTY(QString templateError READ templateError NOTIFY templateErrorChanged)
 
 public:
     DrawingModel(AppContext* context, Session* session, QObject* parent = nullptr);
@@ -249,6 +273,15 @@ public:
     // sheet point (kept horizontal or vertical unless `free`), a detail circle's centre to one, its radius through
     // one.
     Q_INVOKABLE bool moveCutEnd(const QString& id, int end, double x, double y, bool free);
+    // A broken view's breaks (drawing_views.cpp): one added ("x": the view shortened along x, between upright lines;
+    // "y": along y) from `from` to `to` (view coordinates in the drawing's units), one changed, one deleted; the break
+    // lines' style ("zigzag" | "straight") and the gap between them (sheet mm). One undo step each, named after the
+    // view ("Add Break to Front").
+    Q_INVOKABLE bool addBreak(const QString& id, const QString& axis, double from, double to);
+    Q_INVOKABLE bool setBreak(const QString& id, int index, double from, double to);
+    Q_INVOKABLE bool removeBreak(const QString& id, int index);
+    Q_INVOKABLE bool setBreakStyle(const QString& id, const QString& style);
+    Q_INVOKABLE bool setBreakGap(const QString& id, double mm);
     Q_INVOKABLE bool moveDetailCircle(const QString& id, double x, double y);
     Q_INVOKABLE bool resizeDetailCircle(const QString& id, double x, double y);
     // Sheets: added after the last (the current sheet's size, scale and projection) and shown; renamed; deleted with
@@ -351,6 +384,43 @@ public:
     // a row of the revision table, {} for nothing.
     Q_INVOKABLE QVariantMap titleCellAt(double x, double y) const;
 
+    // ---- the template editor (drawing_template_edit.cpp) ----
+    // Each edit changes the sheet's template (its own, else the drawing's, the sheets' own kept) through
+    // drawing.titleblock.template: one undo step named after what changed ("Move Template Cell Title", "Edit Template
+    // Cell Title: Wrap", "Edit Template: Block Width"). The template is checked as strictly as a file first: a
+    // refused edit changes nothing and says why (templateError). Edits made quickly one after another each build on
+    // the one before, also while it is still on its way. Cell coordinates are mm from the block's lower-left corner.
+    // A cell added where there is room (30 x 10 mm, else at the corner); its index, -1 when it could not be.
+    Q_INVOKABLE int addTemplateCell();
+    Q_INVOKABLE bool removeTemplateCell(int index);
+    // A cell moved or resized (kept in the block, at least 2 mm and room for its label).
+    Q_INVOKABLE bool setTemplateCellRect(int index, double x, double y, double width, double height);
+    // Where a cell being dragged goes: `edges` "move" (the whole cell) or the edges being dragged ("l", "r", "b", "t",
+    // any of them: "lb", "rt", ...). Each moving edge snaps to another cell's edge or the block's within `tolerance`
+    // mm, else to the 1 mm grid; the cell stays in the block. {x, y, width, height}.
+    Q_INVOKABLE QVariantMap snapTemplateRect(int index, double x, double y, double width, double height,
+                                             const QString& edges, double tolerance) const;
+    // The cell at block point (x, y), the smallest; -1 none.
+    Q_INVOKABLE int templateCellAt(double x, double y) const;
+    // One property of a cell: label, labelHeight, content ("field" | "text" | "symbol" | "none"; a picture comes
+    // with setTemplateCellImage), field, text, textHeight, align, thick, wrap, minTextHeight, clearImage.
+    Q_INVOKABLE bool setTemplateCell(int index, const QString& key, const QVariant& value);
+    // The block and the rest: width, height, margins.left|bottom|right|top, zones.on|size|textHeight|from,
+    // revisions.on|anchor|title|rowHeight|textHeight|maxRows|showEmpty,
+    // notes.on|x|y|width|textHeight|lineSpacing|frame.
+    Q_INVOKABLE bool setTemplateValue(const QString& key, const QVariant& value);
+    // A cell's picture from a PNG or JPEG file (at most 512 KB; it must decode): the cell shows it instead of text.
+    Q_INVOKABLE bool setTemplateCellImage(int index, const QVariant& pathOrUrl);
+    // Asks the view for a picture file for the cell (templateImageRequested: the view's file dialog).
+    Q_INVOKABLE void chooseTemplateCellImage(int index);
+    Q_INVOKABLE void clearTemplateError();
+    QVariantMap templateEdit() const;
+    QVariantList templateFieldChoices() const;
+    QString templateError() const { return templateError_; }
+    // The sheet's title block alone (no views, no annotations) composed with the template as it is now: what the
+    // editor's canvas draws.
+    std::shared_ptr<const drawing::SheetGraphics> templateGraphics() const;
+
     // ---- C++ (the sheet item, tests) ----
     std::shared_ptr<const drawing::SheetGraphics> graphics() const { return graphics_; }
     const drawing::Drawing* drawing() const; // in the document's current state
@@ -376,10 +446,19 @@ public:
     // what dragging one to a sheet point makes (the sheet item draws it while dragging), and the edit on release (one
     // undo step: a dimension line's new Annotation::lineOffset, its text riding on it).
     struct Grip {
-        enum class Kind : std::uint8_t { CutA, CutB, DetailCentre, DetailRim, DimLine } kind = Kind::CutA;
+        enum class Kind : std::uint8_t {
+            CutA,
+            CutB,
+            DetailCentre,
+            DetailRim,
+            DimLine,
+            BreakFrom, // a broken view's break line (View::breaks[index].from or .to)
+            BreakTo
+        } kind = Kind::CutA;
         drawing::ViewId view;
         Vec2 at{};
         std::optional<drawing::AnnotationId> annotation; // DimLine
+        int index = -1;                                  // BreakFrom, BreakTo: which break
     };
     struct GripShape {
         bool circle = false;
@@ -414,6 +493,9 @@ signals:
     // none).
     void titleEditRequested(const QString& field, int revision);
     void titleTemplatesChanged();
+    void templateErrorChanged();
+    // chooseTemplateCellImage: the view opens a file dialog for a PNG or JPEG and gives it to setTemplateCellImage.
+    void templateImageRequested(int index, const QUrl& folder);
 
 private:
     // What a refresh made on a worker: the sheet, what it was made from (the snapshot picks and previews use), and
@@ -462,6 +544,7 @@ private:
         Vec2 a{}, b{};
         double radius = 0;
         bool flipped = false;
+        std::optional<naming::TopoRef> edgeRef; // an auxiliary view: the model edge picked (a and b its ends)
     };
     struct PendingClick {
         Vec2 at{};
@@ -479,7 +562,9 @@ private:
     void refresh();
     void applyRefresh(std::shared_ptr<const Refreshed> r);
     void cancelJobs();
-    bool runEdit(const std::string& action, const std::string& argsJson, const QString& label = QString());
+    // `done`, when given, hears whether the action ran (on the UI thread).
+    bool runEdit(const std::string& action, const std::string& argsJson, const QString& label = QString(),
+                 std::function<void(bool)> done = {});
     bool setDrawing(const drawing::Drawing& d, const QString& label);
     QString viewName(const QString& id) const;
     // drawing_annotate.cpp
@@ -502,11 +587,6 @@ private:
     const drawing::Annotation* findAnnotationById(const QString& id) const;
     QString annotationTitle(const drawing::Annotation& a, const std::string& text) const;
     void updateAnnotationState();
-    // After a refresh: the text of every annotation that measured is noted; one that measured in the last sheet and
-    // is broken now keeps that text in the document (drawing.annotation.remember, one undo step), and one that
-    // measures while it keeps an old one has it cleared, when the change came from a new step (not undo or redo)
-    // and the build is of the state shown.
-    void keepLastValues(const Refreshed& r);
     // The selected linear dimension's line grip (drawing_annotate.cpp), what dragging it shows, and the edit.
     std::optional<Grip> dimLineGrip() const;
     std::optional<GripShape> dimLinePreview(const Grip& grip, Vec2 at) const;
@@ -518,6 +598,8 @@ private:
     // drawing_views.cpp
     bool isViewTool() const;
     bool startViewTool(const QString& name);
+    void defaultBreakAxis();                  // the break tool's axis: across the view's longer side
+    drawing::BreakAxis toolBreakAxis() const; // toolOptions' "breakAxis"
     QString viewToolPrompt() const;
     void viewToolHover(Vec2 at, double toleranceMm);
     void applyViewClick(const PendingClick& click);
@@ -568,7 +650,7 @@ private:
     std::uint64_t viewSerial_ = 0;
 
     bool exporting_ = false;
-    bool dxfDimensionEntities_ = true;
+    bool dxfDimensionEntities_ = false;
     bool choosing_ = false;
     JobHandle<QString> exportJob_;
     QString lastExportFolder_;
@@ -593,10 +675,6 @@ private:
     // A dragged annotation's preview stays until the sheet shows it moved there (or a moment passes).
     std::optional<std::pair<drawing::AnnotationId, Vec2>> pendingMove_;
     int commitsPending_ = 0;
-    // The text each annotation showed when it last measured (keepLastValues), and the state a keep step was asked
-    // for (not asked twice).
-    std::map<drawing::AnnotationId, std::vector<std::string>> lastOk_;
-    doc::DocStatePtr keptFor_;
 
     // The title block's templates (drawing_titleblock.cpp).
     struct TemplateEntry {
@@ -610,6 +688,17 @@ private:
     bool templatesLoading_ = false;
     JobHandle<std::vector<TemplateEntry>> templatesJob_;
     std::uint64_t templatesSerial_ = 0;
+
+    // The template editor (drawing_template_edit.cpp): an edit of the sheet's template (`change` returns false for
+    // no change), checked and run as one undo step named `label`. Edits on their way: the template the last one sent
+    // (the next builds on it) and how many there are.
+    bool editTemplate(const std::function<bool(drawing::TitleTemplate&)>& change, const QString& label);
+    const drawing::TitleTemplate* editedTemplate() const; // the one the next edit builds on (null: no drawing)
+    QString templateCellTitle(const drawing::TitleTemplate& t, std::size_t index) const;
+    void setTemplateError(const QString& text);
+    QString templateError_;
+    std::optional<drawing::TitleTemplate> templateSent_;
+    int templateEditsPending_ = 0;
 };
 
 } // namespace ray::ui

@@ -233,7 +233,7 @@ TEST_CASE("A template file is checked strictly and the error says what is wrong"
               .find("zones: 'size' must be a number from 10 to 1000") != std::string::npos);
     CHECK(errorOf(R"({"schema":1,"id":"t","name":"T","name":"U","block":{"width":1,"height":1,"cells":[]}})")
               .find("given twice") != std::string::npos);
-    auto tooNew = titleTemplateFromJson(R"({"schema":2,"id":"t","name":"T","block":{}})");
+    auto tooNew = titleTemplateFromJson(R"({"schema":3,"id":"t","name":"T","block":{}})");
     REQUIRE_FALSE(tooNew);
     CHECK(tooNew.error().code == ErrorCode::FormatTooNew);
 }

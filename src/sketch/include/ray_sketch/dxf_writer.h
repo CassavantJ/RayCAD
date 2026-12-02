@@ -108,6 +108,14 @@ public:
     // hAlign 0 left, 1 centre, 2 right; vAlign 0 baseline, 1 bottom, 2 middle, 3 top. `height` and `at` are scaled.
     void text(Vec2 at, double height, double angleDeg, std::string_view text, int hAlign, int vAlign,
               std::string_view layer);
+    // A raster picture (the public DXF reference's IMAGE entity) filling the rectangle from `lowerLeft` to `upperRight`
+    // (scaled), `pixelsX` x `pixelsY` pixels, shown from the file `file` (as written in the IMAGEDEF: a name beside the
+    // DXF is found in the drawing's folder). Each file has one IMAGEDEF object, kept in the named object dictionary's
+    // ACAD_IMAGE_DICT under `name` (the first given for that file); each IMAGE has its IMAGEDEF_REACTOR; the file gets
+    // the RASTERVARIABLES object (ACAD_IMAGE_VARS) and the CLASSES section the four classes they need (IMAGE,
+    // IMAGEDEF, IMAGEDEF_REACTOR, RASTERVARIABLES). A file without images is written as before.
+    void image(Vec2 lowerLeft, Vec2 upperRight, int pixelsX, int pixelsY, std::string_view file, std::string_view name,
+               std::string_view layer);
 
     // Dimensions. addDimStyle before the dimensions that name it (the header's $DIMSTYLE is the first added).
     // beginDimension() opens the next anonymous block ("*D1", "*D2", ...; a BLOCK_RECORD and a BLOCK in the BLOCKS

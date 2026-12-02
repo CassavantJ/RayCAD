@@ -103,10 +103,14 @@ public:
 // recorded as a snapshot of the whole state instead, so replay always reproduces state() exactly; the replayed undo
 // history then starts at that snapshot.
 // All members are thread-safe. The appends of steps are made on the UI thread right after the step succeeded.
+// Amended by the last good values of broken dimensions (2D drawings): an Amend record is a command folded into the
+// step before it (doc::Document::amendTop), replayed with amendTop; one that folds into a step from before the base
+// (the user saved in between) is recorded as a snapshot instead, like an undo into history from before the base.
+// Additive: a journal without Amend records reads and replays as before.
 struct JournalRecord {
-    enum class Kind : std::uint8_t { Execute, Undo, Redo, Snapshot };
+    enum class Kind : std::uint8_t { Execute, Undo, Redo, Snapshot, Amend };
     Kind kind = Kind::Execute;
-    doc::Command command;          // Execute: the command as executed
+    doc::Command command;          // Execute, Amend: the command as executed
     doc::DocStatePtr snapshot;     // Snapshot: state() after the step
     std::optional<Hash256> stateAfter;   // stateHash() of state() after the step: always for a snapshot, for other
                                          // steps once the journal had checked it (maybe not the last before a crash)
@@ -117,6 +121,8 @@ public:
     virtual Status append(const doc::Command&, const doc::DocStatePtr& after) = 0;   // after execute(); under 2 ms
     virtual Status appendUndo(const doc::DocStatePtr& after) = 0;                    // after a successful undo()
     virtual Status appendRedo(const doc::DocStatePtr& after) = 0;                    // after a successful redo()
+    // After a successful Document::amendTop(command) (Amend above).
+    virtual Status appendAmend(const doc::Command&, const doc::DocStatePtr& after) = 0;
     // A source object a step needs that the file does not hold yet (each of PreparedImport::objects), from any
     // thread, before the step's append. InvalidArgument if `hash` is not the BLAKE3 of the bytes.
     virtual Status appendObject(const Hash256& hash, std::span<const std::byte> bytes) = 0;

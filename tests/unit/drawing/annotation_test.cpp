@@ -505,13 +505,14 @@ TEST_CASE("A dimensioned sheet: DXF on the DIMENSION layer, exploded, matching t
     }
     CHECK(textsOf(g, 40) == std::vector<std::string>{"BREAK SHARP EDGES", "DEBURR"});
     CHECK(textsOf(g, 47) == std::vector<std::string>{"30.1", "29.95"});
-    const DxfOptions exploded{DxfDimensionForm::Exploded};
-    const std::string dxf = sheetDxf(g, UnitSystem::Metric, exploded);
+    // Exploded is the default (DxfOptions{}): the same bytes as asking for it.
+    const std::string dxf = sheetDxf(g, UnitSystem::Metric);
+    CHECK(sheetDxf(g, UnitSystem::Metric, DxfOptions{DxfDimensionForm::Exploded}) == dxf);
     CHECK(dxf.find("\nDIMENSION\n") != std::string::npos);
     CHECK(dxf.find("%%c10") != std::string::npos);
     CHECK(dxf.find("30%%d") != std::string::npos);
     CHECK(dxf.find("  0\nDIMENSION\n") == std::string::npos); // exploded: lines, solids and text only
-    CHECK(sheetDxf(f.sheetNow(), UnitSystem::Metric, exploded) == dxf);
+    CHECK(sheetDxf(f.sheetNow(), UnitSystem::Metric) == dxf);
     if (const char* dir = std::getenv("RAYCAD_GOLDEN_PRODUCED")) {
         std::filesystem::create_directories(dir);
         std::ofstream(std::filesystem::path(dir) / "block_dims_a3.dxf", std::ios::binary) << dxf;
@@ -569,8 +570,9 @@ TEST_CASE("A dimensioned sheet as DXF DIMENSION entities, read back by RayCAD's 
         INFO(p.reason);
         CHECK(p.status == AnnotationStatus::Ok);
     }
-    const std::string dxf = sheetDxf(g, UnitSystem::Metric);
-    CHECK(sheetDxf(f.sheetNow(), UnitSystem::Metric) == dxf); // deterministic
+    const DxfOptions entities{DxfDimensionForm::Entities};
+    const std::string dxf = sheetDxf(g, UnitSystem::Metric, entities);
+    CHECK(sheetDxf(f.sheetNow(), UnitSystem::Metric, entities) == dxf); // deterministic
     // Read back: every dimension, its measurement from its definition points, its block, the handles and the style.
     const std::size_t n = drawtest::checkDimensionDxf(dxf, g, UnitSystem::Metric);
     // 1, 2: linear; 3 diameter; 4 radius; 5 angle; 7: two (baseline); 8: two ordinates; 46: two (chain); 47 limits;
@@ -594,8 +596,8 @@ TEST_CASE("A dimensioned sheet as DXF DIMENSION entities, read back by RayCAD's 
     CHECK(texts.count("<> H7") == 1);
     CHECK(texts.count("(<>)") == 1);
     CHECK(texts.count("%%c<>") == 1); // the diameter seen edge on, a rotated dimension: its symbol written
-    // The exploded form of the same sheet has no DIMENSION entity and no anonymous block.
-    const std::string exploded = sheetDxf(g, UnitSystem::Metric, DxfOptions{DxfDimensionForm::Exploded});
+    // The exploded form of the same sheet (the default) has no DIMENSION entity and no anonymous block.
+    const std::string exploded = sheetDxf(g, UnitSystem::Metric);
     CHECK(exploded.find("  0\nDIMENSION\n") == std::string::npos);
     CHECK(exploded.find("*D1") == std::string::npos);
     if (const char* dir = std::getenv("RAYCAD_GOLDEN_PRODUCED")) {
@@ -981,7 +983,8 @@ TEST_CASE("Every dimension style option changes the drawn sheet", "[drawing][ann
     f.add(angle);
     CHECK(of(f.resolve(), 31).text == std::vector<std::string>{"22.68"});
     const SheetGraphics base = f.sheetNow();
-    const std::string baseDxf = sheetDxf(base, UnitSystem::Metric);
+    const DxfOptions entities{DxfDimensionForm::Entities}; // the DIMSTYLE too
+    const std::string baseDxf = sheetDxf(base, UnitSystem::Metric, entities);
     const std::vector<std::pair<const char*, std::function<void(DimStyle&)>>> changes = {
         {"standard", [](DimStyle& s) { s.standard = DimStandard::Asme; }},
         {"decimals", [](DimStyle& s) { s.decimals = 4; }},
@@ -1006,7 +1009,7 @@ TEST_CASE("Every dimension style option changes the drawn sheet", "[drawing][ann
         JobContext ctx;
         auto g = api::drawing::makeSheet(*st, *f.m.built, styled.id, 0, ctx, f.cache.get());
         REQUIRE(g);
-        CHECK(sheetDxf(*g, UnitSystem::Metric) != baseDxf);
+        CHECK(sheetDxf(*g, UnitSystem::Metric, entities) != baseDxf);
     }
     // ASME in inches: the 40 mm width is 1.575.
     Drawing inch = f.m.state->drawings->drawings[0];

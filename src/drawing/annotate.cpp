@@ -129,8 +129,9 @@ struct Ctx {
     ViewId view;
     AnnotationId ann;
     Box3 box{{1, 1, 0}, {-1, -1, 0}};
-    std::int32_t dim = -1; // the DIMENSION entity the prims draw (Prim::dimension)
-    Vec2 textMid{};        // the middle of the last block of text placed
+    std::int32_t dim = -1;        // the DIMENSION entity the prims draw (Prim::dimension)
+    Vec2 textMid{};               // the middle of the last block of text placed
+    const ViewMap* map = nullptr; // the view's mapping (a broken view's dimensions mark its breaks)
 
     Prim prim(Prim::Kind kind, Pen p) const
     {
@@ -381,6 +382,29 @@ void dimLine(Ctx& c, Vec2 D1, Vec2 D2, Vec2 u, Vec2 T, const Block& block, bool 
     }
 }
 
+// Where a dimension line from D1 to D2 (along u) crosses a break of its broken view: a small zigzag on it there, the
+// break symbol that says the length written is more than the line drawn.
+void breakSymbols(Ctx& c, Vec2 D1, Vec2 D2, Vec2 u)
+{
+    if (c.map == nullptr || !c.map->broken()) {
+        return;
+    }
+    const Vec2 n = perp(u);
+    for (const ViewMap::Gap& gap : c.map->gaps()) {
+        const bool upright = gap.axis == BreakAxis::X;
+        const double k = (gap.from + gap.to) / 2; // the middle of the gap
+        const double a = upright ? D1.x : D1.y, b = upright ? D2.x : D2.y;
+        const double ua = upright ? u.x : u.y;
+        if (std::abs(ua) < 1e-6 || (a - k) * (b - k) >= 0) {
+            continue;
+        }
+        const Vec2 P = add(D1, mul(sub(D2, D1), (k - a) / (b - a)));
+        const double h = 0.6 * c.s.arrowLength;
+        c.poly({sub(P, mul(u, h)), add(sub(P, mul(u, h / 3)), mul(n, h)), sub(add(P, mul(u, h / 3)), mul(n, h)),
+                add(P, mul(u, h))});
+    }
+}
+
 // A linear dimension between the extension lines' origins P1 and P2 (sheet), measured along u; its line through T.
 void linearDim(Ctx& c, Vec2 P1, Vec2 P2, Vec2 u, Vec2 T, const Block& block, bool middle)
 {
@@ -397,6 +421,7 @@ void linearDim(Ctx& c, Vec2 P1, Vec2 P2, Vec2 u, Vec2 T, const Block& block, boo
         }
     }
     dimLine(c, D1, D2, u, T, block, middle);
+    breakSymbols(c, D1, D2, u);
 }
 
 // The horizontal shoulder of a leader from its knee K to T, and the text: ISO writes it above a reference line that
@@ -543,12 +568,12 @@ void surfaceSymbol(Ctx& c, Vec2 V, FinishProcess process, const std::vector<std:
 }
 
 // ---------- One annotation ----------
-RefGeom toSheet(const RefGeom& g, const Placement& at)
+RefGeom toSheet(const RefGeom& g, const ViewMap& at)
 {
     RefGeom out = g;
     if (g.kind == RefGeom::Kind::Free) {
         out.kind = RefGeom::Kind::Point;
-        out.p = add(at.position, g.p);
+        out.p = at.offsetToSheet(g.p);
         return out;
     }
     out.p = at.map(g.p);
@@ -616,6 +641,20 @@ void drawOk(Ctx& c, const Annotation& a, const ResolvedAnnotation& r, const std:
         e.p11 = c.textMid;
         e.value = r.values[i];
         e.lengthFactor = scale > 0 ? 1 / scale : 1;
+        if (c.map != nullptr && c.map->broken() && !angle) {
+            // Across a break the points are closer on the sheet than the model's length: the factor that gives it.
+            double d = 0;
+            if (e.type == DimEntity::Type::Rotated) {
+                d = std::abs(dot(sub(e.p14, e.p13), polar(e.rotation)));
+            } else if (e.type == DimEntity::Type::Aligned) {
+                d = len(sub(e.p14, e.p13));
+            } else if (e.type == DimEntity::Type::Ordinate) {
+                d = std::abs(e.ordinateX ? e.p13.x - e.p10.x : e.p13.y - e.p10.y);
+            }
+            if (d > 1e-9 && std::abs(r.values[i]) > 1e-12) {
+                e.lengthFactor = std::abs(r.values[i]) / d;
+            }
+        }
         e.decimals = of.decimals;
         e.text = dimensionTextOverride(of, r.values[i], angle, autoSymbol, byStyle, s, units);
         if (byStyle) {
@@ -960,7 +999,7 @@ void drawOk(Ctx& c, const Annotation& a, const ResolvedAnnotation& r, const std:
 
 } // namespace
 
-void composeAnnotations(const Drawing& drawing, const Sheet& sheet, const std::map<ViewId, Placement>& placed,
+void composeAnnotations(const Drawing& drawing, const Sheet& sheet, const std::map<ViewId, ViewMap>& placed,
                         const SheetState& state, SheetGraphics& g)
 {
     for (const Annotation& a : sheet.annotations) {
@@ -973,7 +1012,9 @@ void composeAnnotations(const Drawing& drawing, const Sheet& sheet, const std::m
         const auto at = placed.find(a.view);
         const auto res = state.annotations.find(a.id);
         const bool hasGeometry = state.geometry.count(a.view) != 0 && state.geometry.at(a.view) != nullptr;
-        if (view != nullptr) {
+        if (view != nullptr && at != placed.end()) {
+            pa.textAt = at->second.offsetToSheet(a.textPos);
+        } else if (view != nullptr) {
             pa.textAt = add(alignedPosition(sheet, *view), a.textPos);
         }
         if (view == nullptr || at == placed.end() || res == state.annotations.end() || !hasGeometry ||
@@ -987,6 +1028,7 @@ void composeAnnotations(const Drawing& drawing, const Sheet& sheet, const std::m
         pa.reason = r.reason;
         const Vec2 T = pa.textAt;
         Ctx c{g.prims, drawing.style, r.status == AnnotationStatus::Ok ? Pen::Dimension : Pen::Broken, a.view, a.id};
+        c.map = &at->second;
         if (r.status == AnnotationStatus::Ok && r.refs.size() == a.refs.size()) {
             std::vector<RefGeom> geo;
             for (const RefGeom& x : r.refs) {

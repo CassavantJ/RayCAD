@@ -2,8 +2,9 @@
 // a seam so that the drawing tests can read back the DIMENSION entities 2D drawings write (src/drawing output.h): the
 // DIMENSION entities parsed into their definition (they are never sketch geometry: a sketch import still leaves them
 // out, as before), and the file's structure: every record with a handle and its owner, the blocks and what they hold,
-// the block records and the dimension styles. Written from the public DXF reference; not one of the contract headers
-// in include/ray.
+// the block records and the dimension styles; and the raster images drawings write for a title block's logo (IMAGE
+// entities, their IMAGEDEF objects, every record of the OBJECTS section and the CLASSES section). Written from the
+// public DXF reference; not one of the contract headers in include/ray.
 #pragma once
 
 #include <ray/core.h>
@@ -57,6 +58,32 @@ struct DxfTableRecord {
     std::map<int, std::string> values; // every other group of the record (the last one of a code given twice)
 };
 
+// Raster images (the public DXF reference's IMAGE entity and the objects it needs). Coordinates as written.
+struct DxfImageEntity {
+    std::string handle, owner, layer;
+    std::optional<Vec2> insert, u, v; // 10: the lower-left corner; 11, 12: one pixel along the width and the height
+    std::optional<Vec2> pixels;       // 13: the size in pixels
+    std::string imageDef, reactor;    // 340, 360
+    int flags = 0;                    // 70
+    int clipType = 0;                 // 71
+    std::vector<Vec2> clip;           // 14: the clipping boundary's vertices (pixels)
+};
+struct DxfImageDef {
+    std::string handle, owner; // owner: the 330 after its reactors group
+    std::string file;          // 1
+    std::optional<Vec2> pixels;
+    std::vector<std::string> reactors; // the 330s of its {ACAD_REACTORS ... } group
+};
+struct DxfObject {
+    std::string type, handle, owner;                 // owner: the first 330 outside a 102 group
+    std::vector<std::pair<int, std::string>> values; // every group outside 102 groups but 0, 5 and the owner, in order
+};
+struct DxfClass {
+    std::string record, cppClass, application; // 1, 2, 3
+    int flags = 0;                             // 90
+    bool wasProxy = false, isEntity = false;   // 280, 281
+};
+
 struct DxfContents {
     std::string version;                       // $ACADVER
     std::map<std::string, std::string> header; // header variables read (name -> its first value), e.g. "$DIMSTYLE"
@@ -65,6 +92,10 @@ struct DxfContents {
     std::vector<DxfBlockContent> blocks;      // in file order
     std::vector<DxfTableRecord> blockRecords; // BLOCK_RECORD table entries
     std::vector<DxfTableRecord> dimStyles;    // DIMSTYLE table entries
+    std::vector<DxfClass> classes;            // the CLASSES section
+    std::vector<DxfImageEntity> images;       // IMAGE entities of the ENTITIES section
+    std::vector<DxfImageDef> imageDefs;       // IMAGEDEF objects
+    std::vector<DxfObject> objects;           // every record of the OBJECTS section, in file order
 };
 
 // Reads DXF text as the sketch import does (the same parser, limits and errors: FormatError for a damaged file), and

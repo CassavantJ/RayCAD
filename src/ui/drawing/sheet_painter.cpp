@@ -190,6 +190,18 @@ void SheetPicture::set(const drawing::SheetGraphics& g)
         case Prim::Kind::Text:
             grp.texts.push_back(prim);
             break;
+        case Prim::Kind::Image:
+            if (prim.pts.size() >= 2 && !prim.image.empty()) {
+                const QRectF r =
+                    QRectF(QPointF(prim.pts[0].x, prim.pts[0].y), QPointF(prim.pts[1].x, prim.pts[1].y)).normalized();
+                QImage img = QImage::fromData(reinterpret_cast<const uchar*>(prim.image.bytes->data()),
+                                              static_cast<int>(prim.image.bytes->size()));
+                if (img.isNull()) // not decoded: its outline, so the sheet shows where it goes
+                    grp.strokes.addRect(r);
+                else
+                    grp.images.emplace_back(r, std::move(img));
+            }
+            break;
         }
     }
 }
@@ -236,7 +248,18 @@ void SheetPicture::paint(QPainter& p, const QTransform& toDevice, const SheetSty
         }
         return toDevice * base;
     };
-    // Fills, then lines, then text over them.
+    // Pictures, fills, then lines, then text over them. A picture is drawn in device space (its rectangle mapped
+    // there), so it is not mirrored by the sheet's y-up transform.
+    for (const Group& g : groups_) {
+        if (g.images.empty() || !shown(g))
+            continue;
+        const QTransform t = transformOf(g.view);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        for (const auto& [rect, image] : g.images) {
+            p.setWorldTransform(QTransform());
+            p.drawImage(t.mapRect(rect), image);
+        }
+    }
     for (const Group& g : groups_) {
         if (g.fills.isEmpty() || !shown(g))
             continue;

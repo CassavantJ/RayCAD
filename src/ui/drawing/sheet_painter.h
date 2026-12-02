@@ -11,6 +11,9 @@
 //                baseline, Middle half the cap height above it, Top the cap height); Prim::angle turns it about the
 //                anchor, counter-clockwise. The family is the system's general sans-serif font (Segoe UI on Windows),
 //                which every machine has and PDF embeds.
+//   Images       Image prims (a title block's logo): the PNG or JPEG decoded once (QImage, Qt's own PNG and JPEG
+//                readers) and drawn filling their rectangle, under the lines and text; in a PDF an image object (all
+//                else stays vector). One that cannot be decoded is drawn as its rectangle's outline.
 //   PDF          pdfBytes / writePdf: one page per sheet, each page exactly the sheet's size (zero margins), vector
 //                output at 1200 dpi, black ink on white paper, title and creator "RayCAD", and a document id derived
 //                from the title so the same sheets give the same file apart from Qt's creation date.
@@ -22,6 +25,7 @@
 #include <QtCore/QPointF>
 #include <QtCore/QString>
 #include <QtGui/QColor>
+#include <QtGui/QImage>
 #include <QtGui/QPainterPath>
 #include <QtGui/QTransform>
 
@@ -84,6 +88,7 @@ private:
         QPainterPath strokes;
         QPainterPath fills;
         std::vector<drawing::Prim> texts;
+        std::vector<std::pair<QRectF, QImage>> images; // the sheet rectangle (mm) and the picture, decoded once
     };
     std::vector<Group> groups_;
     Vec2 size_{};

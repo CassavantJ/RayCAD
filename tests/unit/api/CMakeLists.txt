@@ -12,6 +12,7 @@ add_executable(ray_api_tests
     external_app_test.cpp
     features_test.cpp
     hole_actions_test.cpp
+    last_good_test.cpp # the last good values of broken dimensions, folded into the step that broke them
     measure_test.cpp
     project_into_test.cpp # feature gap A4: projecting into a sketch earlier in the history
     recovery_test.cpp

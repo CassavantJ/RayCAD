@@ -4,7 +4,8 @@ A drawing is a shop print of your part: views on a sheet with a border and a tit
 It lives inside the `.raycad` file, next to the model and the CAM program, and it follows the model: change the part
 and the views are made again.
 
-It has views (base, projected, section and detail views), one or more sheets, the title block (with a revision table
+It has views (base, projected, section, detail and auxiliary views, any of them but a detail broken to shorten
+it), one or more sheets, the title block (with a revision table
 and general notes), dimensions and annotations (notes, hole callouts, tolerances, surface finish, datums and feature
 control frames), and output.
 
@@ -35,7 +36,7 @@ Making the drawing is one step on the Edit menu's undo list, like any other chan
 - **Pan:** drag with the middle or right mouse button, or hold Space and drag. **Zoom:** the mouse wheel, or + and -.
   **F** fits the sheet in the window.
 - **Move a view:** drag it. A projected view stays lined up with the view it was projected from: the side views move
-  only left and right, the top and bottom views only up and down. The arrow keys move the selected view 1 mm (10 mm
+  only left and right, the top and bottom views only up and down. An auxiliary view moves only square to its edge. The arrow keys move the selected view 1 mm (10 mm
   with Shift). Delete removes it, with every view projected from it.
 - **The toolbar** changes the sheet size (A4 to A0, ANSI A to E, or Custom), the sheet scale and the projection angle
   (first angle moves the projected views to the other side), opens the sheet's settings, adds a projected view of the
@@ -83,14 +84,65 @@ of a section shows the cut and its hatching. The circle is drawn on its view wit
 detail is labelled `DETAIL B` with `SCALE 2:1` (or whatever its scale is) under it. Select the detail to move its
 circle by the grip at its centre, or resize it by the grip on its rim; the panel also takes the radius as a number.
 
+## Auxiliary views
+
+An auxiliary view shows a slanted face at its true size: it looks square onto a face that another view sees edge on, as
+a line. Choose **Auxiliary View** (U):
+
+1. Click the view the slanted face is seen edge on in (a base, projected or auxiliary view).
+2. Click the straight edge the face is seen on. RayCAD keeps a reference to that edge of the part, so the view follows
+   it when the model changes. Or click two points along the line (they snap like a cutting line's ends): the view then
+   keeps that direction whatever the model does.
+3. Click where the view goes, on the side of the edge you want it.
+
+The view looks square to the edge, from the side the projection angle puts it on (third angle: the side it is placed
+on; first angle: the other side); **Shift+F** (or **Look the other way** in the panel) turns it to look from the other
+side. The edge runs across the view from left to right, so the slanted face shows at its true length and width. It is
+drawn at its view's scale.
+
+It stays lined up with its view the way an unfolded drawing does: it moves only along the line through its view square
+to the edge, so a feature on the face sits on a straight line square to the edge from where it shows on the edge.
+Drag it to slide it along that line; move its view and it goes with it. On its view, an arrow beside the edge points
+the way the auxiliary view looks, with its letter; under it is its label, `VIEW A`.
+
+When the model changes, the view follows its edge: if the edge turns, the view turns with it (this goes in the same
+undo step as the change). If the edge is gone, or is no longer straight, the view keeps the direction it had, is
+outlined in the error colour and its panel says why; pick a new edge with the tool to replace it.
+
+## Broken views
+
+A long part fits a sheet at a readable scale when its middle is left out. Choose **Broken View** (K), or **Add a
+break** in the selected view's panel:
+
+1. Click the view to break (a base, projected, section or auxiliary view; not a detail).
+2. Click where the first break line goes, then the second. Everything between them is left out, and the part beyond
+   moves up to 5 mm from the rest. The lines are upright (the view gets shorter across) or level (shorter up and down):
+   the tool starts with the view's longer side, and the choice in its panel changes it.
+
+The break lines are thin lines with a zigzag in the middle, a little longer than the view; the panel makes them straight
+lines instead, and sets the gap between them. A view can have several breaks, upright and level; ones that overlap act
+as one. The part that holds the middle of the view's box stays where it is.
+
+Everything on the view follows the break: its lines, hidden lines, hatching and centre lines (a hole the break leaves
+out loses its centre mark), the points you snap to (nothing is offered in the gap; a point past the break is the
+model's point there), the marks its sections and details put on it, and its dimensions and annotations. A dimension
+across a break measures the model, not the sheet: the bar above, 200 mm long and broken, is still dimensioned `200`,
+its dimension line runs across the gap with a small zigzag where it crosses the break, and a DXF DIMENSION entity
+carries the factor (DIMLFAC) that gives 200 from its points.
+
+To change a break, select the view: each break line has a square grip in the middle of the view; drag one to move that
+line. The panel lists the breaks with their lines' positions (in the view's own coordinates, the model's size) to type,
+and a button that deletes each.
+
 ## Labels and scale notes
 
-Every view can have a label under it: sections and details have one by default (`SECTION A-A`, `DETAIL B`), other
-views do not (switched on, it is the view's name in capitals). In the view's panel:
+Every view can have a label under it: sections, details and auxiliary views have one by default (`SECTION A-A`,
+`DETAIL B`, `VIEW C`), other views do not (switched on, it is the view's name in capitals). In the view's panel:
 
 - **Label under the view** switches it on or off, and the text field under it replaces its words (empty: the
   default).
-- **Letter** changes a section's or detail's letter; a name that was the default for the old letter follows.
+- **Letter** changes a section's, detail's or auxiliary view's letter; a name that was the default for the old letter
+  follows.
 - **Scale under it when not the sheet's** writes `SCALE 2:1` under any view whose scale is not the sheet's (on by
   default).
 
@@ -127,6 +179,7 @@ title block on the sheet opens it at that field; a double-click on a row of the 
   automatic text.
 - **Revisions:** **Add revision** adds a row with the next letter (A, B, ... without I, O and Q, or the next number)
   dated today. Each row has its letter, date, who approved it and what changed. The trash button deletes a row.
+- **Edit template...:** opens the template editor (see "Edit the template in the window" below).
 - **Save the template to a library:** writes the sheet's template, under the name you give, into one of your
   library folders RayCAD can write to (your own library or a shared one) as a file. The button says **Replace in
   library** when a file of that name is there already.
@@ -137,6 +190,65 @@ Every change is one undo step named after it: "Edit Title Block Material", "Add 
 The drawing keeps its own copy of its template inside the `.raycad` file, so it looks the same on a PC that does not
 have the template file, and a later change to the file does not change it. Choose the template again to take a
 changed file.
+
+### Edit the template in the window
+
+**Edit template...** in the title block panel opens the template editor over the sheet: the template on a canvas, drawn
+as the sheet draws it (the block, with the notes block and a revision table that sits on it; **Show the whole sheet**
+shows the border and its zones too), and its properties on the right. **Done** closes it.
+
+- **Cells:** **Add cell** puts a 30 x 10 mm cell where there is room in the block (make the block taller first to
+  make room) and selects it. Click a cell to select it (or choose it in the list). Drag it to move it; drag one of the
+  small squares on its corners and sides to resize it. Every edge you drag snaps to the edges of the other cells and
+  the block when it comes within a few pixels of one, and otherwise to whole millimetres. With the canvas focused
+  (Tab reaches it), the arrow keys move the selected cell 1 mm, Shift+arrows make it 1 mm wider, narrower, taller or
+  lower, Delete removes it and Esc clears the selection. **Delete cell** removes it too.
+- **The selected cell:** its position and size typed in millimetres, its label and label height, what it shows (a
+  field from the list, fixed text, the projection symbol, a logo picture, or nothing), the text height, the
+  alignment, a thick outline, and **Wrap the text over lines** with **Shrink down to** (see "Text that wraps" below).
+  **A logo picture** (or **Choose logo...**) asks for a PNG or JPEG file; **Remove logo** takes it out.
+- **Block and border:** the block's width and height, the border's four margins, zone markers (their size, text
+  height and the corner they are counted from).
+- **Revision table:** on or off, on the title block (growing up) or in the top-right corner (growing down), its title
+  row, row height, text height, the most rows shown, and whether it is drawn with no revisions.
+- **General notes:** on or off (switched on, RayCAD's general notes above the block, as wide as it), its position and
+  width, text height, line spacing and frame. The lines themselves are edited in the file.
+- **Save to a library:** as in the title block panel.
+
+Every change is one undo step named after what changed: "Add Template Cell", "Move Template Cell Title", "Resize
+Template Cell Title", "Edit Template Cell Title: Wrap", "Edit Template Cell Logo: Logo", "Edit Template: Block
+Height". A change the template cannot take (a label too tall for its cell, say) is refused: the panel says why in red
+and nothing changes. The edits go into the drawing's own copy of the template (the sheet's, when it has one of its
+own; the other sheets keep theirs), so the template file in the library does not change until you save it there; the
+template list then shows the drawing's template as "kept in the drawing".
+
+### Logos
+
+A cell can show a picture instead of text: your company's logo, say. Choose a PNG or JPEG file of at most 512 KB
+(a logo is usually far smaller; a larger file is refused saying so). The template keeps the picture itself, so the
+drawing (which keeps its own copy of the template) and a template file saved to a library carry it to any PC. The
+picture is scaled to fit the cell, 1 mm in from its sides and below its label, keeping its shape, and placed left,
+centred or right as the cell's alignment says.
+
+- **On screen and in the PDF** it is drawn as a picture (all else stays lines and text).
+- **In a DXF** a picture cannot be inside the file: DXF keeps it as an image that refers to a picture file. RayCAD
+  writes the logo as a file beside the DXF, named after it (`bracket-Sheet1.dxf` gets `bracket-Sheet1-image1.png`),
+  and the export message says so. Send it with the DXF and keep the two in the same folder: a program that opens the
+  DXF without it shows an empty frame or nothing where the logo goes.
+
+SVG pictures are not supported (convert the logo to PNG).
+
+### Text that wraps
+
+A cell with **Wrap the text over lines** (`"wrap": true` in the file) breaks its text over lines to fit the cell's
+width (2 mm in from each side): between words, and a word too long for a line between its letters. When the lines
+would be taller than the cell (below its label), the text gets smaller in steps of 0.1 mm, down to **Shrink down to**
+(`minTextHeight`; without it the text keeps its height). If it still does not fit, the lines that fit are shown, the
+last one ending in "…": the text never runs out of its cell. A cell without wrapping draws its text on one line, as
+before. The widths are worked out the same way for the screen, the PDF and the DXF.
+
+The general notes wrap too: a line longer than the notes block's width goes on over the next lines, and the block
+grows.
 
 ### RayCAD's templates
 
@@ -200,7 +312,7 @@ the border.
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "id": "shop-a3",
   "name": "Shop A3",
   "comment": "Anything you like",
@@ -212,7 +324,8 @@ the border.
       { "x": 0, "y": 30, "width": 180, "height": 10, "field": "company", "textHeight": 5, "align": "centre",
         "lineWeight": "thick" },
       { "x": 0, "y": 20, "width": 125, "height": 10, "label": "Title", "field": "title", "textHeight": 5 },
-      { "x": 125, "y": 20, "width": 55, "height": 10, "label": "Checked by", "field": "checkedBy" },
+      { "x": 125, "y": 20, "width": 55, "height": 10, "label": "Checked by", "field": "checkedBy", "wrap": true,
+        "minTextHeight": 2 },
       { "x": 0, "y": 0, "width": 40, "height": 20, "text": "SHOP COPY", "align": "centre" },
       { "x": 150, "y": 0, "width": 30, "height": 20, "label": "Projection", "projectionSymbol": true }
     ]
@@ -237,7 +350,8 @@ the border.
 }
 ```
 
-- `schema` is 1. `id` is the file's name without `.titleblock.json` (letters, digits, `-`, `_` and `.`); `name` is
+- `schema` is 1, or 2 for a template with a logo or a cell that wraps (RayCAD writes 2 only then, so an older RayCAD
+  says the file needs a newer one instead of reading it without them). `id` is the file's name without `.titleblock.json` (letters, digits, `-`, `_` and `.`); `name` is
   what the list shows. `comment` is free text (cells and notes lines may have one too).
 - `margins`: the border's distance from each sheet edge (10 each if left out). `zones` (optional): the border divided
   into equal zones about `size` wide and tall, numbered along the top and bottom and lettered (A to Z without I and O)
@@ -245,8 +359,10 @@ the border.
 - `block`: the title block's `width` and `height` and its `cells`. A cell is `x`, `y`, `width`, `height`, and
   optionally a small `label` at its top left (`labelHeight`, default 1.8), the `field` it shows or fixed `text` (not
   both; `textHeight`, default 3.5; `align` `left`, `centre` or `right`), `lineWeight` `thin` (0.25 mm, the default)
-  or `thick` (0.7 mm), or `"projectionSymbol": true` for the first or third angle symbol. A company name is a cell
-  showing the `company` field; logos are not supported.
+  or `thick` (0.7 mm), or `"projectionSymbol": true` for the first or third angle symbol, or an `image`: a logo, a
+  PNG or JPEG file of at most 512 KB written in base64 (the editor writes it for you; see "Logos"). `"wrap": true`
+  breaks the text over lines, shrinking it down to `minTextHeight` (at most `textHeight`) when it does not fit (see
+  "Text that wraps").
 - Fields: `company`, `title`, `partNumber`, `material`, `drawnBy`, `checkedBy`, `approvedBy`, `date`, `revision`,
   `tolerance`, `scale`, `sheet`, `size`, `units`, `projection`, the notes' `unitsNote`, `toleranceNote`, `edgeNote`,
   `finishNote` and `standardNote`, or a name of your own (a letter, then letters, digits, `_`, `.` or `-`): it shows
@@ -260,12 +376,13 @@ the border.
   `text` before it (a line whose field is empty is left out). The block grows up as lines are added.
 
 RayCAD reads a template strictly. A file with a mistake (an unknown key such as `"lable"`, a cell outside the block,
-a negative width, a field name with a space, a newer `schema`) shows as "cannot be used" in the list; choosing it says
+a negative width, a field name with a space, an `image` that is not a PNG or JPEG or is larger than 512 KB, a
+`minTextHeight` without `wrap`, a newer `schema`) shows as "cannot be used" in the list; choosing it says
 what is wrong and where ("cell 3: 'width' must be a number above 0"), and the drawing keeps the template it had.
 
 On PDF and DXF the title block is drawn like the rest of the sheet: cell lines on the THIN layer (thick ones and the
 outlines of the block and the revision table on BORDER), all text on TEXT, the projection symbol on VISIBLE and
-CENTER.
+CENTER, a logo as an image on THIN (in the DXF an IMAGE entity whose picture file is written beside it).
 
 ## Dimensions and annotations
 
@@ -371,21 +488,26 @@ told).
 
 ### The last value of a broken dimension
 
-When the drawing view sees a dimension break (it measured on the sheet shown, and a change you made, not an undo or
-redo, broke it), it keeps the value the dimension last showed, with the dimension in the `.raycad` file. That is one
-step on the undo list, "Keep Last Value of Broken Dimension" (or "Keep Last Values of 2 Dimensions" when several broke
-at once). The broken dimension then shows its `?` with the old value under it, in parentheses and struck through, all
-in red and dashed, for example `Ø?` over a struck `(Ø8)`. The old value is never drawn as a value: it is there to
-say what the dimension said before, not what the part measures now. Its panel says "Last measured value (out of
-date): Ø8". PDF and DXF draw it the same way (in DXF on the BROKEN layer, with the line through it).
+When a change breaks a dimension (it measured before the change and does not after it), RayCAD keeps the value the
+dimension last showed, with the dimension in the `.raycad` file. This works for every dimension of every drawing in
+the document, on every sheet, whether or not a drawing is open, and for changes made by a script too. It happens once
+the model has rebuilt after the change (a moment after it, on a worker thread), and it is part of the change itself:
+it adds no step to the undo list, so one **Undo** takes back the change and the kept values together, and **Redo**
+brings both back. The broken dimension then shows its `?` with the old value under it, in parentheses and struck
+through, all in red and dashed, for example `Ø?` over a struck `(Ø8)`. The old value is never drawn as a value: it
+is there to say what the dimension said before, not what the part measures now. Its panel says "Last measured value
+(out of date): Ø8". PDF and DXF draw it the same way (in DXF on the BROKEN layer, with the line through it).
 
-The kept value goes again when the dimension measures again (the view clears it in another "Clear Last Value" step),
-when you re-attach it, or when you edit it while it measures. A dimension that breaks while its sheet is not shown,
-or by a script, keeps no new value: it shows `?` (with an older kept value, if it had one). Undoing the keep step
-leaves the dimension broken with `?` alone; a document saved with a kept value opens with it.
+The kept value goes again, in the same way, when a later change makes the dimension measure again; it also goes when
+you re-attach the dimension, or edit it while it measures. A dimension that was already broken before a change keeps
+whatever it had. Undo never keeps or clears anything. If you make another change, or undo, before the model has
+rebuilt after a change, that change keeps nothing (redoing it keeps its values once the model has rebuilt). Opening a
+document changes nothing: a document saved with a kept value opens with it, and a document recovered after a crash
+comes back with the same kept values. Documents without drawings are not affected.
 
 Every change is one undo step named after what it changed: "Add Dimension 40", "Move View Front", "Edit Note",
-"Sheet Scale 1:2", "Add View Section A-A", "Move Cutting Line A-A", "Add Sheet 2".
+"Sheet Scale 1:2", "Add View Section A-A", "Move Cutting Line A-A", "Add View Auxiliary View C", "Add Break to
+Front", "Move Break in Front", "Add Sheet 2".
 
 ## When the model changes
 
@@ -403,32 +525,37 @@ the model is still rebuilding.
   follow ISO 128: visible edges 0.5 mm, the border 0.7 mm, everything else 0.25 mm.
 - **Export DXF:** a DXF file holds one sheet. The **DXF** button opens a short menu: **Export DXF...** (with several
   sheets: **The sheet shown** writes that one, **Every sheet, one file each** writes `name-Sheet1.dxf`,
-  `name-Sheet2.dxf`, ... next to the name you choose; also **File > Export All Drawing Sheets as DXF**), and **Dimensions
-  as DXF dimensions**, ticked unless you untick it (it stays as you leave it until RayCAD closes). Each file is an
-  R2000 DXF of the sheet at full size (millimetres, or inches for an inch drawing), one layer per kind of line:
-  VISIBLE, HIDDEN, TANGENT, CENTER, HATCH, CUTTING, THIN, BORDER and TEXT, with the HIDDEN and CENTER line types and
-  the line weights set per layer. Text is plain TEXT entities; a diameter sign is written as `%%c`. Dimensions and
+  `name-Sheet2.dxf`, ... next to the name you choose; also **File > Export All Drawing Sheets as DXF**), and **Editable
+  dimensions (DIMENSION entities)**, unticked unless you tick it (it stays as you leave it until RayCAD closes). Each
+  file is an R2000 DXF of the sheet at full size (millimetres, or inches for an inch drawing), one layer per kind of
+  line: VISIBLE, HIDDEN, TANGENT, CENTER, HATCH, CUTTING, THIN, BORDER and TEXT, with the HIDDEN and CENTER line types
+  and the line weights set per layer. Text is plain TEXT entities; a diameter sign is written as `%%c`. Dimensions and
   annotations are on the DIMENSION layer (broken ones on BROKEN).
-  - **Dimensions as DXF dimensions** (the default): each length, diameter, radius, angle and ordinate value is a DXF
-    DIMENSION entity that other CAD programs recognise as a dimension and can edit: horizontal and vertical ones (and
+  - By default (unticked) every dimension is written as plain lines, arrowheads (SOLIDs) and text, exactly as the
+    sheet draws it. This is what to send to a customer: it looks the same in every program that opens it, including
+    laser and plotter software that does not handle dimension entities.
+  - **Editable dimensions (DIMENSION entities)**, when ticked: RayCAD's DIMENSION output has not been checked in other
+    CAD programs yet, so another program may redraw these dimensions differently or refuse the file; check the file in
+    the program that will open it before sending it out. Each length, diameter, radius, angle and ordinate value is a
+    DXF DIMENSION entity that other CAD programs can recognise as a dimension and edit: horizontal and vertical ones (and
     a diameter seen edge on) are rotated linear dimensions, the others aligned, diameter, radius, two-line angular and
     ordinate dimensions; a baseline or chain set and an ordinate list give one per value. Each carries the lines,
-    arrowheads and text RayCAD draws (in its own block), so it looks the same everywhere, and its measuring points,
-    so a program that rebuilds it measures the same value. Its text follows the dimension style `RAYCAD-ISO` or
+    arrowheads and text RayCAD draws (in its own block), so a program that shows the block shows what RayCAD draws,
+    and its measuring points, so a program that rebuilds it should measure the same value. Its text follows the dimension style `RAYCAD-ISO` or
     `RAYCAD-ASME` written into the file from the drawing's (text height, arrows, extension lines, decimals, text
     above or in the line, horizontal text, the zero rules), with a dimension's own decimals and tolerances
     (symmetric, deviation, limits) kept with it; a prefix, suffix, fit class or value you typed is kept as its text
     (`2X <> TYP`, where `<>` is the measured value). A view drawn at another scale than 1:1 still gives the model's
     size. Notes, hole callouts, datums, feature control frames, surface finish symbols, centre marks and lines, and
     broken dimensions stay plain lines and text.
-  - Untick it for every dimension as plain lines, arrowheads (SOLIDs) and text, as RayCAD wrote them before: for a
-    program or a laser or plotter workflow that does not handle dimension entities.
 - **Print:** RayCAD writes the PDF to a temporary file and opens it in your PDF viewer; print from there.
 
 ## What is not there yet
 
 - A separate line grip on diameter, radius, angle and ordinate dimensions.
-- Auxiliary views (looking square onto a slanted face) and broken views (a long part with its middle left out).
+- A break that steps (a break along a line that is not square to the view), and breaks shown on the views lined up
+  with a broken one (break each view on its own).
 - A section or detail on another sheet than the view it was taken from.
-- An editor for title block templates in the window (edit the file; see "Make your own template"), logos and
-  pictures in the title block, and text that wraps inside a cell.
+- The template editor does not edit the general notes' lines or the revision table's columns (edit the file), and
+  it has no copy and paste of cells.
+- SVG logos (use PNG or JPEG).

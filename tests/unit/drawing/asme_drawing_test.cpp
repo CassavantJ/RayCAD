@@ -268,9 +268,10 @@ TEST_CASE("An ASME inch drawing of a part with tapped and counterbored holes: DX
     }
     CHECK(annotationTexts > 20);
 
-    const DxfOptions exploded{DxfDimensionForm::Exploded};
-    const std::string dxf = sheetDxf(g, UnitSystem::Inch, exploded);
-    CHECK(sheetDxf(p.sheetNow(), UnitSystem::Inch, exploded) == dxf); // deterministic
+    // Exploded, the default.
+    const std::string dxf = sheetDxf(g, UnitSystem::Inch);
+    CHECK(sheetDxf(p.sheetNow(), UnitSystem::Inch) == dxf); // deterministic
+    CHECK(sheetDxf(g, UnitSystem::Inch, DxfOptions{DxfDimensionForm::Exploded}) == dxf);
     const std::vector<DxfText> dims = dxfTexts(dxf, "DIMENSION");
     REQUIRE(dims.size() == static_cast<std::size_t>(annotationTexts));
     // The zero rules on every number written: no leading zero before the point, three decimals (the style's) kept.
@@ -314,10 +315,11 @@ TEST_CASE("An ASME inch drawing of a part with tapped and counterbored holes: DX
     INFO("golden tests/golden/drawing/asme_inch_ansi_b.dxf (tools/update_golden.py --suite drawing)");
     CHECK(golden == dxf);
 
-    // With DIMENSION entities (the default): inches, ASME's zero rule (DIMZIN 4), the limits and symmetric tolerances
+    // With DIMENSION entities (the option): inches, ASME's zero rule (DIMZIN 4), the limits and symmetric tolerances
     // as style overrides; read back with RayCAD's DXF reader. Hole callouts, the note, datums and the frame stay plain.
-    const std::string withDims = sheetDxf(g, UnitSystem::Inch);
-    CHECK(sheetDxf(p.sheetNow(), UnitSystem::Inch) == withDims); // deterministic
+    const DxfOptions entities{DxfDimensionForm::Entities};
+    const std::string withDims = sheetDxf(g, UnitSystem::Inch, entities);
+    CHECK(sheetDxf(p.sheetNow(), UnitSystem::Inch, entities) == withDims); // deterministic
     // 1 and 2: linear; 5: diameter; 6: four (baseline); 7: three ordinates.
     CHECK(checkDimensionDxf(withDims, g, UnitSystem::Inch) == 1 + 1 + 1 + 4 + 3);
     auto read = sketch::readDxfContents(withDims);

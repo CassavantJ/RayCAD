@@ -206,10 +206,38 @@ sketch::DxfDimension dimensionOf(const DimEntity& e, const std::string& style)
     return d;
 }
 
+// Which of `files` holds the picture (-1 none).
+int imageIndex(const std::vector<DxfImageFile>& files, const RasterImage& image)
+{
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        if (files[i].bytes == image.bytes || *files[i].bytes == *image.bytes) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
 } // namespace
+
+std::vector<DxfImageFile> sheetDxfImages(const SheetGraphics& g, const DxfOptions& options)
+{
+    std::vector<DxfImageFile> out;
+    for (const Prim& p : g.prims) {
+        if (p.kind != Prim::Kind::Image || p.image.empty() || imageIndex(out, p.image) >= 0) {
+            continue;
+        }
+        DxfImageFile f;
+        f.name = (options.imageStem.empty() ? std::string() : options.imageStem + "-") + "image" +
+                 std::to_string(out.size() + 1) + "." + rasterImageExtension(p.image.format);
+        f.bytes = p.image.bytes;
+        out.push_back(std::move(f));
+    }
+    return out;
+}
 
 std::string sheetDxf(const SheetGraphics& g, UnitSystem units, const DxfOptions& options)
 {
+    const std::vector<DxfImageFile> images = sheetDxfImages(g, options);
     sketch::DxfWriter w(units == UnitSystem::Inch ? 1 / 25.4 : 1.0);
     w.addLineType({"HIDDEN", "Hidden __ __ __", dashPatternMm(Dash::Dashed)});
     w.addLineType({"CENTER", "Center ____ _ ____ _", dashPatternMm(Dash::Chain)});
@@ -275,6 +303,16 @@ std::string sheetDxf(const SheetGraphics& g, UnitSystem units, const DxfOptions&
             w.text(p.pts.empty() ? Vec2{} : p.pts[0], p.height, degrees(p.angle), dxfText(p.text), h, v, layer);
             break;
         }
+        case Prim::Kind::Image: {
+            const int file = p.image.empty() || p.pts.size() < 2 ? -1 : imageIndex(images, p.image);
+            if (file >= 0) {
+                const std::string& name = images[static_cast<std::size_t>(file)].name;
+                // The dictionary's name for it: the file's name without its extension.
+                w.image(p.pts[0], p.pts[1], p.image.width, p.image.height, name, name.substr(0, name.rfind('.')),
+                        layer);
+            }
+            break;
+        }
         }
     };
     for (std::size_t i = 0; i < g.prims.size(); ++i) {
@@ -301,9 +339,35 @@ std::string sheetDxf(const SheetGraphics& g, UnitSystem units, const DxfOptions&
     return w.document(units, "RayCAD drawing sheet");
 }
 
-Status exportSheetDxf(const std::string& path, const SheetGraphics& g, UnitSystem units, const DxfOptions& options)
+Status exportSheetDxf(const std::string& path, const SheetGraphics& g, UnitSystem units, const DxfOptions& options,
+                      std::vector<std::string>* imagesWritten)
 {
-    return sketch::writeTextFile(path, sheetDxf(g, units, options), "DXF");
+    DxfOptions o = options;
+    // The folder and the file's name without ".dxf" (either slash: a Windows path or a UTF-8 one).
+    const std::size_t slash = path.find_last_of("/\\");
+    const std::string folder = slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
+    if (o.imageStem.empty()) {
+        std::string stem = slash == std::string::npos ? path : path.substr(slash + 1);
+        if (stem.size() > 4) {
+            std::string ext = stem.substr(stem.size() - 4);
+            for (char& c : ext) {
+                c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+            }
+            if (ext == ".dxf") {
+                stem.resize(stem.size() - 4);
+            }
+        }
+        o.imageStem = stem;
+    }
+    for (const DxfImageFile& f : sheetDxfImages(g, o)) {
+        if (Status st = sketch::writeTextFile(folder + f.name, *f.bytes, "image"); !st) {
+            return st;
+        }
+        if (imagesWritten != nullptr) {
+            imagesWritten->push_back(f.name);
+        }
+    }
+    return sketch::writeTextFile(path, sheetDxf(g, units, o), "DXF");
 }
 
 } // namespace ray::drawing

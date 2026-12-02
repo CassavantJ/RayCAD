@@ -56,9 +56,11 @@ enum class HAlign : std::uint8_t { Left, Centre, Right };
 enum class VAlign : std::uint8_t { Bottom, Middle, Top };
 
 struct Prim {
-    enum class Kind : std::uint8_t { Line, Arc, Polyline, Fill, Text } kind = Kind::Line;
+    enum class Kind : std::uint8_t { Line, Arc, Polyline, Fill, Text, Image } kind = Kind::Line;
     Pen pen = Pen::Visible;
-    std::vector<Vec2> pts; // Line {a, b}; Polyline: the points; Fill: a closed polygon; Text: {anchor}
+    // Line {a, b}; Polyline: the points; Fill: a closed polygon; Text: {anchor}; Image: {lower-left, upper-right}, the
+    // rectangle the picture fills (its aspect ratio kept by whoever made the prim).
+    std::vector<Vec2> pts;
     // Arc: a circle when sweep is 2 pi or more; angles in radians from +x, counter-clockwise positive.
     Vec2 centre{};
     double radius = 0, start = 0, sweep = 0;
@@ -70,6 +72,9 @@ struct Prim {
     std::optional<ViewId> view;             // the view it belongs to, if any
     std::optional<AnnotationId> annotation; // the annotation it draws, if any
     std::int32_t dimension = -1;            // which of its annotation's PlacedAnnotation::dimensions it draws; -1: none
+    // Image: the picture (a title block's logo; titleblock.h). The screen and PDF draw it as an image, DXF as an
+    // IMAGE entity referring to a file written beside the DXF (output.h).
+    RasterImage image;
 };
 
 // A dimension as a DXF DIMENSION entity (output.h), one per value: a baseline or chain set and an ordinate list give
@@ -95,6 +100,68 @@ struct DimEntity {
     Tolerance tolerance;         // Symmetric, Deviation and Limits are given to readers as style overrides
 };
 
+// ---------- How a view lands on the sheet ----------
+// The one mapping from a view's coordinates (model mm in its frame) to the sheet, used by everything that places
+// something of a view: its lines, centre lines and hatching, the marks it gets from its sections and details, picking
+// and snapping on it, its annotations' geometry, text positions and grips, and its box.
+//
+// Unbroken, a point p lands at position + scale * (p - anchor). With breaks (View::breaks), along each axis the view
+// coordinate first goes through a piecewise linear squeeze: the stretch between a break's lines shrinks to the gap
+// (View::breakGap sheet mm, or the break's own width if that is less), everything beyond moves along with it, and the
+// anchor's piece stays where it is. The squeeze is continuous and increasing, so every sheet point maps back to one
+// view point (unmap): a pick in the gap is a point of the stretch taken out. What lies strictly between a break's
+// lines is not drawn (removed, clip).
+//
+// Text positions and free points (Annotation::textPos, GeomRef::free) are sheet mm from the view's position as if it
+// had no breaks: the view point anchor + offset / scale, which lands where that point does (offsetToSheet); without
+// breaks exactly position + offset.
+class ViewMap {
+public:
+    ViewMap() = default;
+    ViewMap(Vec2 position, Vec2 anchor, double scale) : position(position), anchor(anchor), scale(scale) {}
+    // With a view's breaks (those that do not make sense, from >= to or not finite, are left out; ones that overlap
+    // along an axis act as one) and the gap (sheet mm).
+    ViewMap(Vec2 position, Vec2 anchor, double scale, const std::vector<ViewBreak>& breaks, double gap);
+
+    Vec2 position{};  // the sheet point the anchor lands on
+    Vec2 anchor{};    // view coordinates
+    double scale = 1; // sheet mm per model mm
+
+    bool broken() const { return !xs_.empty() || !ys_.empty(); }
+    Vec2 map(Vec2 view) const;
+    Vec2 unmap(Vec2 sheet) const;
+    Vec2 offsetToSheet(Vec2 offset) const;
+    Vec2 sheetToOffset(Vec2 sheet) const;
+    // Strictly between a break's lines: not drawn.
+    bool removed(Vec2 view) const;
+    // How far the piece holding `view` moved on the sheet (zero without breaks; meaningful for points not removed):
+    // map(p) = position + scale * (p - anchor) + shift(p) for every p of that piece.
+    Vec2 shift(Vec2 view) const;
+    // The pieces of the segment a-b (view coordinates) that are drawn, in order from a.
+    std::vector<std::pair<Vec2, Vec2>> clip(Vec2 a, Vec2 b) const;
+    // The pieces of the arc of circle (centre, radius) from angle `start` counter-clockwise through `sweep` (radians,
+    // view coordinates) that are drawn: {start, sweep} each, in order.
+    std::vector<std::pair<double, double>> clipArc(Vec2 centre, double radius, double start, double sweep) const;
+    // Where each break's gap is on the sheet: X, the sheet x of its two lines (from < to); Y, their sheet y.
+    struct Gap {
+        BreakAxis axis = BreakAxis::X;
+        double from = 0, to = 0;
+    };
+    std::vector<Gap> gaps() const;
+
+private:
+    struct Band {
+        double a = 0, b = 0, g = 0; // view coordinates of the lines; the gap in view units
+    };
+    static double squeeze(const std::vector<Band>& bands, double v);
+    static double unsqueeze(const std::vector<Band>& bands, double u);
+    std::vector<Band> xs_, ys_;
+};
+
+// The mapping a view of `sheet` is drawn with: its aligned position (alignedPosition with `anchors`), its scale, its
+// anchor and its breaks.
+ViewMap viewMap(const Sheet&, const View&, Vec2 anchor, const std::map<ViewId, Vec2>* anchors = nullptr);
+
 // A placed view: where it is on the sheet, for picking, dragging and the out-of-date mark.
 struct PlacedView {
     ViewId id;
@@ -103,9 +170,13 @@ struct PlacedView {
     double scale = 1;     // sheet mm per model mm
     Vec2 position{};      // the sheet point the anchor lands on
     Vec2 anchor{};        // view coordinates
+    ViewMap map;          // view coordinates -> sheet, its breaks taken out (the same position, anchor and scale)
     bool stale = false;   // shown from older geometry (the model changed; new lines are being made)
     bool missing = false; // no geometry yet
     std::string error;    // why it could not be made, empty if it could
+    // An auxiliary view whose reference edge cannot be found in the model (SheetState::brokenRefs): why. The view
+    // keeps the edge it last had; empty when its edge is found (or it has none to find).
+    std::string brokenRef;
 };
 
 // A placed annotation, for picking and dragging: where its text is and the points it is attached to, in sheet mm.
@@ -166,6 +237,22 @@ std::string fieldText(const Drawing&, std::size_t sheetIndex, const std::string&
 //   standardNote   ISO: "TOLERANCING PER ISO 8015"; ASME: "DIMENSIONING AND TOLERANCING PER ASME Y14.5"
 std::string noteText(const std::string& field, DimStandard, UnitSystem);
 
+// Text wrapped to a width (title block cells with TitleCell::wrap, and the notes block's lines), measured with the
+// sans-serif widths every output uses (annotations.h textWidth). Lines break between words (spaces; a line break in
+// the text starts a new line); a word longer than a line breaks between characters. In a box `height` mm tall, the
+// text shrinks from `textHeight` in steps of 0.1 mm down to `minTextHeight` until its lines fit (line pitch
+// kWrapPitch x the text height); if they still do not, the lines that do are kept and the last one ends in "…", and a
+// box lower than one line at minTextHeight takes its own height as the text height: the text never leaves the box.
+// An infinite `height` only wraps (the notes block, which grows).
+inline constexpr double kWrapPitch = 1.4;
+struct WrappedText {
+    std::vector<std::string> lines;
+    double textHeight = 0; // the height used
+    bool cut = false;      // lines were left out
+    double blockHeight() const { return lines.empty() ? 0 : textHeight * (1 + kWrapPitch * double(lines.size() - 1)); }
+};
+WrappedText wrapText(const std::string& utf8, double width, double height, double textHeight, double minTextHeight);
+
 // ---------- Composition ----------
 struct SheetState {
     std::map<ViewId, ViewGeometryPtr> geometry; // the newest geometry of each view (maybe older than the model)
@@ -174,6 +261,8 @@ struct SheetState {
     ResolvedAnnotations annotations;            // the sheet's annotations resolved (api resolveAnnotations); one
                                                 // absent is Pending and not drawn
     Fields fromDocument; // title block fields the document fills in (api drawing.h documentFields: "material")
+    // Auxiliary views whose reference edge cannot be found in the model, and why (api drawing.h viewReferences).
+    std::map<ViewId, std::string> brokenRefs;
 };
 // The sheet `sheetIndex` of `drawing` (an index out of range gives an empty sheet), with its title block template
 // (titleTemplateOf) unless `title` is given. Deterministic. Drawn in this order: the border, the zone markers, the
@@ -184,11 +273,28 @@ SheetGraphics composeSheet(const Drawing&, std::size_t sheetIndex, const SheetSt
 // How a view lines up with its parent. X: it moves along x only, keeping its parent's y (a view from the left or
 // the right; a section whose cut is vertical on its parent: the section looks sideways and shows the parent's
 // heights). Y: along y only, keeping its parent's x (a view from the top or bottom; a section through a horizontal
-// cut). Free: anywhere (base and detail views, a section through a slanted cut).
-enum class AlignAxis : std::uint8_t { Free, X, Y };
+// cut). Along: along the slanted direction alignDirection gives (an auxiliary view: square to its edge on the
+// parent). Free: anywhere (base and detail views, a section through a slanted cut).
+//
+// The rule, for every aligned view: it stays on the line along its direction through the sheet point where its parent
+// shows the model points the view's anchor (ViewGeometry::anchor) shows, its sight line through the anchor. For X and
+// Y that line passes the parent's position (both anchors are the middle of the same model extent along the axis they
+// share), so the view keeps the parent's y or x. For an auxiliary view the sight line runs square to the edge in the
+// parent's plane, so on the parent it is a line square to the edge, crossing the edge's direction t where the model's
+// coordinate along t is the auxiliary view's anchor x (its x runs along the edge): the view stays on that line, at
+// parentPosition + parentScale * (anchor.x (signed as its x runs) - parentAnchor . t) along t, wherever it is along
+// the normal. So it depends on both views' anchors: `anchors` gives them by view id (absent: the origin, which keeps
+// the rule working before a view has lines). Dragging slides it along the line; moving its parent moves it with the
+// parent across the line.
+enum class AlignAxis : std::uint8_t { Free, X, Y, Along };
 AlignAxis alignment(const Sheet&, const View&);
+// The unit sheet direction an aligned view moves along: X {1, 0}, Y {0, 1}, Along its own (an auxiliary view: its
+// edge's normal on the parent, towards the side it looks from); nullopt for a free view.
+std::optional<Vec2> alignDirection(const Sheet&, const View&);
 // Where a view's anchor goes once alignment is applied (above). `position` for a free view.
-Vec2 alignedPosition(const Sheet&, const View&);
+Vec2 alignedPosition(const Sheet&, const View&, const std::map<ViewId, Vec2>* anchors = nullptr);
+// The anchors of the views that have geometry in `state` (ViewGeometry::anchor), for alignedPosition.
+std::map<ViewId, Vec2> viewAnchors(const SheetState&);
 
 // The symbol of the sheet's projection angle (ISO 5456-2: a truncated cone and its end view), `size` mm tall,
 // centred at `at`.

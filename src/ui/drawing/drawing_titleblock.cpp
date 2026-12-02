@@ -222,10 +222,17 @@ QVariantMap DrawingModel::titleTemplate() const
     if (d == nullptr || sheet_ >= d->sheets.size())
         return {};
     const TitleTemplate& t = titleTemplateOf(*d, sheet_);
+    // Edited since it was chosen (the template editor): no longer the library's template of that id.
+    bool modified = false;
+    for (const TemplateEntry& e : templates_) {
+        if (e.error.isEmpty() && e.value && e.id == qs(t.id))
+            modified = !(*e.value == t);
+    }
     return QVariantMap{{QStringLiteral("id"), qs(t.id)},
                        {QStringLiteral("name"), qs(t.name)},
                        {QStringLiteral("sheetOwn"), d->sheets[sheet_].titleBlock.has_value()},
-                       {QStringLiteral("hasRevisions"), t.revisions.has_value()}};
+                       {QStringLiteral("hasRevisions"), t.revisions.has_value()},
+                       {QStringLiteral("modified"), modified}};
 }
 
 QVariantList DrawingModel::titleTemplates() const

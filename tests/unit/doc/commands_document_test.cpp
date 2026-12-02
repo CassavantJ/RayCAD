@@ -446,6 +446,60 @@ TEST_CASE("dirty follows the snapshot that was current at markClean", "[doc][doc
     CHECK(f.doc->dirty());
 }
 
+TEST_CASE("amendTop folds a change into the latest step: one undo, one redo, no step of its own",
+          "[doc][document][amend]")
+{
+    DocFixture f;
+    int calls = 0;
+    f.doc->subscribe([&](DocStatePtr, ray::doc::BuildResultPtr) { ++calls; });
+    const DocStatePtr s0 = f.doc->state();
+    const DocStatePtr s1 = f.run(addFeature(1));
+    const DocStatePtr s2 = f.run(addFeature(2));
+    f.doc->markClean();
+    f.ui.runPending();
+    calls = 0;
+
+    // Folded into "Add Extrude 2": the same undo depth and command, the new state, the listeners told once.
+    auto amended = f.doc->amendTop(renameFeature(2, "Two"));
+    REQUIRE(amended);
+    const DocStatePtr s2b = *amended;
+    CHECK(f.doc->state() == s2b);
+    CHECK(s2b->features[1].name == "Two");
+    CHECK(f.doc->undoCount() == 2);
+    CHECK(f.doc->redoCount() == 0);
+    CHECK(f.doc->undoCommand()->label == "Add Extrude 2");
+    CHECK(f.doc->dirty()); // a change from the clean snapshot
+    CHECK(f.ui.runPending() == 1);
+    CHECK(calls == 1);
+    // A command that fails changes nothing.
+    const Snapshot before = snapshotOf(*f.doc);
+    CHECK_FALSE(f.doc->amendTop(cmd("feature.edit", R"({"id":")" + uuid('f', 9) + R"(","name":"X"})", "X")));
+    CHECK_FALSE(f.doc->amendTop(cmd("no.such.command", "{}", "X")));
+    unchanged(*f.doc, before);
+
+    // One undo goes back past both, to the state before the step; redo brings back the amended state.
+    REQUIRE(f.doc->undo());
+    CHECK(f.doc->state() == s1);
+    REQUIRE(f.doc->redo());
+    CHECK(f.doc->state() == s2b);
+    CHECK(s2->features[1].name == "Extrude 2"); // the snapshot of the step itself is not changed
+    REQUIRE(f.doc->undo());
+    REQUIRE(f.doc->undo());
+    CHECK(f.doc->state() == s0);
+
+    // Only the latest step with nothing to redo takes one; refused otherwise, and nothing changes.
+    const Snapshot redoable = snapshotOf(*f.doc);
+    auto refused = f.doc->amendTop(renameFeature(1, "One"));
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().code == ErrorCode::InvalidArgument);
+    unchanged(*f.doc, redoable);
+    DocFixture empty;
+    auto none = empty.doc->amendTop(renameFeature(1, "One"));
+    REQUIRE_FALSE(none);
+    CHECK(none.error().code == ErrorCode::InvalidArgument);
+    CHECK(empty.doc->state()->features.empty());
+}
+
 TEST_CASE("commands round-trip through canonical JSON", "[doc][commands][json]")
 {
     const Command c =

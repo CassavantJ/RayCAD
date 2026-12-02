@@ -10,6 +10,8 @@
 // Amended by 2D drawings (feature-gaps.md 2.4): DocState::drawings, the document's drawings (src/drawing's
 // ray_drawing/model.h), stored and undone like the CAM state; the drawing.* commands are built in; drawingToJson and
 // drawingFromJson give the JSON form. Additive.
+// Amended by the last good values of broken dimensions (2D drawings): Document::amendTop folds a follow-up change into
+// the undo step that caused it. Additive.
 //
 // Model: the document is a chain of immutable snapshots (DocState). The UI thread owns the
 // "current" pointer. Commands produce a new snapshot; workers read snapshots freely without locks.
@@ -356,6 +358,17 @@ public:
     // functions of (snapshot, arguments), so a committed prepared command is exactly what execute() would have made.
     virtual Result<PreparedCommand> prepare(const Command&, JobContext& ctx) const = 0;   // any thread
     virtual Result<DocStatePtr> commit(PreparedCommand) = 0;                                // UI thread
+
+    // Amended by the last good values of broken dimensions (2D drawings): a follow-up change folded into the step that
+    // caused it, so it takes no undo step of its own (the app keeps a dimension's last value this way once the rebuild
+    // after a change shows the change broke it). UI thread. Applies `command` to state() as execute() would, but makes
+    // the result the after-snapshot of the top undo entry instead of pushing an entry: one undo() goes back to that
+    // entry's before-snapshot, and redo() comes back to the amended one. The entry keeps its command and label
+    // (undoCommand() is unchanged; the amending command is not stored in the entry). The preview ends, a rebuild of the
+    // new state() is scheduled and the listeners are notified as for execute(); dirty() is, as always, state() against
+    // the clean snapshot. InvalidArgument when there is nothing to undo or something to redo (state() is then not the
+    // top entry's after-snapshot); the command's own error when it fails. A failure changes nothing.
+    virtual Result<DocStatePtr> amendTop(const Command&) = 0;
 };
 
 // `dispatcher` must outlive the document and queue posted functions, never run them inside post() (core.h).

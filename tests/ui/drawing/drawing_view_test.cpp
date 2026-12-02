@@ -484,6 +484,10 @@ TEST_CASE("dimensions and annotations placed with the mouse: snapped, previewed,
 
     // ---- The hole deleted: its diameter and callout are broken, shown so, counted, and say why ----
     REQUIRE(QTest::qWaitFor([&] { return viewsReady(drawings, 4); }, kTimeoutMs));
+    api::OpenDocument* od = w.host->app()->active();
+    REQUIRE(od != nullptr);
+    const std::size_t stepsBeforeRemove = od->document->undoCount();
+    const std::string withHole = od->document->state()->stateHash().hex();
     w.invoke("feature.remove", R"({"id":")" + kHole + R"("})");
     REQUIRE(QTest::qWaitFor(
         [&] {
@@ -501,16 +505,31 @@ TEST_CASE("dimensions and annotations placed with the mouse: snapped, previewed,
     const QString live = QChar(0xD8) + len(8);
     for (const QString& t : brokenTexts)
         CHECK((!t.contains(len(8)) || t == QLatin1Char('(') + live + QLatin1Char(')')));
-    // The view saw it break: what it showed is kept with it (one undo step), drawn under its "?" in parentheses and
-    // struck through, in Pen::Broken.
+    // What it showed is kept with it, folded into the step that deleted the hole (no step of its own), drawn under its
+    // "?" in parentheses and struck through, in Pen::Broken.
+    const auto keptShown = [&] {
+        const drawing::Annotation* a = drawing::findAnnotation(*drawings->sheet(), diameter.id);
+        return a != nullptr && a->lastGood == std::vector<std::string>{live.toStdString()} && idle() &&
+               texts(drawings, diameter.id).contains(QLatin1Char('(') + live + QLatin1Char(')'));
+    };
+    REQUIRE(QTest::qWaitFor(keptShown, kTimeoutMs));
+    CHECK(od->document->undoCount() == stepsBeforeRemove + 1);
+    CHECK_FALSE(session->undoText().startsWith(QStringLiteral("Keep Last")));
+    // One undo press brings the hole back with nothing kept; redo, the broken diameter with its kept value again.
+    REQUIRE(w.host->commands()->trigger(QStringLiteral("edit.undo")));
     REQUIRE(QTest::qWaitFor(
         [&] {
-            const drawing::Annotation* a = drawing::findAnnotation(*drawings->sheet(), diameter.id);
-            return a != nullptr && a->lastGood == std::vector<std::string>{live.toStdString()} && idle() &&
-                   texts(drawings, diameter.id).contains(QLatin1Char('(') + live + QLatin1Char(')'));
+            const drawing::PlacedAnnotation* p = placedAnnotation(drawings, diameter.id);
+            return w.settled() && viewsReady(drawings, 4) && p != nullptr && p->status == drawing::AnnotationStatus::Ok;
         },
         kTimeoutMs));
-    CHECK(session->undoText().startsWith(QStringLiteral("Keep Last Value")));
+    CHECK(od->document->state()->stateHash().hex() == withHole);
+    CHECK(drawing::findAnnotation(*drawings->sheet(), diameter.id)->lastGood.empty());
+    CHECK(texts(drawings, diameter.id).contains(live));
+    REQUIRE(w.host->commands()->trigger(QStringLiteral("edit.redo")));
+    REQUIRE(QTest::qWaitFor([&] { return w.settled() && viewsReady(drawings, 4) && keptShown(); }, kTimeoutMs));
+    CHECK(od->document->undoCount() == stepsBeforeRemove + 1);
+    CHECK(od->document->redoCount() == 0);
     {
         drawing::Pen stalePen = drawing::Pen::Visible;
         const QStringList shown = texts(drawings, diameter.id, &stalePen);

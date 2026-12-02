@@ -18,7 +18,7 @@ the same file.
 | `templates` | `<id>.optemplate.json` | Operation templates (a saved operation with its tool rule and cutting data) | The templates panel in the CAM workspace |
 | `posts` | `<name>.post.js` | Post processors | A text editor |
 | `fixtures` | `*.step` or `*.stp`, each with an optional `.json` beside it | Vices, parallels and other workholding, used as collision bodies | Copy the files in |
-| `titleblocks` | `<id>.titleblock.json` | Title block templates for 2D drawings ([drawings.md](drawings.md), "Make your own template") | The drawing's title block panel saves one; edit it in a text editor |
+| `titleblocks` | `<id>.titleblock.json` | Title block templates for 2D drawings ([drawings.md](drawings.md), "Make your own template"); a logo is kept inside the file (at most 512 KB) | The drawing's title block panel or its template editor saves one; edit it there or in a text editor |
 | (top level) | `library.json` | The library's name and format number | A text editor |
 
 `<id>` is the item's id, a long code of letters and numbers such as `08bc976f-3640-4b04-a389-eda6ba3e659b`. RayCAD
@@ -190,8 +190,10 @@ What a document does **not** carry:
 - **Fixture files.** A fixture added from the library is imported into the document, so the document no longer needs
   the STEP file.
 
-A drawing does carry its title block template: it keeps a copy of the one chosen, so it looks the same on a PC without
-the file, and a later change to the file reaches the drawing only when someone chooses the template again.
+A drawing does carry its title block template: it keeps a copy of the one chosen (its logo too), so it looks the same
+on a PC without the file, and a later change to the file reaches the drawing only when someone chooses the template
+again. A template with a logo or wrapping cells is written as `"schema": 2`: an older RayCAD lists it as needing a
+newer version rather than drawing it without them.
 
 ## Advice for a shop
 
