@@ -421,9 +421,8 @@ FocusScope {
             onUsedChanged: if (used) used = true // stays once made
             active: used
             visible: References.shown && Session.hasDocument && !shell.drawingShown
-            // Clear of the tool column on the left in Design (two columns of tools in a short view).
-            width: item ? Math.min(parent.width - Math.max(Theme.spacingL, viewportArea.toolsReserve) - Theme.spacingL,
-                                   item.implicitWidth) : 0
+            width: item ? Math.min(parent.width - 2 * Theme.spacingL, item.implicitWidth) : 0
+
             // Up to 60 % of the view, below the view cube and its buttons; with the replace dialog above it, no more
             // than leaves the dialog its minimum (its title, a row, its buttons), but never less than its own (only
             // the lists scroll).
@@ -453,9 +452,8 @@ FocusScope {
             onUsedChanged: if (used) used = true // stays once made
             active: used
             visible: Replacement.shown && Session.hasDocument && !shell.drawingShown
-            // Clear of the tool column on the left in Design (two columns of tools in a short view).
-            width: item ? Math.min(parent.width - Math.max(Theme.spacingL, viewportArea.toolsReserve) - Theme.spacingL,
-                                   item.implicitWidth) : 0
+            width: item ? Math.min(parent.width - 2 * Theme.spacingL, item.implicitWidth) : 0
+
             height: item ? Math.max(0, Math.min(item.implicitHeight, (referenceReviewLoader.visible
                                                                      ? referenceReviewLoader.y - Theme.spacingS
                                                                      : parent.height - Theme.spacingL) - y)) : 0

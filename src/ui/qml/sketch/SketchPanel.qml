@@ -40,15 +40,19 @@ Item {
         // Centred on the view, clear of the selection filter's row above (and as far from the bottom). The tools run
         // down no more than 60 % of the view's height and flow on into a second column (ModelToolButtons.qml), so the
         // view shows above and below them; never more than two columns (the panels beside them keep their room): when
-        // two columns are taller than the view (a short window, the UI scaled up) the column scrolls.
+        // two columns are taller than the view (a short window, the UI scaled up) the column scrolls. A narrow view
+        // (the smallest window, wide side panels) keeps one column, scrolling: its width is worth more than its
+        // height there, and the panels on its right (the replace dialog, the reference review) need it.
         readonly property real topReserve: Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap
         readonly property real room: Math.max(3 * Theme.controlHeight, parent.height - 2 * topReserve)
         function rowsIn(h) {
             return Math.floor((h - 2 * Theme.spacingXs + modelColumn.rowSpacing)
                               / (Theme.controlHeight + modelColumn.rowSpacing))
         }
-        readonly property int rows: Math.max(4, rowsIn(Math.min(room, parent.height * 0.6)),
-                                             Math.ceil(modelColumn.cells / 2))
+        readonly property bool twoColumns: parent.width >= Theme.controlHeight * 20
+        readonly property int rows: twoColumns ? Math.max(4, rowsIn(Math.min(room, parent.height * 0.6)),
+                                                          Math.ceil(modelColumn.cells / 2))
+                                               : modelColumn.cells
         width: modelColumn.implicitWidth + 2 * Theme.spacingXs
         height: Math.min(modelColumn.implicitHeight + 2 * Theme.spacingXs, room)
 
