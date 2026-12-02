@@ -179,6 +179,7 @@ title block on the sheet opens it at that field; a double-click on a row of the 
   automatic text.
 - **Revisions:** **Add revision** adds a row with the next letter (A, B, ... without I, O and Q, or the next number)
   dated today. Each row has its letter, date, who approved it and what changed. The trash button deletes a row.
+- **Edit template...:** opens the template editor (see "Edit the template in the window" below).
 - **Save the template to a library:** writes the sheet's template, under the name you give, into one of your
   library folders RayCAD can write to (your own library or a shared one) as a file. The button says **Replace in
   library** when a file of that name is there already.
@@ -189,6 +190,65 @@ Every change is one undo step named after it: "Edit Title Block Material", "Add 
 The drawing keeps its own copy of its template inside the `.raycad` file, so it looks the same on a PC that does not
 have the template file, and a later change to the file does not change it. Choose the template again to take a
 changed file.
+
+### Edit the template in the window
+
+**Edit template...** in the title block panel opens the template editor over the sheet: the template on a canvas, drawn
+as the sheet draws it (the block, with the notes block and a revision table that sits on it; **Show the whole sheet**
+shows the border and its zones too), and its properties on the right. **Done** closes it.
+
+- **Cells:** **Add cell** puts a 30 x 10 mm cell where there is room in the block (make the block taller first to
+  make room) and selects it. Click a cell to select it (or choose it in the list). Drag it to move it; drag one of the
+  small squares on its corners and sides to resize it. Every edge you drag snaps to the edges of the other cells and
+  the block when it comes within a few pixels of one, and otherwise to whole millimetres. With the canvas focused
+  (Tab reaches it), the arrow keys move the selected cell 1 mm, Shift+arrows make it 1 mm wider, narrower, taller or
+  lower, Delete removes it and Esc clears the selection. **Delete cell** removes it too.
+- **The selected cell:** its position and size typed in millimetres, its label and label height, what it shows (a
+  field from the list, fixed text, the projection symbol, a logo picture, or nothing), the text height, the
+  alignment, a thick outline, and **Wrap the text over lines** with **Shrink down to** (see "Text that wraps" below).
+  **A logo picture** (or **Choose logo...**) asks for a PNG or JPEG file; **Remove logo** takes it out.
+- **Block and border:** the block's width and height, the border's four margins, zone markers (their size, text
+  height and the corner they are counted from).
+- **Revision table:** on or off, on the title block (growing up) or in the top-right corner (growing down), its title
+  row, row height, text height, the most rows shown, and whether it is drawn with no revisions.
+- **General notes:** on or off (switched on, RayCAD's general notes above the block, as wide as it), its position and
+  width, text height, line spacing and frame. The lines themselves are edited in the file.
+- **Save to a library:** as in the title block panel.
+
+Every change is one undo step named after what changed: "Add Template Cell", "Move Template Cell Title", "Resize
+Template Cell Title", "Edit Template Cell Title: Wrap", "Edit Template Cell Logo: Logo", "Edit Template: Block
+Height". A change the template cannot take (a label too tall for its cell, say) is refused: the panel says why in red
+and nothing changes. The edits go into the drawing's own copy of the template (the sheet's, when it has one of its
+own; the other sheets keep theirs), so the template file in the library does not change until you save it there; the
+template list then shows the drawing's template as "kept in the drawing".
+
+### Logos
+
+A cell can show a picture instead of text: your company's logo, say. Choose a PNG or JPEG file of at most 512 KB
+(a logo is usually far smaller; a larger file is refused saying so). The template keeps the picture itself, so the
+drawing (which keeps its own copy of the template) and a template file saved to a library carry it to any PC. The
+picture is scaled to fit the cell, 1 mm in from its sides and below its label, keeping its shape, and placed left,
+centred or right as the cell's alignment says.
+
+- **On screen and in the PDF** it is drawn as a picture (all else stays lines and text).
+- **In a DXF** a picture cannot be inside the file: DXF keeps it as an image that refers to a picture file. RayCAD
+  writes the logo as a file beside the DXF, named after it (`bracket-Sheet1.dxf` gets `bracket-Sheet1-image1.png`),
+  and the export message says so. Send it with the DXF and keep the two in the same folder: a program that opens the
+  DXF without it shows an empty frame or nothing where the logo goes.
+
+SVG pictures are not supported (convert the logo to PNG).
+
+### Text that wraps
+
+A cell with **Wrap the text over lines** (`"wrap": true` in the file) breaks its text over lines to fit the cell's
+width (2 mm in from each side): between words, and a word too long for a line between its letters. When the lines
+would be taller than the cell (below its label), the text gets smaller in steps of 0.1 mm, down to **Shrink down to**
+(`minTextHeight`; without it the text keeps its height). If it still does not fit, the lines that fit are shown, the
+last one ending in "…": the text never runs out of its cell. A cell without wrapping draws its text on one line, as
+before. The widths are worked out the same way for the screen, the PDF and the DXF.
+
+The general notes wrap too: a line longer than the notes block's width goes on over the next lines, and the block
+grows.
 
 ### RayCAD's templates
 
@@ -252,7 +312,7 @@ the border.
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "id": "shop-a3",
   "name": "Shop A3",
   "comment": "Anything you like",
@@ -264,7 +324,8 @@ the border.
       { "x": 0, "y": 30, "width": 180, "height": 10, "field": "company", "textHeight": 5, "align": "centre",
         "lineWeight": "thick" },
       { "x": 0, "y": 20, "width": 125, "height": 10, "label": "Title", "field": "title", "textHeight": 5 },
-      { "x": 125, "y": 20, "width": 55, "height": 10, "label": "Checked by", "field": "checkedBy" },
+      { "x": 125, "y": 20, "width": 55, "height": 10, "label": "Checked by", "field": "checkedBy", "wrap": true,
+        "minTextHeight": 2 },
       { "x": 0, "y": 0, "width": 40, "height": 20, "text": "SHOP COPY", "align": "centre" },
       { "x": 150, "y": 0, "width": 30, "height": 20, "label": "Projection", "projectionSymbol": true }
     ]
@@ -289,7 +350,8 @@ the border.
 }
 ```
 
-- `schema` is 1. `id` is the file's name without `.titleblock.json` (letters, digits, `-`, `_` and `.`); `name` is
+- `schema` is 1, or 2 for a template with a logo or a cell that wraps (RayCAD writes 2 only then, so an older RayCAD
+  says the file needs a newer one instead of reading it without them). `id` is the file's name without `.titleblock.json` (letters, digits, `-`, `_` and `.`); `name` is
   what the list shows. `comment` is free text (cells and notes lines may have one too).
 - `margins`: the border's distance from each sheet edge (10 each if left out). `zones` (optional): the border divided
   into equal zones about `size` wide and tall, numbered along the top and bottom and lettered (A to Z without I and O)
@@ -297,8 +359,10 @@ the border.
 - `block`: the title block's `width` and `height` and its `cells`. A cell is `x`, `y`, `width`, `height`, and
   optionally a small `label` at its top left (`labelHeight`, default 1.8), the `field` it shows or fixed `text` (not
   both; `textHeight`, default 3.5; `align` `left`, `centre` or `right`), `lineWeight` `thin` (0.25 mm, the default)
-  or `thick` (0.7 mm), or `"projectionSymbol": true` for the first or third angle symbol. A company name is a cell
-  showing the `company` field; logos are not supported.
+  or `thick` (0.7 mm), or `"projectionSymbol": true` for the first or third angle symbol, or an `image`: a logo, a
+  PNG or JPEG file of at most 512 KB written in base64 (the editor writes it for you; see "Logos"). `"wrap": true`
+  breaks the text over lines, shrinking it down to `minTextHeight` (at most `textHeight`) when it does not fit (see
+  "Text that wraps").
 - Fields: `company`, `title`, `partNumber`, `material`, `drawnBy`, `checkedBy`, `approvedBy`, `date`, `revision`,
   `tolerance`, `scale`, `sheet`, `size`, `units`, `projection`, the notes' `unitsNote`, `toleranceNote`, `edgeNote`,
   `finishNote` and `standardNote`, or a name of your own (a letter, then letters, digits, `_`, `.` or `-`): it shows
@@ -312,12 +376,13 @@ the border.
   `text` before it (a line whose field is empty is left out). The block grows up as lines are added.
 
 RayCAD reads a template strictly. A file with a mistake (an unknown key such as `"lable"`, a cell outside the block,
-a negative width, a field name with a space, a newer `schema`) shows as "cannot be used" in the list; choosing it says
+a negative width, a field name with a space, an `image` that is not a PNG or JPEG or is larger than 512 KB, a
+`minTextHeight` without `wrap`, a newer `schema`) shows as "cannot be used" in the list; choosing it says
 what is wrong and where ("cell 3: 'width' must be a number above 0"), and the drawing keeps the template it had.
 
 On PDF and DXF the title block is drawn like the rest of the sheet: cell lines on the THIN layer (thick ones and the
 outlines of the block and the revision table on BORDER), all text on TEXT, the projection symbol on VISIBLE and
-CENTER.
+CENTER, a logo as an image on THIN (in the DXF an IMAGE entity whose picture file is written beside it).
 
 ## Dimensions and annotations
 
@@ -491,5 +556,6 @@ the model is still rebuilding.
 - A break that steps (a break along a line that is not square to the view), and breaks shown on the views lined up
   with a broken one (break each view on its own).
 - A section or detail on another sheet than the view it was taken from.
-- An editor for title block templates in the window (edit the file; see "Make your own template"), logos and
-  pictures in the title block, and text that wraps inside a cell.
+- The template editor does not edit the general notes' lines or the revision table's columns (edit the file), and
+  it has no copy and paste of cells.
+- SVG logos (use PNG or JPEG).

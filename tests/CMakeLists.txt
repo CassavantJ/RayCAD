@@ -85,7 +85,8 @@ foreach(_target IN ITEMS ray_render_tests ray_ui_controls_tests ray_ui_viewport_
                          ray_ui_a11y_tests # T-103
                          ray_bench_ui ray_ui_cam_nc_tests # T-100; ray_ui_cam_nc_tests: feature gap 9
                          ray_ui_drawing_tests ray_ui_drawing_tools_tests ray_ui_drawing_sheets_tests
-                         ray_ui_drawing_views_tests) # 2D drawings
+                         ray_ui_drawing_views_tests ray_ui_drawing_template_tests
+                         ray_ui_drawing_review_tests) # 2D drawings
     target_sources(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support/driver_threads_listener.cpp")
 endforeach()
 
@@ -122,7 +123,8 @@ foreach(_target IN ITEMS ray_ui_controls_tests ray_ui_viewport_tests ray_ui_star
                          ray_ui_a11y_tests # T-103
                          ray_bench_ui ray_ui_cam_nc_tests # T-100; ray_ui_cam_nc_tests: feature gap 9
                          ray_ui_drawing_tests ray_ui_drawing_tools_tests ray_ui_drawing_sheets_tests
-                         ray_ui_drawing_views_tests) # 2D drawings
+                         ray_ui_drawing_views_tests ray_ui_drawing_template_tests
+                         ray_ui_drawing_review_tests) # 2D drawings
     target_sources(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ui/screen/test_screen_listener.cpp")
     target_link_libraries(${_target} PRIVATE ray_ui_test_screen)
 endforeach()
@@ -145,7 +147,8 @@ foreach(_target IN ITEMS ray_ui_controls_tests ray_ui_viewport_tests ray_ui_star
                          ray_ui_a11y_tests # T-103
                          ray_bench_ui ray_ui_cam_nc_tests # T-100; ray_ui_cam_nc_tests: feature gap 9
                          ray_ui_drawing_tests ray_ui_drawing_tools_tests ray_ui_drawing_sheets_tests
-                         ray_ui_drawing_views_tests) # 2D drawings
+                         ray_ui_drawing_views_tests ray_ui_drawing_template_tests
+                         ray_ui_drawing_review_tests) # 2D drawings
     target_sources(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ui/foreign_input_listener.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/ui/window_focus.cpp")
     target_link_libraries(${_target} PRIVATE Qt6::GuiPrivate) # window_focus.cpp: QWindowSystemInterface
