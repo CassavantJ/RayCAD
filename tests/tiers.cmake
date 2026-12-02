@@ -79,7 +79,10 @@ set(RAY_SLOW_TESTS
     ray_cam_adaptive2d_slow
     # Feature B14: every operation type through every shipped post, read back, compared and simulated (the nearest
     # thing to machine proving; minutes).
-    ray_bench_parts_verifysweep)
+    ray_bench_parts_verifysweep
+    # Feature B14: BP1 to BP3 through every shipped post, read back, compared and simulated (about 150 s alone in
+    # Release; the quick tier keeps ray_bench_parts_verifypost, one post per part).
+    ray_bench_parts_verifypostall)
 
 # Disabled in the Debug configuration of an MSVC build only (see MSVC DEBUG above).
 set(RAY_MSVC_DEBUG_DISABLED_TESTS
@@ -115,6 +118,9 @@ set(RAY_MSVC_DEBUG_DISABLED_TESTS
 # more processors than the runner has); every Release job and AddressSanitizer run them. The tests run there as
 # anywhere else when asked for.
 set(RAY_DEBUG_HEAVY_TESTS
+    # Feature B14: BP1 to BP3, one post each, read back, compared and simulated (quick tier in Release; the parts are
+    # built and generated from nothing, far slower unoptimised). Every post of every part: ray_bench_parts_verifypostall.
+    ray_bench_parts_verifypost
     ray_naming_s4
     ray_doc_s4
     ray_doc_s4_revolve
