@@ -636,7 +636,7 @@ void checkProgramsWith(const PartDef& d, Part& part, api::HeadlessApp& app, cons
 // program read back by the product's G-code reader (src/gcode), compared with its toolpaths and simulated
 // (ray_api/cam_verify_post.h). Findings are printed; the program must match within 0.01 mm, the reader must run every
 // line, and the simulation of the program must not find what the toolpaths' own simulation does not.
-void verifyPosts(const PartDef& d)
+void verifyPosts(const PartDef& d, const std::vector<const char*>& posts)
 {
     auto b = buildPart(d);
     Part& part = *b->part;
@@ -649,7 +649,7 @@ void verifyPosts(const PartDef& d)
     for (const lib::LibraryStack::RootInfo& r : app.libraries()->roots()) {
         roots.push_back(r.dir);
     }
-    for (const char* post : kPosts) {
+    for (const char* post : posts) {
         for (const cam::Setup& setup : state->cam->setups) {
             api::cam_post::Inputs in;
             in.setup = setup.id;
@@ -834,10 +834,21 @@ TEST_CASE("BP3: the simulation runs the G41 profile as the control does; moves m
     }
 }
 
-TEST_CASE("BP1-BP3: every posted program read back, compared and simulated (B14)", "[bench][parts][verifypost]")
+// Quick tier: one post per part, a different control family each (BP1 through FANUC, which carries the mutation,
+// subprogram and pattern checks; BP2 through Mazak SMOOTH, its own; BP3 through Haas NGC). The other posts of every
+// part are the slow tier's "[verifypostall]" (and the sweep's, "[verifysweep]").
+TEST_CASE("BP1-BP3: one post each, every program read back, compared and simulated (B14)", "[bench][parts][verifypost]")
+{
+    const char* const quick[] = {"fanuc", "mazak-smooth", "haas-ngc"};
+    for (std::size_t i = 0; i < std::size(kParts); ++i) {
+        verifyPosts(kParts[i], {quick[i]});
+    }
+}
+// Slow tier: every shipped post on every part.
+TEST_CASE("BP1-BP3: every posted program read back, compared and simulated (B14)", "[bench][parts][verifypostall]")
 {
     for (const PartDef& d : kParts) {
-        verifyPosts(d);
+        verifyPosts(d, std::vector<const char*>(std::begin(kPosts), std::end(kPosts)));
     }
 }
 TEST_CASE("the benchmark documents rebuild from nothing to the stored documents", "[bench][parts][documents]")
