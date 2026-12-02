@@ -1,13 +1,24 @@
-// The feature tools (task T-098) in the model tools column (sketch/SketchPanel.qml, under New sketch): Extrude,
-// Revolve, Fillet, Chamfer, Hole and Datum plane. Each button runs its command (model.tool.*), as its key and the
+// The model tools (sketch/SketchPanel.qml modelTools): New sketch, the feature tools (task T-098: Extrude, Revolve,
+// Fillet and the others) and the direct edits (T-083). Each button runs its command (model.tool.*), as its key and the
 // command palette do; the button of the open tool is checked.
+// They run down in one column up to `maxRows` rows, then flow on into a second (and further) column, so every tool
+// stays in sight without scrolling and the column never runs the view's whole height. A divider between the groups
+// is a thin row in one column and a cell of its own (a line across its middle) beside a column of buttons.
 import QtQuick
 import RayCad.Ui
 
-Column {
+Grid {
     id: root
     objectName: "modelToolButtons"
-    spacing: Theme.spacingXs / 2
+    property int maxRows: 1000
+    // The cells: New sketch, the two dividers and the tools.
+    readonly property int cells: 3 + featureTools.count + editTools.count
+    flow: Grid.TopToBottom
+    rows: Math.max(1, maxRows)
+    rowSpacing: Theme.spacingXs / 2
+    columnSpacing: Theme.spacingXs / 2
+    horizontalItemAlignment: Grid.AlignHCenter
+    verticalItemAlignment: Grid.AlignVCenter
 
     // The key of a command, for a tooltip; read only while hovered (the shortcut map loads on first use).
     function shortcut(id, hovered) {
@@ -17,14 +28,21 @@ Column {
         return s !== "" ? " (" + s + ")" : ""
     }
 
+    ToolButton {
+        objectName: "newSketchButton"
+        iconName: "sketch"
+        enabled: !Session.readOnly
+        toolTipText: qsTr("New sketch") + root.shortcut("sketch.mode.new", hovered)
+        onClicked: Commands.trigger("sketch.mode.new")
+    }
     Rectangle {
         width: Theme.controlHeightSmall
         height: Theme.borderWidth
-        anchors.horizontalCenter: parent.horizontalCenter
         color: Theme.panelBorder
     }
 
     Repeater {
+        id: featureTools
         model: [
             { tool: "extrude", type: "extrude", icon: "extrude", title: qsTr("Extrude") },
             { tool: "revolve", type: "revolve", icon: "revolve", title: qsTr("Revolve") },
@@ -66,10 +84,10 @@ Column {
     Rectangle {
         width: Theme.controlHeightSmall
         height: Theme.borderWidth
-        anchors.horizontalCenter: parent.horizontalCenter
         color: Theme.panelBorder
     }
     Repeater {
+        id: editTools
         model: [
             { command: "directEdit.deleteFaces", tool: "delete", icon: "deleteFace", title: qsTr("Delete faces") },
             { command: "directEdit.pushPull", tool: "pushPull", icon: "pushPull", title: qsTr("Push/Pull") },

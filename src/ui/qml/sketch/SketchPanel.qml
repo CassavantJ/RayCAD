@@ -13,6 +13,14 @@ Item {
     id: root
     objectName: "sketchPanel"
 
+    // Where a panel beside the tool column on the left starts (the feature panel, the section panel and the others,
+    // Shell.qml toolsReserve): right of the model tools or the sketch toolbar, whichever is shown and wider (either can
+    // flow into more than one column), and never less than one column of buttons.
+    readonly property real toolsRight: Math.max(Theme.controlHeight + 2 * Theme.spacingXs,
+                                                modelTools.visible ? modelTools.x + modelTools.width : 0,
+                                                toolbar.visible ? toolbar.x + toolbar.width : 0)
+                                       + Theme.panelGap
+
     // The key of a command, for a tooltip. Asked only while the button is hovered: the shortcut map is read on first
     // use, not at start-up.
     function shortcut(id, hovered) {
@@ -29,12 +37,20 @@ Item {
         visible: Session.hasDocument && !SketchTool.active && !SketchTool.placing
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
-        // Centred on the view, clear of the selection filter's row above (and as far from the bottom): when the tools
-        // are taller than that (a short window, the UI scaled up) the column scrolls.
+        // Centred on the view, clear of the selection filter's row above (and as far from the bottom). The tools run
+        // down no more than 60 % of the view's height and flow on into a second column (ModelToolButtons.qml), so the
+        // view shows above and below them; never more than two columns (the panels beside them keep their room): when
+        // two columns are taller than the view (a short window, the UI scaled up) the column scrolls.
         readonly property real topReserve: Theme.controlHeight + 2 * Theme.spacingXs + Theme.panelGap
+        readonly property real room: Math.max(3 * Theme.controlHeight, parent.height - 2 * topReserve)
+        function rowsIn(h) {
+            return Math.floor((h - 2 * Theme.spacingXs + modelColumn.rowSpacing)
+                              / (Theme.controlHeight + modelColumn.rowSpacing))
+        }
+        readonly property int rows: Math.max(4, rowsIn(Math.min(room, parent.height * 0.6)),
+                                             Math.ceil(modelColumn.cells / 2))
         width: modelColumn.implicitWidth + 2 * Theme.spacingXs
-        height: Math.min(modelColumn.implicitHeight + 2 * Theme.spacingXs,
-                         Math.max(3 * Theme.controlHeight, parent.height - 2 * topReserve))
+        height: Math.min(modelColumn.implicitHeight + 2 * Theme.spacingXs, room)
 
         Flickable {
             id: modelScroll
@@ -67,17 +83,11 @@ Item {
                 }
             }
 
-            Column {
+            // New sketch, the feature tools (T-098) and the direct edits, in modelTools.rows rows.
+            ModelToolButtons {
                 id: modelColumn
-                spacing: Theme.spacingXs / 2
-                ToolButton {
-                    objectName: "newSketchButton"
-                    iconName: "sketch"
-                    enabled: !Session.readOnly
-                    toolTipText: qsTr("New sketch") + root.shortcut("sketch.mode.new", hovered)
-                    onClicked: Commands.trigger("sketch.mode.new")
-                }
-                ModelToolButtons {} // T-098: the feature tools
+                maxRows: modelTools.rows
+
             }
         }
     }
